@@ -20,6 +20,7 @@ scripts/*
 # Tracked: run by CI.
 !scripts/export_protocol_schema.py
 !scripts/typecheck.py
+!scripts/check_file_size.py
 .claude/
 tests/live/batch*/
 tests/live/spec_out.json

@@ -1,0 +1,75 @@
+"""File-size ratchet: fail when a Python file in src/ is longer than MAX_LINES,
+unless ALLOWLIST names it, and then when it is longer than its listed count.
+
+Allowlisted files may only shrink: when one does, lower its count (or drop it
+once it is under MAX_LINES) in the same commit. Split a growing file along its
+seams instead of raising its count.
+
+    python scripts/check_file_size.py
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+MAX_LINES = 1000
+
+# path (from the repository root) -> its line count when it was listed.
+ALLOWLIST: dict[str, int] = {
+    "src/app/state_bodies.py": 1084,
+    "src/codegen/generation_handler.py": 2059,
+    "src/diagram_handlers/core/base_handler.py": 1899,
+    "src/diagram_handlers/core/layout_engine.py": 2029,
+    "src/diagram_handlers/types/agent_diagram_handler.py": 1139,
+    "src/diagram_handlers/types/bpmn_diagram_handler.py": 1074,
+    "src/diagram_handlers/types/class_diagram_handler.py": 4316,
+    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 4485,
+    "src/execution/model_operations.py": 1285,
+    "src/ingestion/file_conversion_handler.py": 1033,
+    "src/protocol/v4_to_v3.py": 1020,
+    "src/routing/unified_classifier.py": 1358,
+    "src/utilities/model_context.py": 1322,
+}
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def line_count(path: Path) -> int:
+    with path.open(encoding="utf-8") as handle:
+        return sum(1 for _ in handle)
+
+
+def main() -> int:
+    failures: list[str] = []
+    notices: list[str] = []
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        lines = line_count(path)
+        limit = ALLOWLIST.get(rel, MAX_LINES)
+        if lines > limit:
+            if rel in ALLOWLIST:
+                failures.append(f"{rel}: {lines} lines, more than its allowlisted {limit} (it may only shrink)")
+            else:
+                failures.append(f"{rel}: {lines} lines, more than {MAX_LINES}: split it")
+        elif rel in ALLOWLIST and lines < limit:
+            if lines <= MAX_LINES:
+                notices.append(f"{rel}: {lines} lines, now under {MAX_LINES}: drop it from ALLOWLIST")
+            else:
+                notices.append(f"{rel}: down to {lines} lines: lower its ALLOWLIST count")
+    for rel in sorted(ALLOWLIST):
+        if not (ROOT / rel).is_file():
+            failures.append(f"{rel}: allowlisted but missing: drop it from ALLOWLIST")
+
+    for notice in notices:
+        print(f"::notice::{notice} (scripts/check_file_size.py)")
+    for failure in failures:
+        print(f"::error::{failure}", file=sys.stderr)
+    if failures:
+        return 1
+    print(f"File sizes OK ({len(ALLOWLIST)} allowlisted files over {MAX_LINES} lines).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
