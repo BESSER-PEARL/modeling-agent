@@ -1,0 +1,60 @@
+"""Type-check ratchet: fail when pyright (basic mode, src/ only; settings in
+pyproject.toml's [tool.pyright]) reports MORE errors than BASELINE.
+
+The count may only go down: lower BASELINE when you fix some. Run from the
+repository root inside the environment the agent is installed in (pyright
+resolves imports through it):
+
+    python scripts/typecheck.py
+
+Most of the baseline is reportArgumentType / reportOptional* on dict payloads
+typed as Optional or Any; a new error is almost always a real one.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+BASELINE = 301
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main() -> int:
+    pyright = shutil.which("pyright")
+    if pyright is None:
+        print("::error::pyright is not installed (pip install -r requirements-dev.txt).", file=sys.stderr)
+        return 1
+    result = subprocess.run(
+        [pyright, "--outputjson"], cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    # Exit 0: no errors, 1: errors found. Anything else (a crash, a config
+    # error) means the project was not checked: never count that as few errors.
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        report = None
+    if result.returncode not in (0, 1) or report is None:
+        print(result.stdout[-4000:], result.stderr[-4000:], sep="\n", file=sys.stderr)
+        print(f"::error::pyright could not type-check the project (exit {result.returncode}).", file=sys.stderr)
+        return 1
+
+    errors = [d for d in report.get("generalDiagnostics", []) if d.get("severity") == "error"]
+    print(f"pyright errors: {len(errors)} (baseline {BASELINE}, {report['summary']['filesAnalyzed']} files)")
+    if len(errors) > BASELINE:
+        for d in errors[-50:]:
+            line = d.get("range", {}).get("start", {}).get("line", 0) + 1
+            print(f"{d.get('file')}:{line}: {d.get('rule', '')} {d.get('message', '')}", file=sys.stderr)
+        print(f"::error::{len(errors)} pyright errors, more than the baseline of {BASELINE}.", file=sys.stderr)
+        return 1
+    if len(errors) < BASELINE:
+        print(f"::notice::Down to {len(errors)} errors: lower BASELINE in scripts/typecheck.py.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

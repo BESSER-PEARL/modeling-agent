@@ -42,8 +42,10 @@ python -m pytest tests/test_unified_classifier.py   # routing verdicts
 python -m pytest tests/test_diagram_handlers.py     # cross-handler contract tests
 python -m pytest tests/test_bpmn.py                 # one diagram type
 lint-imports                                        # import layers (contracts in pyproject.toml)
+python scripts/typecheck.py                         # pyright ratchet: errors may only go down (BASELINE)
 ```
-CI (`.github/workflows/tests.yml`) runs this suite, ruff and `lint-imports` on every PR and push.
+CI (`.github/workflows/tests.yml`) runs this suite, ruff, `lint-imports` and the pyright ratchet on every PR and
+push. Fixing pyright errors? Lower `BASELINE` in `scripts/typecheck.py` in the same commit.
 
 **Packaging**: `pyproject.toml` installs `src/` as the import root, so the agent's packages are top-level
 names (`from protocol.types import ...`, `from conversation import session_helpers`) in the app, the tests and

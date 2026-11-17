@@ -128,3 +128,10 @@ source_modules = [
 forbidden_modules = ["openai", "anthropic"]
 # Only direct imports: going through llm is the point.
 allow_indirect_imports = true
+
+# Type checking (scripts/typecheck.py ratchets the error count; CI runs it).
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "basic"
+pythonVersion = "3.11"
+reportMissingModuleSource = false
