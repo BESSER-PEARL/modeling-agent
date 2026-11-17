@@ -17,6 +17,8 @@ htmlcov/
 !config_example.yaml
 docs/build/
 scripts/*
+# Tracked: run by CI.
+!scripts/export_protocol_schema.py
 .claude/
 tests/live/batch*/
 tests/live/spec_out.json

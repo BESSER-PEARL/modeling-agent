@@ -170,7 +170,8 @@ def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
 
     has_context = isinstance(nested_payload.get("context"), dict)
     has_v2_shape = (
-        nested_payload.get("protocolVersion") == "2.0"
+        # Any 2.x: the minor only adds fields (protocol.wire.PROTOCOL_VERSION).
+        str(nested_payload.get("protocolVersion")).startswith("2.")
         and isinstance(nested_payload.get("action"), str)
         and isinstance(nested_payload.get("message"), str)
     )

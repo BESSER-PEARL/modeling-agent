@@ -148,7 +148,8 @@ in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
 6. `src/app/state_bodies.py` — `_QUICK_RESPONSES["what_can_you_do"]` and `["help"]` (bump the hardcoded type count),
    the fallback prompt in `src/prompts/fallback.py` (shared by `global_fallback_body` and `greetings_body`), optionally a
    `modeling_help_body` branch
-7. `src/protocol/types.py` — `SUPPORTED_DIAGRAM_TYPES`; an `activeDiagramType` outside it is silently normalized
+7. `src/protocol/wire.py` — `DiagramType` (`SUPPORTED_DIAGRAM_TYPES` in `types.py` is derived from it; re-export
+   the schema and bump `PROTOCOL_VERSION`); an `activeDiagramType` outside it is silently normalized
    to `ClassDiagram`. In `src/protocol/v4_to_v3.py`, map the type's v4 node / edge types whose v3 name differs in
    `_NODE_TYPE_V4_TO_V3` / `_EDGE_TYPE_V4_TO_V3`; an unmapped type keeps its v4 name and handlers miss it
 8. `src/diagram_handlers/registry/metadata.py` — `DIAGRAM_TYPE_METADATA`
@@ -214,6 +215,12 @@ request is a function of exactly those values (`reasoning_prompt(user_request)`)
 
 Full reference: `docs/source/websocket_protocol.rst`. The traps:
 
+- **The contract is `src/protocol/wire.py`** (Pydantic models, camelCase on the wire). `python
+  scripts/export_protocol_schema.py` writes `schemas/agent-protocol.schema.json`, from which the WME generates its
+  TypeScript types; CI fails when the committed file is stale (`tests/test_protocol_schema.py` too). A wire change
+  edits the model, re-exports, and bumps `PROTOCOL_VERSION` (minor for additive, major for breaking). The first
+  frame of each turn (`replySeq` 1) carries `protocolVersion`; inbound payloads still say `"2.0"` and any 2.x is
+  accepted.
 - **Inbound is double-JSON-encoded.** BAF's `Payload.decode()` reads only `action`, `message`, `history`, so the
   frontend's v2 payload (`protocolVersion`, `clientMode`, `sessionId`, `context.activeDiagramType`, …) is
   JSON-stringified into the `message` field of a `user_message` envelope. `_unwrap_v2_envelope()` in
@@ -252,6 +259,8 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
 
 ```text
 modeling_agent.py                 Entrypoint: BAF agent, 10 states/intents, wiring
+schemas/agent-protocol.schema.json  Generated from src/protocol/wire.py (scripts/export_protocol_schema.py)
+scripts/                          Dev and CI scripts (not packaged)
 pyproject.toml                    Package (src/ as import root, editable install), version, import-linter contracts
 config_example.yaml               Template for the gitignored config.yaml
 Dockerfile                        Image; its entrypoint is app.container_config (config.yaml from env)
@@ -285,7 +294,8 @@ src/
                                   tracking/ (token/cost tracking; prices: tracking/data/model_prices.json)
   utilities/                      Model summaries/resolution, JSON repair, model_utils.py,
                                   user_metamodel.py (the bundled User Profile metamodel: data/)
-  protocol/                       actions.py (wire action names + envelope builders), types.py, adapters.py,
+  protocol/                       wire.py (the wire contract as Pydantic models, PROTOCOL_VERSION), actions.py
+                                  (wire action names + envelope builders), types.py, adapters.py,
                                   message_limits.py, v4_to_v3.py (inbound v4 → v3 model normalizer)
   common/                         agent_config.py (tunable constants), settings.py (AgentSettings: every env var,
                                   read nowhere else), session_store.py (the per-session store expiries the

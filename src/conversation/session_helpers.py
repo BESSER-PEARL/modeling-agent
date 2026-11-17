@@ -33,6 +33,7 @@ from conversation.reply_language import language_instruction, localize_payload, 
 from conversation.telemetry import emit_prompt_event
 from routing.unified_classifier import _pending_flow_context
 from protocol.actions import Action, assistant_message
+from protocol.wire import PROTOCOL_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,8 @@ _turn_lock = threading.Lock()
 
 def _stamp_turn(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
     """Return a copy of *payload* stamped with the request's turnId and the next
-    replySeq, or *payload* unchanged when the request carries no turnId."""
+    replySeq (plus ``protocolVersion`` on the turn's first frame), or *payload*
+    unchanged when the request carries no turnId."""
     try:
         request = parse_assistant_request(session)
         turn_id = getattr(request, "turn_id", None)
@@ -186,7 +188,12 @@ def _stamp_turn(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
             # or its replySeq restarts and the client drops the final reply.
             _turn_replies.move_to_end(key)
         state["seq"] += 1
-        return {**payload, "turnId": turn_id, "replySeq": state["seq"]}
+        stamped = {**payload, "turnId": turn_id, "replySeq": state["seq"]}
+        if state["seq"] == 1:
+            # The agent's contract version, once per turn: a client generated
+            # from another version can tell, even after the agent restarted.
+            stamped["protocolVersion"] = PROTOCOL_VERSION
+        return stamped
 
 
 def _buffer_terminal_reply(session: Session, payload: Dict[str, Any]) -> None:

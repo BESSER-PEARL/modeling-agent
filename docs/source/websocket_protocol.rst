@@ -20,9 +20,36 @@ format**.
 Protocol Version
 ~~~~~~~~~~~~~~~~
 
-The current protocol version is **2.0**. All messages include a
-``protocolVersion`` field. The backend detects the version and adapts response
-formatting accordingly.
+The wire contract is defined once, in Python: the Pydantic models in
+``src/protocol/wire.py``. ``scripts/export_protocol_schema.py`` writes them to
+``schemas/agent-protocol.schema.json`` (JSON Schema draft 2020-12, sorted keys,
+with a top-level ``protocolVersion``), and the editor generates its TypeScript
+protocol types from that file instead of writing them by hand. CI re-runs the
+export and fails on a diff, and ``tests/test_protocol_schema.py`` checks that the
+committed file is current, that every field ``protocol/adapters.py`` reads is
+declared, and that every handler envelope in
+``tests/fixtures/handler_envelopes.json`` validates against it. The tables on this
+page describe the same contract in prose; when they disagree, the schema wins.
+
+**Versions.** The contract's version is ``PROTOCOL_VERSION`` in
+``src/protocol/wire.py`` (``"2.1"``), ``MAJOR.MINOR``:
+
+* The major is the envelope generation. Inbound v2 payloads say
+  ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value.
+* The minor is bumped with every change to the exported schema the editor can
+  see (an additive field, a new action). A breaking change bumps the major.
+
+**Announcement.** The agent sends no frame of its own on connect: the first frame
+of every turn (the one with ``replySeq: 1``, see `Turn ids and replay`_) carries
+``"protocolVersion": "<PROTOCOL_VERSION>"``, whatever its action. Announcing it per
+turn rather than per connection means a client also notices an agent redeployed
+mid-conversation. Requests without a ``turnId`` (older editors, voice turns) get
+unstamped frames, exactly as before; older clients ignore the extra key.
+
+.. code-block:: json
+
+   {"action": "progress", "message": "Generating class diagram...", "step": 1,
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.1"}
 
 
 Inbound Messages (Frontend → Backend)
@@ -351,7 +378,8 @@ editors already handle. What changed in the specs, and how each editor reads it:
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-``SUPPORTED_DIAGRAM_TYPES`` in ``src/protocol/types.py``. An
+``SUPPORTED_DIAGRAM_TYPES`` in ``src/protocol/types.py``, derived from
+``DiagramType`` in ``src/protocol/wire.py``. An
 ``activeDiagramType`` outside this set is normalized to ``ClassDiagram``.
 
 .. code-block:: text

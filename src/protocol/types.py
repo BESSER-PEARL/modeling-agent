@@ -1,21 +1,12 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, get_args
 
 from .actions import Action
+from .wire import DiagramType
 
 
-SUPPORTED_DIAGRAM_TYPES = {
-    "ClassDiagram",
-    "ObjectDiagram",
-    "StateMachineDiagram",
-    "AgentDiagram",
-    "GUINoCodeDiagram",
-    "QuantumCircuitDiagram",
-    "BPMN",
-    "UserDiagram",
-    "ComponentDiagram",
-    "DeploymentDiagram",
-}
+# The diagram-type tokens the agent handles: ``DiagramType`` in the wire contract.
+SUPPORTED_DIAGRAM_TYPES = set(get_args(DiagramType))
 
 
 @dataclass

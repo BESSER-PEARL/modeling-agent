@@ -904,8 +904,9 @@ discoverability.
    ``src/prompts/<type>.py``, not in the handler.
 3. **Factory** — add the class to ``HANDLER_CLASSES`` in
    ``src/diagram_handlers/registry/factory.py``.
-4. **Protocol** — add the token to ``SUPPORTED_DIAGRAM_TYPES`` in
-   ``src/protocol/types.py``.
+4. **Protocol** — add the token to ``DiagramType`` in ``src/protocol/wire.py``
+   (``SUPPORTED_DIAGRAM_TYPES`` derives from it), re-export the schema and bump
+   ``PROTOCOL_VERSION``.
 5. **Metadata** — add display metadata in
    ``src/diagram_handlers/registry/metadata.py``.
 6. **Classifier** — add the token to ``_TARGET_DIAGRAM_TYPES`` in
