@@ -10,12 +10,13 @@ converter places the elements.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
+
+from prompts import component_diagram as component_prompts
+from protocol.actions import inject_complete_system
+from schemas import ComponentModificationResponse, SystemComponentSpec
 
 from ..core.architecture_handler import ArchitectureDiagramHandler
-from prompts import component_diagram as component_prompts
-from schemas import ComponentModificationResponse, SystemComponentSpec
-from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
 
     _STARTER_DEFAULT_NAME = "Component"
 
-    def _starter_element(self, name: str) -> Dict[str, Any]:
+    def _starter_element(self, name: str) -> dict[str, Any]:
         return inject_complete_system(
             {
                 "systemName": name,
@@ -59,7 +60,7 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
             f"Created a starter **{name}** component. Describe the full architecture and I'll build it out!",
         )
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         fallback = {
             "systemName": "BasicSystem",
             "subsystems": [
@@ -84,7 +85,7 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
             ),
         )
 
-    def _build_system_message(self, spec: Dict[str, Any]) -> str:
+    def _build_system_message(self, spec: dict[str, Any]) -> str:
         name = spec.get("systemName") or "architecture"
         components = spec.get("components", [])
         subsystems = spec.get("subsystems", [])

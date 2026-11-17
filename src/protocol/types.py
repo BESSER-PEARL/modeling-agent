@@ -1,9 +1,8 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, get_args
+from typing import Any, get_args
 
 from .actions import Action
 from .wire import DiagramType
-
 
 # The diagram-type tokens the agent handles: ``DiagramType`` in the wire contract.
 SUPPORTED_DIAGRAM_TYPES = set(get_args(DiagramType))
@@ -14,26 +13,26 @@ class WorkspaceContext:
     """Normalized workspace context used by the v2 assistant protocol."""
 
     active_diagram_type: str = "ClassDiagram"
-    active_diagram_id: Optional[str] = None
-    active_model: Optional[Dict[str, Any]] = None
-    project_snapshot: Optional[Dict[str, Any]] = None
-    diagram_summaries: List[Dict[str, Any]] = field(default_factory=list)
-    current_diagram_indices: Optional[Dict[str, int]] = None
+    active_diagram_id: str | None = None
+    active_model: dict[str, Any] | None = None
+    project_snapshot: dict[str, Any] | None = None
+    diagram_summaries: list[dict[str, Any]] = field(default_factory=list)
+    current_diagram_indices: dict[str, int] | None = None
     # Opt-in study participant label. Present only when the frontend tags
     # the session; drives the telemetry "prompt" events. Never a name or email.
-    pilot_participant: Optional[str] = None
+    pilot_participant: str | None = None
     # The GitHub repo the project is linked to: ``full_name``, ``has_code``
     # (it holds an app a run continues from) and ``recap`` (where that app
     # stands, in chat markdown). None without a link.
-    github_repo: Optional[Dict[str, Any]] = None
+    github_repo: dict[str, Any] | None = None
     # What the editor's next Spec-Driven run would use: ``tier`` ("own" | "free"
     # | "none"), ``provider`` and ``model`` (None when not given). Never the key.
     # None when the editor does not say (older editors).
-    generation_key: Optional[Dict[str, Any]] = None
+    generation_key: dict[str, Any] | None = None
     # The editor's last Spec-Driven run of this project: ``request`` (the text
     # it was started with, or None) and ``expired`` (its download lifetime has
     # passed). None when the editor does not say.
-    last_generation: Optional[Dict[str, Any]] = None
+    last_generation: dict[str, Any] | None = None
 
     def get_active_index(self, diagram_type: str) -> int:
         """Return the active tab index for the given diagram type (default 0)."""
@@ -41,7 +40,7 @@ class WorkspaceContext:
             return self.current_diagram_indices[diagram_type]
         return 0
 
-    def get_diagram_from_snapshot(self, diagram_type: str, index: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    def get_diagram_from_snapshot(self, diagram_type: str, index: int | None = None) -> dict[str, Any] | None:
         """Get a single diagram dict from the project snapshot arrays.
 
         If index is None, uses the active index for that type.
@@ -66,7 +65,7 @@ class WorkspaceContext:
             return target
         return None
 
-    def get_all_diagrams_of_type(self, diagram_type: str) -> List[Dict[str, Any]]:
+    def get_all_diagrams_of_type(self, diagram_type: str) -> list[dict[str, Any]]:
         """Return all diagram dicts for a given type from the project snapshot."""
         if not isinstance(self.project_snapshot, dict):
             return []
@@ -97,25 +96,25 @@ class AssistantRequest:
     action: str = Action.USER_MESSAGE
     protocol_version: str = "2.0"
     client_mode: str = "widget"
-    session_id: Optional[str] = None
+    session_id: str | None = None
     message: str = ""
     diagram_type: str = "ClassDiagram"
-    diagram_id: Optional[str] = None
-    current_model: Optional[Dict[str, Any]] = None
+    diagram_id: str | None = None
+    current_model: dict[str, Any] | None = None
     context: WorkspaceContext = field(default_factory=WorkspaceContext)
-    raw_payload: Dict[str, Any] = field(default_factory=dict)
-    attachments: List[FileAttachment] = field(default_factory=list)
+    raw_payload: dict[str, Any] = field(default_factory=dict)
+    attachments: list[FileAttachment] = field(default_factory=list)
     # Study participant label — mirror of
     # ``context.pilot_participant`` for convenient access at the reply
     # choke point (see ``session_helpers._emit_prompt_telemetry``).
-    pilot_participant: Optional[str] = None
+    pilot_participant: str | None = None
     # Client-generated id of the user turn; echoed on every reply frame of the
     # turn and used to scope ``replay_last_response``. None for older clients.
-    turn_id: Optional[str] = None
+    turn_id: str | None = None
     # The client's copy of the latest turns (``recentHistory``), oldest first,
     # as ``{"role": "user" | "assistant", "content": str}``. Sent on the first
     # message after a (re)connect; seeds a conversation memory the server lost.
-    recent_history: List[Dict[str, str]] = field(default_factory=list)
+    recent_history: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def is_v2(self) -> bool:

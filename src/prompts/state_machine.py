@@ -1,7 +1,11 @@
 """State machine prompts: single state, complete system, reasoning and modification."""
 
-from .fragments import CHANGES_FIELD_RULE, EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
-
+from .fragments import (
+    CHANGES_FIELD_RULE,
+    EXACT_NAMES_RULE,
+    POSITION_DISCLAIMER,
+    REMOVE_ELEMENT_RULE,
+)
 
 MODIFY_SYSTEM_PROMPT_STATE_MACHINE = f"""You are a UML modeling expert. The user wants to modify a state machine diagram.
 

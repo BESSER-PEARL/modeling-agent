@@ -1,7 +1,42 @@
-# Lint rules CI enforces (ruff check src patches modeling_agent.py).
+# Lint rules CI enforces (ruff check src patches modeling_agent.py scripts).
+target-version = "py311"
+
 [lint]
-select = ["F821", "F811", "F541", "E711", "E721", "E731", "E741"]
+select = [
+    "F821", "F811", "F541", "E711", "E721", "E731", "E741",
+    "I",    # import order
+    "B",    # bugbear
+    "UP",   # pyupgrade (py311)
+    "SIM",  # simplify
+    "F401", # unused imports: the UP fixes leave the typing aliases unused
+]
+ignore = [
+    # zip(strict=True) raises where the code now truncates; adding it is a
+    # behaviour change to audit call by call, not a lint fix.
+    "B905",
+    # Nested ifs and early-return chains (`if x: return True ... return False`)
+    # are kept where each condition carries its own comment or reads as one
+    # rule of a list; collapsing them is style only.
+    "SIM102",
+    "SIM103",
+    # try/except/pass is the codebase's spelling of a best-effort step (each
+    # carries a comment); contextlib.suppress would hide that it is one.
+    "SIM105",
+]
+
+[lint.isort]
+# src/ is the import root: its packages are first-party.
+known-first-party = [
+    "app", "codegen", "common", "conversation", "diagram_handlers", "execution", "ingestion",
+    "llm", "memory", "orchestrator", "prompts", "protocol", "routing", "schemas", "utilities",
+]
 
 [lint.per-file-ignores]
 # Single-letter field names are the compact wire format the LLM writes.
 "src/schemas/compact_class_diagram.py" = ["E741"]
+# Vendored over BAF's own file (CLAUDE.md): kept close to upstream, so only the
+# original bug-finding rules apply to it.
+"patches/*" = ["I", "B", "UP", "SIM", "F401"]
+# ErrorCode subclasses str and Enum on purpose: StrEnum would change str() and
+# format() of its members, which reach logs and replies.
+"src/common/errors.py" = ["UP042"]

@@ -14,26 +14,30 @@ top of every state body and hands the message to the open dialog's handler.
 import logging
 import re
 from dataclasses import replace
-from typing import Any, List, Optional
+from typing import Any
 
 from baf.core.session import Session
 
-from protocol.adapters import parse_assistant_request
-from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
-from common.session_keys import UNIFIED_CLASSIFICATION
+from codegen.generation_handler import (
+    handle_pending_plan_generation_confirmation,
+    handle_pending_smart_gen_confirmation,
+)
 from common import pending_dialogs
 from common.pending_dialogs import (
     PENDING_COMPLETE_SYSTEM,
     PENDING_GUI_CHOICE,
     PENDING_WEBAPP_GENERATE,
 )
+from common.session_keys import UNIFIED_CLASSIFICATION
+from conversation.session_helpers import (
+    emit_webapp_generate_prompt,
+    reply_message,
+    reply_payload,
+)
 from execution import execute_model_operation
 from execution.model_operations import gui_choice_actions
-from codegen.generation_handler import (
-    handle_pending_plan_generation_confirmation,
-    handle_pending_smart_gen_confirmation,
-)
 from protocol.actions import Action, assistant_message
+from protocol.adapters import parse_assistant_request
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +110,7 @@ _GUI_CHOICE_LABELS = {
 
 
 def _build_auto_gui_message(
-    request: Any, detected_gen: Optional[str] = None, offer_generation: bool = True,
+    request: Any, detected_gen: str | None = None, offer_generation: bool = True,
 ) -> str:
     """Build the auto-generate GUI success message, naming the pages created.
 
@@ -117,12 +121,15 @@ def _build_auto_gui_message(
     Falls back to a generic completion message if the class diagram can't be
     resolved (the frontend still generates the GUI; we just can't name pages).
     """
-    from routing.generation_signals import detect_generator_type
     from conversation.suggestions import get_artifact_label
+    from routing.generation_signals import detect_generator_type
 
     if detected_gen is None:
         detected_gen = detect_generator_type(getattr(request, "message", "") or "")
-    from conversation.reply_copy import REFINE_SCREENS_PROMPT, continue_generating_prompt
+    from conversation.reply_copy import (
+        REFINE_SCREENS_PROMPT,
+        continue_generating_prompt,
+    )
     # Offer generation only when the user's own request asked for the app (a
     # web-app plan, PENDING_WEBAPP_GENERATE); screens laid out on their own get
     # a modeling follow-up (BESSER-PEARL/BESSER#747).
@@ -132,8 +139,8 @@ def _build_auto_gui_message(
         _follow_up = "\n\n" + REFINE_SCREENS_PROMPT
 
     try:
-        from utilities.model_resolution import resolve_class_diagram
         from utilities.class_metadata import extract_class_metadata
+        from utilities.model_resolution import resolve_class_diagram
 
         class_diagram = resolve_class_diagram(request)
         class_metadata = extract_class_metadata(class_diagram) if class_diagram else []
@@ -200,7 +207,7 @@ _REQUEST_START_RE = re.compile(
 )
 
 
-def _is_gui_answer(user_msg: str, keywords: List[str], max_words: int) -> bool:
+def _is_gui_answer(user_msg: str, keywords: list[str], max_words: int) -> bool:
     """True when *user_msg* is shaped like an answer that uses one of *keywords*."""
     token = _normalize_flow_token(user_msg)
     return (
@@ -313,8 +320,11 @@ def handle_pending_gui_choice(session: Session) -> bool:
         return False  # Let normal state body handle the new request
 
     if wants_auto:
+        from conversation.suggestions import (
+            get_post_spec_suggestions,
+            get_suggested_actions,
+        )
         from routing.generation_signals import detect_generator_type
-        from conversation.suggestions import get_post_spec_suggestions, get_suggested_actions
 
         remaining_ops = pending.get('remaining_operations')
         pending_dialogs.put(session, PENDING_GUI_CHOICE, None)
@@ -749,8 +759,8 @@ def _resume_remaining_ops(
                 )
         elif op_type == 'generation':
             from codegen.generation_handler import handle_generation_request
-            from orchestrator.request_builders import build_generation_request
             from conversation.session_helpers import reply_payload
+            from orchestrator.request_builders import build_generation_request
 
             # Defensive net: a web-app plan's generation is normally STRIPPED at
             # the source (planning.execute_planned_operations), so a generation op

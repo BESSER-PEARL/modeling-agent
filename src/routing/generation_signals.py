@@ -8,7 +8,6 @@ read them without importing ``handlers``.
 import logging
 import re
 import time
-from typing import Dict, List, Optional, Tuple
 
 from baf.core.session import Session
 
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 # Generator prerequisites are shared with the request planner. Keeping the
 # contract here lets both direct generation and multi-step plans validate the
 # same diagram requirements without a circular import.
-GENERATOR_PREREQUISITES: Dict[str, List[str]] = {
+GENERATOR_PREREQUISITES: dict[str, list[str]] = {
     "web_app": ["ClassDiagram", "GUINoCodeDiagram"],
     "react": ["ClassDiagram", "GUINoCodeDiagram"],
     "django": ["ClassDiagram"],
@@ -39,7 +38,7 @@ GENERATOR_PREREQUISITES: Dict[str, List[str]] = {
 }
 
 
-GENERATOR_KEYWORDS: Dict[str, List[str]] = {
+GENERATOR_KEYWORDS: dict[str, list[str]] = {
     "django": ["django"],
     "web_app": [
         "web app",
@@ -92,7 +91,7 @@ GENERATOR_KEYWORDS: Dict[str, List[str]] = {
 
 # Regex fallback patterns for natural phrasing that keyword lists may miss.
 # These are tried only when no exact keyword matches.
-_FUZZY_PATTERNS: List[Tuple[str, re.Pattern]] = [
+_FUZZY_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("export", re.compile(
         r"\b(?:export|download|save)\b.*\b(?:json|buml|project|model|diagram)\b", re.I)),
     ("deploy", re.compile(
@@ -101,7 +100,7 @@ _FUZZY_PATTERNS: List[Tuple[str, re.Pattern]] = [
 ]
 
 
-def detect_generator_type(message: str) -> Optional[str]:
+def detect_generator_type(message: str) -> str | None:
     """Detect a code-generator keyword in *message*.
 
     This is a **pure detection** function — it returns the first matching
@@ -132,7 +131,7 @@ def detect_generator_type(message: str) -> Optional[str]:
     return None
 
 
-def _active_project_id(session: Session) -> Optional[str]:
+def _active_project_id(session: Session) -> str | None:
     """Id of the project currently open in the workspace, or ``None``.
 
     The frontend sends the whole project object as
@@ -162,7 +161,7 @@ def _active_project_id(session: Session) -> Optional[str]:
     return None
 
 
-def _linked_repo(session: Session) -> Dict:
+def _linked_repo(session: Session) -> dict:
     """The GitHub repo of the project now open; empty without a link or on an event with no context."""
     from protocol.adapters import parse_assistant_request
 
@@ -216,7 +215,7 @@ def remember_repo_recap(session: Session) -> None:
         memory.add_assistant(record)
 
 
-def _smart_gen_project_has_app(session: Session, project_id: Optional[str]) -> bool:
+def _smart_gen_project_has_app(session: Session, project_id: str | None) -> bool:
     """True when a smart-gen run SUCCEEDED for the project now open.
 
     This is the only admissible evidence that there is an app to fix. It fails
@@ -330,7 +329,7 @@ _GITHUB_BRANCH_WORD_RE = re.compile(
 
 def _extract_github_reference(
     message: str,
-) -> Optional[Tuple[str, str, Optional[str]]]:
+) -> tuple[str, str, str | None] | None:
     """Extract ``(owner, repo, branch)`` from a GitHub reference in *message*.
 
     Two accepted shapes, precision-first (never fires on arbitrary "a/b"

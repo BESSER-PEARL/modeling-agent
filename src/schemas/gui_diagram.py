@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, List, Literal, Optional, Union
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -18,11 +18,11 @@ class GUISampleDataPoint(BaseModel):
     # (GUIModificationSpec embeds GUISectionSpec embeds this model). A concrete
     # Union of str/int/float renders as a clean ``anyOf`` that strict mode
     # accepts while still allowing both numeric and label values.
-    value: Optional[Union[str, int, float]] = Field(
+    value: str | int | float | None = Field(
         default=0,
         description="Numeric or string value for the data point (e.g. 42).",
     )
-    color: Optional[str] = Field(
+    color: str | None = Field(
         default=None,
         description="Optional CSS color for this data point.",
     )
@@ -52,7 +52,7 @@ class GUITableRow(BaseModel):
     ``List[str]`` — never an open dict — so OpenAI strict structured output
     still validates (see the ``GUISampleDataPoint`` note above).
     """
-    cells: List[str] = Field(
+    cells: list[str] = Field(
         default_factory=list,
         description="Cell values for this row as strings, one per column, in column order.",
     )
@@ -78,7 +78,7 @@ class GUIBindFilter(BaseModel):
             "attributes take only == and !=; numbers and dates take all six."
         ),
     )
-    value: Optional[Union[str, int, float, bool]] = Field(
+    value: str | int | float | bool | None = Field(
         default=None,
         description=(
             "Fixed value to compare with: an enumeration literal of the "
@@ -114,29 +114,29 @@ class GUIBindSpec(BaseModel):
     ] = Field(
         description="Which typed data widget to bind (e.g. table, bar_chart, form).",
     )
-    className: Optional[str] = Field(
+    className: str | None = Field(
         default=None,
         description="Reference class name from the ClassDiagram for data binding.",
     )
-    title: Optional[str] = Field(
+    title: str | None = Field(
         default=None,
         description=(
             "Specific title shown on the widget itself, e.g. 'Active loans' or "
             "'Revenue by month'. Never a generic label like 'Data Table'."
         ),
     )
-    labelField: Optional[str] = Field(
+    labelField: str | None = Field(
         default=None,
         description="Chart only: attribute of className used for the category / x-axis labels.",
     )
-    valueField: Optional[str] = Field(
+    valueField: str | None = Field(
         default=None,
         description=(
             "Chart / metric_card: NUMERIC attribute of className plotted on the "
             "y-axis or shown as the metric value."
         ),
     )
-    aggregation: Optional[Literal["count", "sum", "avg", "min", "max"]] = Field(
+    aggregation: Literal["count", "sum", "avg", "min", "max"] | None = Field(
         default=None,
         description=(
             "Chart / metric_card: how records are reduced. A chart groups them "
@@ -146,7 +146,7 @@ class GUIBindSpec(BaseModel):
             "on a chart only to plot valueField of each record."
         ),
     )
-    filter: Optional[GUIBindFilter] = Field(
+    filter: GUIBindFilter | None = Field(
         default=None,
         description=(
             "metric_card only: count or aggregate only the records that match "
@@ -166,19 +166,19 @@ class GUIBindSpec(BaseModel):
             return {"field": match.group(1), "operator": match.group(2), "value": match.group(3)}
         return {"value": str(value)}
 
-    columns: List[str] = Field(
+    columns: list[str] = Field(
         default_factory=list,
         description="Column / field names for table and form widgets.",
     )
-    series: List[str] = Field(
+    series: list[str] = Field(
         default_factory=list,
         description="Series names for chart widgets.",
     )
-    sampleData: List[GUISampleDataPoint] = Field(
+    sampleData: list[GUISampleDataPoint] = Field(
         default_factory=list,
         description="Sample data points for the bound widget preview.",
     )
-    rows: List[GUITableRow] = Field(
+    rows: list[GUITableRow] = Field(
         default_factory=list,
         description=(
             "Sample rows for a 'table' binding — 4-6 realistic rows, each a list "
@@ -193,16 +193,11 @@ class GUISectionSpec(BaseModel):
     # rich HTML (``html``) or bound to a typed widget (``bind``). Kept as a
     # concrete Optional[Literal] (never Any) so strict structured output still
     # validates. When absent, the legacy typed builder defaults to "content".
-    type: Optional[Literal[
-        "hero", "feature_list", "content", "form", "table",
-        "bar_chart", "pie_chart", "line_chart", "radar_chart",
-        "dashboard", "metric_card", "stats_grid", "footer",
-        "two_column",
-    ]] = Field(
+    type: Literal["hero", "feature_list", "content", "form", "table", "bar_chart", "pie_chart", "line_chart", "radar_chart", "dashboard", "metric_card", "stats_grid", "footer", "two_column"] | None = Field(
         default=None,
         description="Legacy section layout type (hero, content, form, table, ...). Optional; prefer 'html' or 'bind'.",
     )
-    html: Optional[str] = Field(
+    html: str | None = Field(
         default=None,
         description=(
             "LLM-authored rich themed HTML for this section using the .ds-* "
@@ -211,7 +206,7 @@ class GUISectionSpec(BaseModel):
             "a <!--WIDGET:slot--> comment where the bound widget should splice in."
         ),
     )
-    bind: Optional["GUIBindSpec"] = Field(
+    bind: GUIBindSpec | None = Field(
         default=None,
         description="Structured data binding for a DATA section (paired with optional 'html' chrome).",
     )
@@ -219,31 +214,31 @@ class GUISectionSpec(BaseModel):
         default="",
         description="Heading text displayed at the top of the section",
     )
-    body: Optional[str] = Field(
+    body: str | None = Field(
         default=None,
         description="Body/paragraph text content for the section",
     )
-    items: List[str] = Field(
+    items: list[str] = Field(
         default_factory=list,
         description="Display strings for list-oriented sections (e.g. feature_list, dashboard).",
     )
-    fields: List[str] = Field(
+    fields: list[str] = Field(
         default_factory=list,
         description="Field or column names for form and table sections.",
     )
-    ctaLabel: Optional[str] = Field(
+    ctaLabel: str | None = Field(
         default=None,
         description="Call-to-action button label (e.g. 'Sign Up', 'Learn More')",
     )
-    className: Optional[str] = Field(
+    className: str | None = Field(
         default=None,
         description="Reference class name from the ClassDiagram for data binding",
     )
-    sampleData: List[GUISampleDataPoint] = Field(
+    sampleData: list[GUISampleDataPoint] = Field(
         default_factory=list,
         description="Sample data points for chart, stats, and table sections.",
     )
-    stats: List[GUIStatItem] = Field(
+    stats: list[GUIStatItem] = Field(
         default_factory=list,
         description=(
             "Stat cards for a 'stats_grid' section, each a {label, value} pair "
@@ -254,11 +249,11 @@ class GUISectionSpec(BaseModel):
     # Recursive sub-sections for a "two_column" layout. Concrete self-typed
     # (not Any/dict) so OpenAI strict structured output still validates — a
     # typeless field here would 400 EVERY GUI generate/modification call.
-    left: Optional["GUISectionSpec"] = Field(
+    left: GUISectionSpec | None = Field(
         default=None,
         description="Nested section rendered in the LEFT column of a 'two_column' layout.",
     )
-    right: Optional["GUISectionSpec"] = Field(
+    right: GUISectionSpec | None = Field(
         default=None,
         description="Nested section rendered in the RIGHT column of a 'two_column' layout.",
     )
@@ -280,7 +275,7 @@ class GUIPageSpec(BaseModel):
         min_length=1,
         description="Unique display name for this page",
     )
-    sections: List[GUISectionSpec] = Field(
+    sections: list[GUISectionSpec] = Field(
         default_factory=list,
         description="Ordered list of sections that make up this page",
     )
@@ -292,14 +287,14 @@ class SystemGUISpec(BaseModel):
         default="",
         description="Name of the GUI application or system",
     )
-    domain: Optional[str] = Field(
+    domain: str | None = Field(
         default=None,
         description=(
             "Design domain driving the visual theme: one of government, finance, "
             "health, startup, default."
         ),
     )
-    pages: List[GUIPageSpec] = Field(
+    pages: list[GUIPageSpec] = Field(
         min_length=1,
         description="List of pages in the GUI system (at least one required)",
     )
@@ -313,7 +308,7 @@ class AuthoredGUISectionSpec(BaseModel):
     optional HTML chrome. Both fields optional so OpenAI strict structured
     output validates; the handler drops a section carrying neither.
     """
-    html: Optional[str] = Field(
+    html: str | None = Field(
         default=None,
         description=(
             "Rich themed HTML for this section using ONLY the .ds-* design-"
@@ -325,7 +320,7 @@ class AuthoredGUISectionSpec(BaseModel):
             "bound widget splices in."
         ),
     )
-    bind: Optional[GUIBindSpec] = Field(
+    bind: GUIBindSpec | None = Field(
         default=None,
         description=(
             "Structured data binding for a DATA section (a live table/chart/"
@@ -340,7 +335,7 @@ class AuthoredGUIPageSpec(BaseModel):
         min_length=1,
         description="Unique display name for this page (e.g. 'Home', 'Bookings').",
     )
-    sections: List[AuthoredGUISectionSpec] = Field(
+    sections: list[AuthoredGUISectionSpec] = Field(
         default_factory=list,
         description="Ordered sections that make up this page.",
     )
@@ -354,20 +349,20 @@ class GUIThemeSpec(BaseModel):
     .ds-* stylesheet is regenerated from the merged tokens, so the result
     stays coherent. Omit entirely to use the domain preset.
     """
-    primary: Optional[str] = Field(default=None, description="Primary brand color (CSS color).")
-    secondary: Optional[str] = Field(default=None, description="Secondary color (CSS color).")
-    accent: Optional[str] = Field(default=None, description="Accent color (CSS color).")
-    background: Optional[str] = Field(default=None, description="Page background color.")
-    surface: Optional[str] = Field(default=None, description="Card/surface color.")
-    text: Optional[str] = Field(default=None, description="Main text color.")
-    muted: Optional[str] = Field(default=None, description="Muted/secondary text color.")
-    border: Optional[str] = Field(default=None, description="Border color.")
-    radius: Optional[str] = Field(default=None, description="Corner radius (e.g. '0px', '12px').")
-    heroBackground: Optional[str] = Field(
+    primary: str | None = Field(default=None, description="Primary brand color (CSS color).")
+    secondary: str | None = Field(default=None, description="Secondary color (CSS color).")
+    accent: str | None = Field(default=None, description="Accent color (CSS color).")
+    background: str | None = Field(default=None, description="Page background color.")
+    surface: str | None = Field(default=None, description="Card/surface color.")
+    text: str | None = Field(default=None, description="Main text color.")
+    muted: str | None = Field(default=None, description="Muted/secondary text color.")
+    border: str | None = Field(default=None, description="Border color.")
+    radius: str | None = Field(default=None, description="Corner radius (e.g. '0px', '12px').")
+    heroBackground: str | None = Field(
         default=None,
         description="Hero band background (color or CSS gradient).",
     )
-    heroText: Optional[str] = Field(default=None, description="Hero band text color.")
+    heroText: str | None = Field(default=None, description="Hero band text color.")
 
 
 class AuthoredSystemGUISpec(BaseModel):
@@ -378,13 +373,11 @@ class AuthoredSystemGUISpec(BaseModel):
     enforced: no truncated JSON, no parse-and-salvage, no malformed specs.
     """
     projectName: str = Field(default="App", description="Application name.")
-    domain: Optional[Literal[
-        "government", "finance", "health", "startup", "default",
-    ]] = Field(
+    domain: Literal["government", "finance", "health", "startup", "default"] | None = Field(
         default=None,
         description="Design domain driving the visual theme.",
     )
-    theme: Optional[GUIThemeSpec] = Field(
+    theme: GUIThemeSpec | None = Field(
         default=None,
         description=(
             "Custom design-token overrides for a user-requested look. Fill "
@@ -392,7 +385,7 @@ class AuthoredSystemGUISpec(BaseModel):
             "doesn't deliver; omit otherwise."
         ),
     )
-    css: Optional[str] = Field(
+    css: str | None = Field(
         default=None,
         description=(
             "OPTIONAL app-level stylesheet for your own custom classes "
@@ -402,7 +395,7 @@ class AuthoredSystemGUISpec(BaseModel):
             "hover states — real visual identity beyond the ds-* kit."
         ),
     )
-    pages: List[AuthoredGUIPageSpec] = Field(
+    pages: list[AuthoredGUIPageSpec] = Field(
         min_length=1,
         description="Pages of the app (at least one).",
     )
@@ -444,12 +437,12 @@ class GUIModificationSpec(BaseModel):
         min_length=1,
         description="Name of the target page to modify (or the page to act on)",
     )
-    newPageName: Optional[str] = Field(
+    newPageName: str | None = Field(
         default=None,
         max_length=80,
         description="New page name (used with 'rename_page' and 'add_page').",
     )
-    sectionTitle: Optional[str] = Field(
+    sectionTitle: str | None = Field(
         default=None,
         description=(
             "Current title/heading or type of the target section to find "
@@ -458,22 +451,22 @@ class GUIModificationSpec(BaseModel):
             "like 'hero'/'table'."
         ),
     )
-    newSectionTitle: Optional[str] = Field(
+    newSectionTitle: str | None = Field(
         default=None,
         description="New title/heading for the section (used with 'rename_section').",
     )
-    color: Optional[str] = Field(
+    color: str | None = Field(
         default=None,
         description=(
             "Target color as a CSS value or common name (e.g. 'red', '#ff0000') "
             "for recolor_section / recolor_page operations."
         ),
     )
-    position: Optional[Literal["top", "bottom", "up", "down"]] = Field(
+    position: Literal["top", "bottom", "up", "down"] | None = Field(
         default=None,
         description="Where to move the section for 'reorder_section'.",
     )
-    section: Optional[GUISectionSpec] = Field(
+    section: GUISectionSpec | None = Field(
         default=None,
         description=(
             "Section payload (used with 'append_section' / 'edit_section' / "
@@ -489,7 +482,7 @@ class GUIModificationBatchSpec(BaseModel):
     make the hero red') — the batch applies them in order, each one a
     :class:`GUIModificationSpec`.
     """
-    operations: List[GUIModificationSpec] = Field(
+    operations: list[GUIModificationSpec] = Field(
         min_length=1,
         max_length=5,
         description=(

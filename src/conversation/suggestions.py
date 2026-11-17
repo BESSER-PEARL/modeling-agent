@@ -5,7 +5,7 @@ what diagrams exist, and what's available.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ _GENERATION_SUGGESTIONS = [
 
 # Maps generator keys to friendly artifact display names (used in post-spec messages
 # and button labels).
-GENERATOR_ARTIFACT_LABELS: Dict[str, str] = {
+GENERATOR_ARTIFACT_LABELS: dict[str, str] = {
     "sql": "database",
     "sqlalchemy": "database",
     "web_app": "web app",
@@ -144,7 +144,7 @@ GENERATOR_ARTIFACT_LABELS: Dict[str, str] = {
 }
 
 # Maps generator keys to the prompt that reliably routes back into that generator.
-_GENERATOR_PROMPTS: Dict[str, str] = {
+_GENERATOR_PROMPTS: dict[str, str] = {
     "sql": "generate sql",
     "sqlalchemy": "generate sqlalchemy",
     "web_app": "generate web app",
@@ -167,16 +167,16 @@ _GENERATOR_PROMPTS: Dict[str, str] = {
 # Helpers
 # ------------------------------------------------------------------
 
-def _has_diagram(available_diagrams: Optional[List[str]], diagram_type: str) -> bool:
+def _has_diagram(available_diagrams: list[str] | None, diagram_type: str) -> bool:
     """Check whether a specific diagram type exists in the workspace."""
     if not available_diagrams:
         return False
     return diagram_type in available_diagrams
 
 
-def _build_actions(candidates: List[tuple], limit: int = 4) -> List[Dict[str, str]]:
+def _build_actions(candidates: list[tuple], limit: int = 4) -> list[dict[str, str]]:
     """Convert (label, prompt) tuples into action dicts, capped at *limit*."""
-    actions: List[Dict[str, str]] = []
+    actions: list[dict[str, str]] = []
     for label, prompt in candidates[:limit]:
         actions.append({"label": label, "prompt": prompt})
     return actions
@@ -186,14 +186,14 @@ def _build_actions(candidates: List[tuple], limit: int = 4) -> List[Dict[str, st
 # Public API
 # ------------------------------------------------------------------
 
-def get_artifact_label(detected_generator: Optional[str]) -> str:
+def get_artifact_label(detected_generator: str | None) -> str:
     """Return the friendly artifact label for a generator type (e.g. 'sql' → 'database')."""
     return GENERATOR_ARTIFACT_LABELS.get(detected_generator, "application") if detected_generator else "application"
 
 
 def get_post_spec_suggestions(
-    detected_generator: Optional[str], label: Optional[str] = None,
-) -> List[Dict[str, str]]:
+    detected_generator: str | None, label: str | None = None,
+) -> list[dict[str, str]]:
     """Artifact-aware buttons for a generation the USER asked for.
 
     Only for a request that itself asked to generate (a paused "design X and
@@ -217,11 +217,11 @@ def get_post_spec_suggestions(
 def get_suggested_actions(
     diagram_type: str,
     operation_mode: str,
-    available_diagrams: Optional[List[str]] = None,
-    model_summary: Optional[Dict[str, Any]] = None,
-    generator_type: Optional[str] = None,
-    client_mode: Optional[str] = None,
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None = None,
+    model_summary: dict[str, Any] | None = None,
+    generator_type: str | None = None,
+    client_mode: str | None = None,
+) -> list[dict[str, str]]:
     """Return a list of suggested next actions.
 
     Each action is a dict with:
@@ -255,10 +255,10 @@ def get_suggested_actions(
 def _modeling_suggestions(
     diagram_type: str,
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-    model_summary: Optional[Dict[str, Any]],
-    generator_type: Optional[str],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+    model_summary: dict[str, Any] | None,
+    generator_type: str | None,
+) -> list[dict[str, str]]:
     """The follow-ups every surface offers: see :func:`get_suggested_actions`."""
     if not diagram_type and not generator_type:
         return []
@@ -295,8 +295,8 @@ def _modeling_suggestions(
 
 def _suggestions_for_class_diagram(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     if operation_mode == "single_element":
         return _build_actions(_CLASS_DIAGRAM_SINGLE)
     if operation_mode == "modify_model":
@@ -307,15 +307,15 @@ def _suggestions_for_class_diagram(
 
 def _suggestions_for_state_machine(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_STATE_MACHINE_SUGGESTIONS)
 
 
 def _suggestions_for_gui(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     if _has_diagram(available_diagrams, "ClassDiagram"):
         return _build_actions(_GUI_SUGGESTIONS_WITH_CLASS)
     return _build_actions(_GUI_SUGGESTIONS_WITHOUT_CLASS)
@@ -323,49 +323,49 @@ def _suggestions_for_gui(
 
 def _suggestions_for_agent(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_AGENT_SUGGESTIONS)
 
 
 def _suggestions_for_object_diagram(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_OBJECT_DIAGRAM_SUGGESTIONS)
 
 
 def _suggestions_for_quantum(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_QUANTUM_SUGGESTIONS)
 
 
 def _suggestions_for_bpmn(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_BPMN_SUGGESTIONS)
 
 def _suggestions_for_component(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_COMPONENT_SUGGESTIONS)
 
 
 def _suggestions_for_deployment(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_DEPLOYMENT_SUGGESTIONS)
 
 
 def _suggestions_for_user_profile(
     operation_mode: str,
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     return _build_actions(_USER_PROFILE_SUGGESTIONS)
 
 
@@ -388,11 +388,11 @@ _DIAGRAM_SUGGESTION_HANDLERS = {
 # ------------------------------------------------------------------
 
 def _suggestions_after_generation(
-    generator_type: Optional[str],
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    generator_type: str | None,
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     """Suggestions shown after a code-generation step."""
-    candidates: List[tuple] = []
+    candidates: list[tuple] = []
 
     # Suggest a different generator than the one just used
     alt_generators = {
@@ -424,9 +424,9 @@ def _suggestions_after_generation(
 def _context_aware_suggestions(
     diagram_type: str,
     operation_mode: str,
-    model_summary: Dict[str, Any],
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+    model_summary: dict[str, Any],
+    available_diagrams: list[str] | None,
+) -> list[dict[str, str]]:
     """Generate context-aware suggestions using actual model content.
 
     When element names are available from the model summary, suggestions
@@ -439,7 +439,7 @@ def _context_aware_suggestions(
     if not element_names:
         return []  # Fall through to static suggestions
 
-    candidates: List[tuple] = []
+    candidates: list[tuple] = []
 
     if diagram_type == "ClassDiagram":
         # Modeling next steps only (#747): explain or review the model, then
@@ -470,7 +470,7 @@ def _context_aware_suggestions(
     return _build_actions(candidates, limit=4)
 
 
-def format_suggestions_as_text(actions: List[Dict[str, str]]) -> str:
+def format_suggestions_as_text(actions: list[dict[str, str]]) -> str:
     """Format a list of suggested actions into a Markdown-friendly string.
 
     Used when the suggestions need to be embedded in a chat message

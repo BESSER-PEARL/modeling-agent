@@ -23,7 +23,6 @@ import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional
 
 from common.settings import AgentSettings
 from llm.byok_config import get_current
@@ -53,7 +52,7 @@ _PRICE_LOOKUP_PREFIXES = ("", "anthropic/", "openai/", "mistral/", "nebius/")
 
 # USD per 1M tokens for models the price file does not list yet, at the rates
 # BESSER bills them. Delete a row once a refresh of the price file adds it.
-_UNPUBLISHED: Dict[str, Dict[str, float]] = {
+_UNPUBLISHED: dict[str, dict[str, float]] = {
     # Cached rates assume the 10 % gpt-6-astra lists.
     "gpt-6-sol": {"input": 2.0, "output": 10.0, "cache_read": 0.2},
     "gpt-6-luna": {"input": 0.1, "output": 0.5, "cache_read": 0.01},
@@ -74,7 +73,7 @@ _SNAPSHOT_SUFFIX = re.compile(r"^(?:-\d{4}-?\d{2}-?\d{2}|@[\w.-]+)?(?:-v\d+(?::\
 
 
 @lru_cache(maxsize=1)
-def _price_file() -> Dict[str, dict]:
+def _price_file() -> dict[str, dict]:
     """The price file keyed by lower-cased id. Empty if unreadable, so every
     model falls to the placeholder and its warning rather than reading as free."""
     try:
@@ -85,7 +84,7 @@ def _price_file() -> Dict[str, dict]:
         return {}
 
 
-def _per_1k(rates: Dict[str, Optional[float]]) -> Dict[str, float]:
+def _per_1k(rates: dict[str, float | None]) -> dict[str, float]:
     """Per-1M ``input``/``output``/``cache_read``/``cache_write`` rates as the
     per-1K table ``record`` reads; a missing cache rate keeps its default."""
     table = {"prompt": rates["input"] / 1000, "completion": rates["output"] / 1000}
@@ -95,11 +94,11 @@ def _per_1k(rates: Dict[str, Optional[float]]) -> Dict[str, float]:
     return table
 
 
-def _per_million(per_token: Optional[float]) -> Optional[float]:
+def _per_million(per_token: float | None) -> float | None:
     return None if per_token is None else per_token * 1_000_000
 
 
-def _listed_cost_table(model: str) -> Optional[Dict[str, float]]:
+def _listed_cost_table(model: str) -> dict[str, float] | None:
     """Rates for exactly *model* (lower-cased) from the price file or _UNPUBLISHED."""
     table = _price_file()
     for prefix in _PRICE_LOOKUP_PREFIXES:
@@ -117,7 +116,7 @@ def _listed_cost_table(model: str) -> Optional[Dict[str, float]]:
 
 
 @lru_cache(maxsize=256)
-def _vendor_cost_table(model: str) -> Optional[Dict[str, float]]:
+def _vendor_cost_table(model: str) -> dict[str, float] | None:
     """Vendor list rates for *model*: the exact id, else the longest listed id
     it extends by a gateway prefix and/or a snapshot suffix
     (claude-opus-5-5-20261101, us.anthropic.claude-opus-5-5). A different
@@ -136,7 +135,7 @@ def _vendor_cost_table(model: str) -> Optional[Dict[str, float]]:
     return None
 
 
-def _current_route() -> Optional[str]:
+def _current_route() -> str | None:
     """The endpoint this call goes to: the user's BYOK endpoint, else the
     shared client's (``OPENAI_BASE_URL``); None for a vendor's own API."""
     cfg = get_current()
@@ -145,13 +144,13 @@ def _current_route() -> Optional[str]:
     return AgentSettings().openai_base_url
 
 
-def _catalog_cost_table(model: str) -> Optional[Dict[str, float]]:
+def _catalog_cost_table(model: str) -> dict[str, float] | None:
     """The model catalog's rate for *model* on the current route, per 1K."""
     rates = load_model_catalog().price(model, _current_route())
     return None if rates is None else _per_1k(rates)
 
 
-def _cost_table_for(model: str) -> Optional[Dict[str, float]]:
+def _cost_table_for(model: str) -> dict[str, float] | None:
     """Rates for *model*: the model catalog's for the current route, else the
     vendor list rates."""
     catalog = _catalog_cost_table(model)
@@ -206,7 +205,7 @@ class TokenTracker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._global = _UsageBucket()
-        self._sessions: Dict[str, _UsageBucket] = {}
+        self._sessions: dict[str, _UsageBucket] = {}
         self._last_summary_ts = time.time()
 
     # ------------------------------------------------------------------
@@ -219,7 +218,7 @@ class TokenTracker:
         completion_tokens: int = 0,
         *,
         model: str,
-        session_id: Optional[str] = None,
+        session_id: str | None = None,
         cached: bool = False,
         cached_prompt_tokens: int = 0,
         cache_write_tokens: int = 0,
@@ -296,7 +295,7 @@ class TokenTracker:
         self,
         usage,
         model: str,
-        session_id: Optional[str] = None,
+        session_id: str | None = None,
     ) -> None:
         """Record from an OpenAI ``CompletionUsage`` object (or any obj with
         ``prompt_tokens`` and ``completion_tokens`` attributes)."""
@@ -315,7 +314,7 @@ class TokenTracker:
     # Querying
     # ------------------------------------------------------------------
 
-    def summary(self) -> Dict:
+    def summary(self) -> dict:
         """Return global usage summary."""
         with self._lock:
             g = self._global
@@ -330,7 +329,7 @@ class TokenTracker:
                 "active_sessions": len(self._sessions),
             }
 
-    def session_summary(self, session_id: str) -> Dict:
+    def session_summary(self, session_id: str) -> dict:
         """Return usage summary for a specific session."""
         with self._lock:
             bucket = self._sessions.get(session_id)
@@ -362,7 +361,7 @@ class TokenTracker:
 # Module-level singleton
 # ---------------------------------------------------------------------------
 
-_tracker: Optional[TokenTracker] = None
+_tracker: TokenTracker | None = None
 _tracker_lock = threading.Lock()
 
 

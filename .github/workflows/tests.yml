@@ -64,7 +64,7 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install ruff==0.16.6 import-linter==2.15
       - name: Lint (rules in ruff.toml)
-        run: ruff check src patches modeling_agent.py
+        run: ruff check src patches modeling_agent.py scripts
       # import-linter locates the packages; it does not import them, so no dependencies.
       - run: python -m pip install --no-deps -e .
       - name: Import layers (contracts in pyproject.toml)

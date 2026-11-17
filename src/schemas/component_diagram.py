@@ -12,7 +12,7 @@ The stereotype vocabularies mirror the editor's
 """
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -58,14 +58,14 @@ DEPENDENCY_STEREOTYPE_DESCRIPTION = (
 class ComponentSubsystemSpec(BaseModel):
     id: str = Field(min_length=1, max_length=40, description="Short unique slug (e.g. 'backend'). Lowercase, no spaces.")
     name: str = Field(max_length=60, description="Human-readable name (e.g. 'Backend').")
-    owner: Optional[str] = Field(default=None, description="Id of a parent subsystem if nested, or null for top-level.")
+    owner: str | None = Field(default=None, description="Id of a parent subsystem if nested, or null for top-level.")
     stereotype: Literal["subsystem"] = Field(default="subsystem", description="Always 'subsystem'.")
 
 
 class ComponentSpec(BaseModel):
     id: str = Field(min_length=1, max_length=40, description="Short unique slug (e.g. 'user_service').")
     name: str = Field(max_length=60, description="Human-readable component name (e.g. 'UserService').")
-    owner: Optional[str] = Field(default=None, description="Id of the subsystem that contains this component, or null.")
+    owner: str | None = Field(default=None, description="Id of the subsystem that contains this component, or null.")
     stereotype: _COMPONENT_STEREOTYPE = Field(default="solution", description=COMPONENT_STEREOTYPE_DESCRIPTION)
 
 
@@ -78,29 +78,29 @@ class ComponentDependencySpec(BaseModel):
 class SystemComponentSpec(BaseModel):
     """Schema for a complete ComponentDiagram."""
     systemName: str = Field(default="", description="Descriptive name (e.g. 'Order System Architecture').")
-    subsystems: List[ComponentSubsystemSpec] = Field(default_factory=list, description="Subsystem containers grouping related components.")
-    components: List[ComponentSpec] = Field(min_length=1, description="Components: agents, services, models, and their capabilities.")
-    dependencies: List[ComponentDependencySpec] = Field(default_factory=list, description="Dependencies connecting components/subsystems.")
+    subsystems: list[ComponentSubsystemSpec] = Field(default_factory=list, description="Subsystem containers grouping related components.")
+    components: list[ComponentSpec] = Field(min_length=1, description="Components: agents, services, models, and their capabilities.")
+    dependencies: list[ComponentDependencySpec] = Field(default_factory=list, description="Dependencies connecting components/subsystems.")
 
 
 # -- Modification schemas --
 
 class ComponentModificationTarget(BaseModel):
-    elementId: Optional[str] = Field(default=None, description="Apollon element id (exact [id] from the context). Use for unnamed elements.")
-    elementName: Optional[str] = Field(default=None, description="Existing element display name (case-insensitive), or the name of the element to add.")
+    elementId: str | None = Field(default=None, description="Apollon element id (exact [id] from the context). Use for unnamed elements.")
+    elementName: str | None = Field(default=None, description="Existing element display name (case-insensitive), or the name of the element to add.")
 
 
 class ComponentModificationChanges(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=60, description="New name for modify_element, or the name for add_component/add_subsystem.")
-    stereotype: Optional[_MODIFICATION_STEREOTYPE] = Field(
+    name: str | None = Field(default=None, max_length=60, description="New name for modify_element, or the name for add_component/add_subsystem.")
+    stereotype: _MODIFICATION_STEREOTYPE | None = Field(
         default=None,
         description="add_component / modify_element: a component stereotype (" + COMPONENT_STEREOTYPE_DESCRIPTION
         + ") — or 'subsystem' for add_subsystem.",
     )
-    owner: Optional[str] = Field(default=None, description="Parent subsystem name/id for add_component/add_subsystem (null for top-level).")
-    source: Optional[str] = Field(default=None, description="Source element name/id for add_dependency/remove_dependency.")
-    target: Optional[str] = Field(default=None, description="Target element name/id for add_dependency/remove_dependency.")
-    dependencyStereotype: Optional[_DEPENDENCY_STEREOTYPE] = Field(
+    owner: str | None = Field(default=None, description="Parent subsystem name/id for add_component/add_subsystem (null for top-level).")
+    source: str | None = Field(default=None, description="Source element name/id for add_dependency/remove_dependency.")
+    target: str | None = Field(default=None, description="Target element name/id for add_dependency/remove_dependency.")
+    dependencyStereotype: _DEPENDENCY_STEREOTYPE | None = Field(
         default=None, description="add_dependency: " + DEPENDENCY_STEREOTYPE_DESCRIPTION,
     )
 
@@ -111,10 +111,10 @@ class ComponentModification(BaseModel):
         "modify_element", "remove_element", "remove_dependency",
     ] = Field(description="Action to perform.")
     target: ComponentModificationTarget = Field(description="Identifies the element to act on.")
-    changes: Optional[ComponentModificationChanges] = Field(default=None, description="Changes to apply.")
+    changes: ComponentModificationChanges | None = Field(default=None, description="Changes to apply.")
 
 
 class ComponentModificationResponse(BaseModel):
-    modifications: List[ComponentModification] = Field(default_factory=list, description="List of modifications. Empty when elementFound is false.")
+    modifications: list[ComponentModification] = Field(default_factory=list, description="List of modifications. Empty when elementFound is false.")
     message: str = Field(description="Human-readable summary. When elementFound is false, explain what was not found.")
     elementFound: bool = Field(default=True, description="False when the referenced element cannot be found.")

@@ -16,7 +16,6 @@ from .fragments import (
     WHOLE_PART_DIRECTION_RULE,
 )
 
-
 CLASS_ACTIONS_BLOCK = """COMMON ACTIONS:
 - add_class — create a NEW class with attributes and methods. Put className, attributes, and methods in "changes".
 - modify_class — rename a class or change its properties

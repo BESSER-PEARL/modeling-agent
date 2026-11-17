@@ -9,12 +9,13 @@ Positions are NOT generated here — the WME converter places the elements.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
+
+from prompts import deployment_diagram as deployment_prompts
+from protocol.actions import inject_complete_system
+from schemas import DeploymentModificationResponse, SystemDeploymentSpec
 
 from ..core.architecture_handler import ArchitectureDiagramHandler
-from prompts import deployment_diagram as deployment_prompts
-from schemas import DeploymentModificationResponse, SystemDeploymentSpec
-from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
 
     _STARTER_DEFAULT_NAME = "Server"
 
-    def _starter_element(self, name: str) -> Dict[str, Any]:
+    def _starter_element(self, name: str) -> dict[str, Any]:
         return inject_complete_system(
             {
                 "systemName": name,
@@ -63,7 +64,7 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
             f"Created a starter **{name}** node. Describe the full deployment topology and I'll build it out!",
         )
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         fallback = {
             "systemName": "BasicDeployment",
             "nodes": [
@@ -92,7 +93,7 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
             ),
         )
 
-    def _build_system_message(self, spec: Dict[str, Any]) -> str:
+    def _build_system_message(self, spec: dict[str, Any]) -> str:
         name = spec.get("systemName") or "deployment"
         nodes = spec.get("nodes", [])
         artifacts = spec.get("artifacts", [])

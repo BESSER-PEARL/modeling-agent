@@ -1,9 +1,11 @@
 """Deployment diagram prompts: design rules, reasoning and modification."""
 
-from schemas.deployment_diagram import DEPLOY_COMPONENT_STEREOTYPE_DESCRIPTION, NODE_STEREOTYPE_DESCRIPTION
+from schemas.deployment_diagram import (
+    DEPLOY_COMPONENT_STEREOTYPE_DESCRIPTION,
+    NODE_STEREOTYPE_DESCRIPTION,
+)
 
 from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER
-
 
 MODIFY_SYSTEM_PROMPT_DEPLOYMENT = f"""You are a deployment diagram modeling expert. The user wants to modify a UML Deployment Diagram.
 

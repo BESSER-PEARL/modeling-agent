@@ -5,14 +5,15 @@ OpenAI-compatible APIs accept directly; Anthropic takes the same bytes as
 a base64 ``image`` block.
 """
 
-from typing import Any, Dict, List, Sequence, Union
+from collections.abc import Sequence
+from typing import Any
 
 
 def data_url(mime_type: str, b64: str) -> str:
     return f"data:{mime_type};base64,{b64}"
 
 
-def openai_content(text: str, images: Sequence[str] = ()) -> Union[str, List[Dict[str, Any]]]:
+def openai_content(text: str, images: Sequence[str] = ()) -> str | list[dict[str, Any]]:
     """Chat Completions user content: the plain string without images."""
     if not images:
         return text
@@ -21,11 +22,11 @@ def openai_content(text: str, images: Sequence[str] = ()) -> Union[str, List[Dic
     ]
 
 
-def anthropic_content(text: str, images: Sequence[str] = ()) -> Union[str, List[Dict[str, Any]]]:
+def anthropic_content(text: str, images: Sequence[str] = ()) -> str | list[dict[str, Any]]:
     """Messages API user content, images before the text as Anthropic advises."""
     if not images:
         return text
-    blocks: List[Dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = []
     for url in images:
         header, _, b64 = url.partition(",")
         media_type = header.removeprefix("data:").removesuffix(";base64")
@@ -37,7 +38,7 @@ def anthropic_content(text: str, images: Sequence[str] = ()) -> Union[str, List[
     return blocks
 
 
-def content_text(content: Union[str, List[Dict[str, Any]]]) -> str:
+def content_text(content: str | list[dict[str, Any]]) -> str:
     """The text of a message content, for logging without image bytes."""
     if isinstance(content, str):
         return content

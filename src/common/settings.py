@@ -12,7 +12,7 @@ from loading.
 
 from __future__ import annotations
 
-from typing import Annotated, Optional
+from typing import Annotated
 
 from pydantic import BeforeValidator, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -77,7 +77,7 @@ class AgentSettings(BaseSettings):
     allow_custom_base_url: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
         False, validation_alias="BESSER_AGENT_ALLOW_CUSTOM_BASE_URL",
         description="Let a BYOK request name its own API base URL (1, true, yes, on). Read per request.")
-    openai_base_url: Annotated[Optional[str], BeforeValidator(lambda v: v or None)] = Field(
+    openai_base_url: Annotated[str | None, BeforeValidator(lambda v: v or None)] = Field(
         None, validation_alias="OPENAI_BASE_URL",
         description="Endpoint of the shared OpenAI client, for per-route pricing (blank: none). Read per call.")
     # Text: float() at import, as before, so a malformed value fails there.
@@ -89,7 +89,7 @@ class AgentSettings(BaseSettings):
     compact_spec: Annotated[bool, BeforeValidator(lambda v: v != "0")] = Field(
         True, validation_alias="BESSER_AGENT_COMPACT_SPEC",
         description="Compact class-diagram spec schema; off only for exactly '0'. Read at import.")
-    stt_language: Annotated[Optional[str], BeforeValidator(lambda v: str(v).strip() or None)] = Field(
+    stt_language: Annotated[str | None, BeforeValidator(lambda v: str(v).strip() or None)] = Field(
         None, validation_alias="BESSER_AGENT_STT_LANGUAGE",
         description="Pins speech-to-text to a language (blank: auto-detect). Read at startup.")
     backend_url: str = Field(

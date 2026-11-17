@@ -1,8 +1,7 @@
 import logging
 import re
-from typing import List, Optional, Set, Tuple
 
-from protocol.types import AssistantRequest, SUPPORTED_DIAGRAM_TYPES
+from protocol.types import SUPPORTED_DIAGRAM_TYPES, AssistantRequest
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +82,7 @@ KEYWORD_TARGETS = [
 # A keyword counts only as whole words ("persona" is not in "personal"); its
 # last word may be plural, a gerund or numbered ("personas", "process
 # modelling", "bpmn2"), and "diagram" may be spelled "diagramm".
-_KEYWORD_TARGET_PATTERNS: List[Tuple[re.Pattern, str]] = [
+_KEYWORD_TARGET_PATTERNS: list[tuple[re.Pattern, str]] = [
     (
         re.compile(
             rf"\b{re.escape(token)}{'m?' if token.endswith('diagram') else ''}(?:s|es|l?ing|\d+)?\b"
@@ -94,10 +93,10 @@ _KEYWORD_TARGET_PATTERNS: List[Tuple[re.Pattern, str]] = [
 ]
 
 
-def keyword_target_hits(text_lower: str) -> List[Tuple[int, str]]:
+def keyword_target_hits(text_lower: str) -> list[tuple[int, str]]:
     """``(position, diagram type)`` of each keyword found in *text_lower*, in
     ``KEYWORD_TARGETS`` order."""
-    hits: List[Tuple[int, str]] = []
+    hits: list[tuple[int, str]] = []
     for pattern, diagram_type in _KEYWORD_TARGET_PATTERNS:
         match = pattern.search(text_lower)
         if match:
@@ -118,7 +117,7 @@ def keyword_target_hits(text_lower: str) -> List[Tuple[int, str]]:
 # Rules are checked in order; the FIRST match wins (most specific first).
 # ---------------------------------------------------------------------------
 
-_IMPLICIT_PATTERNS: List[Tuple[str, re.Pattern]] = [
+_IMPLICIT_PATTERNS: list[tuple[str, re.Pattern]] = [
     # ── Quantum (very specific vocabulary — match first) ──
     # Any single quantum-specific term is sufficient.
     ("QuantumCircuitDiagram", re.compile(
@@ -181,7 +180,7 @@ _IMPLICIT_PATTERNS: List[Tuple[str, re.Pattern]] = [
 ]
 
 
-FALLBACK_PRIORITY: Tuple[str, ...] = (
+FALLBACK_PRIORITY: tuple[str, ...] = (
     "ClassDiagram",
     "ObjectDiagram",
     "StateMachineDiagram",
@@ -195,9 +194,9 @@ FALLBACK_PRIORITY: Tuple[str, ...] = (
 )
 
 
-def _collect_explicit_targets(message_lower: str) -> List[str]:
-    explicit: List[Tuple[int, str]] = []
-    seen: Set[str] = set()
+def _collect_explicit_targets(message_lower: str) -> list[str]:
+    explicit: list[tuple[int, str]] = []
+    seen: set[str] = set()
     for index, diagram_type in keyword_target_hits(message_lower):
         if diagram_type not in seen:
             explicit.append((index, diagram_type))
@@ -206,7 +205,7 @@ def _collect_explicit_targets(message_lower: str) -> List[str]:
     return [diagram_type for _, diagram_type in explicit]
 
 
-def _rank_implicit_targets(message_lower: str) -> List[str]:
+def _rank_implicit_targets(message_lower: str) -> list[str]:
     """Match the message against discriminating patterns.
 
     Unlike the old additive-weight system, each pattern uses AND-based
@@ -219,8 +218,8 @@ def _rank_implicit_targets(message_lower: str) -> List[str]:
     first).  Typically returns 0 or 1 results; multiple results are
     possible when the message mentions vocabulary from several diagram types.
     """
-    matched: List[str] = []
-    seen: Set[str] = set()
+    matched: list[str] = []
+    seen: set[str] = set()
     for diagram_type, pattern in _IMPLICIT_PATTERNS:
         if diagram_type in seen:
             continue
@@ -230,13 +229,13 @@ def _rank_implicit_targets(message_lower: str) -> List[str]:
     return matched
 
 
-def _normalize_context_type(diagram_type: Optional[str]) -> Optional[str]:
+def _normalize_context_type(diagram_type: str | None) -> str | None:
     if isinstance(diagram_type, str) and diagram_type in SUPPORTED_DIAGRAM_TYPES:
         return diagram_type
     return None
 
 
-def _fallback_diagram_from_context(request: AssistantRequest, last_intent: Optional[str]) -> str:
+def _fallback_diagram_from_context(request: AssistantRequest, last_intent: str | None) -> str:
     # For modify requests, staying on active diagram is generally the safest fallback.
     if last_intent == "modify_model_intent":
         active_type = _normalize_context_type(request.context.active_diagram_type)
@@ -297,10 +296,10 @@ def _fallback_diagram_from_context(request: AssistantRequest, last_intent: Optio
 
 def determine_target_diagram_types(
     request: AssistantRequest,
-    last_intent: Optional[str] = None,
+    last_intent: str | None = None,
     max_targets: int = 3,
-    llm_target_type: Optional[str] = None,
-) -> List[str]:
+    llm_target_type: str | None = None,
+) -> list[str]:
     """
     Resolve one or more diagram targets for a user message.
 
@@ -347,8 +346,8 @@ def determine_target_diagram_types(
 
 def determine_target_diagram_type(
     request: AssistantRequest,
-    last_intent: Optional[str] = None,
-    llm_target_type: Optional[str] = None,
+    last_intent: str | None = None,
+    llm_target_type: str | None = None,
 ) -> str:
     """
     Resolve a single primary diagram target for the current user message.
@@ -359,7 +358,7 @@ def determine_target_diagram_type(
     return targets[0] if targets else _fallback_diagram_from_context(request, last_intent=last_intent)
 
 
-def resolve_diagram_id(request: AssistantRequest, target_diagram_type: str) -> Optional[str]:
+def resolve_diagram_id(request: AssistantRequest, target_diagram_type: str) -> str | None:
     if target_diagram_type == request.context.active_diagram_type and request.context.active_diagram_id:
         return request.context.active_diagram_id
 

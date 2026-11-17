@@ -35,7 +35,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from collections.abc import Iterable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ V3_VERSION = "3.0.0"
 # v4 node.type -> v3 element type, where they differ (inverse of
 # ``convertV3NodeTypeToV4``). PascalCase StateMachine / Agent / User / NN node
 # types are identical in both versions and fall through unchanged.
-_NODE_TYPE_V4_TO_V3: Dict[str, str] = {
+_NODE_TYPE_V4_TO_V3: dict[str, str] = {
     "class": "Class",
     "package": "Package",
     "classAttribute": "ClassAttribute",
@@ -104,7 +105,7 @@ _NODE_TYPE_V4_TO_V3: Dict[str, str] = {
 }
 
 # v4 BPMN edge types -> v3 ``BPMNFlow`` + ``flowType`` discriminator.
-_BPMN_EDGE_FLOW_TYPES: Dict[str, str] = {
+_BPMN_EDGE_FLOW_TYPES: dict[str, str] = {
     "BPMNSequenceFlow": "sequence",
     "BPMNMessageFlow": "message",
     "BPMNAssociationFlow": "association",
@@ -112,7 +113,7 @@ _BPMN_EDGE_FLOW_TYPES: Dict[str, str] = {
 }
 
 # Other v4 edge types that were renamed by the migrator.
-_EDGE_TYPE_V4_TO_V3: Dict[str, str] = {
+_EDGE_TYPE_V4_TO_V3: dict[str, str] = {
     "CommentLink": "Link",
     "FlowChartFlowline": "FlowchartFlowline",
     "ComponentProvidedInterface": "ComponentInterfaceProvided",
@@ -130,7 +131,7 @@ _EDGE_TYPE_V4_TO_V3: Dict[str, str] = {
 _HEADER_FLAG_KEYS = ("isComponentHeaderShown", "isComponentSubsystemHeaderShown")
 
 # v4 handle id -> v3 direction (inverse of ``convertV3HandleToV4``).
-_HANDLE_V4_TO_V3: Dict[str, str] = {
+_HANDLE_V4_TO_V3: dict[str, str] = {
     "top": "Up",
     "right": "Right",
     "bottom": "Down",
@@ -145,7 +146,7 @@ _HANDLE_V4_TO_V3: Dict[str, str] = {
     "bottom-left": "LeftBottom",
 }
 
-_CLASS_STEREOTYPE_TO_V3: Dict[str, str] = {
+_CLASS_STEREOTYPE_TO_V3: dict[str, str] = {
     "abstract": "AbstractClass",
     "interface": "Interface",
     "enumeration": "Enumeration",
@@ -206,11 +207,11 @@ def is_v4_model(model: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _as_dict(value: Any) -> Dict[str, Any]:
+def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> List[Any]:
+def _as_list(value: Any) -> list[Any]:
     if isinstance(value, list):
         return value
     if isinstance(value, dict):
@@ -245,7 +246,7 @@ def _conversion_error(kind: str) -> ModelConversionError:
     )
 
 
-def _usable_rows(model: Dict[str, Any], key: str, kind: str) -> List[Dict[str, Any]]:
+def _usable_rows(model: dict[str, Any], key: str, kind: str) -> list[dict[str, Any]]:
     """The ``nodes`` / ``edges`` rows that can be converted.
 
     A row that is not an object or has no string id is dropped with a warning.
@@ -258,7 +259,7 @@ def _usable_rows(model: Dict[str, Any], key: str, kind: str) -> List[Dict[str, A
     if not isinstance(raw, list):
         logger.warning("[v4_to_v3] %s: '%s' is %s, not a list", kind, key, type(raw).__name__)
         raise _conversion_error(kind)
-    rows: List[Dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
     for index, row in enumerate(raw):
         if not isinstance(row, dict):
             reason = f"is {type(row).__name__}, not an object"
@@ -299,7 +300,7 @@ def _v3_node_type(v4_type: Any) -> str:
     return v4_type
 
 
-def _node_size(node: Dict[str, Any]) -> Tuple[float, float]:
+def _node_size(node: dict[str, Any]) -> tuple[float, float]:
     measured = _as_dict(node.get("measured"))
     style = _as_dict(node.get("style"))
     width = node.get("width")
@@ -311,12 +312,12 @@ def _node_size(node: Dict[str, Any]) -> Tuple[float, float]:
     return _num(width), _num(height)
 
 
-def _absolute_positions(nodes: List[Dict[str, Any]]) -> Dict[str, Tuple[float, float]]:
+def _absolute_positions(nodes: list[dict[str, Any]]) -> dict[str, tuple[float, float]]:
     """v4 child positions are relative to ``parentId``; v3 bounds are absolute."""
     by_id = {n.get("id"): n for n in nodes if isinstance(n.get("id"), str)}
-    cache: Dict[str, Tuple[float, float]] = {}
+    cache: dict[str, tuple[float, float]] = {}
 
-    def resolve(node_id: str, seen: set) -> Tuple[float, float]:
+    def resolve(node_id: str, seen: set) -> tuple[float, float]:
         if node_id in cache:
             return cache[node_id]
         node = by_id.get(node_id) or {}
@@ -334,7 +335,7 @@ def _absolute_positions(nodes: List[Dict[str, Any]]) -> Dict[str, Tuple[float, f
     return cache
 
 
-def _row_id(row: Dict[str, Any], owner_id: str, kind: str, index: int) -> str:
+def _row_id(row: dict[str, Any], owner_id: str, kind: str, index: int) -> str:
     rid = row.get("id")
     if isinstance(rid, str) and rid:
         return rid
@@ -342,16 +343,16 @@ def _row_id(row: Dict[str, Any], owner_id: str, kind: str, index: int) -> str:
 
 
 def _child_element(
-    row: Dict[str, Any],
+    row: dict[str, Any],
     row_id: str,
     v3_type: str,
     owner_id: str,
     *,
     exclude: Iterable[str] = (),
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Serialise one inline v4 row as a v3 child element owned by *owner_id*."""
     skip = {"id", "type", "owner", "bounds", *exclude}
-    element: Dict[str, Any] = {k: _copy(v) for k, v in row.items() if k not in skip}
+    element: dict[str, Any] = {k: _copy(v) for k, v in row.items() if k not in skip}
     element.update(
         {
             "id": row_id,
@@ -370,12 +371,12 @@ def _child_element(
 
 
 def _base_element(
-    node: Dict[str, Any],
+    node: dict[str, Any],
     v3_type: str,
-    abs_pos: Tuple[float, float],
-) -> Dict[str, Any]:
+    abs_pos: tuple[float, float],
+) -> dict[str, Any]:
     data = _as_dict(node.get("data"))
-    element: Dict[str, Any] = {
+    element: dict[str, Any] = {
         k: _copy(v)
         for k, v in data.items()
         if k not in _COLLAPSED_DATA_KEYS and k not in _V4_ONLY_NODE_KEYS
@@ -409,7 +410,7 @@ def _convert_class_node(node, data, element, elements) -> None:
         if not key:
             element.pop("stereotype", None)
 
-    attr_ids: List[str] = []
+    attr_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("attributes"))):
         if not isinstance(row, dict):
             continue
@@ -418,7 +419,7 @@ def _convert_class_node(node, data, element, elements) -> None:
             row, rid, "ClassAttribute", node_id, exclude=("parameters", "returnType")
         )
         attr_ids.append(rid)
-    method_ids: List[str] = []
+    method_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("methods"))):
         if not isinstance(row, dict):
             continue
@@ -451,7 +452,7 @@ def _convert_ocl_node(data, element) -> None:
 
 def _convert_object_node(node, data, element, elements) -> None:
     node_id = element["id"]
-    attr_ids: List[str] = []
+    attr_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("attributes"))):
         if not isinstance(row, dict):
             continue
@@ -463,7 +464,7 @@ def _convert_object_node(node, data, element, elements) -> None:
             child["name"] = f"{child['name']} = {value}"
         elements[rid] = child
         attr_ids.append(rid)
-    method_ids: List[str] = []
+    method_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("methods"))):
         if not isinstance(row, dict):
             continue
@@ -484,8 +485,8 @@ def _convert_object_node(node, data, element, elements) -> None:
 def _convert_state_node(node, data, element, elements, body_type, fallback_type) -> None:
     """State / AgentState: re-expand inline ``bodies`` / ``fallbackBodies`` rows."""
     node_id = element["id"]
-    body_ids: List[str] = []
-    fallback_ids: List[str] = []
+    body_ids: list[str] = []
+    fallback_ids: list[str] = []
     for rows, v3_type, ids, kind in (
         (data.get("bodies"), body_type, body_ids, "body"),
         (data.get("fallbackBodies"), fallback_type, fallback_ids, "fallback"),
@@ -508,7 +509,7 @@ def _convert_state_node(node, data, element, elements, body_type, fallback_type)
 
 def _convert_agent_intent_node(node, data, element, elements) -> None:
     node_id = element["id"]
-    phrase_ids: List[str] = []
+    phrase_ids: list[str] = []
     # TS editor stores training phrases on ``training_phrases``; the spec names
     # them ``bodies``. Accept both.
     phrase_rows = _as_list(data.get("training_phrases")) + _as_list(data.get("bodies"))
@@ -531,7 +532,7 @@ def _convert_agent_intent_node(node, data, element, elements) -> None:
         element["intent_description"] = ""
 
 
-def _user_row_name(row: Dict[str, Any]) -> str:
+def _user_row_name(row: dict[str, Any]) -> str:
     """Mirror ``UserModelName.tsx``: rows render as ``name op value``."""
     name = _str(row.get("name"))
     if name and any(ch in name for ch in "<>="):
@@ -547,7 +548,7 @@ def _user_row_name(row: Dict[str, Any]) -> str:
 
 def _convert_user_node(node, data, element, elements) -> None:
     node_id = element["id"]
-    attr_ids: List[str] = []
+    attr_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("attributes"))):
         if not isinstance(row, dict):
             continue
@@ -566,7 +567,7 @@ def _convert_user_node(node, data, element, elements) -> None:
         }
 
 
-def _convert_node(node: Dict[str, Any], abs_pos, elements: Dict[str, Any]) -> Dict[str, Any]:
+def _convert_node(node: dict[str, Any], abs_pos, elements: dict[str, Any]) -> dict[str, Any]:
     data = _as_dict(node.get("data"))
     v3_type = _v3_node_type(node.get("type"))
     element = _base_element(node, v3_type, abs_pos)
@@ -604,8 +605,8 @@ def _convert_node(node: Dict[str, Any], abs_pos, elements: Dict[str, Any]) -> Di
 # ---------------------------------------------------------------------------
 
 
-def _endpoint(edge: Dict[str, Any], data: Dict[str, Any], side: str) -> Dict[str, Any]:
-    end: Dict[str, Any] = {
+def _endpoint(edge: dict[str, Any], data: dict[str, Any], side: str) -> dict[str, Any]:
+    end: dict[str, Any] = {
         "element": _str(edge.get(side)),
         "direction": _invert_handle(edge.get(f"{side}Handle")),
     }
@@ -621,7 +622,7 @@ def _endpoint(edge: Dict[str, Any], data: Dict[str, Any], side: str) -> Dict[str
     return end
 
 
-def _params_to_v3(params: Any) -> Optional[Dict[str, str]]:
+def _params_to_v3(params: Any) -> dict[str, str] | None:
     """v4 canonical params is an ordered list; v3 stored ``{"0": v0, ...}``."""
     if isinstance(params, str):
         return {"0": params} if params else None
@@ -633,7 +634,7 @@ def _params_to_v3(params: Any) -> Optional[Dict[str, str]]:
     return None
 
 
-def _agent_transition_fields(data: Dict[str, Any]) -> Dict[str, Any]:
+def _agent_transition_fields(data: dict[str, Any]) -> dict[str, Any]:
     """Canonical v3 AgentStateTransition fields (shape #1 / #2 of the spec)."""
     custom = _as_dict(data.get("custom"))
     predefined = _as_dict(data.get("predefined"))
@@ -667,7 +668,7 @@ def _agent_transition_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
+def _convert_edge(edge: dict[str, Any]) -> dict[str, Any]:
     data = _as_dict(edge.get("data"))
     edge_type = _str(edge.get("type"))
 
@@ -677,7 +678,7 @@ def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
     min_x, min_y = (min(xs), min(ys)) if points else (0, 0)
     max_x, max_y = (max(xs), max(ys)) if points else (0, 0)
 
-    rel: Dict[str, Any] = {
+    rel: dict[str, Any] = {
         k: _copy(v) for k, v in data.items() if k not in _EDGE_HANDLED_KEYS
     }
     name = data.get("name")
@@ -726,7 +727,7 @@ def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _fold_legacy_child_nodes(elements: Dict[str, Any]) -> None:
+def _fold_legacy_child_nodes(elements: dict[str, Any]) -> None:
     """Link legacy v4 child *nodes* (bodies/phrases kept as nodes with a
     ``parentId``) into their parent's v3 id lists."""
     for eid, el in list(elements.items()):
@@ -769,7 +770,7 @@ def _fold_legacy_child_nodes(elements: Dict[str, Any]) -> None:
 
 
 def _synthesize_agent_initial(
-    nodes: List[Dict[str, Any]], elements: Dict[str, Any], relationships: Dict[str, Any]
+    nodes: list[dict[str, Any]], elements: dict[str, Any], relationships: dict[str, Any]
 ) -> None:
     """v4 marks the agent entry state with ``data.initial``; v3 used a
     ``StateInitialNode`` wired by an ``AgentStateTransitionInit`` edge."""
@@ -814,10 +815,10 @@ def _synthesize_agent_initial(
     }
 
 
-def _convert_components(components: Any) -> Dict[str, Any]:
+def _convert_components(components: Any) -> dict[str, Any]:
     """Agent components kept off-canvas (``model.components``): entries shaped
     like v4 nodes are converted, anything else is passed through."""
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     entries = (
         list(components.items())
         if isinstance(components, dict)
@@ -830,7 +831,7 @@ def _convert_components(components: Any) -> Dict[str, Any]:
         if not isinstance(comp_id, str):
             continue
         if isinstance(comp.get("data"), dict):
-            extra: Dict[str, Any] = {}
+            extra: dict[str, Any] = {}
             pos = _as_dict(comp.get("position"))
             element = _convert_node(
                 {**comp, "id": comp_id}, (_num(pos.get("x")), _num(pos.get("y"))), extra
@@ -845,7 +846,7 @@ def _convert_components(components: Any) -> Dict[str, Any]:
     return out
 
 
-def _compute_size(elements: Dict[str, Any]) -> Dict[str, float]:
+def _compute_size(elements: dict[str, Any]) -> dict[str, float]:
     width = height = 0.0
     for el in elements.values():
         b = _as_dict(el.get("bounds"))
@@ -854,7 +855,7 @@ def _compute_size(elements: Dict[str, Any]) -> Dict[str, float]:
     return {"width": width, "height": height}
 
 
-def convert_v4_model_to_v3(model: Dict[str, Any], diagram_type: Optional[str] = None) -> Dict[str, Any]:
+def convert_v4_model_to_v3(model: dict[str, Any], diagram_type: str | None = None) -> dict[str, Any]:
     """Convert one v4 diagram model to the v3 ``elements``/``relationships`` shape.
 
     *diagram_type* is the project-snapshot bucket key (``"BPMN"``,
@@ -873,7 +874,7 @@ def convert_v4_model_to_v3(model: Dict[str, Any], diagram_type: Optional[str] = 
     edges = _usable_rows(model, "edges", kind)
 
     abs_positions = _absolute_positions(nodes)
-    elements: Dict[str, Any] = {}
+    elements: dict[str, Any] = {}
     # Inline rows are emitted as the parent is converted; an explicit node that
     # shares a row's id is assigned afterwards and wins.
     for node in nodes:
@@ -881,14 +882,14 @@ def convert_v4_model_to_v3(model: Dict[str, Any], diagram_type: Optional[str] = 
         elements[node["id"]] = element
     _fold_legacy_child_nodes(elements)
 
-    relationships: Dict[str, Any] = {}
+    relationships: dict[str, Any] = {}
     for edge in edges:
         relationships[edge["id"]] = _convert_edge(edge)
 
     if model_type == "AgentDiagram" or any(n.get("type") == "AgentState" for n in nodes):
         _synthesize_agent_initial(nodes, elements, relationships)
 
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         k: _copy(v)
         for k, v in model.items()
         if k not in {"nodes", "edges", "version", "components", "referenceDiagramData"}
@@ -914,7 +915,7 @@ def convert_v4_model_to_v3(model: Dict[str, Any], diagram_type: Optional[str] = 
     return out
 
 
-def normalize_model(model: Any, diagram_type: Optional[str] = None) -> Any:
+def normalize_model(model: Any, diagram_type: str | None = None) -> Any:
     """Return a v3 view of *model*: v4 is converted, everything else is returned as-is.
 
     A v3 model that embeds a v4 ``referenceDiagramData`` gets that reference
@@ -970,7 +971,7 @@ def _normalize_entry(entry: Any, diagram_type: str, is_active: bool = False) -> 
 
 def normalize_project_snapshot(
     snapshot: Any,
-    active_diagram_type: Optional[str] = None,
+    active_diagram_type: str | None = None,
     active_index: Any = 0,
 ) -> Any:
     """Convert every v4 diagram model in a project snapshot to v3.
@@ -992,7 +993,7 @@ def normalize_project_snapshot(
     if not isinstance(diagrams, dict):
         return snapshot
 
-    new_diagrams: Dict[str, Any] = {}
+    new_diagrams: dict[str, Any] = {}
     changed = False
     for diagram_type, payload in diagrams.items():
         if diagram_type in NON_UML_DIAGRAM_TYPES:

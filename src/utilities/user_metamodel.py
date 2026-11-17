@@ -20,7 +20,7 @@ import json
 import logging
 from collections import deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +34,12 @@ _SEMANTICS_PATH = Path(__file__).with_name("data") / "user_metamodel_semantics.j
 _ROOT_CLASS = "User"
 
 # Cached after first successful load (the files never change at runtime).
-_CACHED_METAMODEL: Optional[Dict[str, Any]] = None
-_CACHED_SEMANTICS: Optional[Dict[str, Any]] = None
-_CACHED_GUIDE: Optional[str] = None
+_CACHED_METAMODEL: dict[str, Any] | None = None
+_CACHED_SEMANTICS: dict[str, Any] | None = None
+_CACHED_GUIDE: str | None = None
 
 
-def load_user_metamodel() -> Dict[str, Any]:
+def load_user_metamodel() -> dict[str, Any]:
     """Return the bundled user-profile metamodel as a ClassDiagram-shaped dict.
 
     The returned object has the same ``{elements, relationships, ...}`` shape
@@ -68,7 +68,7 @@ def load_user_metamodel() -> Dict[str, Any]:
     return _CACHED_METAMODEL
 
 
-def load_user_metamodel_semantics() -> Dict[str, Any]:
+def load_user_metamodel_semantics() -> dict[str, Any]:
     """Return the curated element/attribute descriptions for the metamodel.
 
     Shape: ``{"overview": str, "classes": {name: desc}, "attributes":
@@ -97,8 +97,8 @@ def load_user_metamodel_semantics() -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _build_catalog(
-    metamodel: Dict[str, Any],
-) -> Tuple[Dict[str, List[Tuple[str, str]]], Dict[str, List[str]], Dict[str, List[Tuple[str, bool]]], List[str]]:
+    metamodel: dict[str, Any],
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[str]], dict[str, list[tuple[str, bool]]], list[str]]:
     """Derive a compact catalog from the bundled metamodel.
 
     Returns ``(classes, enums, tree, ordered_names)`` where:
@@ -110,7 +110,7 @@ def _build_catalog(
     elements = metamodel.get("elements", {})
     relationships = metamodel.get("relationships", {}) or {}
 
-    id_to_name: Dict[str, str] = {}
+    id_to_name: dict[str, str] = {}
     class_names: set = set()
     enum_names: set = set()
     for el in elements.values():
@@ -126,22 +126,22 @@ def _build_catalog(
             enum_names.add(name)
 
     # Enumerations: literals are the child elements listed in `attributes`.
-    enums: Dict[str, List[str]] = {}
-    classes: Dict[str, List[Tuple[str, str]]] = {}
+    enums: dict[str, list[str]] = {}
+    classes: dict[str, list[tuple[str, str]]] = {}
     for el in elements.values():
         if not isinstance(el, dict):
             continue
         name = el.get("name")
         kind = el.get("type")
         if kind == "Enumeration" and isinstance(name, str):
-            literals: List[str] = []
+            literals: list[str] = []
             for cid in el.get("attributes", []) or []:
                 child = elements.get(cid)
                 if isinstance(child, dict) and isinstance(child.get("name"), str):
                     literals.append(child["name"].strip())
             enums[name] = literals
         elif kind in ("Class", "AbstractClass") and isinstance(name, str):
-            attrs: List[Tuple[str, str]] = []
+            attrs: list[tuple[str, str]] = []
             for cid in el.get("attributes", []) or []:
                 child = elements.get(cid)
                 if isinstance(child, dict) and child.get("type") == "ClassAttribute":
@@ -153,7 +153,7 @@ def _build_catalog(
     # Undirected association adjacency (endpoint multiplicity kept per side),
     # restricted to edges whose both ends are real classes and are not
     # inheritance edges. Then a BFS from User orients them parent -> child.
-    adjacency: Dict[str, List[Tuple[str, str]]] = {c: [] for c in class_names}
+    adjacency: dict[str, list[tuple[str, str]]] = {c: [] for c in class_names}
     for rel in relationships.values():
         if not isinstance(rel, dict) or rel.get("type") == "ClassInheritance":
             continue
@@ -166,8 +166,8 @@ def _build_catalog(
         adjacency[sn].append((tn, str(tgt.get("multiplicity", ""))))
         adjacency[tn].append((sn, str(src.get("multiplicity", ""))))
 
-    tree: Dict[str, List[Tuple[str, bool]]] = {}
-    ordered_names: List[str] = []
+    tree: dict[str, list[tuple[str, bool]]] = {}
+    ordered_names: list[str] = []
     if _ROOT_CLASS in class_names:
         visited = {_ROOT_CLASS}
         queue: deque = deque([_ROOT_CLASS])
@@ -190,7 +190,7 @@ def _build_catalog(
     return classes, enums, tree, ordered_names
 
 
-def _format_attr_type(attr_type: str, enums: Dict[str, List[str]]) -> str:
+def _format_attr_type(attr_type: str, enums: dict[str, list[str]]) -> str:
     """Render an attribute's type, expanding enumerations to their values."""
     if attr_type in enums and enums[attr_type]:
         return f"{attr_type}: {' | '.join(enums[attr_type])}"
@@ -217,7 +217,7 @@ def format_user_metamodel_guide() -> str:
 
     classes, enums, tree, ordered_names = _build_catalog(metamodel)
 
-    lines: List[str] = ["USER PROFILE METAMODEL — the elements a user profile is built from."]
+    lines: list[str] = ["USER PROFILE METAMODEL — the elements a user profile is built from."]
     overview = semantics.get("overview") if isinstance(semantics, dict) else None
     if isinstance(overview, str) and overview.strip():
         lines.append("")
@@ -290,7 +290,7 @@ _USER_PROFILE_HELP_MARKERS = (
 )
 
 
-def is_user_profile_help(message: Optional[str]) -> bool:
+def is_user_profile_help(message: str | None) -> bool:
     """True if a help question is explicitly about user-profile modeling."""
     if not message:
         return False

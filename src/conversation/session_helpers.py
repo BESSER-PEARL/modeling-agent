@@ -12,28 +12,37 @@ import logging
 import threading
 import uuid
 from collections import OrderedDict
-from typing import Any, Dict, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from baf.core.session import Session
 
-from protocol.adapters import parse_assistant_request
 from common.agent_config import STREAM_BUFFER_THRESHOLD
 from common.errors import (
-    EXHAUSTED_KEY_MESSAGE, ErrorCode, ModelRefusal, RATE_LIMITED_KEY_MESSAGE, REJECTED_KEY_MESSAGE,
+    EXHAUSTED_KEY_MESSAGE,
+    RATE_LIMITED_KEY_MESSAGE,
+    REJECTED_KEY_MESSAGE,
+    ErrorCode,
+    ModelRefusal,
 )
-from llm import byok
-from llm.provider import LLMProvider
-from memory import MAX_ASSISTANT_MEMORY_CHARS, get_memory, memory_session_key
 from common.session_keys import (
     LAST_SUGGESTED_PROMPTS,
     TELEMETRY_EMITTED_EVENT_ID,
     UNIFIED_CLASSIFICATION,
 )
-from conversation.reply_language import language_instruction, localize_payload, translate_text
+from conversation.reply_language import (
+    language_instruction,
+    localize_payload,
+    translate_text,
+)
 from conversation.telemetry import emit_prompt_event
-from routing.unified_classifier import _pending_flow_context
+from llm import byok
+from llm.provider import LLMProvider
+from memory import MAX_ASSISTANT_MEMORY_CHARS, get_memory, memory_session_key
 from protocol.actions import Action, assistant_message
+from protocol.adapters import parse_assistant_request
 from protocol.wire import PROTOCOL_VERSION
+from routing.unified_classifier import _pending_flow_context
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +63,7 @@ def get_diagram_type(session: Session, default: str = 'ClassDiagram') -> str:
     return request.diagram_type or default
 
 
-def get_current_model(session: Session) -> Optional[Dict[str, Any]]:
+def get_current_model(session: Session) -> dict[str, Any] | None:
     """Extract normalized current model from protocol adapters."""
     request = parse_assistant_request(session)
     return request.current_model
@@ -64,7 +73,7 @@ def get_current_model(session: Session) -> Optional[Dict[str, Any]]:
 # Intent-matching condition functions for JSON events
 # ------------------------------------------------------------------
 
-def json_intent_matches(session: Session, params: Dict[str, Any]) -> bool:
+def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
     """Check if the predicted intent matches the target intent for JSON events.
 
     Priority:
@@ -158,13 +167,13 @@ _TURN_REPLY_ACTIONS = _TERMINAL_REPLY_ACTIONS | frozenset({
     Action.TRIGGER_EXPORT, Action.TRIGGER_DEPLOY, Action.CREATE_DIAGRAM_TAB, Action.STREAM_DONE,
 })
 _REPLY_BUFFER_MAX = 200
-_last_reply_buffer: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_last_reply_buffer: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 # (session key, turn id) -> {"seq": last issued replySeq, "replies": [stamped terminal payloads]}
-_turn_replies: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
+_turn_replies: "OrderedDict[tuple, dict[str, Any]]" = OrderedDict()
 _turn_lock = threading.Lock()
 
 
-def _stamp_turn(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
+def _stamp_turn(session: Session, payload: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of *payload* stamped with the request's turnId and the next
     replySeq (plus ``protocolVersion`` on the turn's first frame), or *payload*
     unchanged when the request carries no turnId."""
@@ -196,7 +205,7 @@ def _stamp_turn(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
         return stamped
 
 
-def _buffer_terminal_reply(session: Session, payload: Dict[str, Any]) -> None:
+def _buffer_terminal_reply(session: Session, payload: dict[str, Any]) -> None:
     """Remember this session's last terminal reply so a reconnect that dropped
     it can replay it. Best-effort — never breaks the actual reply. Bounded LRU
     so it can't grow without limit."""
@@ -329,7 +338,7 @@ def reply_message(session: Session, message: str, *, telemetry_exempt: bool = Fa
         _emit_prompt_telemetry(session, Action.ASSISTANT_MESSAGE)
 
 
-def reply_payload(session: Session, payload: Dict[str, Any]):
+def reply_payload(session: Session, payload: dict[str, Any]):
     """Send JSON payload response for both protocol versions."""
     logger.info(
         f"📤 [Reply] Sending payload: action={payload.get('action')}, "
@@ -360,7 +369,7 @@ def reply_payload(session: Session, payload: Dict[str, Any]):
         _emit_prompt_telemetry(session, action)
 
 
-def _remember_suggested_prompts(session: Session, payload: Dict[str, Any]) -> None:
+def _remember_suggested_prompts(session: Session, payload: dict[str, Any]) -> None:
     """Remember this reply's quick-action prompts: a click sends one back as
     the user's message (see ``LAST_SUGGESTED_PROMPTS``)."""
     actions = payload.get("suggestedActions")
@@ -380,8 +389,8 @@ def emit_webapp_generate_prompt(session: Session) -> None:
     user to review or generate — instead of auto-running code generation. Single
     source of truth for the prompt (called from every path where a web-app GUI
     completes)."""
-    from conversation.suggestions import get_post_spec_suggestions
     from conversation.reply_copy import continue_generating_prompt
+    from conversation.suggestions import get_post_spec_suggestions
     reply_payload(session, assistant_message(
         "Your screens are ready. " + continue_generating_prompt("web app"),
         suggestedActions=get_post_spec_suggestions("web_app"),
@@ -389,7 +398,7 @@ def emit_webapp_generate_prompt(session: Session) -> None:
 
 
 # Both error codes make the editor offer its API key button.
-_USER_KEY_REPLIES: Dict[byok.KeyFault, Dict[str, Any]] = {
+_USER_KEY_REPLIES: dict[byok.KeyFault, dict[str, Any]] = {
     byok.KeyFault.REJECTED: {
         "errorCode": ErrorCode.AUTH_ERROR.value,
         "message": REJECTED_KEY_MESSAGE,
@@ -411,7 +420,7 @@ _USER_KEY_REPLIES: Dict[byok.KeyFault, Dict[str, Any]] = {
 }
 
 
-def user_key_reply(error: Optional[BaseException]) -> Optional[Dict[str, Any]]:
+def user_key_reply(error: BaseException | None) -> dict[str, Any] | None:
     """The reply for a provider refusing or limiting the user's own key, else
     ``None``. The provider's text never reaches the user."""
     fault = byok.user_key_fault(error)
@@ -420,7 +429,7 @@ def user_key_reply(error: Optional[BaseException]) -> Optional[Dict[str, Any]]:
     return {"action": Action.AGENT_ERROR, **_USER_KEY_REPLIES[fault]}
 
 
-def _send_to_session(session: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
+def _send_to_session(session: Session, payload: dict[str, Any]) -> dict[str, Any]:
     """Low-level helper: stamp *payload* with the turn (if any), serialize it as
     JSON and send it via the session. Every reply helper sends through here, so
     streaming and progress frames take the same WebSocket path as terminal
@@ -498,7 +507,7 @@ def reply_progress(session: Session, message: str, step: int = 0, total: int = 0
 
 def stream_llm_response(
     session: Session, llm_instance: Any, prompt: str, system_prompt: str = "",
-    model: Optional[str] = None,
+    model: str | None = None,
 ) -> str:
     """Stream an LLM response token-by-token to the frontend.
 

@@ -1,16 +1,21 @@
 """Conversation memory for multi-turn context."""
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
-from .conversation_memory import MAX_ASSISTANT_MEMORY_CHARS, ConversationMemory, get_memory, touch_memory
+from .conversation_memory import (
+    MAX_ASSISTANT_MEMORY_CHARS,
+    ConversationMemory,
+    get_memory,
+    touch_memory,
+)
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["MAX_ASSISTANT_MEMORY_CHARS", "ConversationMemory", "get_memory", "memory_session_key", "touch_memory"]
 
 
-def memory_session_key(session: Any, request: Optional[Any] = None) -> str:
+def memory_session_key(session: Any, request: Any | None = None) -> str:
     """Return the stable key to use for :func:`get_memory`.
 
     Prefers the v2 payload's ``sessionId`` (``AssistantRequest.session_id``)

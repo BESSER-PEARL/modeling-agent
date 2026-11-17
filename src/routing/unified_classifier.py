@@ -36,29 +36,36 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from llm.byok_config import get_current
-from prompts.classifier import SYSTEM_PROMPT
-from protocol.types import AssistantRequest
-from routing.guards import auto_fix_verdict, frontend_event_verdict
-from routing.generation_signals import (
-    _GITHUB_CONTINUE_VERB_RE,
-    _extract_github_reference,
-    recent_smart_gen_for_project,
-    repo_holds_app,
+from common import pending_dialogs
+from common.pending_dialogs import (
+    PENDING_GENERATOR_CONFIG,
+    PLAN_GENERATION_CONFIRM_FLAG,
 )
-from utilities.original_request import remember_target, request_project_id, target_for_project
 from common.session_keys import (
     LAST_SUGGESTED_PROMPTS,
     REPLY_LANGUAGE,
     UNIFIED_CLASSIFICATION,
     UNIFIED_CLASSIFICATION_EVENT_ID,
 )
-from common import pending_dialogs
-from common.pending_dialogs import PENDING_GENERATOR_CONFIG, PLAN_GENERATION_CONFIRM_FLAG
+from llm.byok_config import get_current
+from prompts.classifier import SYSTEM_PROMPT
+from protocol.types import AssistantRequest
+from routing.generation_signals import (
+    _GITHUB_CONTINUE_VERB_RE,
+    _extract_github_reference,
+    recent_smart_gen_for_project,
+    repo_holds_app,
+)
+from routing.guards import auto_fix_verdict, frontend_event_verdict
+from utilities.original_request import (
+    remember_target,
+    request_project_id,
+    target_for_project,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +209,7 @@ class UnifiedClassification(BaseModel):
 
     # --- Generation-only fields (populated when intent == 'generation_intent') ---
 
-    generation_route: Optional[Literal["smart", "deterministic", "modeling", "other"]] = Field(
+    generation_route: Literal["smart", "deterministic", "modeling", "other"] | None = Field(
         default=None,
         description=(
             "REQUIRED when intent='generation_intent'. Sub-routing:\n"
@@ -217,14 +224,14 @@ class UnifiedClassification(BaseModel):
             "  'other' — not a code-generation request at all."
         ),
     )
-    generator_type: Optional[_DETERMINISTIC_GENERATOR_TYPES] = Field(
+    generator_type: _DETERMINISTIC_GENERATOR_TYPES | None = Field(
         default=None,
         description=(
             "REQUIRED when generation_route='deterministic'. Name of the "
             "BESSER built-in generator to run."
         ),
     )
-    refined_instructions: Optional[str] = Field(
+    refined_instructions: str | None = Field(
         default=None,
         description=(
             "REQUIRED when generation_route='smart'. A polished prompt for the "
@@ -249,7 +256,7 @@ class UnifiedClassification(BaseModel):
 
     # --- Target fields (any intent; see TARGET in the system prompt) ---
 
-    target_kind: Optional[Literal["web_app", "backend", "other"]] = Field(
+    target_kind: Literal["web_app", "backend", "other"] | None = Field(
         default=None,
         description=(
             "What KIND of software the user wants built, when the USER MESSAGE "
@@ -263,7 +270,7 @@ class UnifiedClassification(BaseModel):
             "'application' plus a domain ('an app to manage a library') is NULL."
         ),
     )
-    target_description: Optional[str] = Field(
+    target_description: str | None = Field(
         default=None,
         description=(
             "When target_kind is set: a SHORT English noun phrase naming what "
@@ -272,7 +279,7 @@ class UnifiedClassification(BaseModel):
             "NULL otherwise."
         ),
     )
-    architecture: Optional[str] = Field(
+    architecture: str | None = Field(
         default=None,
         description=(
             "A software architecture / pattern the USER MESSAGE explicitly "
@@ -280,7 +287,7 @@ class UnifiedClassification(BaseModel):
             "'microservices'), as a short name. Any intent. NULL otherwise."
         ),
     )
-    reply_language: Optional[str] = Field(
+    reply_language: str | None = Field(
         default=None,
         description=(
             "ISO 639-1 code (e.g. 'en', 'es', 'fr', 'de', 'it') of the "
@@ -294,7 +301,7 @@ class UnifiedClassification(BaseModel):
     # Used to refuse silent code-rewrites when the user's request describes
     # a different domain than their existing class diagram.
 
-    domain_mismatch: Optional[bool] = Field(
+    domain_mismatch: bool | None = Field(
         default=None,
         description=(
             "ONLY when generation_route='smart' AND a class diagram with at "
@@ -307,7 +314,7 @@ class UnifiedClassification(BaseModel):
             "when there's no existing class diagram to compare against."
         ),
     )
-    suggested_new_domain: Optional[str] = Field(
+    suggested_new_domain: str | None = Field(
         default=None,
         description=(
             "When domain_mismatch=True, a SHORT noun phrase naming the "
@@ -319,7 +326,7 @@ class UnifiedClassification(BaseModel):
 
     # --- Modeling-side fields (create / modify / describe) ---
 
-    target_diagram_type: Optional[_TARGET_DIAGRAM_TYPES] = Field(
+    target_diagram_type: _TARGET_DIAGRAM_TYPES | None = Field(
         default=None,
         description=(
             "For create_complete_system_intent / modify_model_intent / "
@@ -329,13 +336,7 @@ class UnifiedClassification(BaseModel):
         ),
     )
 
-    model_disposition: Optional[Literal[
-        "extend_existing",
-        "replace_existing",
-        "new_tab",
-        "reuse_for_generation",
-        "new_from_scratch",
-    ]] = Field(
+    model_disposition: Literal["extend_existing", "replace_existing", "new_tab", "reuse_for_generation", "new_from_scratch"] | None = Field(
         default=None,
         description=(
             "How the request relates to the EXISTING workspace model — judge "
@@ -375,7 +376,7 @@ class UnifiedClassification(BaseModel):
             "exists. When True, also write clarifying_question."
         ),
     )
-    clarifying_question: Optional[str] = Field(
+    clarifying_question: str | None = Field(
         default=None,
         description=(
             "REQUIRED when needs_clarification=True. ONE short, specific "
@@ -389,7 +390,7 @@ class UnifiedClassification(BaseModel):
     # --- Pending-flow fields (populated when the user block carries a
     # PENDING QUESTION — i.e. the assistant just asked something) ---
 
-    pending_flow_action: Optional[Literal["answer", "new_request"]] = Field(
+    pending_flow_action: Literal["answer", "new_request"] | None = Field(
         default=None,
         description=(
             "REQUIRED when the user block contains a PENDING QUESTION: "
@@ -398,10 +399,7 @@ class UnifiedClassification(BaseModel):
             "request. None when no question is pending."
         ),
     )
-    pending_flow_answer: Optional[Literal[
-        "replace", "keep", "new_tab", "auto", "llm", "confirm", "cancel",
-        "other_answer",
-    ]] = Field(
+    pending_flow_answer: Literal["replace", "keep", "new_tab", "auto", "llm", "confirm", "cancel", "other_answer"] | None = Field(
         default=None,
         description=(
             "When pending_flow_action='answer': the VALID ANSWER the message "
@@ -429,11 +427,11 @@ class UnifiedClassification(BaseModel):
 def classify_message(
     request: AssistantRequest,
     llm_provider: Any,
-    history: Optional[list] = None,
+    history: list | None = None,
     recent_smart_gen: bool = False,
-    pending_flow: Optional[dict] = None,
-    remembered_target: Optional[dict] = None,
-    conversation_language: Optional[str] = None,
+    pending_flow: dict | None = None,
+    remembered_target: dict | None = None,
+    conversation_language: str | None = None,
 ) -> UnifiedClassification:
     """Classify a user message into a state-level intent + sub-routing fields.
 
@@ -474,9 +472,8 @@ def classify_message(
         # structured output is starved → parsed=None → _safe_fallback on
         # EVERY message. Give reasoning models headroom; keep the tight
         # budget for fast non-reasoning models like gpt-4o-mini.
-        from llm.model_config import supports_custom_temperature
-
         from llm import byok
+        from llm.model_config import supports_custom_temperature
         classifier_model = getattr(llm_provider, "model_name", "") or ""
         cfg = get_current()
         if cfg is not None:
@@ -505,7 +502,7 @@ def classify_message(
         return _safe_fallback("LLM classifier failed")
 
 
-def _pending_flow_context(session: Any) -> Optional[dict]:
+def _pending_flow_context(session: Any) -> dict | None:
     """Describe the question the assistant is currently awaiting an answer
     to: the first open dialog in ``pending_dialogs.PRECEDENCE``, the same
     order ``resume_pending`` hands it the message in. Returns
@@ -658,7 +655,7 @@ def get_or_classify(
 
 def _remember_stated_target_and_language(
     session: Any, request: AssistantRequest, result: UnifiedClassification,
-    project_id: Optional[str],
+    project_id: str | None,
 ) -> None:
     """Keep the target the user stated for this project and the language they
     write in. Never raises."""
@@ -732,7 +729,10 @@ def _generate_button_guard(
         or result.generation_route == "smart"
     ):
         return result
-    from utilities.original_request import original_request_for_project, request_project_id
+    from utilities.original_request import (
+        original_request_for_project,
+        request_project_id,
+    )
 
     if not original_request_for_project(session, request_project_id(request)):
         return result
@@ -761,7 +761,7 @@ _HISTORY_MAX_TURNS = 6
 _HISTORY_MAX_CHARS = 240
 
 
-def _recent_history(session: Any, request: AssistantRequest) -> Optional[list]:
+def _recent_history(session: Any, request: AssistantRequest) -> list | None:
     """Best-effort: the last few conversation turns for referent resolution.
 
     Read at classification time — which is BEFORE ``_common_preamble``
@@ -782,7 +782,7 @@ def _recent_history(session: Any, request: AssistantRequest) -> Optional[list]:
         return None
 
 
-def _history_lines(history: Optional[list]) -> list:
+def _history_lines(history: list | None) -> list:
     """Render prior turns as compact ``role: content`` lines (oldest first)."""
     if not history:
         return []
@@ -801,11 +801,11 @@ def _history_lines(history: Optional[list]) -> list:
 
 
 def _build_user_block(
-    request: AssistantRequest, history: Optional[list] = None,
+    request: AssistantRequest, history: list | None = None,
     recent_smart_gen: bool = False,
-    pending_flow: Optional[dict] = None,
-    remembered_target: Optional[dict] = None,
-    conversation_language: Optional[str] = None,
+    pending_flow: dict | None = None,
+    remembered_target: dict | None = None,
+    conversation_language: str | None = None,
 ) -> str:
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
@@ -1031,7 +1031,7 @@ def _looks_like_unambiguous_deploy(lower_message: str) -> bool:
 
 def _post_validate(
     result: UnifiedClassification, message: str = "", *,
-    follow_up_target_kind: Optional[str] = None,
+    follow_up_target_kind: str | None = None,
     has_class_model: bool = True,
     linked_repo_has_app: bool = False,
 ) -> UnifiedClassification:
@@ -1335,7 +1335,7 @@ def _safe_fallback(reason: str) -> UnifiedClassification:
         intent="fallback_intent", reason=f"[classifier-error] {reason}")
 
 
-def _current_event_id(session: Any) -> Optional[str]:
+def _current_event_id(session: Any) -> str | None:
     """Best-effort event id used as the per-message cache key.
 
     BAF exposes the current event on ``session.event``; we try a few

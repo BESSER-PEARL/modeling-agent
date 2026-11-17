@@ -7,22 +7,12 @@ dispatches model and generation operations, and handles error reporting.
 import concurrent.futures
 import contextvars
 import logging
-from typing import Dict, List, Optional, Tuple
 
 from baf.core.session import Session
 
-from conversation import agent_context as ctx
-from protocol.types import AssistantRequest
-from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
-from orchestrator import plan_assistant_operations
-from orchestrator.workspace_orchestrator import _collect_explicit_targets
-from conversation.reply_copy import unsupported_editor_reply
 from codegen.generation_handler import handle_generation_request
-from orchestrator.request_builders import build_request_for_target, build_generation_request
-from utilities.original_request import current_target
-from conversation.suggestions import get_suggested_actions
-from common.errors import ErrorCode, ModelRefusal, classify_error, build_error_response
 from common import pending_dialogs
+from common.errors import ErrorCode, ModelRefusal, build_error_response, classify_error
 from common.pending_dialogs import (
     PENDING_COMPLETE_SYSTEM,
     PENDING_GENERATOR_CONFIG,
@@ -32,8 +22,28 @@ from common.pending_dialogs import (
     PLAN_GENERATION_CONFIRM_FLAG,
     PLAN_PAUSED_GENERATION_OP_KEY,
 )
+from conversation import agent_context as ctx
+from conversation.reply_copy import unsupported_editor_reply
+from conversation.session_helpers import (
+    emit_webapp_generate_prompt,
+    reply_message,
+    reply_payload,
+)
+from conversation.suggestions import get_suggested_actions
+from orchestrator import plan_assistant_operations
+from orchestrator.request_builders import (
+    build_generation_request,
+    build_request_for_target,
+)
+from orchestrator.workspace_orchestrator import _collect_explicit_targets
+from protocol.types import AssistantRequest
+from utilities.original_request import current_target
 
-from .model_operations import Deferred, execute_model_operation, _collect_available_diagrams
+from .model_operations import (
+    Deferred,
+    _collect_available_diagrams,
+    execute_model_operation,
+)
 from .progress import _report_progress
 
 logger = logging.getLogger(__name__)
@@ -80,7 +90,7 @@ def _clear_paused_plan_generation(session: Session) -> None:
 # Parallel operation dispatch helpers
 # ------------------------------------------------------------------
 
-def _can_run_parallel(operations: List[dict]) -> Tuple[List[List[dict]], List[dict]]:
+def _can_run_parallel(operations: list[dict]) -> tuple[list[list[dict]], list[dict]]:
     """Split operations into parallel-safe groups.
 
     Model operations for DIFFERENT diagram types with no dependencies can run
@@ -89,12 +99,12 @@ def _can_run_parallel(operations: List[dict]) -> Tuple[List[List[dict]], List[di
     model_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "model"]
     gen_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "generation"]
 
-    _DIAGRAM_DEPENDENCIES: Dict[str, set] = {
+    _DIAGRAM_DEPENDENCIES: dict[str, set] = {
         "GUINoCodeDiagram": {"ClassDiagram"},
         "ObjectDiagram": {"ClassDiagram"},
     }
 
-    independent_model_groups: Dict[str, List[dict]] = {}
+    independent_model_groups: dict[str, list[dict]] = {}
     for op in model_ops:
         dt = op.get("diagramType", "unknown")
         independent_model_groups.setdefault(dt, []).append(op)
@@ -118,7 +128,7 @@ def execute_planned_operations(
     session: Session,
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
+    matched_intent: str | None,
 ) -> None:
     """Run the orchestrator planner and dispatch each resulting operation."""
     # The frontend has editors the assistant cannot model in (their type is
@@ -239,9 +249,9 @@ def execute_planned_operations(
 
         confirmation_triggered = False
         # (planned op, op to queue) whose question waits for the plan's one dialog.
-        deferred: List[Tuple[dict, dict]] = []
+        deferred: list[tuple[dict, dict]] = []
 
-        def _run_model_group(group: List[dict]) -> List[Tuple[dict, Optional[str], Optional[Exception]]]:
+        def _run_model_group(group: list[dict]) -> list[tuple[dict, str | None, Exception | None]]:
             results = []
             for op in group:
                 try:
@@ -412,8 +422,8 @@ def execute_planned_operations(
 
 
 def _store_remaining_ops(
-    session: Session, remaining: List[dict], request: AssistantRequest,
-    slots: Optional[Tuple[str, ...]] = None,
+    session: Session, remaining: list[dict], request: AssistantRequest,
+    slots: tuple[str, ...] | None = None,
 ) -> None:
     """Persist remaining operations alongside a pending confirmation (the
     dialog in *slots*, by default whichever is open)."""

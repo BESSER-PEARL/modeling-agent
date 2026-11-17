@@ -26,13 +26,14 @@ the :class:`GenerationClassification` dispatch schema and assembles the
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
 from common.agent_config import MAX_USER_MESSAGE_CHARS
 from prompts import spec_driven as spec_prompts
-from protocol.message_limits import validate_message_length
 from protocol.actions import Action
+from protocol.message_limits import validate_message_length
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +94,14 @@ class GenerationClassification(BaseModel):
             "anything that is not a code-generation or modeling request."
         ),
     )
-    generator_type: Optional[_DETERMINISTIC_GENERATOR_TYPES] = Field(
+    generator_type: _DETERMINISTIC_GENERATOR_TYPES | None = Field(
         default=None,
         description=(
             "REQUIRED when route='deterministic'. One of BESSER's built-in "
             "generator names. LEAVE NULL for route != 'deterministic'."
         ),
     )
-    refined_instructions: Optional[str] = Field(
+    refined_instructions: str | None = Field(
         default=None,
         description=(
             "REQUIRED when route='smart'. A polished, implementation-focused "
@@ -144,8 +145,8 @@ def build_trigger_smart_generator_payload(
     classification: GenerationClassification,
     reason_prefix: str = "",
     original_request: str = "",
-    mode: Optional[str] = None,
-) -> Dict[str, Any]:
+    mode: str | None = None,
+) -> dict[str, Any]:
     """Assemble the WebSocket ``trigger_smart_generator`` action payload.
 
     Requires a classification whose ``route == 'smart'``. It names no

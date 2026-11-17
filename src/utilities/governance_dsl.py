@@ -10,7 +10,7 @@ document. The walk reads a v4-like graph: ``nodes`` with ``id`` / ``type`` /
 
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 GOV_POLICY_TYPES = ("MajorityPolicy", "AbsoluteMajorityPolicy", "LeaderDrivenPolicy", "ConsensusPolicy")
 
@@ -18,25 +18,25 @@ _MAX_COLLAB_WALK_DEPTH = 50
 _SEQUENCE_FLOW = "BPMNSequenceFlow"
 
 
-def _data(node: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _data(node: dict[str, Any] | None) -> dict[str, Any]:
     return (node or {}).get("data") or {}
 
 
-def _is_agentic_gateway(node: Optional[Dict[str, Any]], role: str) -> bool:
+def _is_agentic_gateway(node: dict[str, Any] | None, role: str) -> bool:
     return (node or {}).get("type") == "bpmnGateway" and _data(node).get("isAgentic") is True \
         and _data(node).get("gatewayRole") == role
 
 
-def _sequence_flows(graph: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _sequence_flows(graph: dict[str, Any]) -> list[dict[str, Any]]:
     return [e for e in graph.get("edges") or [] if e.get("type") == _SEQUENCE_FLOW]
 
 
-def _upstream_diverging_id(element_id: str, flows: List[Dict[str, Any]], nodes: Dict[str, Dict[str, Any]],
-                           visited: set) -> Optional[str]:
+def _upstream_diverging_id(element_id: str, flows: list[dict[str, Any]], nodes: dict[str, dict[str, Any]],
+                           visited: set) -> str | None:
     frontier = [element_id]
     depth = 0
     while depth < _MAX_COLLAB_WALK_DEPTH and frontier:
-        nxt: List[str] = []
+        nxt: list[str] = []
         for node_id in frontier:
             if node_id in visited:
                 continue
@@ -61,7 +61,7 @@ def _upstream_diverging_id(element_id: str, flows: List[Dict[str, Any]], nodes: 
     return None
 
 
-def _sanitize_id(raw: Optional[str], fallback: str) -> str:
+def _sanitize_id(raw: str | None, fallback: str) -> str:
     base = (raw or "").strip()
     if not base:
         return fallback
@@ -79,11 +79,11 @@ def _js_number(value: Any) -> str:
     return str(value)
 
 
-def _number(value: Any) -> Optional[float]:
+def _number(value: Any) -> float | None:
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def generate_governance_dsl(merging_gateway_id: str, graph: Dict[str, Any], policy_type: str) -> str:
+def generate_governance_dsl(merging_gateway_id: str, graph: dict[str, Any], policy_type: str) -> str:
     """The starter Governance DSL the editor writes for *policy_type* on this gateway."""
     nodes = {n.get("id"): n for n in graph.get("nodes") or []}
     flows = _sequence_flows(graph)
@@ -96,9 +96,9 @@ def generate_governance_dsl(merging_gateway_id: str, graph: Dict[str, Any], poli
     scope_id = _sanitize_id(gw_data.get("name"), f"MergeDecision_{merging_gateway_id[:8]}")
     policy_id = f"{scope_id}Policy"
 
-    lanes: Dict[str, Dict[str, Any]] = {}
+    lanes: dict[str, dict[str, Any]] = {}
 
-    def add_lane_of(node: Optional[Dict[str, Any]]) -> None:
+    def add_lane_of(node: dict[str, Any] | None) -> None:
         lane = nodes.get(node.get("parentId")) if node and node.get("parentId") else None
         if lane and _data(lane).get("isAgentic"):
             lanes.setdefault(lane["id"], lane)
@@ -131,7 +131,7 @@ def generate_governance_dsl(merging_gateway_id: str, graph: Dict[str, Any], poli
     supervision = [lane for lane in all_lanes if _data(lane).get("role") in ("supervisor", "supervision")]
     participant_lanes = supervision if policy_type == "LeaderDrivenPolicy" and supervision else all_lanes
 
-    agents: List[Dict[str, str]] = []
+    agents: list[dict[str, str]] = []
     used: set = set()
     for lane in participant_lanes:
         base = _sanitize_id(_data(lane).get("name"), f"Agent_{lane['id'][:8]}")
@@ -180,7 +180,7 @@ def clamp_trust_score(value: Any) -> int:
     return int(min(100, max(0, math.floor(number + 0.5))))  # JS Math.round
 
 
-def graph_from_v3_model(model: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def graph_from_v3_model(model: dict[str, Any] | None) -> dict[str, Any]:
     """A v3 BPMN model (``elements`` / ``relationships``) as the graph the walk reads."""
     model = model if isinstance(model, dict) else {}
     nodes = []
@@ -203,15 +203,15 @@ def graph_from_v3_model(model: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {"nodes": nodes, "edges": edges}
 
 
-def graph_from_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+def graph_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """A generated BPMN spec as the graph the v4 editor builds from it.
 
     Agentic fields follow the editor's builders (only ``isAgentic: true`` turns
     them on; a gateway's role defaults to diverging); a flow between two pools is
     a message flow.
     """
-    nodes: List[Dict[str, Any]] = []
-    pool_of: Dict[str, Any] = {}
+    nodes: list[dict[str, Any]] = []
+    pool_of: dict[str, Any] = {}
     for pool in spec.get("pools") or []:
         for lane in pool.get("lanes") or []:
             agentic = lane.get("isAgentic") is True
@@ -223,7 +223,7 @@ def graph_from_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
             pool_of[lane.get("id")] = pool.get("id")
     for node in spec.get("nodes") or []:
         kind = str(node.get("type") or "")
-        data: Dict[str, Any] = {"name": node.get("name") or ""}
+        data: dict[str, Any] = {"name": node.get("name") or ""}
         if node.get("isAgentic") is True:
             data["isAgentic"] = True
             data["trustScore"] = clamp_trust_score(node.get("trustScore"))

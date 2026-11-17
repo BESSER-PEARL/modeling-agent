@@ -21,9 +21,10 @@ monitoring database is not enabled) and are freed by ``Agent.close_session``.
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, NamedTuple, Optional
+from typing import Any, NamedTuple
 
 from common.session_keys import PENDING_DIALOGS
 
@@ -147,7 +148,7 @@ def is_open(session: Any, kind: str) -> bool:
     return bool(get(session, _DIALOG_SLOT[kind]))
 
 
-def current(session: Any) -> Optional[PendingDialog]:
+def current(session: Any) -> PendingDialog | None:
     """The open dialog a message is checked against first, or ``None``."""
     for kind in PRECEDENCE:
         payload = get(session, _DIALOG_SLOT[kind])
@@ -163,7 +164,7 @@ class PlanDialog:
     second question would overwrite the first's slot or bury it."""
 
     def __init__(self) -> None:
-        self.slot: Optional[str] = None
+        self.slot: str | None = None
         self._lock = threading.Lock()
 
     def claim(self, slot: str) -> bool:
@@ -174,7 +175,7 @@ class PlanDialog:
             return False
 
 
-_plan_dialog: ContextVar[Optional[PlanDialog]] = ContextVar("plan_dialog", default=None)
+_plan_dialog: ContextVar[PlanDialog | None] = ContextVar("plan_dialog", default=None)
 
 
 @contextmanager

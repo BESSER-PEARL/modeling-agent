@@ -1,9 +1,11 @@
 """Component diagram prompts: design rules, reasoning and modification."""
 
-from schemas.component_diagram import COMPONENT_STEREOTYPE_DESCRIPTION, DEPENDENCY_STEREOTYPE_DESCRIPTION
+from schemas.component_diagram import (
+    COMPONENT_STEREOTYPE_DESCRIPTION,
+    DEPENDENCY_STEREOTYPE_DESCRIPTION,
+)
 
 from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER
-
 
 MODIFY_SYSTEM_PROMPT_COMPONENT = f"""You are a component diagram modeling expert. The user wants to modify a UML Component Diagram.
 

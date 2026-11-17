@@ -16,27 +16,28 @@ import threading
 # Vendored BAF WebSocket fix (BYOK key redaction + use, reply outbox, slot
 # reclaim). The Docker image bakes it in; this makes non-Docker runs match.
 from app import baf_patch
+
 baf_patch.install()
 
-from baf.core.agent import Agent
 from baf import nlp
+from baf.core.agent import Agent
 from baf.exceptions.logger import logger
 
 baf_patch.verify()
 
-from conversation import agent_context as ctx
 from app.agent_setup import (
-    init_llm,
-    init_stt,
-    init_rag,
     init_diagram_factory,
     init_intent_classifier_config,
+    init_llm,
+    init_rag,
+    init_stt,
 )
+from app.state_bodies import register_all
 from common.agent_config import GRACE_PERIOD_SECONDS
+from common.session_store import sessions
+from conversation import agent_context as ctx
 from llm.model_catalog import load_model_catalog
 from routing.intents import GENERATION_INTENT_NAME
-from app.state_bodies import register_all
-from common.session_store import sessions
 
 # ── Logging ──────────────────────────────────────────────────────────────
 logger.setLevel(logging.INFO)

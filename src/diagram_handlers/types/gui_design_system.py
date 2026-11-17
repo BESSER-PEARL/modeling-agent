@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import copy
 import re
-from typing import Dict, List
 
 # ---------------------------------------------------------------------------
 # System-only font stacks (no external webfonts — CSP blocks @font-face/<link>)
@@ -69,7 +68,7 @@ DEFAULT_DOMAIN = "default"
 # classes and the block exemplars are *derived* from these tokens, so changing a
 # token here ripples through the whole generated skin for that domain.
 
-THEMES: Dict[str, Dict] = {
+THEMES: dict[str, dict] = {
     # Government — restrained navy/slate, high contrast, minimal radius, formal.
     # Serif headings evoke official / civic typography; imagery kept flat.
     "government": {
@@ -256,7 +255,7 @@ THEMES: Dict[str, Dict] = {
 # keyword only fires on a whole word ("care" won't match "scared"); multi-word
 # phrases ("public sector") are matched as-is. The domain with the most matching
 # keywords wins; ties and no-matches fall back to ``default``.
-_DOMAIN_KEYWORDS: Dict[str, tuple] = {
+_DOMAIN_KEYWORDS: dict[str, tuple] = {
     "government": (
         "government", "governmental", "govt", "ministry", "municipal",
         "municipality", "public sector", "citizen", "residency", "resident",
@@ -298,7 +297,7 @@ def pick_domain(text: str) -> str:
         return DEFAULT_DOMAIN
 
     lowered = text.lower()
-    scores: Dict[str, int] = {domain: 0 for domain in _DOMAIN_KEYWORDS}
+    scores: dict[str, int] = {domain: 0 for domain in _DOMAIN_KEYWORDS}
     for domain, keywords in _DOMAIN_KEYWORDS.items():
         for kw in keywords:
             if re.search(r"\b" + re.escape(kw) + r"\b", lowered):
@@ -312,7 +311,7 @@ def pick_domain(text: str) -> str:
     return best_domain if best_score > 0 else DEFAULT_DOMAIN
 
 
-def theme_tokens(domain: str) -> Dict:
+def theme_tokens(domain: str) -> dict:
     """Return a deep copy of the token bundle for ``domain`` (default fallback)."""
     theme = THEMES.get(domain) or THEMES[DEFAULT_DOMAIN]
     return copy.deepcopy(theme)
@@ -329,16 +328,16 @@ def theme_tokens(domain: str) -> Dict:
 #                 "mediaText": "(max-width: 768px)", "style": {...}}
 
 
-def _class_rule(name: str, style: Dict[str, str]) -> Dict:
+def _class_rule(name: str, style: dict[str, str]) -> dict:
     return {"selectors": [{"name": name}], "style": dict(style)}
 
 
-def _raw_rule(selector: str, style: Dict[str, str]) -> Dict:
+def _raw_rule(selector: str, style: dict[str, str]) -> dict:
     """A base/reset/token/compound rule keyed by a raw selector string."""
     return {"selectors": [], "selectorsAdd": selector, "style": dict(style)}
 
 
-def _media_class_rule(name: str, media_text: str, style: Dict[str, str]) -> Dict:
+def _media_class_rule(name: str, media_text: str, style: dict[str, str]) -> dict:
     return {
         "selectors": [{"name": name}],
         "atRuleType": "media",
@@ -374,7 +373,7 @@ def _safe_css_value(value) -> str:
     return v
 
 
-def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
+def merge_theme_overrides(domain: str, overrides: dict) -> dict:
     """Merge LLM-supplied token overrides onto a domain preset's tokens.
 
     The preset supplies everything not overridden, so a partial override
@@ -400,7 +399,7 @@ def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
     return t
 
 
-def stylesheet_rules(domain: str) -> List[Dict]:
+def stylesheet_rules(domain: str) -> list[dict]:
     """Return the full GrapesJS ``styles[]`` rule list for ``domain``.
 
     Includes the base reset, a ``:root`` design-token layer (CSS custom
@@ -410,7 +409,7 @@ def stylesheet_rules(domain: str) -> List[Dict]:
     return stylesheet_rules_from_tokens(theme_tokens(domain))
 
 
-def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
+def stylesheet_rules_from_tokens(t: dict) -> list[dict]:
     """Build the ``.ds-*`` stylesheet from an explicit token bundle.
 
     Same output as :func:`stylesheet_rules` but for merged/custom tokens
@@ -424,7 +423,7 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
     accent_tint = _hex_to_rgba(p["accent"], 0.12)
     btn_primary_bg = t.get("gradient", p["primary"])
 
-    rules: List[Dict] = []
+    rules: list[dict] = []
 
     # --- Base reset + design-token custom properties ---------------------
     rules.append(_raw_rule("*", {"box-sizing": "border-box"}))
@@ -737,7 +736,7 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
 # tags); only the sample text/labels change. Data blocks carry a
 # ``<!--WIDGET:slot-->`` placeholder that is replaced with a live widget.
 
-_CONTENT: Dict[str, Dict] = {
+_CONTENT: dict[str, dict] = {
     "government": {
         "hero_title": "Residency Certificate Services",
         "hero_body": "Apply for and track official residency certificates online.",
@@ -830,7 +829,7 @@ _INFO_SVG = (
 )
 
 
-def block_exemplars(domain: str) -> Dict[str, str]:
+def block_exemplars(domain: str) -> dict[str, str]:
     """Return domain-appropriate HTML block snippets keyed by block type.
 
     Keys: ``hero``, ``kpi_row``, ``table_card``, ``chart_card``, ``footer``,

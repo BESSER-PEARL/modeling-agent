@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import List, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -35,7 +35,6 @@ from schemas.class_diagram import (
     SystemClassSpec,
 )
 
-
 # ---------------------------------------------------------------------------
 # The compact schema (what the LLM emits)
 # ---------------------------------------------------------------------------
@@ -43,7 +42,7 @@ from schemas.class_diagram import (
 class CompactClassSpec(BaseModel):
     n: str = Field(min_length=1, max_length=30,
                    description="Class name in PascalCase, ONE word (e.g. Order)")
-    a: List[str] = Field(description=(
+    a: list[str] = Field(description=(
         "Attributes, ONE string each: 'name: type'. Optional decorations: "
         "visibility prefix '+','-','#','~'; '/' prefix for derived; "
         "'= default' suffix for a default value; '?' suffix if optional; "
@@ -51,7 +50,7 @@ class CompactClassSpec(BaseModel):
         "identifies the object (unique — e.g. 'roomNumber: str!'). "
         "For an enumeration class the entries are BARE literal names "
         "(UPPER_CASE, no type)."))
-    m: List[str] = Field(description=(
+    m: list[str] = Field(description=(
         "Methods, ONE string each: 'name(param: type, ...) -> returnType'. "
         "Omit '-> ...' for void; '()' when no parameters; optional "
         "visibility prefix; '{abstract}' suffix for abstract methods."))
@@ -94,9 +93,9 @@ class CompactRelationshipSpec(BaseModel):
 class CompactSystemClassSpec(BaseModel):
     """Compact complete class diagram — expanded via expand_compact_spec."""
     name: str = Field(description="Descriptive system name, PascalCase")
-    classes: List[CompactClassSpec] = Field(min_length=1)
-    rels: List[CompactRelationshipSpec]
-    ocl: List[str] = Field(description=(
+    classes: list[CompactClassSpec] = Field(min_length=1)
+    rels: list[CompactRelationshipSpec]
+    ocl: list[str] = Field(description=(
         "Full B-OCL invariants ('context X inv name: expr') ONLY for business "
         "rules the user EXPLICITLY stated; [] otherwise — never invent rules."))
 
@@ -242,7 +241,7 @@ def _parse_method(raw: str) -> MethodSpec:
         token = token.strip().rstrip("?").strip()
         return token or fallback
 
-    params: List[MethodParameterSpec] = []
+    params: list[MethodParameterSpec] = []
     if "(" in s:
         name, params_raw = s.split("(", 1)
         before, sep, trailer = params_raw.rpartition(")")
@@ -277,8 +276,8 @@ def _parse_method(raw: str) -> MethodSpec:
     )
 
 
-def _usable_association_class(name: str, rel: "CompactRelationshipSpec",
-                              classes: List[SingleClassSpec],
+def _usable_association_class(name: str, rel: CompactRelationshipSpec,
+                              classes: list[SingleClassSpec],
                               attached: set) -> bool:
     """Mirror ``SystemClassSpec.validate_association_classes`` non-fatally.
 
@@ -309,7 +308,7 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
     the multiplicity normalizer), so the expanded spec is exactly as safe as
     one the LLM had produced directly.
     """
-    classes: List[SingleClassSpec] = []
+    classes: list[SingleClassSpec] = []
     for c in compact.classes:
         is_enum = c.k == "enum"
         classes.append(SingleClassSpec(
@@ -320,7 +319,7 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
             isEnumeration=is_enum,
         ))
 
-    relationships: List[RelationshipSpec] = []
+    relationships: list[RelationshipSpec] = []
     attached: set = set()
     for r in compact.rels:
         assoc_class = r.ac.strip() or None
@@ -351,7 +350,7 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
             associationClass=assoc_class,
         ))
 
-    constraints: List[OCLConstraintSpec] = []
+    constraints: list[OCLConstraintSpec] = []
     for inv in compact.ocl:
         inv = (inv or "").strip()
         if not inv:

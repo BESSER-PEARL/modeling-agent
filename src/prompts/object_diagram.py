@@ -1,7 +1,11 @@
 """Object diagram prompts: single instance, complete system and modification."""
 
-from .fragments import EXACT_NAMES_RULE, MULTI_MOD_ARRAY_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
-
+from .fragments import (
+    EXACT_NAMES_RULE,
+    MULTI_MOD_ARRAY_RULE,
+    POSITION_DISCLAIMER,
+    REMOVE_ELEMENT_RULE,
+)
 
 MODIFY_SYSTEM_PROMPT_OBJECT = f"""You are a UML modeling expert. The user wants to modify an object diagram.
 

@@ -1,27 +1,12 @@
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple  # noqa: F401
+from typing import Any
 
 from baf.core.session import Session
 
 from codegen.smart_generation_handler import (
     build_trigger_smart_generator_payload,
-)
-from llm import byok_config
-from llm.byok import PROVIDER_NAMES
-from protocol.types import AssistantRequest
-from utilities.model_context import is_diagram_nontrivial
-from utilities.original_request import (
-    clear_original_request, current_target, original_request_for_project,
-    remember_original_request, restore_original_request, snapshot_original_request,
-)
-from common.session_keys import (
-    LAST_SMART_GEN_AT,
-    LAST_SMART_GEN_PROJECT_ID,
-    LAST_SMART_GEN_SUMMARY,
-    SMART_GEN_ARMED_PROJECT_ID,
-    UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -37,7 +22,19 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_TIMESTAMP,
     PLAN_GENERATION_CONFIRM_FLAG,
 )
+from common.session_keys import (
+    LAST_SMART_GEN_AT,
+    LAST_SMART_GEN_PROJECT_ID,
+    LAST_SMART_GEN_SUMMARY,
+    SMART_GEN_ARMED_PROJECT_ID,
+    UNIFIED_CLASSIFICATION,
+)
 from conversation.reply_copy import OUT_OF_SCOPE_REDIRECT, SPEC_DRIVEN_NAME
+from conversation.session_helpers import reply_message, reply_payload
+from llm import byok_config
+from llm.byok import PROVIDER_NAMES
+from protocol.actions import Action
+from protocol.types import AssistantRequest
 from routing.generation_signals import (
     GENERATOR_PREREQUISITES,
     _active_project_id,
@@ -47,13 +44,22 @@ from routing.generation_signals import (
     linked_repo_recap,
     repo_holds_app,
 )
-from conversation.session_helpers import reply_message, reply_payload
 from routing.guards import generation_route, is_past_generation_question
 from routing.unified_classifier import (
     UnifiedClassification,
+)
+from routing.unified_classifier import (
     classify_message as _unified_classify_message,
 )
-from protocol.actions import Action
+from utilities.model_context import is_diagram_nontrivial
+from utilities.original_request import (
+    clear_original_request,
+    current_target,
+    original_request_for_project,
+    remember_original_request,
+    restore_original_request,
+    snapshot_original_request,
+)
 
 try:
     from llm.provider import get_provider as _get_llm_provider
@@ -79,12 +85,12 @@ def _classification_to_legacy(cls_obj: UnifiedClassification):
     )
 
 
-def _read_unified_mismatch_info(session: Session) -> Tuple[bool, Optional[str]]:
+def _read_unified_mismatch_info(session: Session) -> tuple[bool, str | None]:
     """Read domain_mismatch / suggested_new_domain from the cached
     unified classification. Returns ``(False, None)`` when the cache is
     empty or the fields are not populated. Never raises.
     """
-    cached: Optional[UnifiedClassification] = session.get(UNIFIED_CLASSIFICATION)
+    cached: UnifiedClassification | None = session.get(UNIFIED_CLASSIFICATION)
     if cached is None:
         return False, None
     is_mismatch = bool(getattr(cached, "domain_mismatch", False))
@@ -110,7 +116,7 @@ def _smart_gen_stash_is_fresh(timestamp: Any) -> bool:
 
 
 def _stash_smart_gen(
-    session: Session, instructions: str, provider: str, *, original_request: str = "", mode: Optional[str] = None,
+    session: Session, instructions: str, provider: str, *, original_request: str = "", mode: str | None = None,
 ) -> None:
     """Stash a smart-gen payload with a fresh timestamp (see TTL above).
 
@@ -261,7 +267,7 @@ _PLAN_GEN_CONFIRM_PHRASES = {
 }
 
 
-def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
+def _smart_gen_confirmation_decision(message: str) -> str | None:
     """Return ``confirm``/``cancel`` only for an unambiguous whole reply."""
     normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
     normalized = " ".join(normalized.split())
@@ -272,7 +278,7 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     return None
 
 
-def _plan_pause_exact_decision(message: str) -> Optional[str]:
+def _plan_pause_exact_decision(message: str) -> str | None:
     """Deterministic whole-message answer to the plan-pause question.
 
     Exact confirm phrases (the shared smart-gen list plus the plan-only
@@ -356,7 +362,7 @@ def _project_has_any_model(context: Any) -> bool:
     return any(_project_has_diagram_model(context, dtype) for dtype in diagram_types)
 
 
-def _missing_generator_prerequisites(context: Any, generator_type: str) -> List[str]:
+def _missing_generator_prerequisites(context: Any, generator_type: str) -> list[str]:
     """Return required diagram types that are absent or only seed content."""
     if context is None:
         return []
@@ -397,8 +403,8 @@ _STARTING_OVER_DISPOSITIONS = frozenset({"replace_existing", "new_from_scratch"}
 
 def _looks_like_fix_request(
     session: Session,
-    user_message: Optional[str],
-    project_id: Optional[str],
+    user_message: str | None,
+    project_id: str | None,
 ) -> bool:
     """True when the pending smart-gen run edits an app that ALREADY exists
     (a fix / modify) rather than building one from scratch.
@@ -438,7 +444,7 @@ def _looks_like_fix_request(
     )
 
 
-def _starting_over_on_linked_repo(session: Session) -> Optional[str]:
+def _starting_over_on_linked_repo(session: Session) -> str | None:
     """The verdict's starting-over disposition when the linked repo holds an app, else None."""
     disposition = getattr(session.get(UNIFIED_CLASSIFICATION), "model_disposition", None)
     return disposition if disposition in _STARTING_OVER_DISPOSITIONS and repo_holds_app(session) else None
@@ -450,8 +456,8 @@ def _build_smart_gen_confirmation(
     provider: str,
     *,
     reason_prefix: str = "",
-    user_message: Optional[str] = None,
-) -> Dict[str, Any]:
+    user_message: str | None = None,
+) -> dict[str, Any]:
     """Stash the smart-gen payload and ask for explicit confirmation.
 
     The Spec-Driven Agent runs on the USER'S OWN API key, so it must
@@ -563,7 +569,7 @@ def _build_smart_gen_confirmation(
     }
 
 
-def _request_target(session: Session) -> Dict[str, Any]:
+def _request_target(session: Session) -> dict[str, Any]:
     """The target of the request being handled (see ``current_target``)."""
     from protocol.adapters import parse_assistant_request
 
@@ -597,14 +603,14 @@ _HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.I
 _MAX_SHOWN_MODEL_CHARS = 80
 
 
-def _shown_model(model: Optional[str]) -> str:
+def _shown_model(model: str | None) -> str:
     """`` (`model`)`` for a model id, empty for anything else."""
     if not model or len(model) > _MAX_SHOWN_MODEL_CHARS or _HIDDEN_MODEL_RE.search(model):
         return ""
     return f" (`{model}`)"
 
 
-def _generation_key(session: Session) -> Dict[str, Any]:
+def _generation_key(session: Session) -> dict[str, Any]:
     """What the run will use: the editor's ``generationKey``, else the key
     armed on this socket, else the free tier."""
     key = getattr(_request_context(session), "generation_key", None)
@@ -634,12 +640,12 @@ def _key_note(session: Session, *, short: bool) -> str:
     )
 
 
-def _architecture_note(target: Dict[str, Any]) -> str:
+def _architecture_note(target: dict[str, Any]) -> str:
     architecture = target.get("architecture")
     return f" It will follow the **{architecture}** architecture you asked for." if architecture else ""
 
 
-def _instructions_naming_target(instructions: str, target: Dict[str, Any]) -> str:
+def _instructions_naming_target(instructions: str, target: dict[str, Any]) -> str:
     """Make sure the run's instructions name a non-web target and a requested
     architecture, whatever the classifier's summary kept."""
     lines = []
@@ -653,8 +659,8 @@ def _instructions_naming_target(instructions: str, target: Dict[str, Any]) -> st
 
 
 def _build_mismatch_confirmation(
-    session: Session, classification, suggested: str, *, user_message: Optional[str] = None,
-) -> Dict[str, Any]:
+    session: Session, classification, suggested: str, *, user_message: str | None = None,
+) -> dict[str, Any]:
     """Stash the smart-gen instructions and ask the user how to proceed.
 
     Triggered when the user's request describes a different domain than
@@ -733,7 +739,7 @@ def _get_classification_from_cache_or_classify(session, request):
     and rest_api/backend deterministic rules) is retired; whatever the
     unified call decided is adapted via ``_classification_to_legacy``.
     """
-    cached: Optional[UnifiedClassification] = session.get(UNIFIED_CLASSIFICATION)
+    cached: UnifiedClassification | None = session.get(UNIFIED_CLASSIFICATION)
     if cached is not None and cached.intent == "generation_intent":
         return _classification_to_legacy(cached)
     # Empty or NON-generation cache: the per-event cache belongs to the
@@ -753,7 +759,7 @@ logger = logging.getLogger(__name__)
 # generator selection menu and we're waiting for their choice.
 _AWAITING_SELECTION = "_awaiting_selection"
 
-GENERATOR_REQUIRED_FIELDS: Dict[str, List[str]] = {
+GENERATOR_REQUIRED_FIELDS: dict[str, list[str]] = {
     "django": [],
     "backend": [],
     "sql": ["dialect"],
@@ -777,7 +783,7 @@ QISKIT_BACKENDS = ["aer_simulator", "fake_backend", "ibm_quantum"]
 # DIALECT_VALUES entry verbatim (e.g. "postgres" instead of "postgresql").
 # Without this, a message that clearly names a dialect ("postgres SQL")
 # would still trigger the "which dialect?" config prompt.
-_DIALECT_ALIASES: Dict[str, str] = {
+_DIALECT_ALIASES: dict[str, str] = {
     "postgres": "postgresql",
     "psql": "postgresql",
     "sql server": "mssql",
@@ -786,7 +792,7 @@ _DIALECT_ALIASES: Dict[str, str] = {
 }
 
 
-def _resolve_dialect(lower_message: str) -> Optional[str]:
+def _resolve_dialect(lower_message: str) -> str | None:
     """Return the canonical DIALECT_VALUES name mentioned in *lower_message*.
 
     Checks exact ``DIALECT_VALUES`` first, then the common aliases above
@@ -846,8 +852,8 @@ def parse_inline_generator_config(
     generator_type: str,
     message: str,
     request: AssistantRequest,
-    existing_config: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    existing_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     config = dict(existing_config or {})
     lower = (message or "").lower()
 
@@ -916,12 +922,12 @@ def parse_inline_generator_config(
     return config
 
 
-def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
+def _required_missing(generator_type: str, config: dict[str, Any]) -> list[str]:
     required_fields = GENERATOR_REQUIRED_FIELDS.get(generator_type, [])
     return [field for field in required_fields if field not in config or config[field] in (None, "", [])]
 
 
-def _validate_config(generator_type: str, config: Dict[str, Any]) -> List[str]:
+def _validate_config(generator_type: str, config: dict[str, Any]) -> list[str]:
     """Return list of validation error messages for invalid config values."""
     errors = []
     if generator_type in ("sql",) and "dialect" in config:
@@ -941,8 +947,8 @@ def _validate_config(generator_type: str, config: Dict[str, Any]) -> List[str]:
 
 def _build_config_prompt(
     generator_type: str,
-    missing_fields: List[str],
-    request: Optional[AssistantRequest] = None,
+    missing_fields: list[str],
+    request: AssistantRequest | None = None,
 ) -> str:
     # Build suggested defaults from the project context
     suggested_project = "my_project"
@@ -1002,13 +1008,13 @@ def _build_config_prompt(
     return f"I still need these settings: {', '.join(f'`{f}`' for f in missing_fields)}."
 
 
-def _get_pending_state(session: Session) -> Tuple[Optional[str], Dict[str, Any]]:
+def _get_pending_state(session: Session) -> tuple[str | None, dict[str, Any]]:
     pending_generator = pending_dialogs.get(session, PENDING_GENERATOR_TYPE)
     pending_config = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) or {}
     return pending_generator, pending_config if isinstance(pending_config, dict) else {}
 
 
-def _set_pending_state(session: Session, generator_type: str, config: Dict[str, Any]) -> None:
+def _set_pending_state(session: Session, generator_type: str, config: dict[str, Any]) -> None:
     pending_dialogs.put(session, PENDING_GENERATOR_TYPE, generator_type)
     pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, config)
 
@@ -1216,7 +1222,7 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     )
 
 
-def _normalize_defaults(generator_type: str, request: AssistantRequest, config: Dict[str, Any]) -> Dict[str, Any]:
+def _normalize_defaults(generator_type: str, request: AssistantRequest, config: dict[str, Any]) -> dict[str, Any]:
     if generator_type == "django":
         config.setdefault("project_name", _extract_project_name_from_context(request))
         app_name = _extract_app_name_from_context(request)
@@ -1246,7 +1252,7 @@ def _normalize_defaults(generator_type: str, request: AssistantRequest, config: 
 # actually built rather than a generic "generation completed".
 # Keyed by the generator token of the ``trigger_generator`` reply, which the
 # editor echoes back as ``metadata.generatorType``.
-_GENERATOR_DONE_MESSAGES: Dict[str, str] = {
+_GENERATOR_DONE_MESSAGES: dict[str, str] = {
     "sql": "Your database schema is generated and ready to download.",
     "sqlalchemy": "Your SQLAlchemy models are generated and ready to download.",
     "django": "Your Django project is generated and ready to download.",
@@ -1265,7 +1271,7 @@ _GENERATOR_DONE_MESSAGES: Dict[str, str] = {
 }
 
 
-def _handle_frontend_event(request: AssistantRequest, session=None) -> Dict[str, Any]:
+def _handle_frontend_event(request: AssistantRequest, session=None) -> dict[str, Any]:
     event_type = request.raw_payload.get("eventType")
     if event_type == "generator_result":
         ok = bool(request.raw_payload.get("ok"))
@@ -1293,9 +1299,9 @@ def _handle_frontend_event(request: AssistantRequest, session=None) -> Dict[str,
 def _handle_smart_generator_result(
     ok: bool,
     message: Any,
-    metadata: Dict[str, Any],
+    metadata: dict[str, Any],
     session,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Outcome report for a smart-generation run the agent triggered.
 
     Records the outcome (success, cost, failure reason) in conversation
@@ -1396,15 +1402,15 @@ def _handle_smart_generator_result(
         except Exception:  # pragma: no cover - defensive
             logger.debug("Could not record smart-gen outcome in memory", exc_info=True)
 
-    payload: Dict[str, Any] = {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
+    payload: dict[str, Any] = {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
     if suggestions:
         payload["suggestedActions"] = suggestions
     return payload
 
 
 def _build_github_import_payload(
-    owner: str, repo: str, branch: Optional[str],
-) -> Dict[str, Any]:
+    owner: str, repo: str, branch: str | None,
+) -> dict[str, Any]:
     """Build the ``trigger_github_import`` action payload.
 
     The frontend handles the action: it calls the backend's GitHub import
@@ -1439,7 +1445,7 @@ _MISMATCH_LABEL_ALIASES = {
 }
 
 
-def handle_generation_request(session: Session, request: AssistantRequest) -> Dict[str, Any]:
+def handle_generation_request(session: Session, request: AssistantRequest) -> dict[str, Any]:
     """Route a generation-state request to smart-gen, deterministic, or menu.
 
     BAF's intent classifier has already decided this is a generation
@@ -1790,7 +1796,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         # config prompt (e.g. "what's your Django project name?"). Use the
         # already-picked generator and fall through to the config parsing /
         # dispatch path below without re-routing.
-        generator_type: Optional[str] = pending_generator
+        generator_type: str | None = pending_generator
     else:
         # First-time-through (or just-pivoted): read the unified classifier's
         # verdict from the per-message cache (populated by state_bodies'
@@ -1963,7 +1969,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
     # "use defaults" shortcut — accept suggested values immediately
     _lower_msg = (request.message or "").lower()
-    if "use default" in _lower_msg or "defaults" == _lower_msg.strip():
+    if "use default" in _lower_msg or _lower_msg.strip() == "defaults":
         config = _normalize_defaults(generator_type, request, config)
 
     missing_fields = _required_missing(generator_type, config)

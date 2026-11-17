@@ -9,15 +9,15 @@ declare the base handler's reference-guardrail tables.
 
 import logging
 from abc import abstractmethod
-from typing import Any, Dict, Optional, Tuple, Type
+from typing import Any
 
 from pydantic import BaseModel
 
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_REASONING
+from protocol.actions import assistant_message, inject_complete_system
 from utilities.model_context import detailed_model_summary
 
 from .base_handler import BaseDiagramHandler
-from protocol.actions import assistant_message, inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +32,8 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
 
     #: Human label used in replies and logs, e.g. "component diagram".
     _LABEL: str = ""
-    _SYSTEM_SCHEMA: Type[BaseModel]
-    _MODIFICATION_SCHEMA: Type[BaseModel]
+    _SYSTEM_SCHEMA: type[BaseModel]
+    _MODIFICATION_SCHEMA: type[BaseModel]
     _MODIFY_SYSTEM_PROMPT: str = ""
     #: Two example edits shown when a modification cannot be applied.
     _MODIFY_EXAMPLES: str = ""
@@ -44,29 +44,29 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         """Free-text planning prompt for the two-pass reasoning pass."""
 
     @abstractmethod
-    def _build_system_message(self, spec: Dict[str, Any]) -> str:
+    def _build_system_message(self, spec: dict[str, Any]) -> str:
         """Reply text for a generated complete system."""
 
     @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         """Starter diagram returned when generation fails unexpectedly."""
 
     #: Name of the single-element starter when the request names none, e.g. "Component".
     _STARTER_DEFAULT_NAME: str = ""
 
     @abstractmethod
-    def _starter_element(self, name: str) -> Dict[str, Any]:
+    def _starter_element(self, name: str) -> dict[str, Any]:
         """Starter-diagram reply to a single-element request for ``name``."""
 
     def _build_system(
         self,
         user_request: str,
-        existing_model: Dict[str, Any] = None,
-        raw_request: Optional[str] = None,
+        existing_model: dict[str, Any] = None,
+        raw_request: str | None = None,
         *,
         prepared=None,
         **kwargs,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate a complete diagram with two-pass structured output.
 
         ``raw_request`` is the user message before context enrichment; it
@@ -86,11 +86,11 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         return inject_complete_system(system_spec, tag, self._build_system_message(system_spec))
 
     def _prepare_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, **kwargs,
-    ) -> Tuple[Dict[str, Any], str]:
+        self, user_request: str, current_model: dict[str, Any] = None, **kwargs,
+    ) -> tuple[dict[str, Any], str]:
         tag = self.get_diagram_type()
         # Passed explicitly: handlers are singletons shared by every session.
-        elements: Dict[str, Any] = {}
+        elements: dict[str, Any] = {}
         context_block = ""
         if isinstance(current_model, dict):
             raw = current_model.get("elements")
@@ -103,15 +103,15 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         return elements, f"Modify the {self._LABEL}: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         elements, user_prompt = prepared
         result = self._execute_modification(
             user_prompt, self._MODIFY_SYSTEM_PROMPT, self._MODIFICATION_SCHEMA, elements=elements,
         )
         return self._validate_mod_refs(result, elements)
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         return assistant_message(
             "I couldn't apply that modification automatically. Could you rephrase it? "
             f"For example: {self._MODIFY_EXAMPLES}.",
@@ -119,14 +119,14 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
 
     # No LLM call: a single-element request gets a starter diagram.
     def _prepare_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs,
+        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs,
     ) -> str:
         return self.extract_name_from_request(user_request, self._STARTER_DEFAULT_NAME)
 
     def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         return self._starter_element(prepared)
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         return self._starter_element(self.extract_name_from_request(request, self._STARTER_DEFAULT_NAME))

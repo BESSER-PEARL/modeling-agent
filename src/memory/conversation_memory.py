@@ -22,8 +22,9 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any
 
 from common.session_store import sessions
 from prompts import conversation_memory as memory_prompts
@@ -44,7 +45,7 @@ class _Message:
     role: str  # "user", "assistant", "system"
     content: str
     timestamp: float = field(default_factory=time.time)
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class ConversationMemory:
@@ -54,11 +55,11 @@ class ConversationMemory:
         self,
         session_id: str,
         window_size: int = _DEFAULT_WINDOW_SIZE,
-        summarizer: Optional[Callable[[str], str]] = None,
+        summarizer: Callable[[str], str] | None = None,
     ) -> None:
         self.session_id = session_id
         self._window_size = window_size
-        self._messages: Deque[_Message] = deque(maxlen=window_size)
+        self._messages: deque[_Message] = deque(maxlen=window_size)
         self._summary: str = ""
         self._summarizer = summarizer
         self._lock = threading.Lock()
@@ -87,7 +88,7 @@ class ConversationMemory:
         # Check if compression is needed, and if so extract the data to
         # summarize while holding the lock, but do the LLM call outside
         # the lock to avoid blocking other WebSocket threads.
-        compress_text: Optional[str] = None
+        compress_text: str | None = None
         compress_count: int = 0
 
         with self._lock:
@@ -114,7 +115,7 @@ class ConversationMemory:
         with self._lock:
             self._last_seen = time.time()
 
-    def seed(self, turns: List[Dict[str, str]]) -> int:
+    def seed(self, turns: list[dict[str, str]]) -> int:
         """Fill an EMPTY memory with earlier *turns* (``{"role", "content"}``,
         oldest first); return how many were recorded.
 
@@ -149,14 +150,14 @@ class ConversationMemory:
     # Context building
     # ------------------------------------------------------------------
 
-    def build_context(self, max_messages: Optional[int] = None) -> List[Dict[str, str]]:
+    def build_context(self, max_messages: int | None = None) -> list[dict[str, str]]:
         """Build a list of message dicts suitable for the OpenAI messages array.
 
         Returns most recent messages (up to *max_messages*), prepended with
         the rolling summary if one exists.
         """
         with self._lock:
-            msgs: List[Dict[str, str]] = []
+            msgs: list[dict[str, str]] = []
 
             # Prepend rolling summary as a system message
             if self._summary:
@@ -174,7 +175,7 @@ class ConversationMemory:
 
             return msgs
 
-    def get_last_n(self, n: int = 5) -> List[Dict[str, str]]:
+    def get_last_n(self, n: int = 5) -> list[dict[str, str]]:
         """Return the last *n* messages as dicts."""
         with self._lock:
             recent = list(self._messages)[-n:]
@@ -200,7 +201,7 @@ class ConversationMemory:
     # Compression / summarization
     # ------------------------------------------------------------------
 
-    def _extract_for_compress(self) -> Tuple[str, int]:
+    def _extract_for_compress(self) -> tuple[str, int]:
         """Extract oldest messages for summarization.  Must hold ``self._lock``.
 
         Returns ``(text_to_summarize, message_count)`` — the actual LLM call
@@ -260,7 +261,7 @@ class ConversationMemory:
     # Serialization
     # ------------------------------------------------------------------
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize memory state for inspection/debugging."""
         with self._lock:
             return {
@@ -280,13 +281,13 @@ class ConversationMemory:
 # Module-level memory registry
 # ---------------------------------------------------------------------------
 
-_memories: Dict[str, ConversationMemory] = {}
+_memories: dict[str, ConversationMemory] = {}
 _memories_lock = threading.Lock()
 
 
 def get_memory(
     session_id: str,
-    summarizer: Optional[Callable[[str], str]] = None,
+    summarizer: Callable[[str], str] | None = None,
 ) -> ConversationMemory:
     """Get or create a ConversationMemory for the given session.
 

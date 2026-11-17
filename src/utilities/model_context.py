@@ -7,7 +7,7 @@ variants live here so every handler and the workspace-context builder can
 share the same logic.
 """
 
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from .whole_part import whole_part_kind
 
@@ -148,17 +148,17 @@ def _clean_attr_name(raw: str) -> str:
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
 
 
-def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, max_attrs: int = 10) -> List[str]:
+def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, max_attrs: int = 10) -> list[str]:
     """Summarize a ClassDiagram model: classes, attributes, methods, relationships."""
     elements = model.get("elements")
     relationships = model.get("relationships")
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
+    lines: list[str] = []
 
     # Collect classes (incl. abstract classes, interfaces and enumerations)
-    class_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, kind, attrs, methods}
+    class_data: dict[str, dict[str, Any]] = {}  # id -> {name, kind, attrs, methods}
     for eid, el in elements.items():
         if not isinstance(el, dict) or el.get("type") not in CLASS_ELEMENT_TYPES:
             continue
@@ -170,7 +170,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         }
 
     # Attach attributes and methods
-    for eid, el in elements.items():
+    for _eid, el in elements.items():
         if not isinstance(el, dict):
             continue
         owner = el.get("owner")
@@ -203,7 +203,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     if len(class_items) > max_classes:
         names_preview += f" (+{len(class_items) - max_classes} more)"
     lines.append(f"Classes ({len(class_items)}): {names_preview}")
-    for cid, cd in class_items[:max_classes]:
+    for _cid, cd in class_items[:max_classes]:
         parts = [f"  - {cd['name']}{_KIND_TAG.get(cd['kind'], '')}"]
         if cd["attrs"]:
             attrs_str = ", ".join(cd["attrs"][:max_attrs])
@@ -230,8 +230,8 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
         "ClassDependency": "dependency", "ClassAssociation": "association",
     }
-    gens: List[str] = []
-    assocs: List[str] = []
+    gens: list[str] = []
+    assocs: list[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") in _NON_ASSOCIATION_LINKS:
@@ -269,7 +269,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         more = f" (+{len(assocs) - 15} more)" if len(assocs) > 15 else ""
         lines.append(f"Relationships ({len(assocs)}): " + "; ".join(assocs[:15]) + more)
 
-    constraints: List[str] = []
+    constraints: list[str] = []
     for el in elements.values():
         if not isinstance(el, dict) or el.get("type") != "ClassOCLConstraint":
             continue
@@ -283,7 +283,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     return lines
 
 
-def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
+def _summarize_state_machine(model: dict[str, Any], *, max_items: int = 20) -> list[str]:
     """Summarize a StateMachineDiagram model: real states, bodies, transitions.
 
     Only genuine ``State`` elements are counted/listed as states — the editor
@@ -297,9 +297,9 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
-    element_names: Dict[str, str] = {}  # id -> name (any element, for transition lookups)
-    state_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, bodies, fallbacks, entry, exit, do}
+    lines: list[str] = []
+    element_names: dict[str, str] = {}  # id -> name (any element, for transition lookups)
+    state_data: dict[str, dict[str, Any]] = {}  # id -> {name, bodies, fallbacks, entry, exit, do}
     initial_count = 0
     final_count = 0
 
@@ -390,7 +390,7 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
             guard = rel.get("guard", "")
             effect = rel.get("effect", "")
             parts = [f"Transition: {src_name} -> {tgt_name}"]
-            detail_parts: List[str] = []
+            detail_parts: list[str] = []
             if trigger:
                 detail_parts.append(trigger)
             if guard:
@@ -408,20 +408,20 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
     return lines
 
 
-def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -> List[str]:
+def _summarize_object_diagram(model: dict[str, Any], *, max_objects: int = 15) -> list[str]:
     """Summarize an ObjectDiagram model: objects with attribute values."""
     elements = model.get("elements")
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
+    lines: list[str] = []
     for el in elements.values():
         if not isinstance(el, dict) or el.get("type") not in OBJECT_ELEMENT_TYPES:
             continue
         name = el.get("name", "Unnamed")
         class_name = el.get("className", "")
         class_part = f": {class_name}" if class_name else ""
-        attrs: List[str] = []
+        attrs: list[str] = []
         for attr_id in el.get("attributes", []) or []:
             attr = elements.get(attr_id)
             if not isinstance(attr, dict):
@@ -445,7 +445,7 @@ def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -
     return lines
 
 
-def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> List[str]:
+def _summarize_user_profile(model: dict[str, Any], *, max_boxes: int = 15) -> list[str]:
     """Summarize a UserDiagram model: profile boxes with their criteria rows.
 
     Each box is a ``UserModelName`` element; its ``UserModelAttribute`` children
@@ -455,14 +455,14 @@ def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> Li
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
+    lines: list[str] = []
     for el in elements.values():
         if not isinstance(el, dict) or el.get("type") != "UserModelName":
             continue
         class_name = el.get("className") or el.get("name", "Profile")
         instance = el.get("name", "")
         instance_part = f" ({instance})" if instance and instance != class_name else ""
-        criteria: List[str] = []
+        criteria: list[str] = []
         for attr_id in el.get("attributes", []) or []:
             attr = elements.get(attr_id)
             if isinstance(attr, dict) and attr.get("name"):
@@ -482,13 +482,13 @@ def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> Li
     return lines
 
 
-def _summarize_gui_model(model: Dict[str, Any]) -> List[str]:
+def _summarize_gui_model(model: dict[str, Any]) -> list[str]:
     """Summarize a GUINoCodeDiagram model: pages and section types."""
     pages = model.get("pages")
     if not isinstance(pages, list):
         return []
 
-    lines: List[str] = []
+    lines: list[str] = []
     for page in pages[:10]:
         if not isinstance(page, dict):
             continue
@@ -512,7 +512,7 @@ def _summarize_gui_model(model: Dict[str, Any]) -> List[str]:
 # editor's new format they live in ``model["components"]``; older projects keep
 # them in ``model["elements"]`` and a legacy schema used a top-level
 # ``agentComponents`` map.  Mirrors BESSER's agent_diagram_processor.
-_AGENT_COMPONENT_LABELS: List[Tuple[str, str]] = [
+_AGENT_COMPONENT_LABELS: list[tuple[str, str]] = [
     ("AgentIntent", "Intents"),
     ("AgentLLM", "LLMs"),
     ("AgentRagElement", "RAG databases"),
@@ -526,7 +526,7 @@ _AGENT_COUNTED_TYPES = set(_AGENT_STATE_TYPES) | {t for t, _ in _AGENT_COMPONENT
 _AGENT_TRANSITION_TYPES = {"AgentStateTransition", "AgentStateTransitionInit", "AgentTransition"}
 
 
-def agent_model_elements(model: Dict[str, Any]) -> Dict[str, Any]:
+def agent_model_elements(model: dict[str, Any]) -> dict[str, Any]:
     """Return every agent element regardless of storage format.
 
     Merges ``elements`` (old projects keep intents/components on the canvas),
@@ -534,7 +534,7 @@ def agent_model_elements(model: Dict[str, Any]) -> Dict[str, Any]:
     later sections win on duplicate ids — the same precedence BESSER's backend
     processor and the editor use.
     """
-    merged: Dict[str, Any] = {}
+    merged: dict[str, Any] = {}
     for key in ("elements", "agentComponents", "components"):
         section = model.get(key)
         if isinstance(section, dict):
@@ -549,14 +549,14 @@ def _endpoint_id(endpoint: Any) -> str:
     return endpoint if isinstance(endpoint, str) else ""
 
 
-def _join_names(names: List[str], limit: int = 10) -> str:
+def _join_names(names: list[str], limit: int = 10) -> str:
     text = ', '.join(names[:limit])
     if len(names) > limit:
         text += f" …+{len(names) - limit} more"
     return text
 
 
-def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
+def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> list[str]:
     """Summarize an AgentDiagram model: states (with reply bodies), intents
     (with training phrases), the other components (LLMs, RAG DBs, tools,
     skills, workspaces, GUIs) and transitions.
@@ -571,9 +571,9 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
     if not elements:
         return []
 
-    lines: List[str] = []
-    state_data: Dict[str, Dict[str, Any]] = {}   # id -> {name, replies}
-    intent_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, phrases}
+    lines: list[str] = []
+    state_data: dict[str, dict[str, Any]] = {}   # id -> {name, replies}
+    intent_data: dict[str, dict[str, Any]] = {}  # id -> {name, phrases}
 
     for eid, el in elements.items():
         if not isinstance(el, dict):
@@ -643,7 +643,7 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
     for comp_type, label in _AGENT_COMPONENT_LABELS:
         if comp_type == "AgentIntent":
             continue  # listed above with training phrases
-        names: List[str] = []
+        names: list[str] = []
         for e in elements.values():
             if not isinstance(e, dict) or e.get("type") != comp_type:
                 continue
@@ -658,7 +658,7 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
     # Transitions, annotated with the intent that triggers each one so
     # "which intent leads to X" is answerable directly from this line.
     if isinstance(relationships, dict):
-        transitions: List[str] = []
+        transitions: list[str] = []
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") not in _AGENT_TRANSITION_TYPES:
                 continue
@@ -687,7 +687,7 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
 
     return lines
 
-def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
     """Summarize BPMN pools, lanes, nodes, and flows for safe LLM modifications.
 
     WME stores pools and lanes as BPMNPool/BPMNSwimlane elements. Node owner
@@ -699,9 +699,9 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
-    names: Dict[str, str] = {}
-    lane_names: Dict[str, str] = {}
+    lines: list[str] = []
+    names: dict[str, str] = {}
+    lane_names: dict[str, str] = {}
 
     # Pools first: this makes the hierarchy visible before its nodes.
     for eid, el in elements.items():
@@ -741,7 +741,7 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
 
         name = el.get("name") or ""
         names[eid] = name
-        details: List[str] = [el_type.replace("BPMN", "")]
+        details: list[str] = [el_type.replace("BPMN", "")]
 
         if el_type == "BPMNTask" and el.get("taskType") not in (None, "default"):
             details.append(f"taskType={el['taskType']}")
@@ -801,7 +801,7 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
     return lines
 
 # Mapping of Quirk-style gate symbols to human-readable names.
-_QUIRK_SYMBOL_MAP: Dict[str, str] = {
+_QUIRK_SYMBOL_MAP: dict[str, str] = {
     # Half Turns
     "H": "H (Hadamard)", "X": "X (Pauli-X/NOT)", "Y": "Y (Pauli-Y)", "Z": "Z (Pauli-Z)",
     "Swap": "SWAP",
@@ -855,7 +855,7 @@ _QUIRK_SYMBOL_MAP: Dict[str, str] = {
 }
 
 # Short symbol map for compact gate counting
-_QUIRK_SHORT_MAP: Dict[str, str] = {
+_QUIRK_SHORT_MAP: dict[str, str] = {
     "H": "H", "X": "X", "Y": "Y", "Z": "Z", "Swap": "SWAP",
     "S": "S", "Z^-½": "S†", "V": "V", "X^-½": "V†",
     "Y^½": "√Y", "Y^-½": "√Y†",
@@ -886,7 +886,7 @@ _QUIRK_SHORT_MAP: Dict[str, str] = {
 }
 
 
-def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> List[str]:
+def _summarize_quantum_circuit(model: dict[str, Any], *, max_cols: int = 30) -> list[str]:
     """Summarize a QuantumCircuitDiagram model with rich detail for LLM analysis.
 
     Includes qubit count, column-by-column gate listing, and a gate histogram
@@ -902,20 +902,20 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
             if isinstance(col, list):
                 qubit_count = max(qubit_count, len(col))
 
-    lines: List[str] = [f"Qubits: {qubit_count}, Columns (time steps): {len(cols)}"]
+    lines: list[str] = [f"Qubits: {qubit_count}, Columns (time steps): {len(cols)}"]
 
     # Gate histogram for high-level analysis
-    gate_counts: Dict[str, int] = {}
+    gate_counts: dict[str, int] = {}
     has_control = False
     has_measurement = False
-    controlled_pairs: List[str] = []
+    controlled_pairs: list[str] = []
 
-    for col_idx, col in enumerate(cols):
+    for col in cols:
         if not isinstance(col, list):
             continue
         # Detect control-target pairs in this column
-        control_rows: List[int] = []
-        target_rows: Dict[int, str] = {}
+        control_rows: list[int] = []
+        target_rows: dict[int, str] = {}
         for row_idx, cell in enumerate(col):
             if cell == 1 or cell is None:
                 continue
@@ -957,7 +957,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
     for col_idx, col in enumerate(cols[:max_cols]):
         if not isinstance(col, list):
             continue
-        gate_entries: List[str] = []
+        gate_entries: list[str] = []
         for row_idx, cell in enumerate(col):
             if cell == 1 or cell is None:
                 continue
@@ -976,7 +976,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         lines.append(f"... and {len(cols) - max_cols} more column(s)")
 
     # High-level pattern hints to help the LLM identify algorithms
-    hints: List[str] = []
+    hints: list[str] = []
     h_count = gate_counts.get("H", 0)
     if h_count > 0 and has_control and has_measurement:
         if h_count >= qubit_count and len(controlled_pairs) >= 1:
@@ -989,15 +989,15 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
     return lines
 
 
-def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_component_diagram(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
     """Summarize a ComponentDiagram model: subsystems, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
-    names: Dict[str, str] = {}
+    lines: list[str] = []
+    names: dict[str, str] = {}
 
     for eid, el in elements.items():
         if not isinstance(el, dict) or el.get("type") != "Subsystem":
@@ -1040,15 +1040,15 @@ def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) 
     return lines
 
 
-def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_deployment_diagram(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
     """Summarize a DeploymentDiagram model: nodes, artifacts, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
     if not isinstance(elements, dict):
         return []
 
-    lines: List[str] = []
-    names: Dict[str, str] = {}
+    lines: list[str] = []
+    names: dict[str, str] = {}
 
     for eid, el in elements.items():
         if not isinstance(el, dict) or el.get("type") != "DeploymentNode":
@@ -1101,7 +1101,7 @@ def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25)
 # ---------------------------------------------------------------------------
 
 
-def _quantum_circuit_is_nontrivial(model: Dict[str, Any]) -> bool:
+def _quantum_circuit_is_nontrivial(model: dict[str, Any]) -> bool:
     """Decide whether a quantum circuit was deliberately authored by the user.
 
     The editor often inserts ambient default content (e.g. a few qubits with a
@@ -1140,10 +1140,7 @@ def _quantum_circuit_is_nontrivial(model: Dict[str, Any]) -> bool:
             symbol = str(cell)
             col_has_gate = True
             gate_total += 1
-            if symbol == "•" or symbol == "*":
-                has_control = True
-                controls_in_col += 1
-            elif symbol == "◦":
+            if symbol == "•" or symbol == "*" or symbol == "◦":
                 has_control = True
                 controls_in_col += 1
             elif symbol == "Swap":

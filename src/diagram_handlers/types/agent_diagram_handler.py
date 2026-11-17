@@ -3,16 +3,22 @@ Agent Diagram Handler
 Handles generation of UML Agent Diagrams (multi-agent conversational flows)
 """
 
-from typing import Dict, Any, List, Optional, Set, Tuple
 import logging
 import re
+from typing import Any
+
+from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
+from prompts import agent_diagram as agent_prompts
+from protocol.actions import (
+    Action,
+    assistant_message,
+    inject_complete_system,
+    inject_element,
+)
+from schemas import AgentModificationResponse, AgentSingleElementSpec, SystemAgentSpec
+from utilities.model_context import agent_model_elements, detailed_model_summary
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal, ReplyNow
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
-from schemas import AgentSingleElementSpec, SystemAgentSpec, AgentModificationResponse
-from prompts import agent_diagram as agent_prompts
-from utilities.model_context import agent_model_elements, detailed_model_summary
-from protocol.actions import Action, assistant_message, inject_complete_system, inject_element
 
 # Get logger
 logger = logging.getLogger(__name__)
@@ -58,7 +64,7 @@ class _EmptyModificationError(Exception):
     records, which word that clarification.
     """
 
-    def __init__(self, skipped: Optional[List[Dict[str, Any]]] = None):
+    def __init__(self, skipped: list[dict[str, Any]] | None = None):
         super().__init__()
         self.skipped = skipped or []
 
@@ -75,12 +81,12 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return agent_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create an agent diagram element specification for: {user_request}"
 
     def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate a single agent diagram element with deterministic positioning."""
 
         system_prompt, user_prompt = prepared
@@ -102,7 +108,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_element(normalized_spec, self.get_diagram_type(), message)
 
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> Any:
         # Multi-agent guard: the editor models ONE agent per Agent diagram, so
         # a "multi-agent system" request must not be silently flattened. Detect
         # it on the RAW user message (not the context-enriched prompt, which
@@ -129,8 +135,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return agent_prompts.COMPLETE_SYSTEM_PROMPT, f"{user_request}"
 
     def _build_system(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate a complete agent conversation flow with deterministic positioning."""
         system_prompt, user_request_prompt = prepared
 
@@ -179,10 +185,10 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
 
-    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
+    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> dict[str, Any]:
         return self.generate_fallback_system(user_request)
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Generate a fallback agent element when AI generation fails"""
         state_name = self.extract_name_from_request(request, "support")
         fallback_spec = {
@@ -206,7 +212,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             f"I created a starter **{fallback_spec['stateName']}** agent state. Describe the conversation flow in more detail and I'll add intents, replies, and transitions!",
         )
 
-    def generate_fallback_system(self, request: str = "Agent") -> Dict[str, Any]:
+    def generate_fallback_system(self, request: str = "Agent") -> dict[str, Any]:
         """Generate a fallback agent system"""
         base_name = self.extract_name_from_request(request, "Assistant")
         system_spec = {
@@ -286,7 +292,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     # Normalization helpers
     # ------------------------------------------------------------------
 
-    def _normalize_single_element_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_single_element_spec(self, spec: dict[str, Any], request: str) -> dict[str, Any]:
         """Ensure single element spec matches converter expectations"""
         element_type = str(spec.get("type") or spec.get("elementType") or "").lower()
 
@@ -324,7 +330,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         # Default to state specification
         return self._normalize_state_spec(spec, request)
 
-    def _normalize_state_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_state_spec(self, spec: dict[str, Any], request: str) -> dict[str, Any]:
         """Normalize a state specification"""
         state_name = spec.get("stateName") or spec.get("name")
         if not state_name:
@@ -352,14 +358,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
             normalized_state["position"] = position
         return normalized_state
 
-    def _normalize_intent_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_intent_spec(self, spec: dict[str, Any], request: str) -> dict[str, Any]:
         """Normalize an intent specification. Returns None if no usable phrases."""
         intent_name = spec.get("intentName") or spec.get("name")
         if not intent_name:
             intent_name = self.extract_name_from_request(request, "Intent")
 
         raw_phrases = spec.get("trainingPhrases") or spec.get("intentBodies") or spec.get("examples") or []
-        phrases: List[str] = []
+        phrases: list[str] = []
         for entry in raw_phrases:
             if isinstance(entry, str):
                 phrase = entry.strip()
@@ -373,7 +379,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if not phrases:
             return None
 
-        normalized_intent: Dict[str, Any] = {
+        normalized_intent: dict[str, Any] = {
             "type": "intent",
             "intentName": intent_name,
             "trainingPhrases": phrases[:5]
@@ -387,7 +393,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return normalized_intent
 
     @staticmethod
-    def _default_training_phrases(intent_name: str) -> List[str]:
+    def _default_training_phrases(intent_name: str) -> list[str]:
         """Synthesize starter training phrases from an intent name.
 
         Used when the user asks to create an intent but provides no example
@@ -402,8 +408,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
         humanized = " ".join(spaced.split()).lower().strip() or "this"
         phrases = [humanized, f"I want to {humanized}"]
         # De-duplicate while preserving order.
-        seen: Set[str] = set()
-        unique: List[str] = []
+        seen: set[str] = set()
+        unique: list[str] = []
         for phrase in phrases:
             if phrase and phrase not in seen:
                 seen.add(phrase)
@@ -412,9 +418,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Normalize reply/fallback entries into structured dictionaries, preserving all extra action fields."""
-        normalized: List[Dict[str, Any]] = []
+        normalized: list[dict[str, Any]] = []
         if isinstance(replies, list):
             for index, entry in enumerate(replies):
                 if isinstance(entry, str):
@@ -435,7 +441,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                         text = _ensure_code_reply_is_function(text, f"{name_hint}_{index}")
                     # Start with all extra fields the LLM may have filled in, then
                     # overwrite the two canonical ones so they are always correct.
-                    result: Dict[str, Any] = {
+                    result: dict[str, Any] = {
                         k: v for k, v in entry.items()
                         if k not in {"text", "replyType", "type", "message", "name"}
                         and v is not None
@@ -449,7 +455,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return normalized
 
-    def _normalize_system_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_system_spec(self, spec: dict[str, Any], request: str) -> dict[str, Any]:
         """Normalize a complete agent system specification"""
         system_name = spec.get("systemName") or self.extract_name_from_request(request, "AgentSystem")
 
@@ -465,7 +471,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             for state_spec in spec.get("states", [])
         ]
 
-        transitions: List[Dict[str, Any]] = []
+        transitions: list[dict[str, Any]] = []
         for transition in spec.get("transitions", []):
             if not transition:
                 continue
@@ -513,7 +519,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             normalized_system["initialNode"] = {"position": initial_position}
         return normalized_system
 
-    def _normalize_position(self, spec: Any) -> Optional[Dict[str, int]]:
+    def _normalize_position(self, spec: Any) -> dict[str, int] | None:
         """Normalize any x/y position payload into integer coordinates."""
         if not isinstance(spec, dict):
             return None
@@ -535,7 +541,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         except (TypeError, ValueError):
             return None
 
-    def _normalize_transition_spec(self, transition: Dict[str, Any], states: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def _normalize_transition_spec(self, transition: dict[str, Any], states: list[dict[str, Any]]) -> dict[str, Any] | None:
         """Normalize transition specification"""
         if not states:
             return None
@@ -584,7 +590,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return normalized
 
-    def _build_single_element_message(self, spec: Dict[str, Any]) -> str:
+    def _build_single_element_message(self, spec: dict[str, Any]) -> str:
         """Generate a friendly status message for a single element."""
         element_type = spec.get("type")
 
@@ -661,7 +667,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     )
 
     @classmethod
-    def _looks_like_actionable_request(cls, raw_request: Optional[str]) -> bool:
+    def _looks_like_actionable_request(cls, raw_request: str | None) -> bool:
         """Heuristic: does *raw_request* read like a real modeling instruction?
 
         Returns ``False`` for empty input, a single stray token, or a short
@@ -697,7 +703,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return len(text) >= 25
 
     @staticmethod
-    def _index_existing_agent_model(current_model: Dict[str, Any]) -> Dict[str, set]:
+    def _index_existing_agent_model(current_model: dict[str, Any]) -> dict[str, set]:
         """Extract the names of existing states / intents / components.
 
         Reads every storage format (``elements``, ``agentComponents`` and the
@@ -709,7 +715,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         """
         states: set = set()
         intents: set = set()
-        components: Dict[str, set] = {}  # element type -> names
+        components: dict[str, set] = {}  # element type -> names
         if isinstance(current_model, dict):
             for el in agent_model_elements(current_model).values():
                 if not isinstance(el, dict):
@@ -730,12 +736,12 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return {"states": states, "intents": intents, "rag": rag, "components": components}
 
     @staticmethod
-    def _mod_target_names(mod: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    def _mod_target_names(mod: dict[str, Any]) -> dict[str, str | None]:
         """Pull the (lowercased) state / intent names a modification refers to."""
         target = mod.get("target") or {}
         changes = mod.get("changes") or {}
 
-        def _norm(value: Any) -> Optional[str]:
+        def _norm(value: Any) -> str | None:
             if isinstance(value, str) and value.strip():
                 return value.strip().lower()
             return None
@@ -749,8 +755,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
         }
 
     def _validate_modifications(
-        self, mod_list: List[Dict[str, Any]], current_model: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        self, mod_list: list[dict[str, Any]], current_model: dict[str, Any],
+    ) -> dict[str, Any]:
         """Drop modifications that can't be safely applied to *current_model*.
 
         Guards against two failure classes:
@@ -799,8 +805,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 if add_name:
                     pending.add(add_name)
 
-        kept: List[Dict[str, Any]] = []
-        skipped: List[Dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
 
         for mod in mod_list:
             if not isinstance(mod, dict):
@@ -842,9 +848,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 intent_target = names["intentName"]
 
                 if action in ("remove_element", "modify_state", "add_state_body"):
-                    if state_target and state_target in states:
-                        kept.append(mod)
-                    elif intent_target and intent_target in intents and action in ("remove_element", "modify_intent"):
+                    if state_target and state_target in states or intent_target and intent_target in intents and action in ("remove_element", "modify_intent"):
                         kept.append(mod)
                     else:
                         skipped.append({"reason": "missing_target", "mod": mod})
@@ -900,7 +904,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return {"kept": kept, "skipped": skipped}
 
     @staticmethod
-    def _added_state_display_name(mod: Dict[str, Any]) -> Optional[str]:
+    def _added_state_display_name(mod: dict[str, Any]) -> str | None:
         """Raw (non-normalized) display name of an ``add_state`` op.
 
         Used for user-facing notes, so it keeps the original casing rather than
@@ -913,7 +917,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             return name.strip()
         return None
 
-    def _find_orphan_added_states(self, kept: List[Dict[str, Any]]) -> List[str]:
+    def _find_orphan_added_states(self, kept: list[dict[str, Any]]) -> list[str]:
         """Names of kept ``add_state`` ops that no kept transition references.
 
         A newly added state with no ``add_transition``/``remove_transition``
@@ -929,7 +933,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 for key in ("sourceStateName", "targetStateName", "stateName", "intentName"):
                     if names.get(key):
                         connected.add(names[key])
-        orphans: List[str] = []
+        orphans: list[str] = []
         for mod in kept:
             if not isinstance(mod, dict) or mod.get("action") != "add_state":
                 continue
@@ -939,7 +943,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return orphans
 
     @staticmethod
-    def _orphan_states_note(orphans: List[str]) -> str:
+    def _orphan_states_note(orphans: list[str]) -> str:
         """Plain-language note appended when new states are left unconnected."""
         if not orphans:
             return ""
@@ -956,7 +960,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             f"of them) and I'll wire them up."
         )
 
-    def _clarify_response(self, message: str) -> Dict[str, Any]:
+    def _clarify_response(self, message: str) -> dict[str, Any]:
         """Return a non-mutating clarification message.
 
         Crucially this carries ``action == 'assistant_message'`` (not
@@ -969,7 +973,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "message": message,
         }
 
-    def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> Any:
         """Generate modifications for existing agent diagram elements.
 
         Safety contract (never violate): a modify request must NEVER delete or
@@ -1011,17 +1015,17 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return system_prompt, f"Modify the agent diagram: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         system_prompt, user_prompt = prepared
         # Per-request results of the post-processor, kept local: handlers
         # are singletons shared by every session.
-        orphans: List[str] = []
+        orphans: list[str] = []
 
         # Validate every LLM-proposed modification against the *real* model
         # before it is wrapped into the outgoing payload. This is what turns a
         # hallucinated / destructive batch into a safe, no-op clarification.
-        def _post_processor(mod_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        def _post_processor(mod_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
             result = self._validate_modifications(mod_list, current_model or {})
             kept = result["kept"]
             if not kept:
@@ -1050,7 +1054,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             spec["message"] = (existing + self._orphan_states_note(orphans)).strip()
         return spec
 
-    def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:
+    def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> dict[str, Any]:
         if isinstance(exc, ModelRefusal):
             return self._error_response(exc.user_message(), code="model_refusal", retryable=False)
         return self._clarify_response(
@@ -1059,14 +1063,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "*'Add a transition from greeting to support'*. Your diagram is unchanged."
         )
 
-    def _modification_crash_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:
+    def _modification_crash_reply(self, exc, user_request, current_model, **kwargs) -> dict[str, Any]:
         if isinstance(exc, _EmptyModificationError):
             # No safe, applicable change survived validation: leave the
             # diagram untouched and ask the user to clarify.
             return self._clarify_response(self._build_clarification_message(exc.skipped))
         return self.generate_fallback_modification(user_request)
 
-    def _build_clarification_message(self, skipped: List[Dict[str, Any]]) -> str:
+    def _build_clarification_message(self, skipped: list[dict[str, Any]]) -> str:
         """Build an honest clarification message from the validator's skip records."""
         reasons = {s.get("reason") for s in skipped if isinstance(s, dict)}
 
@@ -1091,7 +1095,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         )
 
     @staticmethod
-    def _fix_code_replies_in_modifications(mod_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _fix_code_replies_in_modifications(mod_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """post_processor for _execute_modification: guarantee every
         replyType="code" reply produced by add_state / add_state_body /
         modify_state is a proper `def name(session):` block (see
@@ -1119,7 +1123,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return mod_list
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         """Fallback when AI generation fails.
 
         IMPORTANT: this must NOT return a model-mutating payload. The previous

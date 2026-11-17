@@ -1,7 +1,10 @@
 """Keep verbatim requirements bound to their project, not just a chat session."""
 
 from common.session_keys import (
-    APP_TARGET, APP_TARGET_PROJECT_ID, ORIGINAL_APP_REQUEST, ORIGINAL_APP_REQUEST_PROJECT_ID,
+    APP_TARGET,
+    APP_TARGET_PROJECT_ID,
+    ORIGINAL_APP_REQUEST,
+    ORIGINAL_APP_REQUEST_PROJECT_ID,
 )
 from protocol.message_limits import validate_message_length
 

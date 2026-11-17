@@ -38,7 +38,7 @@ from __future__ import annotations
 import copy
 import re
 from html.parser import HTMLParser
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Whitelists
@@ -126,14 +126,14 @@ def _is_page_route(value: str) -> bool:
     return v.startswith("/") and not v.startswith("//")
 
 
-def _split_declarations(style_str: str) -> List[str]:
+def _split_declarations(style_str: str) -> list[str]:
     """Split an inline style string on ``;`` while respecting parentheses.
 
     Keeps ``url(data:image/svg+xml;base64,...)`` intact — a naive ``split(';')``
     would corrupt data: URIs that carry a ``;base64`` marker.
     """
-    decls: List[str] = []
-    current: List[str] = []
+    decls: list[str] = []
+    current: list[str] = []
     depth = 0
     for ch in style_str:
         if ch == "(":
@@ -152,13 +152,13 @@ def _split_declarations(style_str: str) -> List[str]:
     return decls
 
 
-def _parse_style(style_str: str) -> Dict[str, str]:
+def _parse_style(style_str: str) -> dict[str, str]:
     """Parse an inline ``style="prop: val; prop2: val2"`` into a css dict.
 
     GrapesJS wants ``style`` as a mapping of css-property -> value, mirroring
     the ``style`` dicts the typed builders emit.
     """
-    style: Dict[str, str] = {}
+    style: dict[str, str] = {}
     for decl in _split_declarations(style_str or ""):
         if ":" not in decl:
             continue
@@ -170,7 +170,7 @@ def _parse_style(style_str: str) -> Dict[str, str]:
     return style
 
 
-def _widget_slot_node(slot_id: str) -> Dict[str, Any]:
+def _widget_slot_node(slot_id: str) -> dict[str, Any]:
     """A locatable marker node the caller later swaps for a real typed widget."""
     return {"type": WIDGET_SLOT_TYPE, "attributes": {"data-widget-slot": slot_id}}
 
@@ -190,8 +190,8 @@ class _Frame:
 
     __slots__ = ("tag", "node", "children")
 
-    def __init__(self, tag: Optional[str], node: Optional[Dict[str, Any]],
-                 children: List[Dict[str, Any]]):
+    def __init__(self, tag: str | None, node: dict[str, Any] | None,
+                 children: list[dict[str, Any]]):
         self.tag = tag
         self.node = node
         self.children = children
@@ -202,13 +202,13 @@ class _ComponentTreeBuilder(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self._root: List[Dict[str, Any]] = []
-        self._stack: List[_Frame] = [_Frame(None, None, self._root)]
+        self._root: list[dict[str, Any]] = []
+        self._stack: list[_Frame] = [_Frame(None, None, self._root)]
         self._drop_data = False  # inside <script>/<style> CDATA
 
     # -- public result -----------------------------------------------------
 
-    def result(self) -> List[Dict[str, Any]]:
+    def result(self) -> list[dict[str, Any]]:
         """Finalise any unclosed tags and return the root component list."""
         while len(self._stack) > 1:
             self._pop()
@@ -216,7 +216,7 @@ class _ComponentTreeBuilder(HTMLParser):
 
     # -- element attribute → node ------------------------------------------
 
-    def _build_node(self, tag: str, attrs: List[tuple]) -> Dict[str, Any]:
+    def _build_node(self, tag: str, attrs: list[tuple]) -> dict[str, Any]:
         """Turn a whitelisted tag + its attributes into a bare element node.
 
         Sanitises as it goes: ``on*`` handlers dropped, ``style`` parsed into a
@@ -224,8 +224,8 @@ class _ComponentTreeBuilder(HTMLParser):
         dropped. ``class``/``id``/``data-*`` and other benign attributes (svg
         geometry, ``alt``, ``type``, ...) are preserved.
         """
-        attributes: Dict[str, Any] = {}
-        style: Dict[str, str] = {}
+        attributes: dict[str, Any] = {}
+        style: dict[str, str] = {}
 
         for raw_name, raw_value in attrs:
             name = (raw_name or "").lower()
@@ -248,7 +248,7 @@ class _ComponentTreeBuilder(HTMLParser):
                 continue
             attributes[_SVG_ATTR_CASE.get(name, name)] = value
 
-        node: Dict[str, Any] = {"tagName": tag}
+        node: dict[str, Any] = {"tagName": tag}
         if attributes:
             node["attributes"] = attributes
         if style:
@@ -257,10 +257,10 @@ class _ComponentTreeBuilder(HTMLParser):
 
     # -- HTMLParser hooks --------------------------------------------------
 
-    def handle_starttag(self, tag: str, attrs: List[tuple]) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple]) -> None:
         self._open(tag, attrs, self_closing=False)
 
-    def handle_startendtag(self, tag: str, attrs: List[tuple]) -> None:
+    def handle_startendtag(self, tag: str, attrs: list[tuple]) -> None:
         self._open(tag, attrs, self_closing=True)
 
     def handle_endtag(self, tag: str) -> None:
@@ -295,7 +295,7 @@ class _ComponentTreeBuilder(HTMLParser):
 
     # -- open / close mechanics --------------------------------------------
 
-    def _open(self, tag: str, attrs: List[tuple], self_closing: bool) -> None:
+    def _open(self, tag: str, attrs: list[tuple], self_closing: bool) -> None:
         tag = tag.lower()
         if self._drop_data:
             return
@@ -353,7 +353,7 @@ class _ComponentTreeBuilder(HTMLParser):
 # Public API
 # ---------------------------------------------------------------------------
 
-def html_to_components(html: str) -> List[Dict[str, Any]]:
+def html_to_components(html: str) -> list[dict[str, Any]]:
     """Convert LLM-authored HTML into a GrapesJS component-definition tree.
 
     Returns a list of top-level component nodes ready to drop into a frame's
@@ -380,7 +380,7 @@ TEXT_FLATTENED_TAGS = frozenset({
 _BLOCK_TEXT_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6"})
 
 
-def _is_action(node: Dict[str, Any]) -> bool:
+def _is_action(node: dict[str, Any]) -> bool:
     return node.get("tagName") in ("a", "button") or node.get("type") in ("link", "action-button")
 
 
@@ -391,7 +391,7 @@ def _holds_action(items: Any) -> bool:
     )
 
 
-def lift_actions_from_text(nodes: List[Any]) -> List[Any]:
+def lift_actions_from_text(nodes: list[Any]) -> list[Any]:
     """Make links and buttons inside text tags survive web-app generation, in place.
 
     A text tag holding one becomes a ``div`` with the same attributes and
@@ -409,19 +409,19 @@ def lift_actions_from_text(nodes: List[Any]) -> List[Any]:
             or not _holds_action(children)
         ):
             continue
-        parts: List[Any] = [node["content"]] if isinstance(node.get("content"), str) else []
+        parts: list[Any] = [node["content"]] if isinstance(node.get("content"), str) else []
         parts += [
             c.get("content", "") if isinstance(c, dict) and c.get("type") == "textnode" else c
             for c in children
         ]
-        runs: List[Any] = []
+        runs: list[Any] = []
         for i, part in enumerate(parts):
             if not isinstance(part, str):
                 runs.append(part)
             elif part.strip():
                 # The generated app strips text, so the spaces around a run
                 # become margins.
-                span: Dict[str, Any] = {"tagName": "span", "content": part.strip()}
+                span: dict[str, Any] = {"tagName": "span", "content": part.strip()}
                 margins = {}
                 if part[0].isspace() and i > 0:
                     margins["margin-left"] = "0.25em"
@@ -460,7 +460,7 @@ def _text_of(node: Any) -> str:
     return re.sub(r"\s+", " ", " ".join(parts)).strip()
 
 
-def lift_controls_from_labels(nodes: List[Any]) -> List[Any]:
+def lift_controls_from_labels(nodes: list[Any]) -> list[Any]:
     """Make inputs wrapped in a ``<label>`` survive web-app generation, in place.
 
     BESSER's GUI processor turns a label into plain text and drops the input
@@ -489,9 +489,9 @@ def lift_controls_from_labels(nodes: List[Any]) -> List[Any]:
             + [_text_of(c) for c in children if c not in controls]
             if t and t.strip()
         ).strip()
-        runs: List[Any] = []
+        runs: list[Any] = []
         if text:
-            label: Dict[str, Any] = {"tagName": "label", "content": text}
+            label: dict[str, Any] = {"tagName": "label", "content": text}
             # The text's own look (e.g. <span class='ds-label'>) stays on it
             styled = next(
                 (c for c in children if isinstance(c, dict) and c not in controls and c.get("tagName")),
@@ -515,9 +515,9 @@ def lift_controls_from_labels(nodes: List[Any]) -> List[Any]:
     return nodes
 
 
-def find_widget_slots(nodes: List[Dict[str, Any]]) -> List[str]:
+def find_widget_slots(nodes: list[dict[str, Any]]) -> list[str]:
     """Return the slot ids of every widget-slot marker in *nodes* (depth-first)."""
-    found: List[str] = []
+    found: list[str] = []
 
     def _walk(items: Any) -> None:
         if not isinstance(items, list):
@@ -536,18 +536,18 @@ def find_widget_slots(nodes: List[Dict[str, Any]]) -> List[str]:
 
 
 def replace_widget_slot(
-    nodes: List[Dict[str, Any]],
+    nodes: list[dict[str, Any]],
     slot_id: str,
-    widget_node: Dict[str, Any],
-) -> List[Dict[str, Any]]:
+    widget_node: dict[str, Any],
+) -> list[dict[str, Any]]:
     """Return a NEW tree with every ``slot_id`` marker replaced by *widget_node*.
 
     Deep — recurses into ``components`` — and non-mutating: the input tree and
     *widget_node* are left untouched (a fresh deepcopy of the widget is spliced
     in at each matching slot).
     """
-    def _transform(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        out: List[Dict[str, Any]] = []
+    def _transform(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         for node in items:
             if (
                 isinstance(node, dict)
@@ -566,9 +566,9 @@ def replace_widget_slot(
 
 
 def splice_widget(
-    nodes: List[Dict[str, Any]],
-    widget_node: Optional[Dict[str, Any]] = None,
-) -> Tuple[List[Dict[str, Any]], bool]:
+    nodes: list[dict[str, Any]],
+    widget_node: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     """Return ``(tree, placed)``: a NEW tree with *widget_node* at the first
     widget-slot marker and every other marker removed.
 
@@ -578,9 +578,9 @@ def splice_widget(
     """
     placed = False
 
-    def _transform(items: List[Any]) -> List[Any]:
+    def _transform(items: list[Any]) -> list[Any]:
         nonlocal placed
-        out: List[Any] = []
+        out: list[Any] = []
         for node in items:
             if isinstance(node, dict) and node.get("type") == WIDGET_SLOT_TYPE:
                 if widget_node is not None and not placed:

@@ -18,17 +18,18 @@ This handler mirrors :class:`ObjectDiagramHandler`, with two differences:
 import logging
 import re
 from collections import defaultdict, deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from ..core.base_handler import BaseDiagramHandler, ReplyNow
 from prompts import user_profile as user_profile_prompts
+from protocol.actions import Action, inject_complete_system
 from schemas import (
     SystemUserProfileSpec,
     UserProfileModificationResponse,
 )
 from utilities.model_context import detailed_model_summary
 from utilities.user_metamodel import load_user_metamodel
-from protocol.actions import Action, inject_complete_system
+
+from ..core.base_handler import BaseDiagramHandler, ReplyNow
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Reference catalog (bundled metamodel)
     # ------------------------------------------------------------------
 
-    def _reference(self) -> Dict[str, Any]:
+    def _reference(self) -> dict[str, Any]:
         """Return the bundled metamodel as a class-diagram-shaped dict."""
         return load_user_metamodel()
 
@@ -74,8 +75,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         return op if op in _OPERATORS else "=="
 
     def _extract_reference_catalog(
-        self, reference_diagram: Optional[Dict[str, Any]]
-    ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, str]]]:
+        self, reference_diagram: dict[str, Any] | None
+    ) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
         """Build {className.lower(): {name,id,attributes[]}} and a relationship list."""
         if not isinstance(reference_diagram, dict):
             return {}, []
@@ -85,8 +86,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         if not isinstance(elements, dict):
             return {}, []
 
-        classes: Dict[str, Dict[str, Any]] = {}
-        by_id: Dict[str, Dict[str, Any]] = {}
+        classes: dict[str, dict[str, Any]] = {}
+        by_id: dict[str, dict[str, Any]] = {}
 
         for class_id, element in elements.items():
             if not isinstance(element, dict):
@@ -97,7 +98,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             if not isinstance(class_name, str) or not class_name.strip():
                 continue
             class_name = class_name.strip()
-            class_attrs: List[Dict[str, str]] = []
+            class_attrs: list[dict[str, str]] = []
             for attr_id in element.get("attributes", []):
                 attr = elements.get(attr_id)
                 if not isinstance(attr, dict) or attr.get("type") != "ClassAttribute":
@@ -118,7 +119,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             classes[class_name.lower()] = info
             by_id[class_id] = info
 
-        class_relationships: List[Dict[str, str]] = []
+        class_relationships: list[dict[str, str]] = []
         if isinstance(relationships, dict):
             for relation in relationships.values():
                 if not isinstance(relation, dict):
@@ -144,18 +145,18 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
         return classes, class_relationships
 
-    def _format_reference_classes(self, elements: Dict[str, Any]) -> str:
+    def _format_reference_classes(self, elements: dict[str, Any]) -> str:
         """Format metamodel classes + enums for the LLM prompt."""
-        formatted: List[str] = []
+        formatted: list[str] = []
 
-        enum_literals: Dict[str, List[str]] = {}
+        enum_literals: dict[str, list[str]] = {}
         for el in elements.values():
             if not isinstance(el, dict) or el.get("type") != "Enumeration":
                 continue
             enum_name = (el.get("name") or "").strip()
             if not enum_name:
                 continue
-            literals: List[str] = []
+            literals: list[str] = []
             for attr_id in el.get("attributes", []):
                 attr = elements.get(attr_id)
                 if isinstance(attr, dict):
@@ -186,7 +187,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
         return "\n".join(formatted)
 
-    def _format_reference_relationships(self, relationships: List[Dict[str, str]]) -> str:
+    def _format_reference_relationships(self, relationships: list[dict[str, str]]) -> str:
         if not relationships:
             return "No explicit metamodel relationships were found."
         return "\n".join(
@@ -198,7 +199,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Metamodel association graph (rooted at User)
     # ------------------------------------------------------------------
 
-    def _association_graph(self) -> Dict[str, Dict[str, Any]]:
+    def _association_graph(self) -> dict[str, dict[str, Any]]:
         """Return a parent-pointer tree of the metamodel rooted at ``User``.
 
         ``{child_class: {"parent": str, "assoc": str, "many": bool}}`` where
@@ -221,7 +222,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         }
 
         # Undirected adjacency: class -> [(neighbor, neighbor_multiplicity, assoc_name)]
-        adj: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+        adj: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
         for rel in relationships.values():
             if not isinstance(rel, dict):
                 continue
@@ -239,7 +240,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             adj[sc].append((tc, t_mult, name))
             adj[tc].append((sc, s_mult, name))
 
-        parent_of: Dict[str, Dict[str, Any]] = {}
+        parent_of: dict[str, dict[str, Any]] = {}
         if ROOT_CLASS in id2class.values():
             visited = {ROOT_CLASS}
             queue: deque = deque([ROOT_CLASS])
@@ -259,7 +260,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         self._assoc_graph_cache = parent_of
         return parent_of
 
-    def _class_icon(self, class_id: Optional[str], elements: Dict[str, Any]) -> Optional[str]:
+    def _class_icon(self, class_id: str | None, elements: dict[str, Any]) -> str | None:
         if not class_id:
             return None
         el = elements.get(class_id) if isinstance(elements, dict) else None
@@ -274,7 +275,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         info = self._association_graph().get(cls)
         return True if info is None else not info["many"]
 
-    def _path_to_root(self, cls: str) -> List[str]:
+    def _path_to_root(self, cls: str) -> list[str]:
         """Return the metamodel ancestry ``[User, ..., cls]`` (``[cls]`` if isolated)."""
         parent_of = self._association_graph()
         path = [cls]
@@ -288,8 +289,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
     @staticmethod
     def _model_class_index(
-        current_model: Optional[Dict[str, Any]],
-    ) -> Tuple[Dict[str, str], set]:
+        current_model: dict[str, Any] | None,
+    ) -> tuple[dict[str, str], set]:
         """Index an existing UserDiagram model.
 
         Returns ``(existing_by_class, existing_links)`` where
@@ -297,7 +298,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         name, and ``existing_links`` is a set of ``(sourceClassLower,
         targetClassLower)`` pairs already connected.
         """
-        existing_by_class: Dict[str, str] = {}
+        existing_by_class: dict[str, str] = {}
         existing_links: set = set()
         if not isinstance(current_model, dict):
             return existing_by_class, existing_links
@@ -327,13 +328,13 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
     def _structural_add_object(
         self,
-        mod: Dict[str, Any],
-        reference_classes: Dict[str, Dict[str, Any]],
-        elements: Dict[str, Any],
-        existing_by_class: Dict[str, str],
+        mod: dict[str, Any],
+        reference_classes: dict[str, dict[str, Any]],
+        elements: dict[str, Any],
+        existing_by_class: dict[str, str],
         existing_links: set,
         ensured: set,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Expand a single ``add_object`` into a metamodel-faithful sequence.
 
         Ensures the box's whole ancestry up to ``User`` exists (creating only
@@ -359,8 +360,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         mod["changes"] = changes
 
         path = self._path_to_root(class_name)
-        ref: Dict[str, str] = {c: c for c in path}  # link by className (resolves new+existing singletons)
-        out: List[Dict[str, Any]] = []
+        ref: dict[str, str] = {c: c for c in path}  # link by className (resolves new+existing singletons)
+        out: list[dict[str, Any]] = []
 
         # 1) Ensure ancestor singleton boxes exist.
         for ancestor in path[:-1]:
@@ -413,8 +414,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
         return out
 
-    def _empty_box(self, class_name: str, classes: Dict[str, Dict[str, Any]],
-                   elements: Dict[str, Any]) -> Dict[str, Any]:
+    def _empty_box(self, class_name: str, classes: dict[str, dict[str, Any]],
+                   elements: dict[str, Any]) -> dict[str, Any]:
         info = classes.get(class_name.lower())
         class_id = info["id"] if info else None
         return {
@@ -427,7 +428,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         }
 
     @staticmethod
-    def _merge_attrs(box: Dict[str, Any], attrs: List[Dict[str, Any]]) -> None:
+    def _merge_attrs(box: dict[str, Any], attrs: list[dict[str, Any]]) -> None:
         """Merge criteria from another box of the same class into ``box``.
 
         Both boxes carry the full attribute set, so for matching attribute
@@ -446,10 +447,10 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
     def _assemble_structure(
         self,
-        enriched_boxes: List[Dict[str, Any]],
-        classes: Dict[str, Dict[str, Any]],
-        elements: Dict[str, Any],
-    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+        enriched_boxes: list[dict[str, Any]],
+        classes: dict[str, dict[str, Any]],
+        elements: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         """Build a metamodel-faithful set of boxes + links rooted at ``User``.
 
         - Every model gets a single ``User`` root box.
@@ -468,10 +469,10 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             info = parent_of.get(cls)
             return True if info is None else not info["many"]
 
-        singleton_box: Dict[str, Dict[str, Any]] = {}
-        multi_boxes: List[Dict[str, Any]] = []
+        singleton_box: dict[str, dict[str, Any]] = {}
+        multi_boxes: list[dict[str, Any]] = []
 
-        def ensure_singleton(cls: str) -> Dict[str, Any]:
+        def ensure_singleton(cls: str) -> dict[str, Any]:
             if cls not in singleton_box:
                 singleton_box[cls] = self._empty_box(cls, classes, elements)
             return singleton_box[cls]
@@ -511,8 +512,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             used.add(candidate)
             return candidate
 
-        final: List[Dict[str, Any]] = []
-        singleton_name: Dict[str, str] = {}
+        final: list[dict[str, Any]] = []
+        singleton_name: dict[str, str] = {}
         for cls, box in singleton_box.items():
             box["profileName"] = unique("user_1" if cls == ROOT_CLASS else cls.lower())
             singleton_name[cls] = box["profileName"]
@@ -523,7 +524,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             final.append(box)
 
         # Build links along metamodel associations (parent box -> child box).
-        links: List[Dict[str, str]] = []
+        links: list[dict[str, str]] = []
 
         def add_link(child_cls: str, child_name: str) -> None:
             parent_name = (
@@ -551,8 +552,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Catalog-driven normalization / enrichment
     # ------------------------------------------------------------------
 
-    def _enrich_profile(self, profile: Dict[str, Any], classes: Dict[str, Dict[str, Any]],
-                        elements: Dict[str, Any], index: int) -> Optional[Dict[str, Any]]:
+    def _enrich_profile(self, profile: dict[str, Any], classes: dict[str, dict[str, Any]],
+                        elements: dict[str, Any], index: int) -> dict[str, Any] | None:
         """Fill classId / attributeId / type from the catalog; drop unknown classes/attrs.
 
         Returns the normalized profile dict, or ``None`` when the className is
@@ -584,20 +585,20 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         }
 
     def _full_attributes(
-        self, class_info: Dict[str, Any], provided: Optional[List[Dict[str, Any]]],
-    ) -> List[Dict[str, Any]]:
+        self, class_info: dict[str, Any], provided: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
         """Return the class's complete attribute list, merging provided criteria.
 
         Every metamodel attribute of the class appears (in metamodel order).
         Where the request supplied a matching criterion its operator/value are
         used; otherwise the row defaults to ``==`` with an empty value.
         """
-        by_name: Dict[str, Dict[str, Any]] = {}
+        by_name: dict[str, dict[str, Any]] = {}
         for attr in provided or []:
             if isinstance(attr, dict) and isinstance(attr.get("name"), str):
                 by_name[attr["name"].strip().lower()] = attr
 
-        attributes: List[Dict[str, Any]] = []
+        attributes: list[dict[str, Any]] = []
         for ref in class_info.get("attributes", []):
             given = by_name.get(ref["name"].lower(), {})
             attributes.append(
@@ -629,15 +630,15 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # metamodel links, so even a "single" request produces a complete,
     # structured profile rather than an isolated box: the complete-system
     # flow answers it, failure replies included.
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
                                 **kwargs) -> ReplyNow:
         return ReplyNow(self.generate_complete_system(user_request, existing_model, **kwargs))
 
-    def _build_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                              *, prepared=None, **kwargs) -> Dict[str, Any]:
+    def _build_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
+                              *, prepared=None, **kwargs) -> dict[str, Any]:
         raise AssertionError("unreachable: _prepare_single_element always replies")
 
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None,
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None,
                         **kwargs) -> tuple:
         """``(elements, classes, class_relationships, system_prompt, user_prompt)``."""
         reference = self._reference()
@@ -654,8 +655,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         )
         return elements, classes, class_relationships, system_prompt, user_prompt
 
-    def _build_system(self, user_request: str, existing_model: Dict[str, Any] = None,
-                      *, prepared=None, **kwargs) -> Dict[str, Any]:
+    def _build_system(self, user_request: str, existing_model: dict[str, Any] = None,
+                      *, prepared=None, **kwargs) -> dict[str, Any]:
         elements, classes, class_relationships, system_prompt, user_prompt = prepared
         parsed = self.predict_structured(user_prompt, SystemUserProfileSpec, system_prompt=system_prompt)
         spec = parsed.model_dump()
@@ -667,8 +668,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
         return inject_complete_system(system_spec, DIAGRAM_TYPE, self._build_system_message(system_spec))
 
-    def _normalize_system(self, spec: Dict[str, Any], classes: Dict[str, Dict[str, Any]],
-                          elements: Dict[str, Any], relationships: List[Dict[str, str]]) -> Dict[str, Any]:
+    def _normalize_system(self, spec: dict[str, Any], classes: dict[str, dict[str, Any]],
+                          elements: dict[str, Any], relationships: list[dict[str, str]]) -> dict[str, Any]:
         """Resolve LLM classes/attributes, then wire a metamodel-faithful tree.
 
         The LLM only chooses which metamodel classes hold the criteria; the
@@ -678,7 +679,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         """
         raw_profiles = spec.get("profiles") if isinstance(spec.get("profiles"), list) else []
 
-        enriched: List[Dict[str, Any]] = []
+        enriched: list[dict[str, Any]] = []
         for index, raw in enumerate(raw_profiles, start=1):
             if not isinstance(raw, dict):
                 continue
@@ -702,7 +703,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Fallbacks
     # ------------------------------------------------------------------
 
-    def _fallback_system_spec(self) -> Dict[str, Any]:
+    def _fallback_system_spec(self) -> dict[str, Any]:
         """A minimal but metamodel-faithful starter: User -> Personal_Information."""
         reference = self._reference()
         elements = reference.get("elements", {})
@@ -711,10 +712,10 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         profiles, links = self._assemble_structure([seed], classes, elements)
         return {"systemName": "UserProfile", "profiles": profiles, "links": links}
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         return self.generate_fallback_system()
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         spec = self._fallback_system_spec()
         self.apply_system_layout(spec)
         return inject_complete_system(
@@ -732,12 +733,12 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _attr_preview(attr: Dict[str, Any]) -> str:
+    def _attr_preview(attr: dict[str, Any]) -> str:
         op = attr.get("operator", "==")
         display = "=" if op == "==" else op
         return f'`{attr.get("name", "")} {display} {attr.get("value", "")}`'
 
-    def _build_single_message(self, spec: Dict[str, Any]) -> str:
+    def _build_single_message(self, spec: dict[str, Any]) -> str:
         cls = spec.get("className", "Profile")
         attrs = spec.get("attributes", [])
         msg = f"Created a **{cls}** profile box"
@@ -749,7 +750,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         msg += ". You can ask me to add more boxes or refine the criteria!"
         return msg
 
-    def _build_system_message(self, spec: Dict[str, Any]) -> str:
+    def _build_system_message(self, spec: dict[str, Any]) -> str:
         system_name = spec.get("systemName", "UserProfile")
         profiles = spec.get("profiles", [])
         links = spec.get("links", [])
@@ -768,7 +769,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Modification
     # ------------------------------------------------------------------
 
-    def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None,
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None,
                               **kwargs) -> tuple:
         """``(user_prompt, elements, reference_classes, existing_by_class, existing_links)``."""
         reference = self._reference()
@@ -787,8 +788,8 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         existing_by_class, existing_links = self._model_class_index(current_model)
         return user_prompt, elements, reference_classes, existing_by_class, existing_links
 
-    def _build_modification(self, user_request: str, current_model: Dict[str, Any] = None,
-                            *, prepared=None, **kwargs) -> Dict[str, Any]:
+    def _build_modification(self, user_request: str, current_model: dict[str, Any] = None,
+                            *, prepared=None, **kwargs) -> dict[str, Any]:
         user_prompt, elements, reference_classes, existing_by_class, existing_links = prepared
 
         def _resolve_class_references(mod_list: list) -> list:
@@ -815,7 +816,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
             post_processor=_resolve_class_references,
         )
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         return {
             "action": Action.MODIFY_MODEL,
             "modification": {
@@ -831,7 +832,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         }
 
     def _build_mod_target_name(
-        self, action: str, target: dict, mod: dict = None, elements: Optional[Dict[str, Any]] = None,
+        self, action: str, target: dict, mod: dict = None, elements: dict[str, Any] | None = None,
     ) -> str:
         """Resolve user-profile target names for friendly modification messages."""
         name = (

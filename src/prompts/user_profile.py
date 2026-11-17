@@ -4,7 +4,12 @@ from typing import get_args
 
 from schemas.user_profile import UserProfileOperator
 
-from .fragments import EXACT_NAMES_RULE, MULTI_MOD_ARRAY_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
+from .fragments import (
+    EXACT_NAMES_RULE,
+    MULTI_MOD_ARRAY_RULE,
+    POSITION_DISCLAIMER,
+    REMOVE_ELEMENT_RULE,
+)
 
 # The operators the editor's UserModelAttribute accepts, in the schema's order.
 _OPERATORS = get_args(UserProfileOperator)

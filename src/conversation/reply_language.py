@@ -23,12 +23,13 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Callable, Dict, List, Optional
+from collections.abc import Callable
+from typing import Any
 
-from llm import byok_config
-from conversation.reply_copy import SPEC_DRIVEN_NAME
-from prompts import reply_language as reply_prompts
 from common.session_keys import REPLY_LANGUAGE
+from conversation.reply_copy import SPEC_DRIVEN_NAME
+from llm import byok_config
+from prompts import reply_language as reply_prompts
 from protocol.actions import Action
 
 logger = logging.getLogger(__name__)
@@ -61,10 +62,10 @@ _PLACEHOLDERS = tuple(f"⟦{i}⟧" for i in range(len(_PROTECTED_NAMES)))
 _LINK_TOKEN_RE = re.compile(r"(?:https?://|wme:|mailto:|www\.)[^\s)\]>]+|^\s{0,3}\[[^\]]*\]:|\]\(", re.M)
 
 # Overridable in tests; defaults to the shared classifier-tier JSON call.
-_predict_json: Optional[Callable[[str], str]] = None
+_predict_json: Callable[[str], str] | None = None
 
 
-def session_language(session: Any) -> Optional[str]:
+def session_language(session: Any) -> str | None:
     """The user's language code when it is not English, else None."""
     try:
         code = session.get(REPLY_LANGUAGE)
@@ -88,7 +89,7 @@ def language_instruction(session: Any) -> str:
     )
 
 
-def localize_payload(session: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
+def localize_payload(session: Any, payload: dict[str, Any]) -> dict[str, Any]:
     """*payload* with its ``message`` and quick-action labels translated into
     the user's language. Returns *payload* itself when nothing changes."""
     code = session_language(session)
@@ -98,7 +99,7 @@ def localize_payload(session: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
         return payload
     actions = payload.get("suggestedActions")
     actions = actions if isinstance(actions, list) else []
-    texts: List[str] = []
+    texts: list[str] = []
     if isinstance(payload.get("message"), str) and payload["message"].strip():
         texts.append(payload["message"])
     for action in actions:
@@ -126,7 +127,7 @@ def translate_text(session: Any, text: str) -> str:
     return translate_texts([text], code)[0]
 
 
-def translate_texts(texts: List[str], code: str) -> List[str]:
+def translate_texts(texts: list[str], code: str) -> list[str]:
     """Translate English *texts* into *code* in one call; English on failure."""
     global _failed_until
     unique = tuple(dict.fromkeys(texts))
@@ -161,7 +162,7 @@ def _reset_state() -> None:
     _failed_until = 0.0
 
 
-def _translate_uncached(texts: List[str], code: str) -> List[str]:
+def _translate_uncached(texts: list[str], code: str) -> list[str]:
     predict = _predict_json
     if predict is None:
         from conversation import agent_context as ctx

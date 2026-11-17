@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Canvas & sizing constants (match the web editor coordinate system)
@@ -109,11 +109,11 @@ class Rect:
     def bottom(self) -> int:
         return self.y + self.height
 
-    def expanded(self, margin: int) -> "Rect":
+    def expanded(self, margin: int) -> Rect:
         return Rect(self.x - margin, self.y - margin,
                      self.width + 2 * margin, self.height + 2 * margin)
 
-    def overlaps(self, other: "Rect") -> bool:
+    def overlaps(self, other: Rect) -> bool:
         return not (self.right <= other.x or other.right <= self.x or
                     self.bottom <= other.y or other.bottom <= self.y)
 
@@ -131,14 +131,14 @@ class LayoutItem:
     height: int
     group: str = ""                   # optional grouping hint (e.g. "parent", "child")
     order_hint: int = 0               # optional ordering priority (lower = placed first)
-    position: Optional[Tuple[int, int]] = None  # assigned by layout engine
+    position: tuple[int, int] | None = None  # assigned by layout engine
 
 
 # ---------------------------------------------------------------------------
 # Size estimators
 # ---------------------------------------------------------------------------
 
-def estimate_class_size(spec: Dict[str, Any]) -> Tuple[int, int]:
+def estimate_class_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Return (width, height) for a class element spec."""
     n_attrs = len(spec.get("attributes", []))
     n_methods = len(spec.get("methods", []))
@@ -146,14 +146,14 @@ def estimate_class_size(spec: Dict[str, Any]) -> Tuple[int, int]:
     return CLASS_WIDTH, max(height, CLASS_MIN_HEIGHT)
 
 
-def estimate_object_size(spec: Dict[str, Any]) -> Tuple[int, int]:
+def estimate_object_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Return (width, height) for an object element spec."""
     n_attrs = len(spec.get("attributes", []))
     height = OBJECT_HEADER_HEIGHT + n_attrs * OBJECT_ATTR_ROW
     return OBJECT_WIDTH, max(height, OBJECT_MIN_HEIGHT)
 
 
-def estimate_state_size(spec: Dict[str, Any]) -> Tuple[int, int]:
+def estimate_state_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Return (width, height) for a state element spec."""
     extra_rows = 0
     if spec.get("entryAction"):
@@ -169,7 +169,7 @@ def estimate_state_size(spec: Dict[str, Any]) -> Tuple[int, int]:
     return STATE_WIDTH, max(height, STATE_MIN_HEIGHT)
 
 
-def _estimate_text_width(texts: List[Any], base_width: int, char_px: int = 11, padding: int = 40) -> int:
+def _estimate_text_width(texts: list[Any], base_width: int, char_px: int = 11, padding: int = 40) -> int:
     """Estimate rendered width from the longest text line.
 
     The frontend auto-sizes elements based on content.  This heuristic
@@ -184,7 +184,7 @@ def _estimate_text_width(texts: List[Any], base_width: int, char_px: int = 11, p
     return max_w
 
 
-def estimate_agent_element_size(spec: Dict[str, Any]) -> Tuple[int, int]:
+def estimate_agent_element_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Return (width, height) for an agent diagram element spec."""
     elem_type = spec.get("type", "state")
     if elem_type == "initial":
@@ -210,7 +210,7 @@ def estimate_agent_element_size(spec: Dict[str, Any]) -> Tuple[int, int]:
 # Occupied-area extraction from an existing model
 # ---------------------------------------------------------------------------
 
-_PRIMARY_ELEMENT_TYPES: Dict[str, Set[str]] = {
+_PRIMARY_ELEMENT_TYPES: dict[str, set[str]] = {
     "ClassDiagram": {"Class"},
     "ObjectDiagram": {"Object"},
     "StateMachineDiagram": {"State", "StateInitialNode", "StateFinalNode"},
@@ -218,16 +218,16 @@ _PRIMARY_ELEMENT_TYPES: Dict[str, Set[str]] = {
     "UserDiagram": {"UserModelName"},
 }
 
-_CHILD_ELEMENT_TYPES: Set[str] = {
+_CHILD_ELEMENT_TYPES: set[str] = {
     "ClassAttribute", "ClassMethod",
     "AgentStateBody", "AgentStateFallbackBody",
 }
 
 
 def extract_occupied_rects(
-    model: Optional[Dict[str, Any]],
+    model: dict[str, Any] | None,
     diagram_type: str,
-) -> List[Rect]:
+) -> list[Rect]:
     """Parse the existing model and return occupied rectangles for primary elements."""
     if not isinstance(model, dict):
         return []
@@ -236,7 +236,7 @@ def extract_occupied_rects(
         return []
 
     primary_types = _PRIMARY_ELEMENT_TYPES.get(diagram_type, set())
-    rects: List[Rect] = []
+    rects: list[Rect] = []
     for elem in elements.values():
         if not isinstance(elem, dict):
             continue
@@ -270,12 +270,12 @@ def extract_occupied_rects(
 def _find_free_position(
     width: int,
     height: int,
-    occupied: List[Rect],
+    occupied: list[Rect],
     preferred_x: int = CANVAS_MIN_X,
     preferred_y: int = CANVAS_MIN_Y,
     scan_direction: str = "right-then-down",
-    canvas_bounds: Optional[Tuple[int, int, int, int]] = None,
-) -> Tuple[int, int]:
+    canvas_bounds: tuple[int, int, int, int] | None = None,
+) -> tuple[int, int]:
     """Find the first non-overlapping position using a scanning strategy.
 
     Starts near (preferred_x, preferred_y) and scans outward.
@@ -313,7 +313,7 @@ def _find_free_position(
     return _snap(preferred_x), _snap(preferred_y)
 
 
-def _collides(rect: Rect, occupied: List[Rect]) -> bool:
+def _collides(rect: Rect, occupied: list[Rect]) -> bool:
     """Check whether *rect* overlaps any occupied rectangle (with margin)."""
     expanded = rect.expanded(MARGIN)
     return any(expanded.overlaps(occ) for occ in occupied)
@@ -324,10 +324,10 @@ def _collides(rect: Rect, occupied: List[Rect]) -> bool:
 # ---------------------------------------------------------------------------
 
 def _nearest_free_grid_cell(
-    grid: Dict[Tuple[int, int], str],
+    grid: dict[tuple[int, int], str],
     preferred_row: int,
     preferred_col: int,
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     """Return the free grid cell closest to *(preferred_row, preferred_col)*.
 
     Ties are broken by preferring non-negative coordinates (grow right and
@@ -336,8 +336,8 @@ def _nearest_free_grid_cell(
     if (preferred_row, preferred_col) not in grid:
         return (preferred_row, preferred_col)
     for ring in range(1, 30):
-        best: Optional[Tuple[int, int]] = None
-        best_key: Optional[Tuple] = None
+        best: tuple[int, int] | None = None
+        best_key: tuple | None = None
         for dr in range(-ring, ring + 1):
             for dc in range(-ring, ring + 1):
                 if abs(dr) != ring and abs(dc) != ring:
@@ -369,8 +369,8 @@ def _nearest_free_grid_cell(
 # ---------------------------------------------------------------------------
 
 def _compute_edge_directions(
-    edges: List[Dict[str, Any]],
-    element_info: Dict[str, Tuple[Dict[str, Any], Tuple[int, int]]],
+    edges: list[dict[str, Any]],
+    element_info: dict[str, tuple[dict[str, Any], tuple[int, int]]],
 ) -> None:
     """Compute ``sourceDirection`` / ``targetDirection`` for every edge.
 
@@ -446,9 +446,9 @@ def _compute_edge_directions(
 # ---------------------------------------------------------------------------
 
 def layout_class_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign a ``position`` to a single class element spec.
 
     Returns the spec (mutated in place) with ``position: {x, y}``.
@@ -469,15 +469,15 @@ def layout_class_single(
 
 
 def _sugiyama_build_graph(
-    class_names: Dict[str, Dict[str, Any]],
-    relationships: List[Dict[str, Any]],
-) -> Tuple[
-    Dict[str, Set[str]],   # successors
-    Dict[str, Set[str]],   # predecessors
-    Dict[str, str],        # parent_of  (child -> parent for inheritance)
-    Dict[str, str],        # owner_of   (part -> whole for composition)
-    Dict[str, Set[str]],   # adjacency  (undirected)
-    List[Tuple[str, str, int]],  # directed edges with priority
+    class_names: dict[str, dict[str, Any]],
+    relationships: list[dict[str, Any]],
+) -> tuple[
+    dict[str, set[str]],   # successors
+    dict[str, set[str]],   # predecessors
+    dict[str, str],        # parent_of  (child -> parent for inheritance)
+    dict[str, str],        # owner_of   (part -> whole for composition)
+    dict[str, set[str]],   # adjacency  (undirected)
+    list[tuple[str, str, int]],  # directed edges with priority
 ]:
     """Phase 0 – Build a directed graph from UML relationships.
 
@@ -486,15 +486,15 @@ def _sugiyama_build_graph(
     lower priority numbers mean the edge direction is more important
     to preserve (inheritance=0, composition=1, other=2).
     """
-    successors: Dict[str, Set[str]] = defaultdict(set)
-    predecessors: Dict[str, Set[str]] = defaultdict(set)
-    parent_of: Dict[str, str] = {}
-    owner_of: Dict[str, str] = {}
-    adjacency: Dict[str, Set[str]] = {name: set() for name in class_names}
-    directed_edges: List[Tuple[str, str, int]] = []
+    successors: dict[str, set[str]] = defaultdict(set)
+    predecessors: dict[str, set[str]] = defaultdict(set)
+    parent_of: dict[str, str] = {}
+    owner_of: dict[str, str] = {}
+    adjacency: dict[str, set[str]] = {name: set() for name in class_names}
+    directed_edges: list[tuple[str, str, int]] = []
 
     # Compute degree for heuristic direction of association edges
-    degree: Dict[str, int] = defaultdict(int)
+    degree: dict[str, int] = defaultdict(int)
     for rel in relationships:
         src = rel.get("source", "")
         tgt = rel.get("target", "")
@@ -542,10 +542,10 @@ def _sugiyama_build_graph(
 
 
 def _sugiyama_remove_cycles(
-    nodes: List[str],
-    successors: Dict[str, Set[str]],
-    predecessors: Dict[str, Set[str]],
-    directed_edges: List[Tuple[str, str, int]],
+    nodes: list[str],
+    successors: dict[str, set[str]],
+    predecessors: dict[str, set[str]],
+    directed_edges: list[tuple[str, str, int]],
 ) -> None:
     """Phase 1 – Remove cycles via iterative DFS, reversing back-edges.
 
@@ -554,8 +554,8 @@ def _sugiyama_remove_cycles(
     in place.
     """
     WHITE, GRAY, BLACK = 0, 1, 2
-    color: Dict[str, int] = {n: WHITE for n in nodes}
-    back_edges: List[Tuple[str, str]] = []
+    color: dict[str, int] = {n: WHITE for n in nodes}
+    back_edges: list[tuple[str, str]] = []
 
     # Sort starting nodes: prefer nodes with no predecessors (roots)
     start_order = sorted(nodes, key=lambda n: (len(predecessors.get(n, set())), n))
@@ -564,7 +564,7 @@ def _sugiyama_remove_cycles(
         if color[start] != WHITE:
             continue
         # Iterative DFS using explicit stack of (node, iterator)
-        stack: List[Tuple[str, List[str], int]] = []
+        stack: list[tuple[str, list[str], int]] = []
         color[start] = GRAY
         neighbors = sorted(successors.get(start, set()))
         stack.append((start, neighbors, 0))
@@ -595,17 +595,17 @@ def _sugiyama_remove_cycles(
 
 
 def _sugiyama_assign_layers(
-    nodes: List[str],
-    successors: Dict[str, Set[str]],
-    predecessors: Dict[str, Set[str]],
-) -> Dict[str, int]:
+    nodes: list[str],
+    successors: dict[str, set[str]],
+    predecessors: dict[str, set[str]],
+) -> dict[str, int]:
     """Phase 2 – Assign layers using longest-path + Kahn's topological sort.
 
     Sources (no predecessors) get layer 0.  Each node's layer is
     max(predecessor layers) + 1.  Isolated nodes go to the middle layer.
     """
     # Kahn's algorithm for topological sort
-    in_degree: Dict[str, int] = {n: 0 for n in nodes}
+    in_degree: dict[str, int] = {n: 0 for n in nodes}
     for n in nodes:
         for s in successors.get(n, set()):
             if s in in_degree:
@@ -616,8 +616,8 @@ def _sugiyama_assign_layers(
         if in_degree[n] == 0:
             queue.append(n)
 
-    topo_order: List[str] = []
-    layer: Dict[str, int] = {}
+    topo_order: list[str] = []
+    layer: dict[str, int] = {}
 
     while queue:
         n = queue.popleft()
@@ -663,7 +663,7 @@ def _sugiyama_assign_layers(
     max_per_layer = max(3, int(_math.ceil(_math.sqrt(len(nodes)))))
 
     # Build layers dict temporarily
-    _layers_tmp: Dict[int, List[str]] = defaultdict(list)
+    _layers_tmp: dict[int, list[str]] = defaultdict(list)
     for n, li in layer.items():
         _layers_tmp[li].append(n)
 
@@ -716,12 +716,12 @@ def _sugiyama_assign_layers(
 
 
 def _sugiyama_minimize_crossings(
-    layers: Dict[int, List[str]],
-    successors: Dict[str, Set[str]],
-    predecessors: Dict[str, Set[str]],
-    parent_of: Dict[str, str],
+    layers: dict[int, list[str]],
+    successors: dict[str, set[str]],
+    predecessors: dict[str, set[str]],
+    parent_of: dict[str, str],
     num_sweeps: int = 4,
-) -> Dict[int, List[str]]:
+) -> dict[int, list[str]]:
     """Phase 3 – Barycenter crossing minimization with sibling grouping.
 
     Performs *num_sweeps* alternating top-down / bottom-up sweeps.
@@ -734,8 +734,8 @@ def _sugiyama_minimize_crossings(
     layer_indices = sorted(layers.keys())
 
     # Build position lookup
-    def _pos_map(layers_dict: Dict[int, List[str]]) -> Dict[str, int]:
-        pm: Dict[str, int] = {}
+    def _pos_map(layers_dict: dict[int, list[str]]) -> dict[str, int]:
+        pm: dict[str, int] = {}
         for _li, nodes_in_layer in layers_dict.items():
             for idx, nd in enumerate(nodes_in_layer):
                 pm[nd] = idx
@@ -748,7 +748,7 @@ def _sugiyama_minimize_crossings(
                 li = layer_indices[li_idx]
                 prev_li = layer_indices[li_idx - 1]
                 pos = _pos_map(layers)
-                barycenters: Dict[str, float] = {}
+                barycenters: dict[str, float] = {}
                 for node in layers[li]:
                     # Neighbors in the previous (upper) layer
                     upper_neighbors = [
@@ -766,7 +766,7 @@ def _sugiyama_minimize_crossings(
                 li = layer_indices[li_idx]
                 next_li = layer_indices[li_idx + 1]
                 pos = _pos_map(layers)
-                barycenters: Dict[str, float] = {}
+                barycenters: dict[str, float] = {}
                 for node in layers[li]:
                     lower_neighbors = [
                         s for s in successors.get(node, set())
@@ -780,14 +780,14 @@ def _sugiyama_minimize_crossings(
 
     # Group inheritance siblings contiguously under their parent
     # Build parent -> children mapping per layer
-    children_of: Dict[str, List[str]] = defaultdict(list)
+    children_of: dict[str, list[str]] = defaultdict(list)
     for child, parent in parent_of.items():
         children_of[parent].append(child)
 
     for li in layer_indices:
         current = layers[li]
         # Find siblings in this layer
-        sibling_groups: Dict[str, List[str]] = defaultdict(list)
+        sibling_groups: dict[str, list[str]] = defaultdict(list)
         for node in current:
             p = parent_of.get(node)
             if p and p in children_of:
@@ -823,14 +823,14 @@ def _sugiyama_minimize_crossings(
 
 
 def _sugiyama_assign_coordinates(
-    layers: Dict[int, List[str]],
-    sizes: Dict[str, Tuple[int, int]],
-    parent_of: Dict[str, str],
-    owner_of: Dict[str, str],
-    default_size: Tuple[int, int],
-    successors: Optional[Dict[str, Set[str]]] = None,
-    predecessors: Optional[Dict[str, Set[str]]] = None,
-) -> Dict[str, Tuple[int, int]]:
+    layers: dict[int, list[str]],
+    sizes: dict[str, tuple[int, int]],
+    parent_of: dict[str, str],
+    owner_of: dict[str, str],
+    default_size: tuple[int, int],
+    successors: dict[str, set[str]] | None = None,
+    predecessors: dict[str, set[str]] | None = None,
+) -> dict[str, tuple[int, int]]:
     """Phase 4 – Convert layer assignments to pixel coordinates.
 
     Y is computed from cumulative layer heights + v_gap (50px).
@@ -852,7 +852,7 @@ def _sugiyama_assign_coordinates(
     layer_indices = sorted(layers.keys())
 
     # Compute per-layer max height and cumulative Y offsets
-    layer_heights: Dict[int, int] = {}
+    layer_heights: dict[int, int] = {}
     for li in layer_indices:
         max_h = 0
         for node in layers[li]:
@@ -861,15 +861,15 @@ def _sugiyama_assign_coordinates(
         layer_heights[li] = max_h
 
     # Y offset for each layer (cumulative)
-    layer_y: Dict[int, int] = {}
+    layer_y: dict[int, int] = {}
     cum_y = 0
     for li in layer_indices:
         layer_y[li] = cum_y
         cum_y += layer_heights[li] + v_gap
 
     # Compute per-node X positions within each layer, then center the layer
-    positions: Dict[str, Tuple[int, int]] = {}
-    layer_widths: Dict[int, int] = {}
+    positions: dict[str, tuple[int, int]] = {}
+    layer_widths: dict[int, int] = {}
 
     for li in layer_indices:
         nodes = layers[li]
@@ -878,7 +878,7 @@ def _sugiyama_assign_coordinates(
         # Use smaller gap for wider layers
         layer_h_gap = h_gap if len(nodes) <= 3 else max(30, h_gap - (len(nodes) - 3) * 8)
         # Sequential X placement
-        x_positions: List[int] = []
+        x_positions: list[int] = []
         cur_x = 0
         for node in nodes:
             w, _ = sizes.get(node, default_size)
@@ -907,7 +907,7 @@ def _sugiyama_assign_coordinates(
             positions[node] = (old_x + offset, old_y)
 
     # Post-adjustment: shift inheritance children to center under parent
-    children_of: Dict[str, List[str]] = defaultdict(list)
+    children_of: dict[str, list[str]] = defaultdict(list)
     for child, parent in parent_of.items():
         if child in positions and parent in positions:
             children_of[parent].append(child)
@@ -960,7 +960,7 @@ def _sugiyama_assign_coordinates(
                         positions[c] = (old_x + shift, old_y)
 
     # Similarly shift composition parts near their owner
-    parts_of: Dict[str, List[str]] = defaultdict(list)
+    parts_of: dict[str, list[str]] = defaultdict(list)
     for part, whole in owner_of.items():
         if part in positions and whole in positions:
             parts_of[whole].append(part)
@@ -1011,8 +1011,8 @@ def _sugiyama_assign_coordinates(
     # --- Post-processing: swap nodes within layers to reduce long edges ---
     # Build adjacency from successors/predecessors for edge-distance check
     import math as _math
-    all_edges: List[Tuple[str, str]] = []
-    all_adj: Dict[str, Set[str]] = defaultdict(set)
+    all_edges: list[tuple[str, str]] = []
+    all_adj: dict[str, set[str]] = defaultdict(set)
     for n in positions:
         for s in successors.get(n, set()):
             if s in positions:
@@ -1106,9 +1106,9 @@ def _sugiyama_assign_coordinates(
 
 
 def layout_class_system(
-    system_spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign positions to all classes in a complete class-diagram system spec.
 
     Uses a **Sugiyama-based hierarchical layout** algorithm with four phases:
@@ -1129,8 +1129,8 @@ def layout_class_system(
     Inheritance parents are guaranteed to appear above their children
     (smaller Y).  Composition owners appear above/beside their parts.
     """
-    classes: List[Dict[str, Any]] = system_spec.get("classes", [])
-    relationships: List[Dict[str, Any]] = system_spec.get("relationships", [])
+    classes: list[dict[str, Any]] = system_spec.get("classes", [])
+    relationships: list[dict[str, Any]] = system_spec.get("relationships", [])
     if not classes:
         return system_spec
 
@@ -1139,13 +1139,13 @@ def layout_class_system(
     occupied = extract_occupied_rects(existing_model, "ClassDiagram")
 
     # --- Build lookup ---
-    class_names: Dict[str, Dict[str, Any]] = {
+    class_names: dict[str, dict[str, Any]] = {
         c.get("className", ""): c for c in classes
     }
     all_nodes = list(class_names.keys())
 
     # --- Compute element sizes ---
-    sizes: Dict[str, Tuple[int, int]] = {}
+    sizes: dict[str, tuple[int, int]] = {}
     for c in classes:
         name = c.get("className", "")
         sizes[name] = estimate_class_size(c)
@@ -1167,7 +1167,7 @@ def layout_class_system(
     node_layer = _sugiyama_assign_layers(all_nodes, successors, predecessors)
 
     # Build layers dict: layer_index -> [nodes]
-    layers: Dict[int, List[str]] = defaultdict(list)
+    layers: dict[int, list[str]] = defaultdict(list)
     for node, li in node_layer.items():
         layers[li].append(node)
     # Sort each layer for determinism
@@ -1215,7 +1215,7 @@ def layout_class_system(
     return system_spec
 
 
-def _deduplicate_layout_names(elements: List[Dict[str, Any]], name_key: str) -> None:
+def _deduplicate_layout_names(elements: list[dict[str, Any]], name_key: str) -> None:
     """Suffix duplicate element names in-place before layout.
 
     The system layouts key their lookups on ``{name: element}``. When two
@@ -1227,7 +1227,7 @@ def _deduplicate_layout_names(elements: List[Dict[str, Any]], name_key: str) -> 
     keeps its original name) — the best we can do for an inherently ambiguous
     spec.
     """
-    seen: Set[str] = set()
+    seen: set[str] = set()
     for el in elements:
         if not isinstance(el, dict):
             continue
@@ -1245,9 +1245,9 @@ def _deduplicate_layout_names(elements: List[Dict[str, Any]], name_key: str) -> 
 
 
 def layout_object_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign position to a single object element."""
     width, height = estimate_object_size(spec)
     occupied = extract_occupied_rects(existing_model, "ObjectDiagram")
@@ -1260,9 +1260,9 @@ def layout_object_single(
 
 
 def layout_object_system(
-    system_spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign positions to all objects in a complete object diagram.
 
     Uses a **Sugiyama-based hierarchical layout** algorithm with four phases:
@@ -1279,7 +1279,7 @@ def layout_object_system(
        positions, layout centered on origin, snapped to grid, overlaps
        resolved.
     """
-    objects: List[Dict[str, Any]] = system_spec.get("objects", [])
+    objects: list[dict[str, Any]] = system_spec.get("objects", [])
     if not objects:
         return system_spec
 
@@ -1287,19 +1287,19 @@ def layout_object_system(
     # name-keyed lookups below.
     _deduplicate_layout_names(objects, "objectName")
 
-    links: List[Dict[str, Any]] = system_spec.get("links", [])
+    links: list[dict[str, Any]] = system_spec.get("links", [])
     n_objects = len(objects)
     canvas_bounds = _dynamic_canvas_bounds(n_objects)
     occupied = extract_occupied_rects(existing_model, "ObjectDiagram")
 
     # --- Build lookup ---
-    obj_names: Dict[str, Dict[str, Any]] = {
+    obj_names: dict[str, dict[str, Any]] = {
         o.get("objectName", ""): o for o in objects
     }
     all_nodes = list(obj_names.keys())
 
     # --- Compute element sizes ---
-    sizes: Dict[str, Tuple[int, int]] = {}
+    sizes: dict[str, tuple[int, int]] = {}
     for obj in objects:
         name = obj.get("objectName", "")
         sizes[name] = estimate_object_size(obj)
@@ -1307,13 +1307,13 @@ def layout_object_system(
     # ================================================================
     # Phase 0: Graph Construction (manual — all links are associations)
     # ================================================================
-    successors: Dict[str, Set[str]] = defaultdict(set)
-    predecessors: Dict[str, Set[str]] = defaultdict(set)
-    adjacency: Dict[str, Set[str]] = {name: set() for name in obj_names}
-    directed_edges: List[Tuple[str, str, int]] = []
+    successors: dict[str, set[str]] = defaultdict(set)
+    predecessors: dict[str, set[str]] = defaultdict(set)
+    adjacency: dict[str, set[str]] = {name: set() for name in obj_names}
+    directed_edges: list[tuple[str, str, int]] = []
 
     # Compute degree for heuristic direction (higher-degree node on top)
-    degree: Dict[str, int] = defaultdict(int)
+    degree: dict[str, int] = defaultdict(int)
     for link in links:
         src = link.get("source", "")
         tgt = link.get("target", "")
@@ -1353,7 +1353,7 @@ def layout_object_system(
     node_layer = _sugiyama_assign_layers(all_nodes, successors, predecessors)
 
     # Build layers dict: layer_index -> [nodes]
-    layers: Dict[int, List[str]] = defaultdict(list)
+    layers: dict[int, list[str]] = defaultdict(list)
     for node, li in node_layer.items():
         layers[li].append(node)
     # Sort each layer for determinism
@@ -1364,7 +1364,7 @@ def layout_object_system(
     # Phase 3: Crossing Minimization
     # ================================================================
     # Object diagrams have no inheritance, so parent_of is empty
-    parent_of: Dict[str, str] = {}
+    parent_of: dict[str, str] = {}
     layers = _sugiyama_minimize_crossings(
         layers, successors, predecessors, parent_of, num_sweeps=8,
     )
@@ -1374,7 +1374,7 @@ def layout_object_system(
     # ================================================================
     # Object diagrams have no inheritance or composition, so both
     # parent_of and owner_of are empty dicts.
-    owner_of: Dict[str, str] = {}
+    owner_of: dict[str, str] = {}
     positions = _sugiyama_assign_coordinates(
         layers, sizes, parent_of, owner_of,
         default_size=(OBJECT_WIDTH, OBJECT_MIN_HEIGHT),
@@ -1407,9 +1407,9 @@ def layout_object_system(
 
 
 def layout_state_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign position to a single state element."""
     width, height = estimate_state_size(spec)
     occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
@@ -1422,9 +1422,9 @@ def layout_state_single(
 
 
 def layout_state_system(
-    system_spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign positions to a complete state machine using Sugiyama hierarchical layout.
 
     Uses the same four-phase Sugiyama algorithm as ``layout_class_system``,
@@ -1443,7 +1443,7 @@ def layout_state_system(
        positions, layout centered on origin, snapped to grid, overlaps
        resolved against existing canvas elements.
     """
-    states: List[Dict[str, Any]] = system_spec.get("states", [])
+    states: list[dict[str, Any]] = system_spec.get("states", [])
     if not states:
         return system_spec
 
@@ -1451,21 +1451,21 @@ def layout_state_system(
     # name-keyed lookups below.
     _deduplicate_layout_names(states, "stateName")
 
-    transitions: List[Dict[str, Any]] = system_spec.get("transitions", [])
+    transitions: list[dict[str, Any]] = system_spec.get("transitions", [])
     n_states = len(states)
     canvas_bounds = _dynamic_canvas_bounds(n_states)
 
     occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
 
     # --- Build state lookup ---
-    state_names: Dict[str, Dict[str, Any]] = {
+    state_names: dict[str, dict[str, Any]] = {
         s.get("stateName", ""): s for s in states
     }
     all_nodes = list(state_names.keys())
 
     # --- Categorize states ---
-    initial_states: List[str] = []
-    final_states: List[str] = []
+    initial_states: list[str] = []
+    final_states: list[str] = []
     for s in states:
         name = s.get("stateName", "")
         stype = s.get("stateType", "regular")
@@ -1475,7 +1475,7 @@ def layout_state_system(
             final_states.append(name)
 
     # --- Compute element sizes ---
-    sizes: Dict[str, Tuple[int, int]] = {}
+    sizes: dict[str, tuple[int, int]] = {}
     for s in states:
         name = s.get("stateName", "")
         sizes[name] = estimate_state_size(s)
@@ -1483,9 +1483,9 @@ def layout_state_system(
     # ================================================================
     # Phase 0: Graph Construction (from transitions)
     # ================================================================
-    successors: Dict[str, Set[str]] = defaultdict(set)
-    predecessors: Dict[str, Set[str]] = defaultdict(set)
-    directed_edges: List[Tuple[str, str, int]] = []
+    successors: dict[str, set[str]] = defaultdict(set)
+    predecessors: dict[str, set[str]] = defaultdict(set)
+    directed_edges: list[tuple[str, str, int]] = []
 
     for t in transitions:
         src = t.get("source", "")
@@ -1524,7 +1524,7 @@ def layout_state_system(
                 node_layer[name] = final_layer
 
     # Build layers dict: layer_index -> [nodes]
-    layers: Dict[int, List[str]] = defaultdict(list)
+    layers: dict[int, list[str]] = defaultdict(list)
     for node, li in node_layer.items():
         layers[li].append(node)
     # Sort each layer for determinism
@@ -1574,7 +1574,7 @@ def layout_state_system(
     return system_spec
 
 
-def agent_intents_on_canvas(existing_model: Optional[Dict[str, Any]]) -> bool:
+def agent_intents_on_canvas(existing_model: dict[str, Any] | None) -> bool:
     """True when the existing agent model is in the old format that keeps
     intents as canvas elements (``model["elements"]``).
 
@@ -1593,9 +1593,9 @@ def agent_intents_on_canvas(existing_model: Optional[Dict[str, Any]]) -> bool:
 
 
 def layout_agent_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign position to a single agent diagram element."""
     elem_type = spec.get("type", "state")
     if elem_type == "intent" and not agent_intents_on_canvas(existing_model):
@@ -1619,9 +1619,9 @@ def layout_agent_single(
 
 
 def layout_agent_system(
-    system_spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign positions to a complete agent diagram.
 
     Uses a **two-band hybrid layout** designed specifically for agent
@@ -1636,8 +1636,8 @@ def layout_agent_system(
     This avoids the problems of pure Sugiyama on cyclic agent graphs
     where intents get scattered among state layers.
     """
-    states_list: List[Dict[str, Any]] = system_spec.get("states", [])
-    all_intents: List[Dict[str, Any]] = system_spec.get("intents", [])
+    states_list: list[dict[str, Any]] = system_spec.get("states", [])
+    all_intents: list[dict[str, Any]] = system_spec.get("intents", [])
     if agent_intents_on_canvas(existing_model):
         intents_list = all_intents
     else:
@@ -1645,8 +1645,8 @@ def layout_agent_system(
         for intent in all_intents:
             if isinstance(intent, dict):
                 intent.pop("position", None)
-    initial_nodes: List[Dict[str, Any]] = system_spec.get("initialNodes", [])
-    agent_transitions: List[Dict[str, Any]] = system_spec.get("transitions", [])
+    initial_nodes: list[dict[str, Any]] = system_spec.get("initialNodes", [])
+    agent_transitions: list[dict[str, Any]] = system_spec.get("transitions", [])
     has_initial = bool(system_spec.get("hasInitialNode", False))
 
     n_total = len(states_list) + len(intents_list) + len(initial_nodes)
@@ -1659,7 +1659,7 @@ def layout_agent_system(
     occupied = extract_occupied_rects(existing_model, "AgentDiagram")
 
     # --- Build unified lookup: name -> spec dict for every element ---
-    element_lookup: Dict[str, Dict[str, Any]] = {}
+    element_lookup: dict[str, dict[str, Any]] = {}
     for node in initial_nodes:
         name = node.get("name", node.get("stateName", ""))
         if name:
@@ -1687,8 +1687,8 @@ def layout_agent_system(
         return system_spec
 
     # --- Compute sizes for all elements ---
-    sizes: Dict[str, Tuple[int, int]] = {}
-    intent_name_set: Set[str] = set()
+    sizes: dict[str, tuple[int, int]] = {}
+    intent_name_set: set[str] = set()
     for intent in intents_list:
         iname = intent.get("intentName", intent.get("name", ""))
         if iname:
@@ -1704,17 +1704,17 @@ def layout_agent_system(
             sizes[name] = estimate_agent_element_size({"type": "state", **spec})
 
     # --- Separate elements into bands ---
-    initial_name: Optional[str] = None
+    initial_name: str | None = None
     if has_initial and "initial" in element_lookup:
         initial_name = "initial"
 
-    intent_names_ordered: List[str] = []
+    intent_names_ordered: list[str] = []
     for intent in intents_list:
         iname = intent.get("intentName", intent.get("name", ""))
         if iname and iname in element_lookup:
             intent_names_ordered.append(iname)
 
-    state_names: List[str] = []
+    state_names: list[str] = []
     for state in states_list:
         sname = state.get("stateName", state.get("name", ""))
         if sname and sname in element_lookup:
@@ -1724,7 +1724,7 @@ def layout_agent_system(
     # Band 1: Intent band — initial node + intents in a horizontal row
     # ================================================================
     intent_h_gap = 60
-    band1_positions: Dict[str, Tuple[int, int]] = {}
+    band1_positions: dict[str, tuple[int, int]] = {}
     band1_max_h = 0
 
     # Place initial node at (0, 0) — it will be on its own row or
@@ -1765,7 +1765,7 @@ def layout_agent_system(
     band2_v_gap = 80  # gap between intent band and state band
 
     # Find the initial state (target of the initial -> state transition)
-    initial_state_name: Optional[str] = None
+    initial_state_name: str | None = None
     for t in agent_transitions:
         src = t.get("source", "")
         tgt = t.get("target", "")
@@ -1773,14 +1773,14 @@ def layout_agent_system(
             initial_state_name = tgt
             break
 
-    band2_positions: Dict[str, Tuple[int, int]] = {}
+    band2_positions: dict[str, tuple[int, int]] = {}
     if state_names:
         # Build state-only subgraph (skip transitions involving "initial",
         # skip self-loops, skip intents)
         state_set = set(state_names)
-        state_successors: Dict[str, Set[str]] = defaultdict(set)
-        state_predecessors: Dict[str, Set[str]] = defaultdict(set)
-        state_edges: List[Tuple[str, str, int]] = []
+        state_successors: dict[str, set[str]] = defaultdict(set)
+        state_predecessors: dict[str, set[str]] = defaultdict(set)
+        state_edges: list[tuple[str, str, int]] = []
 
         for t in agent_transitions:
             src = t.get("source", "")
@@ -1813,7 +1813,7 @@ def layout_agent_system(
                     state_layer[sn] -= init_layer
 
         # Build layers dict
-        state_layers: Dict[int, List[str]] = defaultdict(list)
+        state_layers: dict[int, list[str]] = defaultdict(list)
         for sname, li in state_layer.items():
             state_layers[li].append(sname)
         for li in state_layers:
@@ -1856,7 +1856,7 @@ def layout_agent_system(
     # ================================================================
     # Combine bands: place band 2 below band 1 with absolute offsets
     # ================================================================
-    all_positions: Dict[str, Tuple[int, int]] = {}
+    all_positions: dict[str, tuple[int, int]] = {}
 
     # Band 1 is already positioned starting at y=0.
     all_positions.update(band1_positions)
@@ -1926,9 +1926,9 @@ def layout_agent_system(
 # ---------------------------------------------------------------------------
 
 def layout_user_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign position to a single user-profile box."""
     width, height = estimate_object_size(spec)
     occupied = extract_occupied_rects(existing_model, "UserDiagram")
@@ -1941,9 +1941,9 @@ def layout_user_single(
 
 
 def layout_user_system(
-    system_spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any],
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Assign positions to a complete user-profile model.
 
     Reuses :func:`layout_object_system` by aliasing each profile's
@@ -1976,11 +1976,11 @@ def layout_user_system(
 # ---------------------------------------------------------------------------
 
 def apply_layout(
-    spec: Dict[str, Any],
+    spec: dict[str, Any],
     diagram_type: str,
     mode: str = "single",
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    existing_model: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """High-level dispatcher: pick the right layout function.
 
     Parameters

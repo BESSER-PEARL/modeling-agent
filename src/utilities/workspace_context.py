@@ -9,13 +9,14 @@ diagram, existing layout, and session history.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from baf.core.session import Session
 
-from protocol.types import AssistantRequest
 from common.session_keys import SESSION_ACTION_HISTORY
+from protocol.types import AssistantRequest
+
 from .model_context import compact_model_summary, detailed_model_summary
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ def build_workspace_context_block(
     - Cross-diagram reference (for StateMachine/Object/GUI — consistency)
     - Non-empty diagram types in the project (so the LLM knows what's available)
     """
-    lines: List[str] = []
+    lines: list[str] = []
     lines.append(f"Target diagram type: {target_diagram_type}")
 
     # Detailed model summary — the LLM needs this to know what's on the canvas
@@ -54,7 +55,7 @@ def build_workspace_context_block(
                 lines.append(cross_ref)
 
             # Only list non-empty diagrams (empty ones are noise)
-            non_empty: List[str] = []
+            non_empty: list[str] = []
             for dt, payload in diagrams.items():
                 summary = ""
                 if isinstance(payload, list) and payload:
@@ -76,8 +77,8 @@ def build_workspace_context_block(
 
 def _build_cross_diagram_reference(
     target_diagram_type: str,
-    diagrams: Dict[str, Any],
-    context: Optional[Any] = None,
+    diagrams: dict[str, Any],
+    context: Any | None = None,
 ) -> str:
     """Build cross-diagram reference context.
 
@@ -146,7 +147,7 @@ _MAX_HISTORY_ENTRIES = 15
 
 def record_session_action(session: Session, action_summary: str) -> None:
     """Record a completed action in session history for LLM context."""
-    history: List[str] = session.get(SESSION_ACTION_HISTORY) or []
+    history: list[str] = session.get(SESSION_ACTION_HISTORY) or []
     history.append(action_summary)
     if len(history) > _MAX_HISTORY_ENTRIES:
         history = history[-_MAX_HISTORY_ENTRIES:]

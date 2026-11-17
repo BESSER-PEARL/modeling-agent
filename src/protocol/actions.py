@@ -10,7 +10,7 @@ order of the literals they replace (``json.dumps`` keeps insertion order).
 """
 
 from enum import StrEnum
-from typing import Any, Dict
+from typing import Any
 
 
 class Action(StrEnum):
@@ -45,12 +45,12 @@ class Action(StrEnum):
     AGENT_REPLY_STR = "agent_reply_str"
 
 
-def assistant_message(message: Any, **fields: Any) -> Dict[str, Any]:
+def assistant_message(message: Any, **fields: Any) -> dict[str, Any]:
     """``{"action": "assistant_message", "message": ..., **fields}``."""
     return {"action": Action.ASSISTANT_MESSAGE, "message": message, **fields}
 
 
-def inject_element(element: Dict[str, Any], diagram_type: str, message: str) -> Dict[str, Any]:
+def inject_element(element: dict[str, Any], diagram_type: str, message: str) -> dict[str, Any]:
     """One element added to the canvas."""
     return {
         "action": Action.INJECT_ELEMENT,
@@ -61,8 +61,8 @@ def inject_element(element: Dict[str, Any], diagram_type: str, message: str) -> 
 
 
 def inject_complete_system(
-    system_spec: Dict[str, Any], diagram_type: str, message: str, **fields: Any,
-) -> Dict[str, Any]:
+    system_spec: dict[str, Any], diagram_type: str, message: str, **fields: Any,
+) -> dict[str, Any]:
     """A whole diagram injected from a system spec."""
     return {
         "action": Action.INJECT_COMPLETE_SYSTEM,
@@ -73,7 +73,7 @@ def inject_complete_system(
     }
 
 
-def model_reply(action: Action, diagram_type: str, model: Dict[str, Any], message: str) -> Dict[str, Any]:
+def model_reply(action: Action, diagram_type: str, model: dict[str, Any], message: str) -> dict[str, Any]:
     """A reply carrying the editor model itself (Quantum Circuit, GUI): *action*
     is ``inject_element``, ``inject_complete_system`` or ``modify_model``."""
     return {"action": action, "diagramType": diagram_type, "model": model, "message": message}

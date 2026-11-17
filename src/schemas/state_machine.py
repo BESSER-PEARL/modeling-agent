@@ -5,7 +5,7 @@ Field descriptions are used by OpenAI Structured Outputs to guide generation.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -20,15 +20,15 @@ class StateSpec(BaseModel):
         default="regular",
         description="State type: initial, final, or regular.",
     )
-    entryAction: Optional[str] = Field(
+    entryAction: str | None = Field(
         default=None,
         description="Action executed once when entering this state.",
     )
-    exitAction: Optional[str] = Field(
+    exitAction: str | None = Field(
         default=None,
         description="Action executed once when leaving this state.",
     )
-    doActivity: Optional[str] = Field(
+    doActivity: str | None = Field(
         default=None,
         description="Ongoing activity while the state is active.",
     )
@@ -41,15 +41,15 @@ class TransitionSpec(BaseModel):
     target: str = Field(
         description="Target state name.",
     )
-    trigger: Optional[str] = Field(
+    trigger: str | None = Field(
         default=None,
         description="Event that causes this transition, as a camelCase verb phrase.",
     )
-    guard: Optional[str] = Field(
+    guard: str | None = Field(
         default=None,
         description="Boolean condition that must be true for the transition to fire.",
     )
-    effect: Optional[str] = Field(
+    effect: str | None = Field(
         default=None,
         description="Side-effect action executed when the transition fires.",
     )
@@ -66,15 +66,15 @@ class SingleStateSpec(BaseModel):
         default="regular",
         description="State type: initial, final, or regular.",
     )
-    entryAction: Optional[str] = Field(
+    entryAction: str | None = Field(
         default=None,
         description="Action executed once when entering this state.",
     )
-    exitAction: Optional[str] = Field(
+    exitAction: str | None = Field(
         default=None,
         description="Action executed once when leaving this state.",
     )
-    doActivity: Optional[str] = Field(
+    doActivity: str | None = Field(
         default=None,
         description="Ongoing activity while the state is active.",
     )
@@ -92,70 +92,70 @@ class SystemStateMachineSpec(BaseModel):
         default="",
         description="Descriptive name for the state machine.",
     )
-    states: List[StateSpec] = Field(
+    states: list[StateSpec] = Field(
         min_length=1,
         description="All states in the machine, including one initial and one final state.",
     )
-    transitions: List[TransitionSpec] = Field(
+    transitions: list[TransitionSpec] = Field(
         default_factory=list,
         description="Transitions connecting the states.",
     )
-    codeBlocks: List[StateCodeBlockSpec] = Field(default_factory=list, description="Python code blocks for state bodies.")
+    codeBlocks: list[StateCodeBlockSpec] = Field(default_factory=list, description="Python code blocks for state bodies.")
 
 
 # -- Modification schemas --
 
 class StateMachineModificationTarget(BaseModel):
-    stateName: Optional[str] = Field(
+    stateName: str | None = Field(
         default=None,
         description="Target state name for state modifications or removal.",
     )
-    sourceState: Optional[str] = Field(
+    sourceState: str | None = Field(
         default=None,
         description="Source state name for transition modifications.",
     )
-    targetState: Optional[str] = Field(
+    targetState: str | None = Field(
         default=None,
         description="Target state name for transition modifications.",
     )
 
 
 class StateMachineModificationChanges(BaseModel):
-    name: Optional[str] = Field(
+    name: str | None = Field(
         default=None,
         max_length=30,
         description="New name for rename operations (PascalCase, ONE word only).",
     )
-    stateType: Optional[Literal["initial", "final", "regular"]] = Field(
+    stateType: Literal["initial", "final", "regular"] | None = Field(
         default=None,
         description="State type for add_state: 'regular', 'initial', or 'final'.",
     )
-    entryAction: Optional[str] = Field(
+    entryAction: str | None = Field(
         default=None,
         description="Entry action for the state.",
     )
-    exitAction: Optional[str] = Field(
+    exitAction: str | None = Field(
         default=None,
         description="Exit action for the state.",
     )
-    doActivity: Optional[str] = Field(
+    doActivity: str | None = Field(
         default=None,
         description="Ongoing activity for the state.",
     )
-    trigger: Optional[str] = Field(
+    trigger: str | None = Field(
         default=None,
         description="Trigger event for a transition (camelCase verb phrase).",
     )
-    guard: Optional[str] = Field(
+    guard: str | None = Field(
         default=None,
         description="Guard condition for a transition.",
     )
-    effect: Optional[str] = Field(
+    effect: str | None = Field(
         default=None,
         description="Side-effect action for a transition.",
     )
-    code: Optional[str] = Field(default=None, description="Python code content for add_code_block")
-    language: Optional[str] = Field(default=None, description="Code language (default: python)")
+    code: str | None = Field(default=None, description="Python code content for add_code_block")
+    language: str | None = Field(default=None, description="Code language (default: python)")
 
 
 class StateMachineModification(BaseModel):
@@ -170,14 +170,14 @@ class StateMachineModification(BaseModel):
     target: StateMachineModificationTarget = Field(
         description="Identifies the element to modify.",
     )
-    changes: Optional[StateMachineModificationChanges] = Field(
+    changes: StateMachineModificationChanges | None = Field(
         default=None,
         description="Changes to apply. Required for all actions except remove_element.",
     )
 
 
 class StateMachineModificationResponse(BaseModel):
-    modifications: List[StateMachineModification] = Field(
+    modifications: list[StateMachineModification] = Field(
         min_length=1,
         description="List of modifications to apply to the state machine.",
     )

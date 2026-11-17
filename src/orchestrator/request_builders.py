@@ -5,21 +5,21 @@ Functions that create or re-target ``AssistantRequest`` objects for
 cross-diagram orchestration and code-generation workflows.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
+from protocol.actions import Action
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing.generation_signals import detect_generator_type
 from utilities.model_resolution import resolve_target_model
 
 from .workspace_orchestrator import resolve_diagram_id
-from protocol.actions import Action
 
 
 def build_request_for_target(
     base_request: AssistantRequest,
     target_diagram_type: str,
-    target_diagram_id: Optional[str] = None,
-    target_model: Optional[Dict[str, Any]] = None,
+    target_diagram_id: str | None = None,
+    target_model: dict[str, Any] | None = None,
 ) -> AssistantRequest:
     """Build a new AssistantRequest re-targeted to *target_diagram_type*."""
     resolved_diagram_id = target_diagram_id or resolve_diagram_id(base_request, target_diagram_type)
@@ -68,8 +68,8 @@ def build_request_for_target(
 def build_generation_request(
     base_request: AssistantRequest,
     generator_type: str,
-    config: Optional[Dict[str, Any]] = None,
-    message_override: Optional[str] = None,
+    config: dict[str, Any] | None = None,
+    message_override: str | None = None,
 ) -> AssistantRequest:
     """Build a synthetic AssistantRequest suitable for generation handlers."""
     config = config or {}
@@ -77,7 +77,7 @@ def build_generation_request(
     if override_message:
         message = override_message if detect_generator_type(override_message) else f"generate {generator_type} {override_message}"
     else:
-        inline_config: List[str] = []
+        inline_config: list[str] = []
         for key, value in config.items():
             if value is None:
                 continue

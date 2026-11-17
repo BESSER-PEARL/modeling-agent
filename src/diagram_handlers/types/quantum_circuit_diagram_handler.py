@@ -6,14 +6,19 @@ Handles generation of QuantumCircuitDiagram models.
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from ..core.base_handler import BaseDiagramHandler
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import quantum_circuit as quantum_prompts
-from schemas import SingleQuantumGateSpec, SystemQuantumCircuitSpec, QuantumModificationSpec
-from utilities.model_context import detailed_model_summary
 from protocol.actions import Action, model_reply
+from schemas import (
+    QuantumModificationSpec,
+    SingleQuantumGateSpec,
+    SystemQuantumCircuitSpec,
+)
+from utilities.model_context import detailed_model_summary
+
+from ..core.base_handler import BaseDiagramHandler
 
 DEFAULT_QUBITS = 5
 MAX_QUBITS = 12
@@ -133,7 +138,7 @@ GATE_SYMBOLS = {
 }
 
 # Default heights for multi-qubit gates (height > 1).
-MULTI_QUBIT_HEIGHTS: Dict[str, int] = {
+MULTI_QUBIT_HEIGHTS: dict[str, int] = {
     "SWAP": 2,
     "QFT": 2, "QFT_DAG": 2,
     "PHASE_GRADIENT": 2, "PHASE_GRADIENT_DAG": 2,
@@ -169,7 +174,7 @@ def _normalize_qubit_count(value: Any, fallback: int = DEFAULT_QUBITS) -> int:
     return min(parsed, MAX_QUBITS)
 
 
-def _default_quantum_model(qubit_count: int = DEFAULT_QUBITS) -> Dict[str, Any]:
+def _default_quantum_model(qubit_count: int = DEFAULT_QUBITS) -> dict[str, Any]:
     return {
         "cols": [],
         "gates": [],
@@ -180,7 +185,7 @@ def _default_quantum_model(qubit_count: int = DEFAULT_QUBITS) -> Dict[str, Any]:
     }
 
 
-def _normalize_quantum_model(candidate: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _normalize_quantum_model(candidate: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(candidate, dict):
         return _default_quantum_model()
 
@@ -210,7 +215,7 @@ def _normalize_quantum_model(candidate: Optional[Dict[str, Any]]) -> Dict[str, A
     return model
 
 
-_GATE_ALIASES: Dict[str, str] = {
+_GATE_ALIASES: dict[str, str] = {
     # Controlled gates
     "CX": "CNOT", "CNOT": "CNOT",
     "CZ": "CZ", "CONTROLLED_Z": "CZ",
@@ -255,18 +260,18 @@ def _normalize_gate_name(value: Any) -> str:
     return _GATE_ALIASES.get(normalized, normalized)
 
 
-def _ensure_column(cols: List[List[Any]], index: int, qubit_count: int) -> None:
+def _ensure_column(cols: list[list[Any]], index: int, qubit_count: int) -> None:
     while len(cols) <= index:
         cols.append([1] * qubit_count)
 
 
-def _place_symbol(col: List[Any], row: int, symbol: Any) -> None:
+def _place_symbol(col: list[Any], row: int, symbol: Any) -> None:
     if row < 0 or row >= len(col):
         return
     col[row] = symbol
 
 
-def _operation_to_placements(operation: Dict[str, Any]) -> Tuple[Optional[int], List[Tuple[int, Any]], Optional[Dict[str, Any]]]:
+def _operation_to_placements(operation: dict[str, Any]) -> tuple[int | None, list[tuple[int, Any]], dict[str, Any] | None]:
     """Convert a high-level operation dict into concrete (row, symbol) placements.
 
     Returns ``(column_or_None, placements, gate_metadata_or_None)`` where
@@ -359,11 +364,11 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
 
     def _apply_operations(
         self,
-        model: Dict[str, Any],
-        operations: List[Dict[str, Any]],
+        model: dict[str, Any],
+        operations: list[dict[str, Any]],
         append: bool,
-        qubit_count_hint: Optional[int] = None,
-    ) -> Dict[str, Any]:
+        qubit_count_hint: int | None = None,
+    ) -> dict[str, Any]:
         normalized = _normalize_quantum_model(model)
         existing_cols = normalized.get("cols", []) if append else []
 
@@ -379,14 +384,14 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         qubit_count = _normalize_qubit_count(qubit_count_hint, fallback=max(max_row + 1, 1))
         qubit_count = max(qubit_count, max_row + 1, 1)
 
-        cols: List[List[Any]] = []
+        cols: list[list[Any]] = []
         for col in existing_cols:
             if isinstance(col, list):
                 normalized_col = col[:qubit_count] + ([1] * max(0, qubit_count - len(col)))
                 cols.append(normalized_col)
 
         next_free_column = len(cols)
-        gate_metadata: Dict[str, Any] = normalized.get("gateMetadata", {}) if append else {}
+        gate_metadata: dict[str, Any] = normalized.get("gateMetadata", {}) if append else {}
 
         measured_rows: set[int] = set()
         for op in operations:
@@ -414,12 +419,12 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         normalized["gateMetadata"] = gate_metadata
         return normalized
 
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> str:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> str:
         return self.get_system_prompt()
 
     def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         prompt = prepared
 
         # Single element → SMALL generation tier (latency-sensitive).
@@ -485,13 +490,13 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         header = quantum_prompts.ALGORITHM_TEMPLATES_HEADER
         return header + "\n\n".join(templates)
 
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         algorithm_section = self._select_algorithm_templates(user_request)
         return quantum_prompts.complete_system_prompt(algorithm_section), f"User Request: {user_request}"
 
     def _build_system(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
@@ -529,7 +534,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             ),
         )
 
-    def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Tuple[Dict[str, Any], str, str]:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple[dict[str, Any], str, str]:
         """``(base_model, context_block, system_prompt)``."""
         base_model = _normalize_quantum_model(current_model)
 
@@ -543,8 +548,8 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         return base_model, context_block, quantum_prompts.MODIFY_SYSTEM_PROMPT
 
     def _build_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         base_model, context_block, prompt = prepared
         user_prompt = f"User Request: {user_request}{context_block}"
         # Modification → SMALL generation tier (latency-sensitive).
@@ -575,7 +580,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             f"Quantum circuit **{action_label}** with {len(typed_operations)} operation(s). You can add more gates or change the circuit layout!",
         )
 
-    def _modification_crash_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:
+    def _modification_crash_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> dict[str, Any]:
         # Every reply carries the circuit being edited (here: unchanged).
         return model_reply(
             Action.MODIFY_MODEL,
@@ -584,7 +589,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             "I couldn't parse the requested modification, so the current circuit is unchanged. Try rephrasing, e.g. *'Add an X gate to qubit 1'*.",
         )
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         model = self._apply_operations(
             _default_quantum_model(qubit_count=2),
             [{"column": 0, "row": 0, "gate": "H"}],
@@ -597,7 +602,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             "I created a basic Hadamard gate as a starting point. Describe your circuit (e.g. *'Create a Bell state circuit'* or *'Apply H to qubit 0 then CNOT on qubits 0,1'*) for a more complex result!",
         )
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         model = self._apply_operations(
             _default_quantum_model(qubit_count=2),
             [

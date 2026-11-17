@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -14,11 +14,11 @@ class ObjectAttributeSpec(BaseModel):
     value: str = Field(
         description="Concrete example value for this attribute (e.g. 'John Doe', '99.99')."
     )
-    attributeId: Optional[str] = Field(
+    attributeId: str | None = Field(
         default=None,
         description="Element id of this attribute in the reference class diagram."
     )
-    type: Optional[str] = Field(
+    type: str | None = Field(
         default=None,
         description="Attribute type from the reference class (populated server-side)."
     )
@@ -36,17 +36,17 @@ class SingleObjectSpec(BaseModel):
         max_length=30,
         description="Class this object instantiates, matching the reference class diagram."
     )
-    classId: Optional[str] = Field(
+    classId: str | None = Field(
         default=None,
         description="Element id of the class in the reference class diagram."
     )
-    attributes: List[ObjectAttributeSpec] = Field(
+    attributes: list[ObjectAttributeSpec] = Field(
         default_factory=list,
         description="Attribute name/value pairs for this object instance."
     )
 
     @model_validator(mode='after')
-    def object_name_must_differ_from_class(self) -> 'SingleObjectSpec':
+    def object_name_must_differ_from_class(self) -> SingleObjectSpec:
         """Auto-fix objectName if it matches className (e.g., 'Order' → 'order1')."""
         if self.objectName.lower() == self.className.lower():
             self.objectName = f"{self.className[0].lower()}{self.className[1:]}1"
@@ -60,7 +60,7 @@ class ObjectLinkSpec(BaseModel):
     target: str = Field(
         description="Target object name."
     )
-    relationshipType: Optional[str] = Field(
+    relationshipType: str | None = Field(
         default=None,
         description="Relationship type or name (e.g. 'association', 'placedBy')."
     )
@@ -72,11 +72,11 @@ class SystemObjectSpec(BaseModel):
         default="",
         description="Descriptive name for the object diagram."
     )
-    objects: List[SingleObjectSpec] = Field(
+    objects: list[SingleObjectSpec] = Field(
         min_length=1,
         description="Object instances in the diagram."
     )
-    links: List[ObjectLinkSpec] = Field(
+    links: list[ObjectLinkSpec] = Field(
         default_factory=list,
         description="Links between objects representing relationships."
     )
@@ -85,35 +85,35 @@ class SystemObjectSpec(BaseModel):
 # -- Modification schemas --
 
 class ObjectModificationTarget(BaseModel):
-    objectName: Optional[str] = Field(
+    objectName: str | None = Field(
         default=None,
         description="Object name to modify or remove."
     )
-    attributeName: Optional[str] = Field(
+    attributeName: str | None = Field(
         default=None,
         description="Attribute name to modify on the target object."
     )
-    sourceObject: Optional[str] = Field(
+    sourceObject: str | None = Field(
         default=None,
         description="Source object name for link operations."
     )
-    targetObject: Optional[str] = Field(
+    targetObject: str | None = Field(
         default=None,
         description="Target object name for link operations."
     )
 
 class ObjectModificationChanges(BaseModel):
-    objectName: Optional[str] = Field(
+    objectName: str | None = Field(
         default=None,
         max_length=30,
         description="New or renamed object name in lowerCamelCase."
     )
-    className: Optional[str] = Field(
+    className: str | None = Field(
         default=None,
         max_length=30,
         description="Class name for add_object."
     )
-    classId: Optional[str] = Field(
+    classId: str | None = Field(
         default=None,
         description=(
             "Element id of the class this object instantiates, taken from the "
@@ -121,15 +121,15 @@ class ObjectModificationChanges(BaseModel):
             "update panel can link the object to its class definition."
         )
     )
-    attributes: Optional[List[ObjectAttributeSpec]] = Field(
+    attributes: list[ObjectAttributeSpec] | None = Field(
         default=None,
         description="Attributes with concrete values for add_object."
     )
-    value: Optional[str] = Field(
+    value: str | None = Field(
         default=None,
         description="New attribute value to set."
     )
-    relationshipType: Optional[str] = Field(
+    relationshipType: str | None = Field(
         default=None,
         description="Relationship type for a new or modified link."
     )
@@ -146,13 +146,13 @@ class ObjectModification(BaseModel):
     target: ObjectModificationTarget = Field(
         description="Identifies the element to modify."
     )
-    changes: Optional[ObjectModificationChanges] = Field(
+    changes: ObjectModificationChanges | None = Field(
         default=None,
         description="Changes to apply. Not needed for remove_element."
     )
 
 class ObjectModificationResponse(BaseModel):
-    modifications: List[ObjectModification] = Field(
+    modifications: list[ObjectModification] = Field(
         min_length=1,
         description="List of modifications to apply to the object diagram."
     )

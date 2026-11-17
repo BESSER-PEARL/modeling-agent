@@ -17,7 +17,7 @@ emitted by the agent.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -82,7 +82,7 @@ class BPMNNodeSpec(BaseModel):
             "more), 'task' (an activity/step), or 'gateway' (a branch/merge)."
         ),
     )
-    taskType: Optional[_TASK_TYPE] = Field(
+    taskType: _TASK_TYPE | None = Field(
         default="default",
         description=(
             "For type='task' only. 'user' = performed by a person, 'service' = "
@@ -90,7 +90,7 @@ class BPMNNodeSpec(BaseModel):
             "automated script, 'business-rule' = decision rule. Default 'default'."
         ),
     )
-    gatewayType: Optional[_GATEWAY_TYPE] = Field(
+    gatewayType: _GATEWAY_TYPE | None = Field(
         default="exclusive",
         description=(
             "For type='gateway' only. 'exclusive' = one branch (XOR decision), "
@@ -98,7 +98,7 @@ class BPMNNodeSpec(BaseModel):
             "more (OR). Default 'exclusive'."
         ),
     )
-    poolId: Optional[str] = Field(
+    poolId: str | None = Field(
         default=None,
         description=(
             "Id of the pool (participant) this node belongs to, matching one of the "
@@ -107,7 +107,7 @@ class BPMNNodeSpec(BaseModel):
             "process with no pools (the common case)."
         ),
     )
-    laneId: Optional[str] = Field(
+    laneId: str | None = Field(
         default=None,
         description=(
             "Id of the lane (role/department) within poolId this node belongs to, "
@@ -115,7 +115,7 @@ class BPMNNodeSpec(BaseModel):
             "that declares lanes, start/end events and gateways included; null otherwise."
         ),
     )
-    owner: Optional[str] = Field(
+    owner: str | None = Field(
         default=None,
         description=(
             "WME ownership field for lane-contained nodes. When laneId is set and valid, "
@@ -125,14 +125,14 @@ class BPMNNodeSpec(BaseModel):
     )
     # Agentic task and gateway attributes. Each is meaningful only for its
     # node type; one shared node schema keeps a single complete-system payload.
-    isAgentic: Optional[bool] = Field(
+    isAgentic: bool | None = Field(
         default=None,
         description=(
             "Task or gateway: true when an AI agent performs the task, or when the "
             "gateway splits/merges agent work. Null for an ordinary BPMN node."
         ),
     )
-    reflectionMode: Optional[_REFLECTION_MODE] = Field(
+    reflectionMode: _REFLECTION_MODE | None = Field(
         default=None,
         description=(
             "Agentic task only: how its output is reviewed. 'none', 'self' (the agent "
@@ -140,27 +140,27 @@ class BPMNNodeSpec(BaseModel):
             "reflectionReviewerLaneId) or 'human' (a person reviews it)."
         ),
     )
-    reflectionReviewerLaneId: Optional[str] = Field(
+    reflectionReviewerLaneId: str | None = Field(
         default=None,
         description=(
             "Agentic task with reflectionMode='cross' only: the lanes[].id of the "
             "reviewing agent lane. Must be a lane declared in pools; null otherwise."
         ),
     )
-    trustScore: Optional[int] = Field(
+    trustScore: int | None = Field(
         default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
     )
-    agentDiagramRef: Optional[str] = Field(
+    agentDiagramRef: str | None = Field(
         default=None, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
-    gatewayRole: Optional[_GATEWAY_ROLE] = Field(
+    gatewayRole: _GATEWAY_ROLE | None = Field(
         default=None,
         description=(
             "Agentic gateway only: 'diverging' when it fans work out to agents, "
             "'merging' when it combines their results."
         ),
     )
-    governancePolicy: Optional[_GOV_POLICY] = Field(
+    governancePolicy: _GOV_POLICY | None = Field(
         default=None, description=_GOV_POLICY_DESCRIPTION + " Null on every other node.",
     )
 
@@ -186,17 +186,17 @@ class BPMNLaneSpec(BaseModel):
             "than a person or department."
         ),
     )
-    role: Optional[_AGENT_ROLE] = Field(
+    role: _AGENT_ROLE | None = Field(
         default=None,
         description=(
             "Agentic lane only: 'solution' for an agent that does the work, "
             "'supervision' for an agent that oversees or approves other agents."
         ),
     )
-    trustScore: Optional[int] = Field(
+    trustScore: int | None = Field(
         default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
     )
-    multiplicity: Optional[int] = Field(
+    multiplicity: int | None = Field(
         default=None,
         ge=1,
         description=(
@@ -204,7 +204,7 @@ class BPMNLaneSpec(BaseModel):
             "agent work in parallel (e.g. 3 reviewers). Integer >= 1."
         ),
     )
-    agentDiagramRef: Optional[str] = Field(
+    agentDiagramRef: str | None = Field(
         default=None, max_length=100, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
 
@@ -223,7 +223,7 @@ class BPMNPoolSpec(BaseModel):
         max_length=60,
         description="Participant/organization display name (e.g. 'Customer', 'Warehouse System').",
     )
-    lanes: List[BPMNLaneSpec] = Field(
+    lanes: list[BPMNLaneSpec] = Field(
         default_factory=list,
         description=(
             "Optional role/department lanes inside this pool. Leave empty if the "
@@ -235,7 +235,7 @@ class BPMNPoolSpec(BaseModel):
 class BPMNFlowSpec(BaseModel):
     source: str = Field(description="Source node id.")
     target: str = Field(description="Target node id.")
-    name: Optional[str] = Field(
+    name: str | None = Field(
         default="",
         max_length=40,
         description=(
@@ -277,7 +277,7 @@ class SystemBPMNSpec(BaseModel):
         default="",
         description="Descriptive name for the process (e.g. 'Order Handling').",
     )
-    nodes: List[BPMNNodeSpec] = Field(
+    nodes: list[BPMNNodeSpec] = Field(
         min_length=1,
         description=(
             "All flow nodes. Include exactly one startEvent, at least one "
@@ -285,7 +285,7 @@ class SystemBPMNSpec(BaseModel):
             "parallel splits."
         ),
     )
-    flows: List[BPMNFlowSpec] = Field(
+    flows: list[BPMNFlowSpec] = Field(
         default_factory=list,
         description=(
             "Flows connecting the nodes by id. Every node except the start has "
@@ -295,7 +295,7 @@ class SystemBPMNSpec(BaseModel):
             "type yourself."
         ),
     )
-    pools: List[BPMNPoolSpec] = Field(
+    pools: list[BPMNPoolSpec] = Field(
         default_factory=list,
         description=(
             "Participants/organizations — only when the request involves 2+ "
@@ -305,7 +305,7 @@ class SystemBPMNSpec(BaseModel):
             "for a single-actor flat process (the common case)."
         ),
     )
-    dataObjects: List[BPMNDataObjectSpec] = Field(
+    dataObjects: list[BPMNDataObjectSpec] = Field(
         default_factory=list,
         description=(
             "Data, documents or materials the request says a step uses or produces "
@@ -313,7 +313,7 @@ class SystemBPMNSpec(BaseModel):
             "them in nodes. Leave empty when the request names none."
         ),
     )
-    dataAssociations: List[BPMNDataAssociationSpec] = Field(
+    dataAssociations: list[BPMNDataAssociationSpec] = Field(
         default_factory=list,
         description=(
             "Connects each data object to the node that reads it (direction 'input') or "
@@ -325,7 +325,7 @@ class SystemBPMNSpec(BaseModel):
 # -- Modification schemas --
 
 class BPMNModificationTarget(BaseModel):
-    nodeId: Optional[str] = Field(
+    nodeId: str | None = Field(
         default=None,
         description=(
             "Apollon element id — the exact value inside [id] shown in the process context. "
@@ -333,7 +333,7 @@ class BPMNModificationTarget(BaseModel):
             "Resolved by the WME before falling back to nodeName."
         ),
     )
-    nodeName: Optional[str] = Field(
+    nodeName: str | None = Field(
         default=None,
         description=(
             "Existing node display name for modify_node / remove_element / add_* naming. "
@@ -341,89 +341,89 @@ class BPMNModificationTarget(BaseModel):
             "Also the new pool name for add_pool and the new lane name for add_swimlane."
         ),
     )
-    flowId: Optional[str] = Field(
+    flowId: str | None = Field(
         default=None,
         description="Id of a flow to remove (optional; remove_flow may use source/target instead).",
     )
-    poolName: Optional[str] = Field(
+    poolName: str | None = Field(
         default=None,
         description="Existing pool name or [id] for remove_pool.",
     )
-    swimlaneName: Optional[str] = Field(
+    swimlaneName: str | None = Field(
         default=None,
         description="Existing lane name or [id] for modify_swimlane / remove_swimlane.",
     )
 
 
 class BPMNModificationChanges(BaseModel):
-    name: Optional[str] = Field(
+    name: str | None = Field(
         default=None,
         max_length=60,
         description="New name for modify_node / modify_swimlane (rename), or the name for an added node.",
     )
-    taskType: Optional[_TASK_TYPE] = Field(
+    taskType: _TASK_TYPE | None = Field(
         default=None,
         description="Task type for add_task / modify_node.",
     )
-    gatewayType: Optional[_GATEWAY_TYPE] = Field(
+    gatewayType: _GATEWAY_TYPE | None = Field(
         default=None,
         description="Gateway type for add_gateway / modify_node.",
     )
-    eventKind: Optional[Literal["start", "end", "intermediate"]] = Field(
+    eventKind: Literal["start", "end", "intermediate"] | None = Field(
         default=None,
         description="Event kind for add_event.",
     )
-    source: Optional[str] = Field(
+    source: str | None = Field(
         default=None,
         description=(
             "Source node id (exact [id] from context) or name for add_flow / remove_flow. "
             "Use the id for unnamed nodes."
         ),
     )
-    target: Optional[str] = Field(
+    target: str | None = Field(
         default=None,
         description=(
             "Target node id (exact [id] from context) or name for add_flow / remove_flow. "
             "Use the id for unnamed nodes."
         ),
     )
-    label: Optional[str] = Field(
+    label: str | None = Field(
         default=None,
         max_length=40,
         description="Optional flow label for add_flow (branch condition).",
     )
     # Agentic attributes. The WME modifier keeps its `*_swimlane` action
     # spelling; generated pool specifications always use `lanes`.
-    role: Optional[_AGENT_ROLE] = Field(
+    role: _AGENT_ROLE | None = Field(
         default=None,
         description=(
             "Lane role for add_swimlane / modify_swimlane: 'solution' (does the work) "
             "or 'supervision' (oversees other agents)."
         ),
     )
-    isAgentic: Optional[bool] = Field(
+    isAgentic: bool | None = Field(
         default=None,
         description=(
             "add_swimlane / modify_swimlane / modify_node: mark the lane, task or "
             "gateway as agentic (true) or ordinary (false)."
         ),
     )
-    trustScore: Optional[int] = Field(
+    trustScore: int | None = Field(
         default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
     )
-    multiplicity: Optional[int] = Field(
+    multiplicity: int | None = Field(
         default=None,
         ge=1,
         description="add_swimlane / modify_swimlane: agent swarm size, an integer >= 1.",
     )
-    agentDiagramRef: Optional[str] = Field(
+    agentDiagramRef: str | None = Field(
         default=None, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
-    reflectionMode: Optional[_REFLECTION_MODE] = Field(
+    reflectionMode: _REFLECTION_MODE | None = Field(
         default=None,
         description="modify_node on an agentic task: 'none', 'self', 'cross' or 'human'.",
     )
-    reflectionReviewerLaneId: Optional[str] = Field(
+    reflectionReviewerLaneId: str | None = Field(
         default=None,
         description=(
             "modify_node on an agentic task with reflectionMode='cross': the [id] of "
@@ -431,18 +431,18 @@ class BPMNModificationChanges(BaseModel):
             "earlier add_swimlane of this response creates."
         ),
     )
-    gatewayRole: Optional[_GATEWAY_ROLE] = Field(
+    gatewayRole: _GATEWAY_ROLE | None = Field(
         default=None,
         description="modify_node on an agentic gateway: 'diverging' or 'merging'.",
     )
-    governancePolicy: Optional[_GOV_POLICY] = Field(
+    governancePolicy: _GOV_POLICY | None = Field(
         default=None, description="modify_node: " + _GOV_POLICY_DESCRIPTION,
     )
-    poolName: Optional[str] = Field(
+    poolName: str | None = Field(
         default=None,
         description="add_swimlane: the existing pool name or [id] the new lane goes into.",
     )
-    owner: Optional[str] = Field(
+    owner: str | None = Field(
         default=None,
         description=(
             "add_task / add_gateway / add_event / add_data_object: existing lane name or [id] "
@@ -458,7 +458,7 @@ class BPMNModification(BaseModel):
         "add_pool", "add_swimlane", "modify_swimlane", "remove_swimlane", "remove_pool",
     ] = Field(description="Action to perform.")
     target: BPMNModificationTarget = Field(description="Identifies the element to act on.")
-    changes: Optional[BPMNModificationChanges] = Field(
+    changes: BPMNModificationChanges | None = Field(
         default=None,
         description="Changes to apply. Required for all actions except remove_element.",
     )
@@ -467,7 +467,7 @@ class BPMNModification(BaseModel):
 class BPMNModificationResponse(BaseModel):
     # default_factory=list (not min_length=1) is intentional: when elementFound
     # is false the LLM returns an empty list, and Pydantic must accept that.
-    modifications: List[BPMNModification] = Field(
+    modifications: list[BPMNModification] = Field(
         default_factory=list,
         description="List of modifications to apply to the process. Empty when elementFound is false.",
     )

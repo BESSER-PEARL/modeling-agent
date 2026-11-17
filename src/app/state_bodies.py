@@ -12,65 +12,71 @@ import functools
 import json
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from baf.core.session import Session
 from baf.library.transition.events.base_events import ReceiveJSONEvent
 from baf.nlp.rag.rag import RAGMessage
 
-from common.agent_config import LLM_MAX_TOKENS_TEXT, LLM_TEXT_TEMPERATURE
-from conversation import agent_context as ctx
-from llm.model_config import MODEL_GENERATION_SMALL
-from llm.provider import LLMProvider
-from protocol.adapters import parse_assistant_request
-from protocol.types import AssistantRequest
-from protocol.message_limits import UserMessageTooLong
-from protocol.v4_to_v3 import ModelConversionError
-from memory import get_memory, memory_session_key
-from routing.generation_signals import remember_repo_recap
-from conversation.session_helpers import (
-    get_user_message,
-    reply_message,
-    reply_payload,
-    replay_last_reply,
-    stream_llm_response,
-    user_key_reply,
-    json_intent_matches,
-    json_no_intent_matched,
-)
 from app.confirmation import resume_pending
-from execution import execute_planned_operations
-from ingestion.file_handling import handle_file_attachments
-from conversation.suggestions import get_suggested_actions
-from diagram_handlers.registry.metadata import get_diagram_type_info
 from codegen.generation_handler import (
     handle_generation_request,
     should_route_to_generation,
 )
-from orchestrator import determine_target_diagram_type
-from prompts import describe_model as describe_prompts
-from prompts import fallback as fallback_prompts
-from prompts import modeling_help as help_prompts
-from prompts import uml_rag as uml_prompts
-from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
-from utilities.user_metamodel import format_user_metamodel_guide, is_user_profile_help
-from routing import guards
-from routing.intents import GENERATION_INTENT_NAME
+from common import pending_dialogs
+from common.agent_config import LLM_MAX_TOKENS_TEXT, LLM_TEXT_TEMPERATURE
 from common.session_keys import (
     HAS_GREETED,
     LAST_EXECUTED_DIAGRAM_TYPE,
     LAST_MATCHED_INTENT,
     UNIFIED_CLASSIFICATION,
 )
-from common import pending_dialogs
+from conversation import agent_context as ctx
 from conversation.reply_copy import (
     DECLINE_ACK as _DECLINE_ACK,
+)
+from conversation.reply_copy import (
     META_ANSWER as _META_ANSWER,
+)
+from conversation.reply_copy import (
     OUT_OF_SCOPE_REDIRECT as _OUT_OF_SCOPE_REDIRECT,
+)
+from conversation.reply_copy import (
     unsupported_editor_reply,
 )
-from routing.unified_classifier import get_or_classify
+from conversation.session_helpers import (
+    get_user_message,
+    json_intent_matches,
+    json_no_intent_matched,
+    replay_last_reply,
+    reply_message,
+    reply_payload,
+    stream_llm_response,
+    user_key_reply,
+)
+from conversation.suggestions import get_suggested_actions
+from diagram_handlers.registry.metadata import get_diagram_type_info
+from execution import execute_planned_operations
+from ingestion.file_handling import handle_file_attachments
+from llm.model_config import MODEL_GENERATION_SMALL
+from llm.provider import LLMProvider
+from memory import get_memory, memory_session_key
+from orchestrator import determine_target_diagram_type
+from prompts import describe_model as describe_prompts
+from prompts import fallback as fallback_prompts
+from prompts import modeling_help as help_prompts
+from prompts import uml_rag as uml_prompts
 from protocol.actions import Action
+from protocol.adapters import parse_assistant_request
+from protocol.message_limits import UserMessageTooLong
+from protocol.types import AssistantRequest
+from protocol.v4_to_v3 import ModelConversionError
+from routing import guards
+from routing.generation_signals import remember_repo_recap
+from routing.intents import GENERATION_INTENT_NAME
+from routing.unified_classifier import get_or_classify
+from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
+from utilities.user_metamodel import format_user_metamodel_guide, is_user_profile_help
 
 try:
     from llm.provider import get_provider as _get_llm_provider
@@ -158,7 +164,7 @@ def _ensure_unified_classification(session: Session) -> bool:
     return False
 
 
-def _common_preamble(session: Session) -> Optional[AssistantRequest]:
+def _common_preamble(session: Session) -> AssistantRequest | None:
     """Run the shared preamble checks for every state body.
 
     Returns the parsed :class:`AssistantRequest` if the message should be
@@ -307,7 +313,7 @@ _QUICK_RESPONSES = {
     ),
 }
 
-def _check_quick_response(message: str) -> Optional[str]:
+def _check_quick_response(message: str) -> str | None:
     """Check if the message matches a quick-response pattern. Returns the response or None."""
     key = guards.quick_response_key(message)
     return _QUICK_RESPONSES[key] if key else None

@@ -9,21 +9,24 @@ objects so the entrypoint can populate :mod:`conversation.agent_context`.
 
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any
 
 from baf import nlp
 from baf.core.agent import Agent
-from baf.nlp.intent_classifier.intent_classifier_configuration import SimpleIntentClassifierConfiguration
+from baf.nlp.intent_classifier.intent_classifier_configuration import (
+    SimpleIntentClassifierConfiguration,
+)
 from baf.nlp.llm.llm_openai_api import LLMOpenAI
 from baf.nlp.speech2text.openai_speech2text import OpenAISpeech2Text
 
 from common.agent_config import (
-    LLM_TEMPERATURE,
-    LLM_TEXT_TEMPERATURE,
+    CONVERSATION_HISTORY_DEPTH,
     LLM_MAX_TOKENS_LARGE,
     LLM_MAX_TOKENS_TEXT,
-    CONVERSATION_HISTORY_DEPTH,
+    LLM_TEMPERATURE,
+    LLM_TEXT_TEMPERATURE,
 )
 from common.settings import AgentSettings
 from llm.model_config import MODEL_CLASSIFIER, MODEL_EMBEDDINGS, sampling_params
@@ -77,7 +80,7 @@ def _enable_shared_llm_retry(llm_instance: LLMOpenAI, label: str) -> None:
     llm_instance.initialize = _initialize_then_patch_for_retry
 
 
-def init_llm(agent: Agent) -> Tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
+def init_llm(agent: Agent) -> tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
     """Initialize the LLMs and return ``(gpt, gpt_text, gpt_predict_json)``."""
     # NOTE: Do NOT put response_format in the global parameters dict.
     # The BESSER framework's intent_classification() hardcodes
@@ -110,7 +113,7 @@ def init_llm(agent: Agent) -> Tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
 
     json_llm = LLMProvider(gpt, model_name=MODEL_CLASSIFIER)
 
-    def gpt_predict_json(prompt: str, model: Optional[str] = None) -> str:
+    def gpt_predict_json(prompt: str, model: str | None = None) -> str:
         """A JSON-mode call; ``model`` optionally overrides the classifier
         tier (e.g. the file-conversion text path)."""
         return json_llm.complete(prompt, model=model, json_mode=True)
@@ -154,8 +157,8 @@ def init_llm(agent: Agent) -> Tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
 
 def init_rag(agent: Agent):
     """Initialize the UML Specification RAG.  Returns *None* on failure."""
-    from langchain_openai import OpenAIEmbeddings
     from langchain_chroma import Chroma
+    from langchain_openai import OpenAIEmbeddings
     from langchain_text_splitters import RecursiveCharacterTextSplitter
     try:
         from chromadb.config import Settings as ChromaSettings
@@ -165,7 +168,7 @@ def init_rag(agent: Agent):
     from baf.nlp.rag.rag import RAG
 
     try:
-        chroma_kwargs: Dict[str, Any] = {
+        chroma_kwargs: dict[str, Any] = {
             # Embedding model pinned explicitly — a silent langchain/OpenAI
             # default change would invalidate the persisted vector store.
             'embedding_function': OpenAIEmbeddings(
@@ -216,7 +219,7 @@ def _read_uml_specs() -> list:
     return pages
 
 
-def _index_uml_specs_in_background(uml_rag) -> Optional[threading.Thread]:
+def _index_uml_specs_in_background(uml_rag) -> threading.Thread | None:
     """Embed ``uml_specs/`` into the vector store unless a full index exists.
 
     Runs off the boot path; until it finishes, UML questions are answered

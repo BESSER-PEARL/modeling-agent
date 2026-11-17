@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextvars
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -21,8 +20,8 @@ class BYOKConfig:
 
     provider: str
     api_key: str
-    model: Optional[str] = None
-    base_url: Optional[str] = None
+    model: str | None = None
+    base_url: str | None = None
 
     def redacted(self) -> str:
         """A log-safe description that never reveals the key."""
@@ -35,11 +34,11 @@ class BYOKConfig:
 
 # Holds the active per-request BYOK config, or ``None`` when the request
 # uses the shared server LLM. Read by the routing call sites.
-current_byok: "contextvars.ContextVar[Optional[BYOKConfig]]" = contextvars.ContextVar(
+current_byok: contextvars.ContextVar[BYOKConfig | None] = contextvars.ContextVar(
     "current_byok", default=None
 )
 
 
-def get_current() -> Optional[BYOKConfig]:
+def get_current() -> BYOKConfig | None:
     """Return the active :class:`BYOKConfig`, or ``None``."""
     return current_byok.get()

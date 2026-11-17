@@ -12,12 +12,11 @@ at a time), so a composition whose target end has an upper bound above 1
 while its source end has one of at most 1 names its ends the wrong way round.
 """
 
-from typing import Optional
 
 WHOLE_PART_TYPES = frozenset({"composition", "aggregation"})
 
 
-def whole_part_kind(rel_type: object) -> Optional[str]:
+def whole_part_kind(rel_type: object) -> str | None:
     """``"composition"`` / ``"aggregation"`` for either spelling, else None.
 
     Accepts the agent's names ("Composition") and the editor's
@@ -31,7 +30,7 @@ def whole_part_kind(rel_type: object) -> Optional[str]:
     return key if key in WHOLE_PART_TYPES else None
 
 
-def upper_bound(multiplicity: object) -> Optional[float]:
+def upper_bound(multiplicity: object) -> float | None:
     """The upper bound of ``1``, ``0..1``, ``0..*``, ``*``, ``2..5``; None if unreadable."""
     if multiplicity is None:
         return None

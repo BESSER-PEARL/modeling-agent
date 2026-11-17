@@ -14,25 +14,37 @@ import random
 import sys
 import time
 import uuid
-from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Type
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
+from typing import (
+    Any,
+    NamedTuple,
+)
 
 from pydantic import BaseModel
 
-from common.agent_config import LLM_MAX_TOKENS_SMALL, LLM_MAX_TOKENS_LARGE, LLM_TEMPERATURE
+from common.agent_config import (
+    LLM_MAX_TOKENS_LARGE,
+    LLM_MAX_TOKENS_SMALL,
+    LLM_TEMPERATURE,
+)
+from common.errors import (
+    _RECOVERY_HINTS,
+    ErrorCode,
+    LLMPredictionError,
+    ModelRefusal,
+    build_error_response,
+    non_recoverable_cause,
+)
 from common.settings import AgentSettings
 from llm.byok import user_key_fault
 from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
-from .layout_engine import apply_layout
-from common.errors import (
-    ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
-    non_recoverable_cause, _RECOVERY_HINTS,
-)
-
+from protocol.actions import Action, assistant_message
 from utilities.image_inputs import content_text, openai_content
 from utilities.json_repair import loads_tolerant, validate_llm_json
-from protocol.actions import Action, assistant_message
+
+from .layout_engine import apply_layout
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +63,7 @@ _MAX_QUOTED_NAME = 50
 # Lightweight schema validation helpers
 # ---------------------------------------------------------------------------
 
-def _check_type(value: Any, expected: type, path: str) -> Optional[str]:
+def _check_type(value: Any, expected: type, path: str) -> str | None:
     """Return an error string if *value* is not an instance of *expected*."""
     if not isinstance(value, expected):
         return f"{path}: expected {expected.__name__}, got {type(value).__name__}"
@@ -59,16 +71,16 @@ def _check_type(value: Any, expected: type, path: str) -> Optional[str]:
 
 
 def validate_spec(
-    spec: Dict[str, Any],
-    required_keys: Dict[str, type],
-    optional_keys: Optional[Dict[str, type]] = None,
+    spec: dict[str, Any],
+    required_keys: dict[str, type],
+    optional_keys: dict[str, type] | None = None,
     label: str = "spec",
-) -> List[str]:
+) -> list[str]:
     """Validate that *spec* contains *required_keys* with matching types.
 
     Returns a list of human-readable error strings (empty == valid).
     """
-    errors: List[str] = []
+    errors: list[str] = []
     if not isinstance(spec, dict):
         return [f"{label}: expected a JSON object, got {type(spec).__name__}"]
 
@@ -135,7 +147,7 @@ def _raise_if_user_key_at_fault(error: Exception) -> None:
 class ReplyNow(NamedTuple):
     """Returned by a ``_prepare_*`` hook to answer with ``reply`` and skip the LLM."""
 
-    reply: Dict[str, Any]
+    reply: dict[str, Any]
 
 
 class BaseDiagramHandler(ABC):
@@ -161,7 +173,7 @@ class BaseDiagramHandler(ABC):
         pass
 
     @abstractmethod
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Starter element returned when single-element generation crashes.
 
         It must not call ``generate_single_element``: this is that entry
@@ -184,11 +196,11 @@ class BaseDiagramHandler(ABC):
     #: Reply when the LLM call of ``generate_single_element`` fails.
     _SINGLE_FAILURE_MESSAGE: str = "I couldn't generate that element. Please try again or rephrase your request."
     #: ``errorCode`` of those replies; None keeps ``_error_response``'s default.
-    _LLM_FAILURE_CODE: Optional[str] = None
+    _LLM_FAILURE_CODE: str | None = None
 
     def generate_complete_system(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate a complete diagram (template method around ``_build_system``)."""
         tag = self.get_diagram_type()
         logger.info(f"[{tag}] generate_complete_system called with: {user_request[:120]!r}")
@@ -207,34 +219,34 @@ class BaseDiagramHandler(ABC):
             return self._system_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
     def _prepare_system(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
+        self, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     @abstractmethod
     def _build_system(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+    ) -> dict[str, Any]:
         """LLM → repair → layout → reply envelope for a complete diagram."""
 
     def _system_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self._error_response(self._SYSTEM_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
 
     def _system_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self.generate_fallback_system()
 
     @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         """Starter diagram returned when complete-system generation crashes."""
 
     def generate_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate one element (template method around ``_build_single_element``)."""
         tag = self.get_diagram_type()
         prepared = self._prepare_single_element(user_request, existing_model, **kwargs)
@@ -252,25 +264,25 @@ class BaseDiagramHandler(ABC):
             return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
     def _prepare_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
+        self, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     @abstractmethod
     def _build_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+    ) -> dict[str, Any]:
         """LLM → repair → layout → reply envelope for one element."""
 
     def _single_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self._error_response(self._SINGLE_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
 
     def _single_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self.generate_fallback_element(user_request)
 
     def _error_response(
@@ -278,10 +290,10 @@ class BaseDiagramHandler(ABC):
         error_code_or_message: str = "generation_error",
         details: str = "",
         *,
-        message: Optional[str] = None,
-        code: Optional[str] = None,
-        retryable: Optional[bool] = None,
-    ) -> Dict[str, Any]:
+        message: str | None = None,
+        code: str | None = None,
+        retryable: bool | None = None,
+    ) -> dict[str, Any]:
         """Return a structured error payload with recovery hints.
 
         Delegates to :func:`common.errors.build_error_response` for the actual
@@ -433,13 +445,13 @@ class BaseDiagramHandler(ABC):
         return f"{human} **{target_name}**."
 
     @staticmethod
-    def _clean_member_name(raw: Optional[str]) -> str:
+    def _clean_member_name(raw: str | None) -> str:
         """A displayed member reduced to its bare name; types whose members
         carry a type or parameters ("email: str") override this."""
         return (raw or "").strip()
 
     @classmethod
-    def _member_name(cls, value: Any, known: Optional[FrozenSet[str]] = frozenset()) -> Optional[str]:
+    def _member_name(cls, value: Any, known: frozenset[str] | None = frozenset()) -> str | None:
         """The bare member name in *value* when a reply may quote it, else
         ``None``. The model sometimes writes prose, garbled tokens or the prompt
         itself into a member-name field, so a name is quoted only when it is an
@@ -453,7 +465,7 @@ class BaseDiagramHandler(ABC):
         bare = cls._clean_member_name(value)
         return bare if bare.isidentifier() or bare.lower() in known else None
 
-    def _known_member_names(self, elements: Optional[Dict[str, Any]]) -> Optional[FrozenSet[str]]:
+    def _known_member_names(self, elements: dict[str, Any] | None) -> frozenset[str] | None:
         """Lowercased bare names of the members in *elements*, which a reply may
         quote even when they are not identifiers ("first-name" is what a
         validation repair renames), or ``None`` when the handler keeps no such
@@ -462,8 +474,8 @@ class BaseDiagramHandler(ABC):
 
     @classmethod
     def _describe_member_change(
-        cls, action: str, target: dict, mod: Optional[dict] = None, known: Optional[FrozenSet[str]] = None,
-    ) -> Optional[str]:
+        cls, action: str, target: dict, mod: dict | None = None, known: frozenset[str] | None = None,
+    ) -> str | None:
         """The reply for a change to an attribute or method, naming the member
         and its owner (``"Updated attribute **aliases** in **Brand**."``), or
         ``None`` when *action* is not a member change or has no owner."""
@@ -507,7 +519,7 @@ class BaseDiagramHandler(ABC):
         return f"{verb} {kind} **{member}** {prep} **{owner}**."
 
     def _describe_modification(
-        self, action: str, target: dict, mod: Optional[dict] = None, elements: Optional[Dict[str, Any]] = None,
+        self, action: str, target: dict, mod: dict | None = None, elements: dict[str, Any] | None = None,
     ) -> str:
         """The reply sentence for one modification."""
         member_change = self._describe_member_change(action, target, mod, self._known_member_names(elements))
@@ -528,7 +540,7 @@ class BaseDiagramHandler(ABC):
         return self._friendly_mod_message(action, name)
 
     def _build_mod_target_name(
-        self, action: str, target: dict, mod: dict = None, elements: Optional[Dict[str, Any]] = None,
+        self, action: str, target: dict, mod: dict = None, elements: dict[str, Any] | None = None,
     ) -> str:
         """Name the element a modification targets, for the reply message.
 
@@ -591,13 +603,13 @@ class BaseDiagramHandler(ABC):
         'modify_element',
     })
 
-    def _describe_mod(self, mod: dict, elements: Optional[Dict[str, Any]] = None) -> str:
+    def _describe_mod(self, mod: dict, elements: dict[str, Any] | None = None) -> str:
         """One friendly line for a single modification."""
         return self._describe_modification(
             mod.get('action', 'modification'), mod.get('target', {}) or {}, mod, elements=elements,
         )
 
-    def _friendly_batch_message(self, mods: list, elements: Optional[Dict[str, Any]] = None) -> str:
+    def _friendly_batch_message(self, mods: list, elements: dict[str, Any] | None = None) -> str:
         """Produce a friendly summary for a batch of modifications."""
         parts = [self._describe_mod(m, elements=elements) for m in mods if isinstance(m, dict)]
         if len(parts) == 1:
@@ -605,7 +617,7 @@ class BaseDiagramHandler(ABC):
         return f"Applied {len(parts)} changes:\n" + "\n".join(f"- {p}" for p in parts)
 
     def _default_modification_message(
-        self, spec: Dict[str, Any], elements: Optional[Dict[str, Any]] = None,
+        self, spec: dict[str, Any], elements: dict[str, Any] | None = None,
     ) -> str:
         """Friendly summary built from the ops actually in *spec* ('' if none)."""
         if isinstance(spec.get('modifications'), list):
@@ -617,11 +629,11 @@ class BaseDiagramHandler(ABC):
 
     #: Reply when the LLM call of ``generate_modification`` fails, and its ``errorCode``.
     _MODIFY_FAILURE_MESSAGE: str = "I couldn't process that modification. Please try again or rephrase your request."
-    _MODIFY_FAILURE_CODE: Optional[str] = None
+    _MODIFY_FAILURE_CODE: str | None = None
 
     def generate_modification(
-        self, user_request: str, current_model: Optional[Dict[str, Any]] = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs,
+    ) -> dict[str, Any]:
         """Modify the current diagram (template method around ``_build_modification``)."""
         tag = self.get_diagram_type()
         logger.info(f"[{tag}] generate_modification called with: {user_request[:120]!r}")
@@ -640,14 +652,14 @@ class BaseDiagramHandler(ABC):
             return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
 
     def _prepare_modification(
-        self, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
+        self, user_request: str, current_model: dict[str, Any] | None, **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     def _build_modification(
-        self, user_request: str, current_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+    ) -> dict[str, Any]:
         """LLM → validate → ``modify_model`` envelope. The default is a
         placeholder for diagram types without modification support."""
         return {
@@ -662,16 +674,16 @@ class BaseDiagramHandler(ABC):
         }
 
     def _modification_failure_reply(
-        self, exc: Exception, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, current_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self._error_response(self._MODIFY_FAILURE_MESSAGE, code=self._MODIFY_FAILURE_CODE)
 
     def _modification_crash_reply(
-        self, exc: Exception, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
+        self, exc: Exception, user_request: str, current_model: dict[str, Any] | None, **kwargs,
+    ) -> dict[str, Any]:
         return self.generate_fallback_modification(user_request)
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         """Reply when ``_build_modification`` crashes; needed only while the
         handler keeps the default ``_modification_crash_reply``."""
         raise NotImplementedError(
@@ -687,12 +699,12 @@ class BaseDiagramHandler(ABC):
         self,
         user_prompt: str,
         system_prompt: str,
-        response_schema: Type[BaseModel],
+        response_schema: type[BaseModel],
         *,
-        post_processor: Optional[Callable[[list], list]] = None,
-        spec_processor: Optional[Callable[["BaseDiagramHandler", Dict[str, Any]], Dict[str, Any]]] = None,
-        elements: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        post_processor: Callable[[list], list] | None = None,
+        spec_processor: Callable[["BaseDiagramHandler", dict[str, Any]], dict[str, Any]] | None = None,
+        elements: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Execute a structured modification LLM call and build the response spec.
 
         This is the shared implementation for all diagram handlers'
@@ -738,7 +750,7 @@ class BaseDiagramHandler(ABC):
             mod_list = post_processor(mod_list)
 
         if len(mod_list) == 1:
-            modification_spec: Dict[str, Any] = {
+            modification_spec: dict[str, Any] = {
                 "action": Action.MODIFY_MODEL, "modification": mod_list[0],
             }
         else:
@@ -792,14 +804,14 @@ class BaseDiagramHandler(ABC):
     #: Actions whose ``changes.source`` / ``changes.target`` must exist.
     _REF_ENDPOINT_ACTIONS: frozenset = frozenset()
     #: Add actions → element type they create (registered in the batch preview).
-    _REF_ADD_ACTIONS: Dict[str, str] = {}
+    _REF_ADD_ACTIONS: dict[str, str] = {}
     #: Actions that rename (``changes.name``) / remove the target element.
     _REF_RENAME_ACTIONS: frozenset = frozenset()
     _REF_REMOVE_ACTIONS: frozenset = frozenset()
     #: Element types a NAME lookup may match (None = any element).
-    _REF_NAMED_TYPES: Optional[frozenset] = None
+    _REF_NAMED_TYPES: frozenset | None = None
 
-    def _resolve_element_ref(self, ref: Optional[str], elements: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _resolve_element_ref(self, ref: str | None, elements: dict[str, Any]) -> dict[str, Any] | None:
         """Look up an element by id (exact key), then by name (case-insensitive)."""
         if not ref or not isinstance(elements, dict):
             return None
@@ -816,11 +828,11 @@ class BaseDiagramHandler(ABC):
                 return el
         return None
 
-    def _mod_target_ref(self, mod: Dict[str, Any]) -> Optional[str]:
+    def _mod_target_ref(self, mod: dict[str, Any]) -> str | None:
         target = mod.get("target") or {}
         return target.get(self._REF_ID_KEY) or target.get(self._REF_NAME_KEY)
 
-    def _ref_exists(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> bool:
+    def _ref_exists(self, mod: dict[str, Any], elements: dict[str, Any]) -> bool:
         """True when every element reference in *mod* resolves in *elements*."""
         action = mod.get("action", "")
         if action in self._REF_TARGET_ACTIONS:
@@ -834,7 +846,7 @@ class BaseDiagramHandler(ABC):
             )
         return True
 
-    def _preview_added_element(self, mod: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _preview_added_element(self, mod: dict[str, Any]) -> dict[str, Any] | None:
         """The element an add action creates, as later batch entries will see it."""
         element_type = self._REF_ADD_ACTIONS.get(mod.get("action", ""))
         if element_type is None:
@@ -846,7 +858,7 @@ class BaseDiagramHandler(ABC):
             return None
         return {"type": element_type, "name": name}
 
-    def _apply_preview_mod(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Dict[str, Any]:
+    def _apply_preview_mod(self, mod: dict[str, Any], elements: dict[str, Any]) -> dict[str, Any]:
         """Return the element map as it looks AFTER *mod* is applied.
 
         Lets later modifications in the same batch reference elements added or
@@ -883,7 +895,7 @@ class BaseDiagramHandler(ABC):
             preview.setdefault(new_name, updated)
         return preview
 
-    def _validate_mod_refs(self, result: Dict[str, Any], elements: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _validate_mod_refs(self, result: dict[str, Any], elements: dict[str, Any] | None) -> dict[str, Any]:
         """Drop modifications whose element refs cannot be resolved.
 
         *elements* is the current model's element map for this request. Refs
@@ -934,15 +946,15 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
 
     def apply_single_layout(
-        self, spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        self, spec: dict[str, Any], existing_model: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Apply the deterministic layout engine to a single-element spec."""
         return apply_layout(spec, self.get_diagram_type(), mode="single",
                             existing_model=existing_model)
 
     def apply_system_layout(
-        self, system_spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        self, system_spec: dict[str, Any], existing_model: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Apply the deterministic layout engine to a complete-system spec."""
         return apply_layout(system_spec, self.get_diagram_type(), mode="system",
                             existing_model=existing_model)
@@ -952,7 +964,7 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
 
     def _predict_raw(
-        self, prompt: str, model: Optional[str] = None, *, max_tokens: Optional[int] = None,
+        self, prompt: str, model: str | None = None, *, max_tokens: int | None = None,
         images: Sequence[str] = (),
     ) -> str:
         """Single free-text LLM call honoring a per-call model override
@@ -965,8 +977,8 @@ class BaseDiagramHandler(ABC):
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
-        self, prompt: str, max_retries: int = 1, *, model: Optional[str] = None,
-        max_tokens: Optional[int] = None, images: Sequence[str] = (),
+        self, prompt: str, max_retries: int = 1, *, model: str | None = None,
+        max_tokens: int | None = None, images: Sequence[str] = (),
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -988,7 +1000,7 @@ class BaseDiagramHandler(ABC):
         Raises:
             LLMPredictionError: If all attempts return empty or fail.
         """
-        last_error: Optional[Exception] = None
+        last_error: Exception | None = None
         last_error_type: str = "unknown"
         total_attempts = 1 + max_retries
         for attempt in range(total_attempts):
@@ -1071,7 +1083,7 @@ class BaseDiagramHandler(ABC):
     _SMALL_OUTPUT_MAX_TOKENS = LLM_MAX_TOKENS_SMALL
     _LARGE_OUTPUT_MAX_TOKENS = LLM_MAX_TOKENS_LARGE
 
-    def _structured_max_tokens(self, response_schema: Type[BaseModel]) -> int:
+    def _structured_max_tokens(self, response_schema: type[BaseModel]) -> int:
         """Completion budget for a structured call, chosen per schema.
 
         Handlers whose outputs exceed the shared LARGE tier (e.g. multi-page
@@ -1084,12 +1096,12 @@ class BaseDiagramHandler(ABC):
     def predict_structured(
         self,
         prompt: str,
-        response_schema: Type[BaseModel],
+        response_schema: type[BaseModel],
         *,
         max_retries: int = 1,
         system_prompt: str = "",
         temperature: float = LLM_TEMPERATURE,
-        model: Optional[str] = None,
+        model: str | None = None,
         images: Sequence[str] = (),
     ) -> BaseModel:
         """Call the LLM with OpenAI Structured Outputs, returning a validated Pydantic model.
@@ -1136,7 +1148,7 @@ class BaseDiagramHandler(ABC):
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": openai_content(prompt, images)})
 
-        last_error: Optional[Exception] = None
+        last_error: Exception | None = None
         total_attempts = 1 + max_retries
         truncated = False
 
@@ -1236,10 +1248,10 @@ class BaseDiagramHandler(ABC):
     def _structured_fallback(
         self,
         prompt: str,
-        response_schema: Type[BaseModel],
+        response_schema: type[BaseModel],
         system_prompt: str,
         max_retries: int,
-        model: Optional[str] = None,
+        model: str | None = None,
         images: Sequence[str] = (),
     ) -> BaseModel:
         """Fallback path when structured outputs API is unavailable.
@@ -1272,7 +1284,7 @@ class BaseDiagramHandler(ABC):
             raise LLMPredictionError(
                 f"Failed to validate LLM response against "
                 f"{response_schema.__name__}: {exc}"
-            )
+            ) from exc
 
         return parsed
 
@@ -1285,12 +1297,12 @@ class BaseDiagramHandler(ABC):
         user_request: str,
         system_prompt: str,
         reasoning_prompt: str,
-        response_schema: Type[BaseModel],
+        response_schema: type[BaseModel],
         *,
         temperature: float = 0.2,
-        raw_request: Optional[str] = None,
-        model: Optional[str] = None,
-        reasoning_model: Optional[str] = None,
+        raw_request: str | None = None,
+        model: str | None = None,
+        reasoning_model: str | None = None,
         images: Sequence[str] = (),
     ) -> BaseModel:
         """Two-pass generation with structured output for pass 2.
@@ -1427,7 +1439,7 @@ class BaseDiagramHandler(ABC):
         """Generate a unique UUID"""
         return str(uuid.uuid4())
 
-    def parse_json_safely(self, json_text: str) -> Optional[Dict[str, Any]]:
+    def parse_json_safely(self, json_text: str) -> dict[str, Any] | None:
         """Parse JSON with error handling"""
         try:
             result = loads_tolerant(json_text)
@@ -1440,10 +1452,10 @@ class BaseDiagramHandler(ABC):
     def parse_and_validate(
         self,
         raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
+        required_keys: dict[str, type],
+        optional_keys: dict[str, type] | None = None,
         label: str = "LLM response",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Clean, parse, and validate an LLM response in one call.
 
         Returns the parsed dict on success.
@@ -1462,7 +1474,7 @@ class BaseDiagramHandler(ABC):
 
         return spec
 
-    def validate_modification_spec(self, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def validate_modification_spec(self, spec: dict[str, Any]) -> dict[str, Any]:
         """Validate a modification response from the LLM.
 
         Supports both single ``modification`` (dict) and batch
@@ -1481,8 +1493,8 @@ class BaseDiagramHandler(ABC):
         """
         # Batch path: "modifications" is a list of inner objects
         if 'modifications' in spec and isinstance(spec['modifications'], list):
-            kept: List[Dict[str, Any]] = []
-            skipped: List[Dict[str, Any]] = []
+            kept: list[dict[str, Any]] = []
+            skipped: list[dict[str, Any]] = []
             for i, inner in enumerate(spec['modifications']):
                 inner_errors = validate_spec(
                     inner, MODIFICATION_INNER_REQUIRED,
@@ -1545,9 +1557,9 @@ class BaseDiagramHandler(ABC):
         system_prompt: str,
         reasoning_prompt: str,
         *,
-        model: Optional[str] = None,
-        reasoning_model: Optional[str] = None,
-        max_tokens: Optional[int] = None,
+        model: str | None = None,
+        reasoning_model: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """Two-pass LLM generation: first reason about the design, then generate JSON.
 
@@ -1614,10 +1626,10 @@ class BaseDiagramHandler(ABC):
     def self_correct(
         self,
         original_response: str,
-        validation_errors: List[str],
+        validation_errors: list[str],
         system_prompt: str,
         user_request: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Self-correcting error recovery: show the LLM its validation errors
         and ask it to fix them.
 
@@ -1659,12 +1671,12 @@ class BaseDiagramHandler(ABC):
     def parse_validate_or_correct(
         self,
         raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
+        required_keys: dict[str, type],
+        optional_keys: dict[str, type] | None = None,
         label: str = "LLM response",
         system_prompt: str = "",
         user_request: str = "",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Parse, validate, and self-correct if validation fails.
 
         This is the most resilient parsing pipeline:
@@ -1714,7 +1726,7 @@ class BaseDiagramHandler(ABC):
         logger.warning(f"[{self.get_diagram_type()}] Schema validation failed: {joined}")
         raise ValueError(f"Schema validation failed: {joined}")
 
-    def repair_json_response(self, malformed_json: str, schema_hint: str) -> Optional[str]:
+    def repair_json_response(self, malformed_json: str, schema_hint: str) -> str | None:
         """Attempt to repair malformed JSON by sending it back to the LLM.
 
         This is a last-resort recovery step when ``parse_json_safely`` fails.
@@ -1746,10 +1758,10 @@ class BaseDiagramHandler(ABC):
     def parse_and_validate_with_repair(
         self,
         raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
+        required_keys: dict[str, type],
+        optional_keys: dict[str, type] | None = None,
         label: str = "LLM response",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Like ``parse_and_validate`` but attempts JSON repair on parse failure.
 
         Falls back to ``repair_json_response`` when the initial parse fails,
@@ -1782,7 +1794,7 @@ class BaseDiagramHandler(ABC):
     # Degraded generation fallback for complex failures
     # ------------------------------------------------------------------
 
-    def _extract_element_names(self, user_request: str, element_label: str = "entity") -> List[str]:
+    def _extract_element_names(self, user_request: str, element_label: str = "entity") -> list[str]:
         """Ask the LLM to extract element names from a user request.
 
         This is used by the degraded fallback path when full system generation
@@ -1821,8 +1833,8 @@ class BaseDiagramHandler(ABC):
     def _generate_degraded_system(
         self,
         user_request: str,
-        existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Optional[Dict[str, Any]]:
+        existing_model: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         """Attempt degraded generation: extract names first, then fill details.
 
         This two-step approach is a safety net when ``generate_complete_system``
@@ -1853,7 +1865,7 @@ class BaseDiagramHandler(ABC):
             return None
 
         # Step 2: Generate each element individually
-        elements: List[Dict[str, Any]] = []
+        elements: list[dict[str, Any]] = []
         for name in names[:10]:  # Cap to prevent excessive LLM calls
             try:
                 single_prompt = (

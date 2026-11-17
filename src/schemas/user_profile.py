@@ -9,10 +9,9 @@ Competence, Language, …).  Unlike an object diagram, each attribute row is a
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
-
 
 # Comparison operators supported by the editor's UserModelAttribute element.
 UserProfileOperator = Literal["<", "<=", "==", ">=", ">"]
@@ -33,11 +32,11 @@ class UserProfileAttributeSpec(BaseModel):
     value: str = Field(
         description="Concrete criterion value (e.g. '18', 'Spanish', 'B2')."
     )
-    attributeId: Optional[str] = Field(
+    attributeId: str | None = Field(
         default=None,
         description="Element id of this attribute in the metamodel (populated server-side).",
     )
-    type: Optional[str] = Field(
+    type: str | None = Field(
         default=None,
         description="Attribute type from the metamodel (populated server-side).",
     )
@@ -51,15 +50,15 @@ class SingleUserProfileSpec(BaseModel):
         max_length=40,
         description="Metamodel class this box instantiates (e.g. 'Personal_Information', 'Language').",
     )
-    profileName: Optional[str] = Field(
+    profileName: str | None = Field(
         default=None,
         description="Instance identifier for link wiring (e.g. 'personal_information1'). Optional.",
     )
-    classId: Optional[str] = Field(
+    classId: str | None = Field(
         default=None,
         description="Element id of the class in the metamodel (populated server-side).",
     )
-    attributes: List[UserProfileAttributeSpec] = Field(
+    attributes: list[UserProfileAttributeSpec] = Field(
         default_factory=list,
         description="Attribute matching criteria for this profile box.",
     )
@@ -68,7 +67,7 @@ class SingleUserProfileSpec(BaseModel):
 class UserProfileLinkSpec(BaseModel):
     source: str = Field(description="Source profileName (or className).")
     target: str = Field(description="Target profileName (or className).")
-    relationshipType: Optional[str] = Field(
+    relationshipType: str | None = Field(
         default=None,
         description="Relationship name (e.g. 'speaks', 'hasCompetence').",
     )
@@ -81,11 +80,11 @@ class SystemUserProfileSpec(BaseModel):
         default="",
         description="Descriptive name for the user profile.",
     )
-    profiles: List[SingleUserProfileSpec] = Field(
+    profiles: list[SingleUserProfileSpec] = Field(
         min_length=1,
         description="Profile class instances in the model.",
     )
-    links: List[UserProfileLinkSpec] = Field(
+    links: list[UserProfileLinkSpec] = Field(
         default_factory=list,
         description="Links between profile boxes representing metamodel relationships.",
     )
@@ -97,60 +96,60 @@ class SystemUserProfileSpec(BaseModel):
 
 
 class UserProfileModificationTarget(BaseModel):
-    profileName: Optional[str] = Field(
+    profileName: str | None = Field(
         default=None,
         description="Profile box (instance) name to modify or remove.",
     )
-    className: Optional[str] = Field(
+    className: str | None = Field(
         default=None,
         description="Class name of the profile box (alternative identifier).",
     )
-    attributeName: Optional[str] = Field(
+    attributeName: str | None = Field(
         default=None,
         description="Attribute name to modify on the target profile box.",
     )
-    sourceProfile: Optional[str] = Field(
+    sourceProfile: str | None = Field(
         default=None,
         description="Source profile name for link operations.",
     )
-    targetProfile: Optional[str] = Field(
+    targetProfile: str | None = Field(
         default=None,
         description="Target profile name for link operations.",
     )
 
 
 class UserProfileModificationChanges(BaseModel):
-    profileName: Optional[str] = Field(
+    profileName: str | None = Field(
         default=None,
         max_length=40,
         description="New or renamed profile box (instance) name.",
     )
-    className: Optional[str] = Field(
+    className: str | None = Field(
         default=None,
         max_length=40,
         description="Metamodel class name for add_object.",
     )
-    classId: Optional[str] = Field(
+    classId: str | None = Field(
         default=None,
         description="Element id of the metamodel class (populated server-side).",
     )
-    icon: Optional[str] = Field(
+    icon: str | None = Field(
         default=None,
         description="Metamodel class icon SVG for add_object (populated server-side).",
     )
-    attributes: Optional[List[UserProfileAttributeSpec]] = Field(
+    attributes: list[UserProfileAttributeSpec] | None = Field(
         default=None,
         description="Attribute criteria for add_object.",
     )
-    operator: Optional[UserProfileOperator] = Field(
+    operator: UserProfileOperator | None = Field(
         default=None,
         description="New comparison operator for modify_attribute_value.",
     )
-    value: Optional[str] = Field(
+    value: str | None = Field(
         default=None,
         description="New attribute criterion value to set.",
     )
-    relationshipType: Optional[str] = Field(
+    relationshipType: str | None = Field(
         default=None,
         description="Relationship type for a new or modified link.",
     )
@@ -167,14 +166,14 @@ class UserProfileModification(BaseModel):
     target: UserProfileModificationTarget = Field(
         description="Identifies the element to modify."
     )
-    changes: Optional[UserProfileModificationChanges] = Field(
+    changes: UserProfileModificationChanges | None = Field(
         default=None,
         description="Changes to apply. Not needed for remove_element.",
     )
 
 
 class UserProfileModificationResponse(BaseModel):
-    modifications: List[UserProfileModification] = Field(
+    modifications: list[UserProfileModification] = Field(
         min_length=1,
         description="List of modifications to apply to the user-profile model.",
     )

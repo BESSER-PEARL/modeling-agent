@@ -19,7 +19,6 @@ telemetry hiccup can NEVER delay or break a reply.
 
 import logging
 import threading
-from typing import Optional
 
 from common.settings import AgentSettings
 
@@ -51,11 +50,11 @@ def _post_event(url: str, body: dict) -> None:
 
 
 def emit_prompt_event(
-    session_id: Optional[str],
-    participant: Optional[str],
+    session_id: str | None,
+    participant: str | None,
     text: str,
     action_taken: str,
-    diagram_type: Optional[str] = None,
+    diagram_type: str | None = None,
 ) -> None:
     """Fire-and-forget ``prompt`` telemetry event.
 

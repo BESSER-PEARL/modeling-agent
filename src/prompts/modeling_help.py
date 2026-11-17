@@ -1,6 +1,6 @@
 """Modeling help state: per-diagram-type help prompts."""
 
-from typing import Any, Dict
+from typing import Any
 
 
 def _expert_help_prompt(message: str, expert: str, editor: str, knowledge: str, advice: str) -> str:
@@ -94,7 +94,7 @@ def quantum_help_prompt(message: str) -> str:
     )
 
 
-def generic_help_prompt(message: str, diagram_info: Dict[str, Any]) -> str:
+def generic_help_prompt(message: str, diagram_info: dict[str, Any]) -> str:
     return (
         f'You are an expert modeling assistant working with {diagram_info["name"]}. '
         f'The user asked: "{message}"\n\n'

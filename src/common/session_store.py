@@ -15,7 +15,7 @@ BAF and is freed by ``Agent.close_session``; it is not registered here.
 from __future__ import annotations
 
 import logging
-from typing import Callable, Dict, List
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +24,14 @@ class SessionStore:
     """Per-session store expiries by name; one ``expire`` runs them all."""
 
     def __init__(self) -> None:
-        self._expiries: Dict[str, Callable[[float], object]] = {}
+        self._expiries: dict[str, Callable[[float], object]] = {}
 
     def register(self, name: str, *, expire: Callable[[float], object]) -> None:
         """Register a store's expiry; registering a name again replaces it (module reload)."""
         self._expiries[name] = expire
 
     @property
-    def names(self) -> List[str]:
+    def names(self) -> list[str]:
         return sorted(self._expiries)
 
     def expire(self, max_age_seconds: float) -> None:

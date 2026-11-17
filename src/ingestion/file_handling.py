@@ -6,28 +6,30 @@ the user if the target diagram already has content. Screenshots and mockups of
 a user interface become a GUI through the normal GUI creation path (#643).
 """
 
+import functools
 import logging
-from typing import Optional
 
 from baf.core.session import Session
 
 from conversation import agent_context as ctx
-from llm import byok
-from llm.model_config import MODEL_GENERATION_SMALL
-from protocol.types import AssistantRequest, FileAttachment
 from conversation.session_helpers import reply_payload
-from utilities.model_utils import model_has_elements
-from routing.unified_classifier import get_or_classify
-from utilities.image_inputs import data_url
+from execution.model_operations import (
+    _build_existing_model_confirmation,
+    execute_model_operation,
+)
 from ingestion.file_conversion_handler import (
     GUI_MOCKUP_ACTION,
     convert_file_to_diagram_spec,
     detect_file_type,
     image_mime_type,
 )
-
-from execution.model_operations import _build_existing_model_confirmation, execute_model_operation
+from llm import byok
+from llm.model_config import MODEL_GENERATION_SMALL
 from protocol.actions import Action, assistant_message
+from protocol.types import AssistantRequest, FileAttachment
+from routing.unified_classifier import get_or_classify
+from utilities.image_inputs import data_url
+from utilities.model_utils import model_has_elements
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,7 @@ _GUI = "GUINoCodeDiagram"
 _MOCKUP_REQUEST = "Build the GUI shown in the attached mockup."
 
 
-def _requested_diagram_type(session: Session, request: AssistantRequest) -> Optional[str]:
+def _requested_diagram_type(session: Session, request: AssistantRequest) -> str | None:
     """The diagram type the user's typed message asks for, if any.
 
     Reads the classifier verdict for this message (cached per event, so no
@@ -73,8 +75,8 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
     if not request.has_attachments:
         return False
 
-    from utilities.model_resolution import resolve_target_model
     from utilities.model_context import compact_model_summary
+    from utilities.model_resolution import resolve_target_model
 
     # Both the vision and the text path (gpt_predict_json) are BYOK-routed.
     vision_predict = _vision_predict()
@@ -124,7 +126,7 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
         result = convert_file_to_diagram_spec(
             file_content_b64=attachment.content_b64,
             filename=attachment.filename,
-            llm_predict=lambda prompt: _predict_json(prompt, model=MODEL_GENERATION_SMALL),
+            llm_predict=functools.partial(_predict_json, model=MODEL_GENERATION_SMALL),
             llm_vision_predict=vision_predict,
             target_diagram_type=requested_type,
         )

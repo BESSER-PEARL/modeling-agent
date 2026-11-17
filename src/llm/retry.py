@@ -40,7 +40,8 @@ import functools
 import logging
 import random
 import time
-from typing import Any, Callable, Tuple, Type, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ def _retryable_status_code(status_code: Any) -> bool:
     return code == 429 or code >= 500
 
 
-def _sdk_exception_types() -> Tuple[Type[BaseException], ...]:
+def _sdk_exception_types() -> tuple[type[BaseException], ...]:
     """Best-effort import of the OpenAI/Anthropic SDK's transient exception
     classes. Imported lazily/defensively — neither SDK is guaranteed to be
     importable, and this module must not break on import if one is missing.
@@ -108,7 +109,7 @@ _PERMANENT_ERROR_CODES = frozenset({
 })
 
 
-def _permanent_error_code(exc: BaseException) -> "str | None":
+def _permanent_error_code(exc: BaseException) -> str | None:
     """Return the permanent OpenAI/Anthropic error *code* carried by *exc*, else None.
 
     The SDK exposes the structured code on ``exc.code`` or nested in

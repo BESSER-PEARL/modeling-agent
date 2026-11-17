@@ -7,16 +7,15 @@ attribute IDs.
 """
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .model_context import _clean_attr_name as _clean_attribute_name
-
 
 _NUMERIC_TYPES = {"int", "float", "double", "decimal", "number", "long", "short"}
 _STRING_TYPES = {"str", "string", "text", "char", "varchar"}
 
 
-def _parse_attribute_type(element: Dict[str, Any]) -> str:
+def _parse_attribute_type(element: dict[str, Any]) -> str:
     """Extract the attribute type from an element, handling legacy and new formats."""
     attr_type = element.get("attributeType")
     if isinstance(attr_type, str) and attr_type.strip():
@@ -43,7 +42,7 @@ def _clean_method_name(raw: str) -> str:
     return cleaned
 
 
-def _parse_method_params(raw: str) -> List[str]:
+def _parse_method_params(raw: str) -> list[str]:
     """Extract parameter names from a method signature like ``+doStuff(x: int, y: str): void``."""
     m = re.search(r"\(([^)]*)\)", raw)
     if not m:
@@ -51,7 +50,7 @@ def _parse_method_params(raw: str) -> List[str]:
     params_str = m.group(1).strip()
     if not params_str:
         return []
-    names: List[str] = []
+    names: list[str] = []
     for part in params_str.split(","):
         part = part.strip()
         if ":" in part:
@@ -80,7 +79,7 @@ def _is_instance_method(raw: str) -> bool:
     return first_param.lower() in ("self", "session")
 
 
-def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_class_metadata(model: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Extract structured class metadata from a ClassDiagram model.
 
     Returns a list of dicts, each with::
@@ -114,7 +113,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
         return []
 
     # First pass: identify all Class elements
-    classes: Dict[str, Dict[str, Any]] = {}
+    classes: dict[str, dict[str, Any]] = {}
     for eid, element in elements.items():
         if not isinstance(element, dict):
             continue
@@ -135,7 +134,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
         for eid, element in elements.items()
         if isinstance(element, dict) and element.get("type") == "Enumeration"
     }
-    enum_literals: Dict[str, List[str]] = {name: [] for name in enum_ids.values() if name}
+    enum_literals: dict[str, list[str]] = {name: [] for name in enum_ids.values() if name}
     for element in elements.values():
         if not isinstance(element, dict) or element.get("type") != "ClassAttribute":
             continue
@@ -246,7 +245,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
     return list(classes.values())
 
 
-def format_class_metadata_for_prompt(class_metadata: List[Dict[str, Any]]) -> str:
+def format_class_metadata_for_prompt(class_metadata: list[dict[str, Any]]) -> str:
     """Format extracted class metadata into a compact string for LLM prompts.
 
     Produces something like::

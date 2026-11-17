@@ -26,17 +26,18 @@ import base64
 import io
 import json
 import logging
-from typing import Any, Dict, Optional
+from collections.abc import Callable
+from typing import Any
 
 from common.errors import ImagesNotSupported, ModelRefusal
 from conversation.session_helpers import user_key_reply
 from llm import byok
 from llm.model_config import MODEL_VISION
 from prompts import file_conversion as file_prompts
+from protocol.actions import Action, inject_complete_system
 from utilities.image_inputs import data_url
 from utilities.pdf import PDFIUM_LOCK, page_text
 from utilities.whole_part import orient_composition_spec
-from protocol.actions import Action, inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ CONVERTIBLE_DIAGRAM_TYPES = {
 GUI_MOCKUP_ACTION = "gui_mockup"
 _GUI_DIAGRAM_TYPE = "GUINoCodeDiagram"
 
-def detect_file_type(filename: str, content_text: Optional[str] = None) -> str:
+def detect_file_type(filename: str, content_text: str | None = None) -> str:
     """Detect file type from extension and/or content.
 
     Returns one of: 'plantuml', 'knowledge_graph', 'image', 'unknown'.
@@ -179,7 +180,7 @@ def image_mime_type(filename: str) -> str:
 # ── LLM conversion prompts ────────────────────────────────────────────────────
 
 def _build_image_prompt(
-    target_diagram_type: Optional[str] = None, detect_mockup: bool = False,
+    target_diagram_type: str | None = None, detect_mockup: bool = False,
 ) -> str:
     """Build Vision API prompt for image-based conversion.
 
@@ -197,9 +198,9 @@ def convert_file_to_diagram_spec(
     file_content_b64: str,
     filename: str,
     llm_predict: callable,
-    llm_vision_predict: Optional[callable] = None,
-    target_diagram_type: Optional[str] = None,
-) -> Dict[str, Any]:
+    llm_vision_predict: Callable | None = None,
+    target_diagram_type: str | None = None,
+) -> dict[str, Any]:
     """Convert an uploaded file to the best-fit diagram specification.
 
     Automatically detects the file type AND the target diagram type from
@@ -262,7 +263,7 @@ def convert_file_to_diagram_spec(
 
 def _convert_plantuml(
     content: str, filename: str, llm_predict: callable,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Convert PlantUML text to the best-fit diagram spec via LLM."""
     diagram_type = detect_plantuml_diagram_type(content)
     prompt = file_prompts.conversion_prompt("PlantUML diagram", diagram_type)
@@ -272,7 +273,7 @@ def _convert_plantuml(
 
 def _convert_knowledge_graph(
     content: str, filename: str, llm_predict: callable,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Convert a Knowledge Graph file to the best-fit diagram spec via LLM.
 
     Knowledge graphs typically map to class diagrams, but the LLM may detect
@@ -287,7 +288,7 @@ def _convert_knowledge_graph(
 
 def _convert_generic_text(
     content: str, filename: str, llm_predict: callable,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Attempt to convert any text file to the best-fit diagram via LLM."""
     if len(content) > 30_000:
         content = content[:30_000] + "\n\n... [truncated]"
@@ -298,7 +299,7 @@ def _convert_generic_text(
 
 def _convert_xmi(
     content: str, filename: str, llm_predict: callable,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Convert an XMI/UML interchange file to the best-fit diagram spec via LLM."""
     if len(content) > 30_000:
         content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
@@ -326,8 +327,8 @@ def _convert_pdf(
     pdf_bytes: bytes,
     filename: str,
     llm_predict: callable,
-    llm_vision_predict: Optional[callable] = None,
-) -> Dict[str, Any]:
+    llm_vision_predict: Callable | None = None,
+) -> dict[str, Any]:
     """Convert a PDF document to the best-fit diagram spec.
 
     Strategy:
@@ -437,7 +438,7 @@ def _vision_model() -> str:
     return byok.active_vision_model() or MODEL_VISION
 
 
-def _vision_user_key_reply(error: Exception) -> Optional[Dict[str, Any]]:
+def _vision_user_key_reply(error: Exception) -> dict[str, Any] | None:
     """Like ``user_key_reply``, except that a user's key that cannot read
     images left the call to the server key, so the refusal is not theirs."""
     return user_key_reply(error) if byok.active_vision_model() else None
@@ -446,9 +447,9 @@ def _vision_user_key_reply(error: Exception) -> Optional[Dict[str, Any]]:
 def _convert_image(
     image_b64: str,
     filename: str,
-    llm_vision_predict: Optional[callable] = None,
-    target_diagram_type: Optional[str] = None,
-) -> Dict[str, Any]:
+    llm_vision_predict: Callable | None = None,
+    target_diagram_type: str | None = None,
+) -> dict[str, Any]:
     """Convert an image of a UML diagram to the best-fit diagram spec.
 
     Without a target type the image's type is detected, and a UI screenshot
@@ -515,9 +516,9 @@ def _run_llm_conversion(
     prompt: str,
     filename: str,
     source_label: str,
-    expected_type: Optional[str],
+    expected_type: str | None,
     llm_predict: callable,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run LLM conversion for text-based files."""
     try:
         raw_response = llm_predict(prompt)
@@ -536,9 +537,9 @@ def _parse_llm_response(
     raw_response: str,
     filename: str,
     source_label: str,
-    expected_type: Optional[str] = None,
+    expected_type: str | None = None,
     allow_mockup: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Parse the LLM response, detect diagram type, and validate the spec.
 
     With ``allow_mockup``, a ``GUINoCodeDiagram`` verdict (a UI image) returns
@@ -599,7 +600,7 @@ def _parse_llm_response(
         return _validate_class_diagram_spec(spec, filename, source_label)
 
 
-def _resolve_diagram_type(spec: Dict[str, Any], expected_type: Optional[str]) -> str:
+def _resolve_diagram_type(spec: dict[str, Any], expected_type: str | None) -> str:
     """Determine the diagram type from the LLM response and/or expected type."""
     # If the LLM included a diagramType field, trust it
     llm_type = spec.get("diagramType", "")
@@ -642,8 +643,8 @@ def _resolve_diagram_type(spec: Dict[str, Any], expected_type: Optional[str]) ->
 # ── Per-type validators ───────────────────────────────────────────────────────
 
 def _validate_class_diagram_spec(
-    spec: Dict[str, Any], filename: str, source_label: str,
-) -> Dict[str, Any]:
+    spec: dict[str, Any], filename: str, source_label: str,
+) -> dict[str, Any]:
     """Validate and build a ClassDiagram inject_complete_system response."""
     classes = spec.get("classes", [])
     if not isinstance(classes, list) or len(classes) == 0:
@@ -707,8 +708,8 @@ def _validate_class_diagram_spec(
 
 
 def _validate_state_machine_spec(
-    spec: Dict[str, Any], filename: str, source_label: str,
-) -> Dict[str, Any]:
+    spec: dict[str, Any], filename: str, source_label: str,
+) -> dict[str, Any]:
     """Validate and build a StateMachineDiagram inject_complete_system response."""
     states = spec.get("states", [])
     if not isinstance(states, list) or len(states) == 0:
@@ -769,8 +770,8 @@ def _validate_state_machine_spec(
 
 
 def _validate_object_diagram_spec(
-    spec: Dict[str, Any], filename: str, source_label: str,
-) -> Dict[str, Any]:
+    spec: dict[str, Any], filename: str, source_label: str,
+) -> dict[str, Any]:
     """Validate and build an ObjectDiagram inject_complete_system response."""
     objects = spec.get("objects", [])
     if not isinstance(objects, list) or len(objects) == 0:
@@ -821,8 +822,8 @@ def _validate_object_diagram_spec(
 
 
 def _validate_agent_diagram_spec(
-    spec: Dict[str, Any], filename: str, source_label: str,
-) -> Dict[str, Any]:
+    spec: dict[str, Any], filename: str, source_label: str,
+) -> dict[str, Any]:
     """Validate and build an AgentDiagram inject_complete_system response."""
     intents = spec.get("intents", [])
     states = spec.get("states", [])
@@ -891,8 +892,8 @@ def _validate_agent_diagram_spec(
 
 
 def _validate_bpmn_spec(
-    spec: Dict[str, Any], filename: str, source_label: str,
-) -> Dict[str, Any]:
+    spec: dict[str, Any], filename: str, source_label: str,
+) -> dict[str, Any]:
     """Validate and build a BPMN inject_complete_system response."""
     nodes = spec.get("nodes", [])
     if not isinstance(nodes, list) or len(nodes) == 0:
@@ -1009,11 +1010,11 @@ def _validate_bpmn_spec(
 
 def _success_response(
     diagram_type: str,
-    system_spec: Dict[str, Any],
+    system_spec: dict[str, Any],
     filename: str,
     source_label: str,
     summary: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a successful inject_complete_system response."""
     type_label = file_prompts.diagram_type_label(diagram_type)
     message = f"Converted {source_label} file '{filename}' into a {type_label} with {summary}."
@@ -1022,7 +1023,7 @@ def _success_response(
     return inject_complete_system(system_spec, diagram_type, message)
 
 
-def _error_response(message: str) -> Dict[str, Any]:
+def _error_response(message: str) -> dict[str, Any]:
     """Build a standardized error response."""
     return {
         "action": Action.AGENT_ERROR,

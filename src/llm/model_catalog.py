@@ -19,28 +19,27 @@ import json
 import logging
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Dict, Optional
 from urllib.parse import urlparse
 
 from common.settings import AgentSettings
 
 logger = logging.getLogger(__name__)
 
-Rates = Dict[str, float]
+Rates = dict[str, float]
 
 
 @dataclass(frozen=True)
 class ModelCatalog:
-    gateways: Dict[str, str] = field(default_factory=dict)
+    gateways: dict[str, str] = field(default_factory=dict)
     # host -> lower-cased model id -> rates
-    route_prices: Dict[str, Dict[str, Rates]] = field(default_factory=dict)
+    route_prices: dict[str, dict[str, Rates]] = field(default_factory=dict)
     # lower-cased model id -> rates on the vendor's own API
-    listed_prices: Dict[str, Rates] = field(default_factory=dict)
+    listed_prices: dict[str, Rates] = field(default_factory=dict)
 
-    def base_url(self, provider: str) -> Optional[str]:
+    def base_url(self, provider: str) -> str | None:
         return self.gateways.get((provider or "").strip().lower())
 
-    def price(self, model: str, route: Optional[str]) -> Optional[Rates]:
+    def price(self, model: str, route: str | None) -> Rates | None:
         """The catalog rate for *model* on *route* (a base URL, or None for a
         vendor API). A gateway the catalog prices never falls back to a vendor
         rate: the same id costs differently there."""

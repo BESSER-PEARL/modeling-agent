@@ -29,7 +29,8 @@ Usage::
 import json
 import logging
 import threading
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Type
+from collections.abc import Iterator, Sequence
+from typing import Any, Optional
 
 from openai import LengthFinishReasonError
 from pydantic import BaseModel
@@ -40,7 +41,11 @@ from common.agent_config import (
     LLM_TEMPERATURE,
     LLM_TEXT_TEMPERATURE,
 )
-from common.errors import ImagesNotSupported, LLMPredictionError, raise_if_openai_refusal
+from common.errors import (
+    ImagesNotSupported,
+    LLMPredictionError,
+    raise_if_openai_refusal,
+)
 from llm import byok, tracking
 from llm.byok_config import get_current
 from llm.model_config import (
@@ -65,7 +70,7 @@ class OutputTruncated(LLMPredictionError):
     The SDK's ``LengthFinishReasonError`` is the ``__cause__``."""
 
 
-def _json_params(model: str) -> Dict[str, Any]:
+def _json_params(model: str) -> dict[str, Any]:
     """JSON-mode parameters for BAF's ``predict`` on *model*."""
     return {
         **sampling_params(model, LLM_TEMPERATURE),
@@ -74,7 +79,7 @@ def _json_params(model: str) -> Dict[str, Any]:
     }
 
 
-def _vision_params(model: str) -> Dict[str, Any]:
+def _vision_params(model: str) -> dict[str, Any]:
     """Token cap and sampling for a vision *model*: older models (gpt-4o,
     gpt-4.1) take ``max_tokens``, reasoning models ``max_completion_tokens``."""
     cap = "max_tokens" if supports_custom_temperature(model) else "max_completion_tokens"
@@ -107,7 +112,7 @@ class LLMProvider:
     """The call machinery over one BAF ``LLMOpenAI`` instance (or a test
     double exposing ``predict`` and optionally an OpenAI-shaped ``client``)."""
 
-    def __init__(self, llm_instance: Any, model_name: Optional[str] = None) -> None:
+    def __init__(self, llm_instance: Any, model_name: str | None = None) -> None:
         self._llm = llm_instance
         self._model = model_name or getattr(llm_instance, "name", MODEL_CLASSIFIER)
         self.tracker = tracking.get_tracker()
@@ -130,7 +135,7 @@ class LLMProvider:
         except Exception as exc:
             logger.debug(f"Token tracking failed (best-effort): {exc}")
 
-    def _create(self, client: Any, kwargs: Dict[str, Any]) -> str:
+    def _create(self, client: Any, kwargs: dict[str, Any]) -> str:
         """One ``chat.completions.create`` call: track, check refusal, return the text."""
         completion = client.chat.completions.create(**kwargs)
         self._record(getattr(completion, "usage", None), kwargs["model"])
@@ -159,10 +164,10 @@ class LLMProvider:
         self,
         prompt: str,
         *,
-        model: Optional[str] = None,
+        model: str | None = None,
         json_mode: bool = False,
         temperature: float = LLM_TEMPERATURE,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
         images: Sequence[str] = (),
     ) -> str:
         """One free-text (or JSON-mode) call, returning the text.
@@ -187,7 +192,7 @@ class LLMProvider:
         if images and not model:
             model = self._model
         if model and client is not None and hasattr(client, 'chat'):
-            kwargs: Dict[str, Any] = {
+            kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": [{"role": "user", "content": openai_content(prompt, images)}],
                 "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
@@ -250,7 +255,7 @@ class LLMProvider:
         client = self.client
         return client is not None and hasattr(client, 'beta') and hasattr(client.beta, 'chat')
 
-    def structured_model(self, model: Optional[str] = None) -> str:
+    def structured_model(self, model: str | None = None) -> str:
         """The model a Structured Outputs :meth:`parse` calls for *model*: a
         user's OpenAI key maps it to their chosen model or BYOK tier."""
         cfg = get_current()
@@ -260,12 +265,12 @@ class LLMProvider:
 
     def parse(
         self,
-        messages: List[Dict[str, Any]],
-        schema: Type[BaseModel],
+        messages: list[dict[str, Any]],
+        schema: type[BaseModel],
         *,
         temperature: float = 0.2,
         max_tokens: int = 8192,
-        model: Optional[str] = None,
+        model: str | None = None,
     ) -> BaseModel:
         """One structured-output attempt, validated into *schema*.
 
@@ -310,7 +315,7 @@ class LLMProvider:
             prompt = "\n".join(m["content"] for m in messages)
             return validate_llm_json(schema, self._predict(prompt))
 
-        parse_kwargs: Dict[str, Any] = {
+        parse_kwargs: dict[str, Any] = {
             "model": effective_model,
             "messages": messages,
             "response_format": schema,
@@ -354,7 +359,7 @@ class LLMProvider:
         prompt: str,
         *,
         system_prompt: str = "",
-        model: Optional[str] = None,
+        model: str | None = None,
         temperature: float = LLM_TEXT_TEMPERATURE,
         max_tokens: int = LLM_MAX_TOKENS_TEXT,
     ) -> Iterator[str]:
@@ -425,14 +430,14 @@ class LLMProvider:
 # Module-level singleton
 # ---------------------------------------------------------------------------
 
-_provider: Optional[LLMProvider] = None
+_provider: LLMProvider | None = None
 _provider_lock = threading.Lock()
 
 
 def get_provider(
     llm_instance: Any = None,
     model_name: str = MODEL_CLASSIFIER,
-) -> Optional[LLMProvider]:
+) -> LLMProvider | None:
     """Get or create the global LLMProvider singleton (the shared ``gpt``).
 
     On first call, pass the LLM instance to initialize.  Subsequent calls

@@ -1,16 +1,26 @@
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from baf.core.session import Session
 from baf.library.transition.events.base_events import ReceiveJSONEvent
 
-from .types import AssistantRequest, FileAttachment, WorkspaceContext, SUPPORTED_DIAGRAM_TYPES
-from .v4_to_v3 import normalize_project_snapshot
-from common.session_keys import PARSED_ASSISTANT_REQUEST, PARSED_REQUEST_EVENT_ID, VOICE_CONTEXT
-from .message_limits import validate_message_length
+from common.session_keys import (
+    PARSED_ASSISTANT_REQUEST,
+    PARSED_REQUEST_EVENT_ID,
+    VOICE_CONTEXT,
+)
+
 from .actions import Action
+from .message_limits import validate_message_length
+from .types import (
+    SUPPORTED_DIAGRAM_TYPES,
+    AssistantRequest,
+    FileAttachment,
+    WorkspaceContext,
+)
+from .v4_to_v3 import normalize_project_snapshot
 
 
 def _cap_user_message(msg: str) -> str:
@@ -39,7 +49,7 @@ _RECENT_HISTORY_ROLES = frozenset({"user", "assistant"})
 REPO_FULL_NAME_PATTERN = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 
 
-def _parse_pilot_participant(context_payload: Dict[str, Any]) -> Optional[str]:
+def _parse_pilot_participant(context_payload: dict[str, Any]) -> str | None:
     """Validate the optional ``context.pilotParticipant`` label (or drop it)."""
     candidate = context_payload.get("pilotParticipant")
     if isinstance(candidate, str) and PILOT_PARTICIPANT_PATTERN.match(candidate):
@@ -47,7 +57,7 @@ def _parse_pilot_participant(context_payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _parse_github_repo(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _parse_github_repo(context_payload: dict[str, Any]) -> dict[str, Any] | None:
     """Validate the optional ``context.githubRepo`` (or drop it)."""
     repo = context_payload.get("githubRepo")
     if (
@@ -67,7 +77,7 @@ def _parse_github_repo(context_payload: Dict[str, Any]) -> Optional[Dict[str, An
 _GENERATION_KEY_TIERS = ("own", "free", "none")
 
 
-def _parse_generation_key(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _parse_generation_key(context_payload: dict[str, Any]) -> dict[str, Any] | None:
     """Validate the optional ``context.generationKey`` (or drop it)."""
     key = context_payload.get("generationKey")
     if not isinstance(key, dict) or key.get("tier") not in _GENERATION_KEY_TIERS:
@@ -80,7 +90,7 @@ def _parse_generation_key(context_payload: Dict[str, Any]) -> Optional[Dict[str,
     }
 
 
-def _parse_last_generation(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _parse_last_generation(context_payload: dict[str, Any]) -> dict[str, Any] | None:
     """Validate the optional ``context.lastGeneration`` (or drop it)."""
     last = context_payload.get("lastGeneration")
     if not isinstance(last, dict):
@@ -90,7 +100,7 @@ def _parse_last_generation(context_payload: Dict[str, Any]) -> Optional[Dict[str
     return {"request": request or None, "expired": last.get("expired") is True}
 
 
-def safe_json_loads(value: Any) -> Optional[Dict[str, Any]]:
+def safe_json_loads(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, str):
         return None
     raw = value.strip()
@@ -109,7 +119,7 @@ def normalize_diagram_type(diagram_type: Any, default: str = "ClassDiagram") -> 
     return default
 
 
-def extract_event_payload(session: Session) -> Dict[str, Any]:
+def extract_event_payload(session: Session) -> dict[str, Any]:
     if not session or not session.event:
         return {}
 
@@ -153,7 +163,7 @@ def extract_event_payload(session: Session) -> Dict[str, Any]:
     return {}
 
 
-def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
+def _unwrap_v2_envelope(raw_payload: dict[str, Any]) -> dict[str, Any]:
     """Unwrap BESSER websocket payload envelope when v2 JSON is serialized in `message`.
 
     BESSER websocket keeps top-level fields such as `action`, `message`, `user_id`.
@@ -183,14 +193,14 @@ def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     return merged_payload
 
 
-def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[Dict[str, Any]]:
+def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[dict[str, Any]]:
     if not isinstance(project_snapshot, dict):
         return []
     diagrams = project_snapshot.get("diagrams")
     if not isinstance(diagrams, dict):
         return []
 
-    summaries: list[Dict[str, Any]] = []
+    summaries: list[dict[str, Any]] = []
     for diagram_type, payload in diagrams.items():
         if not isinstance(diagram_type, str):
             continue
@@ -222,7 +232,7 @@ def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[Dict[
     return summaries
 
 
-def strip_diagram_prefix(message: str) -> Tuple[str, Optional[str]]:
+def strip_diagram_prefix(message: str) -> tuple[str, str | None]:
     if not isinstance(message, str):
         return "", None
     match = DIAGRAM_PREFIX_PATTERN.match(message.strip())
@@ -231,7 +241,7 @@ def strip_diagram_prefix(message: str) -> Tuple[str, Optional[str]]:
     return match.group(2).strip(), match.group(1)
 
 
-def _normalize_context_models(raw_payload: Dict[str, Any], active_diagram_type: str) -> Dict[str, Any]:
+def _normalize_context_models(raw_payload: dict[str, Any], active_diagram_type: str) -> dict[str, Any]:
     """Convert v4 (React Flow) diagram models in ``context.projectSnapshot`` to the v3 shape.
 
     This is the single inbound boundary for the diagram-model format: every
@@ -258,7 +268,7 @@ def _normalize_context_models(raw_payload: Dict[str, Any], active_diagram_type: 
     return {**raw_payload, "context": {**context_payload, "projectSnapshot": normalized}}
 
 
-def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
+def parse_v2_payload(raw_payload: dict[str, Any], default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
     raw_payload = _unwrap_v2_envelope(raw_payload)
 
     context_payload = raw_payload.get("context")
@@ -302,7 +312,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
 
     # Resolve the current model from the project snapshot using the active
     # diagram type and tab index, instead of the deprecated ``activeModel``.
-    current_model: Optional[Dict[str, Any]] = None
+    current_model: dict[str, Any] | None = None
     if isinstance(project_snapshot, dict):
         diagrams = project_snapshot.get("diagrams")
         if isinstance(diagrams, dict):
@@ -388,7 +398,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
     )
 
 
-def _parse_recent_history(raw_payload: Dict[str, Any]) -> List[Dict[str, str]]:
+def _parse_recent_history(raw_payload: dict[str, Any]) -> list[dict[str, str]]:
     """The payload's ``recentHistory``, clamped: entries that are not a
     ``{"role": "user" | "assistant", "content": <non-empty string>}`` are
     dropped, each content is cut at ``MAX_RECENT_HISTORY_CHARS`` and only the
@@ -396,7 +406,7 @@ def _parse_recent_history(raw_payload: Dict[str, Any]) -> List[Dict[str, str]]:
     raw = raw_payload.get("recentHistory")
     if not isinstance(raw, list):
         return []
-    turns: List[Dict[str, str]] = []
+    turns: list[dict[str, str]] = []
     for entry in raw:
         if not isinstance(entry, dict):
             continue
@@ -409,7 +419,7 @@ def _parse_recent_history(raw_payload: Dict[str, Any]) -> List[Dict[str, str]]:
     return turns[-MAX_RECENT_HISTORY_TURNS:]
 
 
-def _parse_turn_id(raw_payload: Dict[str, Any]) -> Optional[str]:
+def _parse_turn_id(raw_payload: dict[str, Any]) -> str | None:
     turn_id = raw_payload.get("turnId")
     if isinstance(turn_id, str) and 0 < len(turn_id) <= 128:
         return turn_id

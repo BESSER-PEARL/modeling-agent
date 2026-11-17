@@ -1,10 +1,11 @@
 import json
 import logging
 import re
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from collections.abc import Callable
+from typing import Any
 
 from prompts import planner as planner_prompts
-from protocol.types import AssistantRequest, SUPPORTED_DIAGRAM_TYPES
+from protocol.types import SUPPORTED_DIAGRAM_TYPES, AssistantRequest
 from routing.generation_signals import (
     GENERATOR_KEYWORDS,
     GENERATOR_PREREQUISITES,
@@ -16,14 +17,14 @@ from .workspace_orchestrator import determine_target_diagram_types, keyword_targ
 logger = logging.getLogger(__name__)
 
 # Re-export canonical set for backward compat; prefer SUPPORTED_DIAGRAM_TYPES.
-ALLOWED_DIAGRAM_TYPES: Set[str] = SUPPORTED_DIAGRAM_TYPES
+ALLOWED_DIAGRAM_TYPES: set[str] = SUPPORTED_DIAGRAM_TYPES
 
-ALLOWED_MODEL_MODES: Set[str] = {
+ALLOWED_MODEL_MODES: set[str] = {
     "complete_system",
     "modify_model",
 }
 
-ALLOWED_GENERATORS: Set[str] = set(GENERATOR_KEYWORDS.keys())
+ALLOWED_GENERATORS: set[str] = set(GENERATOR_KEYWORDS.keys())
 
 PLANNER_CONNECTORS = (
     " and ",
@@ -67,14 +68,14 @@ def _normalize_model_mode(mode: Any, default_mode: str) -> str:
     return default_mode
 
 
-def _normalize_diagram_type(diagram_type: Any) -> Optional[str]:
+def _normalize_diagram_type(diagram_type: Any) -> str | None:
     if isinstance(diagram_type, str) and diagram_type in ALLOWED_DIAGRAM_TYPES:
         return diagram_type
     return None
 
 
 def _build_context_summary(request: AssistantRequest) -> str:
-    lines: List[str] = []
+    lines: list[str] = []
     context = request.context
 
     lines.append(f"Active diagram type: {context.active_diagram_type or 'ClassDiagram'}")
@@ -99,7 +100,7 @@ def _build_context_summary(request: AssistantRequest) -> str:
 
         diagrams = snapshot.get("diagrams")
         if isinstance(diagrams, dict):
-            summarized: List[str] = []
+            summarized: list[str] = []
             for diagram_type, diagram_payload in diagrams.items():
                 if isinstance(diagram_payload, list):
                     # Multi-tab: each entry in the list is a diagram tab
@@ -132,7 +133,7 @@ def _build_context_summary(request: AssistantRequest) -> str:
 
     summaries = context.diagram_summaries or []
     if summaries:
-        summary_labels: List[str] = []
+        summary_labels: list[str] = []
         for item in summaries:
             if not isinstance(item, dict):
                 continue
@@ -151,7 +152,7 @@ def _build_context_summary(request: AssistantRequest) -> str:
 
 def _extract_generation_request_fragment(message: str) -> str:
     lower = (message or "").lower()
-    first_index: Optional[int] = None
+    first_index: int | None = None
 
     for keywords in GENERATOR_KEYWORDS.values():
         for keyword in keywords:
@@ -168,7 +169,7 @@ def _extract_generation_request_fragment(message: str) -> str:
     return fragment or message
 
 
-def _split_message_segments(message: str) -> List[str]:
+def _split_message_segments(message: str) -> list[str]:
     if not isinstance(message, str):
         return []
     normalized = message.strip()
@@ -178,7 +179,7 @@ def _split_message_segments(message: str) -> List[str]:
     return segments or [normalized]
 
 
-def _match_segment_target(segment: str) -> Optional[str]:
+def _match_segment_target(segment: str) -> str | None:
     candidates = keyword_target_hits(segment.lower())
     if not candidates:
         return None
@@ -186,14 +187,14 @@ def _match_segment_target(segment: str) -> Optional[str]:
     return candidates[0][1]
 
 
-def _build_target_requests(message: str, targets: List[str]) -> Dict[str, str]:
-    per_target_segments: Dict[str, List[str]] = {target: [] for target in targets}
+def _build_target_requests(message: str, targets: list[str]) -> dict[str, str]:
+    per_target_segments: dict[str, list[str]] = {target: [] for target in targets}
     for segment in _split_message_segments(message):
         matched_target = _match_segment_target(segment)
         if matched_target in per_target_segments:
             per_target_segments[matched_target].append(segment)
 
-    target_requests: Dict[str, str] = {}
+    target_requests: dict[str, str] = {}
     for target in targets:
         segments = per_target_segments.get(target) or []
         target_requests[target] = " and ".join(segments).strip() if segments else message.strip()
@@ -204,7 +205,7 @@ def _should_use_llm_planner(
     message: str,
     inferred_target_count: int,
     has_generation_request: bool,
-    matched_intent: Optional[str] = None,
+    matched_intent: str | None = None,
 ) -> bool:
     lower = (message or "").lower()
     has_connector = any(connector in lower for connector in PLANNER_CONNECTORS)
@@ -264,9 +265,9 @@ _MODELING_INTENTS = {
 def _fallback_operations(
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
-    llm_target_type: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    matched_intent: str | None,
+    llm_target_type: str | None = None,
+) -> list[dict[str, Any]]:
     targets = determine_target_diagram_types(
         request, last_intent=matched_intent, max_targets=3, llm_target_type=llm_target_type
     )
@@ -277,7 +278,7 @@ def _fallback_operations(
         targets = ["ClassDiagram"] + [t for t in targets if t != "ClassDiagram"]
 
     target_requests = _build_target_requests(request.message, targets)
-    operations: List[Dict[str, Any]] = [
+    operations: list[dict[str, Any]] = [
         {
             "type": "model",
             "diagramType": target,
@@ -310,12 +311,12 @@ def _normalize_operations(
     raw_operations: Any,
     request: AssistantRequest,
     default_mode: str,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     if not isinstance(raw_operations, list):
         return []
 
-    normalized: List[Dict[str, Any]] = []
-    seen: Set[Tuple[str, str, str, str]] = set()
+    normalized: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
 
     for operation in raw_operations:
         if not isinstance(operation, dict):
@@ -506,7 +507,7 @@ def _try_heuristic_decomposition(
     message: str,
     request: AssistantRequest,
     default_mode: str,
-) -> Optional[List[Dict[str, Any]]]:
+) -> list[dict[str, Any]] | None:
     """Attempt a fast regex-based decomposition.  Returns *None* when no
     heuristic matches so the caller falls through to the LLM planner."""
     stripped = (message or "").strip()
@@ -534,7 +535,7 @@ def _try_heuristic_decomposition(
         if gen_type:
             # Determine diagram type from the modeling part
             target = _match_segment_target(model_part) or "ClassDiagram"
-            operations: List[Dict[str, Any]] = [
+            operations: list[dict[str, Any]] = [
                 {"type": "model", "diagramType": target, "mode": "complete_system",
                  "request": model_part},
             ]
@@ -592,7 +593,7 @@ def _tab_has_content(tab: Any) -> bool:
     if not isinstance(tab, dict):
         return False
     # A legacy entry is the model itself; an entry with a "model" key is judged by it.
-    model = tab["model"] if "model" in tab else tab
+    model = tab.get("model", tab)
     if not isinstance(model, dict) or not model:
         return False
     if "pages" in model:
@@ -617,7 +618,7 @@ def _tab_has_content(tab: Any) -> bool:
     return any(content) if content else True
 
 
-def _get_workspace_diagram_types(request: AssistantRequest) -> Set[str]:
+def _get_workspace_diagram_types(request: AssistantRequest) -> set[str]:
     """Return the set of diagram types already present (with content) in the workspace.
 
     Judged from the project snapshot: a type is present when one of its tabs
@@ -635,7 +636,7 @@ def _get_workspace_diagram_types(request: AssistantRequest) -> Set[str]:
                 for tab in (payload if isinstance(payload, list) else [payload])
             )
         }
-    existing: Set[str] = set()
+    existing: set[str] = set()
     for summary in (request.context.diagram_summaries or []):
         if isinstance(summary, dict):
             dt = summary.get("diagramType")
@@ -672,9 +673,9 @@ def _is_bare_generate_command(message: str) -> bool:
 
 
 def _validate_and_fix_plan(
-    operations: List[Dict[str, Any]],
+    operations: list[dict[str, Any]],
     request: AssistantRequest,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Post-planning validation pass.
 
     * Ensures prerequisite diagrams exist for every generation operation
@@ -684,7 +685,7 @@ def _validate_and_fix_plan(
     workspace_diagrams = _get_workspace_diagram_types(request)
 
     # Collect diagram types that will be produced by model operations in the plan
-    planned_diagrams: Set[str] = set()
+    planned_diagrams: set[str] = set()
     for op in operations:
         if op.get("type") == "model":
             dt = op.get("diagramType")
@@ -697,7 +698,7 @@ def _validate_and_fix_plan(
 
     # Check each generation op (and each GUI build) for missing prerequisites
     # and inject them
-    injected: List[Dict[str, Any]] = []
+    injected: list[dict[str, Any]] = []
     for op in operations:
         if op.get("type") == "generation":
             gen_type = op.get("generatorType")
@@ -735,8 +736,8 @@ def _validate_and_fix_plan(
         operations = class_ops + other_ops + gen_ops
 
     # Remove duplicates (preserve order)
-    seen: Set[str] = set()
-    deduped: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    deduped: list[dict[str, Any]] = []
     for op in operations:
         key = json.dumps(op, sort_keys=True)
         if key not in seen:
@@ -808,9 +809,9 @@ def _asks_for_an_interface(message: str) -> bool:
 
 
 def _without_web_gui_plan(
-    operations: List[Dict[str, Any]], request: AssistantRequest, default_mode: str,
+    operations: list[dict[str, Any]], request: AssistantRequest, default_mode: str,
     keep_gui: bool,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Drop the screens + ``web_app`` steps from a plan for a non-web target.
 
     The GUI editor designs web pages, so a native / desktop / CLI app is built
@@ -836,11 +837,11 @@ def _without_web_gui_plan(
 def plan_assistant_operations(
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
+    matched_intent: str | None,
     llm_predict: Callable[[str], str],
-    llm_target_type: Optional[str] = None,
-    app_target_kind: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    llm_target_type: str | None = None,
+    app_target_kind: str | None = None,
+) -> list[dict[str, Any]]:
     """
     Build an ordered operation plan for the assistant.
 
@@ -866,11 +867,11 @@ def plan_assistant_operations(
 def _plan_operations(
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
+    matched_intent: str | None,
     llm_predict: Callable[[str], str],
-    llm_target_type: Optional[str],
-    app_target_kind: Optional[str],
-) -> List[Dict[str, Any]]:
+    llm_target_type: str | None,
+    app_target_kind: str | None,
+) -> list[dict[str, Any]]:
 
     # ----- Phase 0: fast heuristic pre-decomposition -----
     heuristic_result = _try_heuristic_decomposition(request.message, request, default_mode)

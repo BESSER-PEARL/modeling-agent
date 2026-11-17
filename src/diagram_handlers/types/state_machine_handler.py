@@ -10,16 +10,22 @@ Enhanced with:
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
+from llm.model_config import (
+    MODEL_GENERATION_LARGE,
+    MODEL_GENERATION_SMALL,
+    MODEL_REASONING,
+)
+from prompts import state_machine as state_machine_prompts
+from protocol.actions import Action, inject_complete_system, inject_element
+from schemas import SingleStateSpec as SingleStateSchema
+from schemas import StateMachineModificationResponse, SystemStateMachineSpec
+from utilities.model_context import detailed_model_summary
+
 from ..core.base_handler import (
     BaseDiagramHandler,
 )
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
-from prompts import state_machine as state_machine_prompts
-from schemas import SingleStateSpec as SingleStateSchema, SystemStateMachineSpec, StateMachineModificationResponse
-from utilities.model_context import detailed_model_summary
-from protocol.actions import Action, inject_complete_system, inject_element
-
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +35,7 @@ _PSEUDOSTATE_KEYWORDS = {
 }
 
 
-def _find_state_ids(elements: Dict[str, Any], name: Optional[str]) -> List[str]:
+def _find_state_ids(elements: dict[str, Any], name: str | None) -> list[str]:
     """Ids of the states a transition endpoint names: a State by name, else
     the initial / final pseudostate by keyword ("initial", "(final)", …)."""
     key = (name or "").strip()
@@ -49,7 +55,7 @@ def _find_state_ids(elements: Dict[str, Any], name: Optional[str]) -> List[str]:
     ]
 
 
-def _name_transition_endpoints_in_changes(mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _name_transition_endpoints_in_changes(mods: list[dict[str, Any]], current_model: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Also name an ``add_transition``'s endpoints where the v3 editor reads them.
 
     The production (v3) editor reads ``changes.source`` / ``changes.target`` and
@@ -84,7 +90,7 @@ def _name_transition_endpoints_in_changes(mods: List[Dict[str, Any]], current_mo
     return mods
 
 
-def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _resolve_transition_removals(mods: list[dict[str, Any]], current_model: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Turn transition removals into ``remove_transition`` ops keyed by id.
 
     The LLM removes a transition as ``remove_element`` naming its endpoints. The
@@ -97,7 +103,7 @@ def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Opti
     model = current_model if isinstance(current_model, dict) else {}
     elements = model.get("elements") if isinstance(model.get("elements"), dict) else {}
     relationships = model.get("relationships") if isinstance(model.get("relationships"), dict) else {}
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for mod in mods:
         target = (mod.get("target") or {}) if isinstance(mod, dict) else {}
         if not isinstance(mod, dict) or mod.get("action") != "remove_element" or (target.get("stateName") or "").strip():
@@ -135,12 +141,12 @@ class StateMachineHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return state_machine_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create a state specification for: {user_request}"
 
     def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate a single state with structured outputs and deterministic positioning."""
 
         system_prompt, user_prompt = prepared
@@ -168,18 +174,18 @@ class StateMachineHandler(BaseDiagramHandler):
         """Return the enhanced system prompt for complete state machine generation."""
         return state_machine_prompts.SYSTEM_GENERATION_PROMPT
 
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> str:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> str:
         return self._get_system_generation_prompt()
 
     def _build_system(
         self,
         user_request: str,
-        existing_model: Dict[str, Any] = None,
-        raw_request: Optional[str] = None,
+        existing_model: dict[str, Any] = None,
+        raw_request: str | None = None,
         *,
         prepared=None,
         **kwargs,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Generate a complete state machine with two-pass structured outputs, pattern injection,
         validation-feedback loop, and deterministic layout.
 
@@ -229,8 +235,8 @@ class StateMachineHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     def _validate_and_refine_state_machine(
-        self, spec: Dict[str, Any], user_request: str,
-    ) -> Dict[str, Any]:
+        self, spec: dict[str, Any], user_request: str,
+    ) -> dict[str, Any]:
         """Validate a generated state machine and fix common issues.
 
         Fixes:
@@ -366,7 +372,7 @@ class StateMachineHandler(BaseDiagramHandler):
         spec["transitions"] = transitions
         return spec
     
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Generate a fallback state when AI generation fails"""
         state_name = self.extract_name_from_request(request, "NewState")
         
@@ -387,7 +393,7 @@ class StateMachineHandler(BaseDiagramHandler):
             f"I created a starter **{state_name}** state. Describe the state machine flow in more detail and I'll add transitions and guards!",
         )
     
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         """Generate a fallback state machine"""
         fallback_system = {
             "systemName": "BasicStateMachine",
@@ -445,7 +451,7 @@ class StateMachineHandler(BaseDiagramHandler):
     # Message Builders
     # ------------------------------------------------------------------
 
-    def _build_single_state_message(self, spec: Dict[str, Any]) -> str:
+    def _build_single_state_message(self, spec: dict[str, Any]) -> str:
         """Build a descriptive message for a single state creation."""
         name = spec.get("stateName", "State")
         state_type = spec.get("stateType", "regular")
@@ -456,7 +462,7 @@ class StateMachineHandler(BaseDiagramHandler):
         msg += ". You can ask me to add transitions, guards, or more states!"
         return msg
 
-    def _build_system_message(self, spec: Dict[str, Any]) -> str:
+    def _build_system_message(self, spec: dict[str, Any]) -> str:
         """Build a descriptive message for a complete state machine."""
         system_name = spec.get("systemName", "StateMachine")
         states = spec.get("states", [])
@@ -476,7 +482,7 @@ class StateMachineHandler(BaseDiagramHandler):
     # Modification Support
     # ------------------------------------------------------------------
 
-    def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         system_prompt = state_machine_prompts.MODIFY_SYSTEM_PROMPT_STATE_MACHINE
 
         # Build context from current model using centralized helper
@@ -489,8 +495,8 @@ class StateMachineHandler(BaseDiagramHandler):
         return system_prompt, f"Modify the state machine: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate modifications for existing state machine elements."""
         system_prompt, user_prompt = prepared
         return self._execute_modification(
@@ -500,7 +506,7 @@ class StateMachineHandler(BaseDiagramHandler):
             ),
         )
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         return {
             "action": Action.MODIFY_MODEL,
             "modification": {

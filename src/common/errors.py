@@ -3,9 +3,9 @@
 Consolidates error classification, recovery hints, and response building
 that was previously split between base_handler.py and execution.py.
 """
-from enum import Enum
-from typing import Dict, Any, Optional
 import logging
+from enum import Enum
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ class ModelRefusal(LLMPredictionError):
     """
 
     def __init__(
-        self, provider: str, category: Optional[str] = None, detail: Optional[str] = None,
+        self, provider: str, category: str | None = None, detail: str | None = None,
     ) -> None:
         self.provider = provider
         self.category = category
@@ -94,7 +94,7 @@ _NON_RECOVERABLE_ERRORS = frozenset({
 })
 
 
-def non_recoverable_cause(error: Optional[BaseException]) -> Optional[BaseException]:
+def non_recoverable_cause(error: BaseException | None) -> BaseException | None:
     """The provider error in *error*'s cause/context chain listed in
     ``_NON_RECOVERABLE_ERRORS`` (it may be wrapped in LLMPredictionError), else None."""
     seen = set()
@@ -106,7 +106,7 @@ def non_recoverable_cause(error: Optional[BaseException]) -> Optional[BaseExcept
     return None
 
 
-def is_key_rejection(error: Optional[BaseException]) -> bool:
+def is_key_rejection(error: BaseException | None) -> bool:
     """Whether *error*'s cause/context chain holds a provider refusing the
     credentials (HTTP 401 or 403)."""
     return type(non_recoverable_cause(error)).__name__ in {
@@ -155,7 +155,7 @@ class ErrorCode(str, Enum):
 # Each entry carries a user-facing message, a recovery suggestion, and a
 # retryable flag.
 
-_RECOVERY_HINTS: Dict[str, Dict[str, Any]] = {
+_RECOVERY_HINTS: dict[str, dict[str, Any]] = {
     # --- from base_handler._ERROR_RECOVERY ---
     "llm_failure": {
         "message": "The AI service is temporarily unavailable.",
@@ -236,7 +236,7 @@ _RECOVERY_HINTS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def get_recovery_hint(error_code: ErrorCode) -> Dict[str, Any]:
+def get_recovery_hint(error_code: ErrorCode) -> dict[str, Any]:
     """Get the recovery hint for a given error code."""
     return _RECOVERY_HINTS.get(error_code.value, _RECOVERY_HINTS["unknown"])
 
@@ -296,7 +296,7 @@ def classify_error(error: Exception) -> ErrorCode:
 
 # Why a generation fell back to a partial result, in words for the user; never
 # the raw error, which can carry provider details.
-_PARTIAL_REASONS: Dict[ErrorCode, str] = {
+_PARTIAL_REASONS: dict[ErrorCode, str] = {
     ErrorCode.TIMEOUT: "the AI model took too long to answer",
     ErrorCode.PARSE_ERROR: "the AI model's answer was incomplete or malformed",
     ErrorCode.VALIDATION_ERROR: "the AI model's answer was incomplete or malformed",
@@ -308,7 +308,7 @@ _PARTIAL_REASON_DEFAULT = "something went wrong while I was putting the full dia
 _TRUNCATION_ERRORS = frozenset({"OutputTruncated", "LengthFinishReasonError"})
 
 
-def partial_result_reason(error: Optional[BaseException]) -> str:
+def partial_result_reason(error: BaseException | None) -> str:
     """Why the full generation failed, as a clause that follows "because"."""
     seen = set()
     cause = error
@@ -328,9 +328,9 @@ def build_error_response(
     *,
     diagram_type: str = "",
     details: str = "",
-    retryable: Optional[bool] = None,
-    operation: Optional[dict] = None,
-) -> Dict[str, Any]:
+    retryable: bool | None = None,
+    operation: dict | None = None,
+) -> dict[str, Any]:
     """Build a standardized error response payload.
 
     Replaces both:
@@ -349,7 +349,7 @@ def build_error_response(
     if details:
         effective_message = f"{effective_message} {details}".strip()
 
-    payload: Dict[str, Any] = {
+    payload: dict[str, Any] = {
         "action": "assistant_message",
         "error": True,
         "errorCode": error_code.value,

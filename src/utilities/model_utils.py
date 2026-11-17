@@ -2,10 +2,10 @@
 
 Extracted to break the circular import dependency between execution.py and confirmation.py.
 """
-from typing import Any, Dict, Optional
+from typing import Any
 
 
-def model_has_elements(model: Optional[Dict[str, Any]]) -> bool:
+def model_has_elements(model: dict[str, Any] | None) -> bool:
     """Return True when *model* contains at least one user-visible element."""
     if not isinstance(model, dict):
         return False

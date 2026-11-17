@@ -22,10 +22,10 @@ After routing, in the state that received the message:
 """
 
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
-from routing.generation_signals import detect_generator_type
 from protocol.actions import Action
+from routing.generation_signals import detect_generator_type
 
 # ---------------------------------------------------------------------------
 # Before the classifier
@@ -47,7 +47,7 @@ def skips_classification(request: Any) -> bool:
     return action != Action.FRONTEND_EVENT and not (request.message or "").strip()
 
 
-def frontend_event_verdict(request: Any) -> Optional[Dict[str, Any]]:
+def frontend_event_verdict(request: Any) -> dict[str, Any] | None:
     """Verdict fields for a ``frontend_event`` callback (``generator_result``
     etc.). These are protocol events, not prose: classifying their text sent a
     generation-completion echo to greetings."""
@@ -60,7 +60,7 @@ def frontend_event_verdict(request: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def auto_fix_verdict(message: str) -> Optional[Dict[str, Any]]:
+def auto_fix_verdict(message: str) -> dict[str, Any] | None:
     """Verdict fields for an editor validation repair (``[auto-fix]`` marker):
     always a modify, and never an answer to a pending question."""
     if not message.startswith(AUTO_FIX_PREFIX):
@@ -83,7 +83,7 @@ _INTENT_TO_MODE = {
 }
 
 
-def reconcile_intent(intent_name: str, default_mode: str, unified_intent) -> Tuple[str, str]:
+def reconcile_intent(intent_name: str, default_mode: str, unified_intent) -> tuple[str, str]:
     """Return the (intent, mode) to execute with. Honors the unified classifier's
     create/modify verdict over the state default — they differ only when a pending
     flow suppressed intent routing and the message landed in the wrong state."""
@@ -179,7 +179,7 @@ def is_too_vague_create(message: str) -> bool:
     return sum(len(w) for w in core) < 3
 
 
-def modeling_guard(message: str, intent_name: str, verdict: Any) -> Optional[str]:
+def modeling_guard(message: str, intent_name: str, verdict: Any) -> str | None:
     """The first guard that stops a create / modify state from modeling the
     message, or None to model it. ``intent_name`` is the reconciled intent and
     ``verdict`` the cached unified classification (None when it never ran).
@@ -230,7 +230,7 @@ QUICK_PATTERNS = [
 ]
 
 
-def quick_response_key(message: str) -> Optional[str]:
+def quick_response_key(message: str) -> str | None:
     """The canned-reply key the message asks for, or None."""
     msg_lower = message.lower().strip()
     # Exact short matches

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -11,7 +11,7 @@ class QuantumOperationSpec(BaseModel):
     gate: str = Field(
         description="Quantum gate name (e.g. H, X, Y, Z, CNOT, CZ, SWAP, TOFFOLI, MEASURE, BARRIER).",
     )
-    row: Optional[int] = Field(
+    row: int | None = Field(
         default=None,
         description="Zero-based qubit index for single-qubit gates",
     )
@@ -19,23 +19,23 @@ class QuantumOperationSpec(BaseModel):
         default=0,
         description="Zero-based time-step (column) position in the circuit",
     )
-    controlRow: Optional[int] = Field(
+    controlRow: int | None = Field(
         default=None,
         description="Zero-based qubit index of the control qubit (for controlled gates).",
     )
-    targetRow: Optional[int] = Field(
+    targetRow: int | None = Field(
         default=None,
         description="Zero-based qubit index of the target qubit (for controlled gates).",
     )
-    controlRow2: Optional[int] = Field(
+    controlRow2: int | None = Field(
         default=None,
         description="Zero-based qubit index of the second control qubit (for TOFFOLI).",
     )
-    label: Optional[str] = Field(
+    label: str | None = Field(
         default=None,
         description="Display label for FUNCTION/ORACLE/UNITARY gates.",
     )
-    height: Optional[int] = Field(
+    height: int | None = Field(
         default=None,
         description="Number of qubits the gate spans vertically (for multi-qubit gates).",
     )
@@ -59,7 +59,7 @@ class SystemQuantumCircuitSpec(BaseModel):
         default="",
         description="Name of the quantum algorithm.",
     )
-    operations: List[QuantumOperationSpec] = Field(
+    operations: list[QuantumOperationSpec] = Field(
         min_length=1,
         description="Ordered list of quantum gate operations in the circuit.",
     )
@@ -73,12 +73,12 @@ class QuantumModificationSpec(BaseModel):
         default="append",
         description="Modification mode: append or replace.",
     )
-    qubitCount: Optional[int] = Field(
+    qubitCount: int | None = Field(
         default=None,
         ge=1,
         description="New total number of qubits.",
     )
-    operations: List[QuantumOperationSpec] = Field(
+    operations: list[QuantumOperationSpec] = Field(
         min_length=1,
         description="Quantum gate operations to append or replace with.",
     )

@@ -4,7 +4,6 @@ from schemas import reply_type_help
 
 from .fragments import EXACT_NAMES_RULE, MULTI_MOD_ARRAY_RULE, POSITION_DISCLAIMER
 
-
 # replyType bullet lists are generated from the schema's ReplyType alias so the
 # prompts can never drift from what the structured output accepts.
 REPLY_TYPES_PROMPT = reply_type_help("   ")

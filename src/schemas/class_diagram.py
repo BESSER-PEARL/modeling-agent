@@ -5,9 +5,8 @@ Field descriptions are used by OpenAI Structured Outputs to guide generation.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
-
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -19,10 +18,10 @@ class MethodParameterSpec(BaseModel):
 
 class AttributeSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
-    type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
+    type: str | None = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
     visibility: Literal["public", "private", "protected", "package"] = Field(default="public", description="UML visibility")
     isDerived: bool = Field(default=False, description="Whether this is a derived/computed attribute.")
-    defaultValue: Optional[str] = Field(default=None, description="Default value for the attribute.")
+    defaultValue: str | None = Field(default=None, description="Default value for the attribute.")
     isOptional: bool = Field(default=False, description="Whether this attribute is optional/nullable.")
     isExternalId: bool = Field(default=False, description="Whether this attribute is the natural/external identifier the user says identifies the object (room number, email, ISBN) — its value must be unique.")
 
@@ -31,20 +30,20 @@ class MethodSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Method name in camelCase only (e.g. getName, calculateTotal). No parameters or return type here.")
     returnType: str = Field(default="void", description="Return type only (e.g. str, int, void). No colon prefix.")
     visibility: Literal["public", "private", "protected", "package"] = Field(default="public", description="UML visibility")
-    parameters: List[MethodParameterSpec] = Field(default_factory=list, description="Method parameters, empty if none")
+    parameters: list[MethodParameterSpec] = Field(default_factory=list, description="Method parameters, empty if none")
     isAbstract: bool = Field(default=False, description="Whether this is an abstract method.")
     implementationType: Literal["none", "code", "bal", "state_machine", "quantum_circuit"] = Field(
         default="none",
         description="Implementation type (e.g. none, code, bal, state_machine, quantum_circuit)."
     )
-    code: Optional[str] = Field(default=None, description="Python implementation code for the method, including the full def statement.")
+    code: str | None = Field(default=None, description="Python implementation code for the method, including the full def statement.")
 
 
 class SingleClassSpec(BaseModel):
     """A single UML class with attributes and optional methods."""
     className: str = Field(min_length=1, max_length=30, description="Class name in PascalCase, ONE word only (e.g. User, Order, Payment)")
-    attributes: List[AttributeSpec] = Field(default_factory=list, description="Class attributes.")
-    methods: List[MethodSpec] = Field(default_factory=list, description="Class methods for core domain behavior.")
+    attributes: list[AttributeSpec] = Field(default_factory=list, description="Class attributes.")
+    methods: list[MethodSpec] = Field(default_factory=list, description="Class methods for core domain behavior.")
     isAbstract: bool = Field(default=False, description="Whether this is an abstract class.")
     isEnumeration: bool = Field(default=False, description="Whether this is an enumeration.")
 
@@ -61,14 +60,14 @@ class RelationshipSpec(BaseModel):
     target: str = Field(description="Target class name (Inheritance: the SUPERCLASS; Composition/Aggregation: the WHOLE that owns the part, where the diamond is drawn)")
     sourceMultiplicity: str = Field(default="1", description="Source multiplicity: 1, 0..1, 0..*, or 1..*")
     targetMultiplicity: str = Field(default="*", description="Target multiplicity: 1, 0..1, 0..*, or 1..*")
-    name: Optional[str] = Field(default=None, description="Name of the TARGET end (the role the source class navigates by), also used as the relationship name")
-    sourceRole: Optional[str] = Field(
+    name: str | None = Field(default=None, description="Name of the TARGET end (the role the source class navigates by), also used as the relationship name")
+    sourceRole: str | None = Field(
         default=None,
         description="Name of the SOURCE end (the role the target class navigates by). "
                     "Name both ends: a blank end falls back to the lowercased class "
                     "name, and those defaults collide across an inheritance hierarchy.",
     )
-    associationClass: Optional[str] = Field(
+    associationClass: str | None = Field(
         default=None,
         description="For an Association with per-link attributes, the name of the "
                     "class in classes that owns those attributes. Attach that class "
@@ -117,7 +116,7 @@ class OCLConstraintSpec(BaseModel):
                     "self.sessions->forAll(s1, s2 | s1 <> s2 implies s1.timeSlot <> s2.timeSlot)'. "
                     "Capture ONLY rules the user explicitly stated.",
     )
-    name: Optional[str] = Field(
+    name: str | None = Field(
         default=None,
         description="Optional short invariant name (e.g. 'oneSessionPerSlot').",
     )
@@ -126,9 +125,9 @@ class OCLConstraintSpec(BaseModel):
 class SystemClassSpec(BaseModel):
     """A complete class diagram with multiple classes and relationships."""
     systemName: str = Field(default="", description="Descriptive system name")
-    classes: List[SingleClassSpec] = Field(min_length=1, description="All classes in the system.")
-    relationships: List[RelationshipSpec] = Field(default_factory=list, description="Relationships between classes.")
-    constraints: List[OCLConstraintSpec] = Field(
+    classes: list[SingleClassSpec] = Field(min_length=1, description="All classes in the system.")
+    relationships: list[RelationshipSpec] = Field(default_factory=list, description="Relationships between classes.")
+    constraints: list[OCLConstraintSpec] = Field(
         default_factory=list,
         description="OCL invariants for business rules the user EXPLICITLY stated "
                     "(uniqueness, multiplicity-beyond-cardinality, value ranges). "
@@ -136,7 +135,7 @@ class SystemClassSpec(BaseModel):
     )
 
     @model_validator(mode="after")
-    def validate_association_classes(self) -> "SystemClassSpec":
+    def validate_association_classes(self) -> SystemClassSpec:
         classes = {cls.className: cls for cls in self.classes}
         attached = set()
         for rel in self.relationships:
@@ -213,22 +212,22 @@ def _clean_name(value: str | None) -> str | None:
 
 
 class ClassModificationTarget(BaseModel):
-    className: Optional[str] = Field(default=None, description="Target class name")
-    attributeName: Optional[str] = Field(default=None, description=(
+    className: str | None = Field(default=None, description="Target class name")
+    attributeName: str | None = Field(default=None, description=(
         "Name of an EXISTING attribute of the class, copied exactly from the current model "
         "(the name only, without its type). Set for modify_attribute, remove_element of an "
         "attribute and promote_attribute; null for add_attribute, whose new name goes in changes.name."
     ))
-    methodName: Optional[str] = Field(default=None, description=(
+    methodName: str | None = Field(default=None, description=(
         "Name of an EXISTING method of the class, copied exactly from the current model "
         "(the name only, without parameters or return type). Set for modify_method and "
         "remove_element of a method; null for add_method, whose new name goes in changes.name."
     ))
-    sourceClass: Optional[str] = Field(default=None, description="Source class for relationship modifications")
-    targetClass: Optional[str] = Field(default=None, description="Target class for relationship modifications")
+    sourceClass: str | None = Field(default=None, description="Source class for relationship modifications")
+    targetClass: str | None = Field(default=None, description="Target class for relationship modifications")
 
     @model_validator(mode='after')
-    def strip_json_artifacts(self) -> 'ClassModificationTarget':
+    def strip_json_artifacts(self) -> ClassModificationTarget:
         """Remove trailing JSON syntax artifacts from name fields."""
         self.className = _clean_name(self.className)
         self.attributeName = _clean_name(self.attributeName)
@@ -239,24 +238,21 @@ class ClassModificationTarget(BaseModel):
 
 
 class ClassModificationChanges(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=50, description=(
+    name: str | None = Field(default=None, max_length=50, description=(
         "The name being set: for add_attribute / add_method the new member's name, for "
         "modify_attribute / modify_method / modify_class the new name when renaming (null "
         "otherwise), for modify_relationship the new relationship label, for merge_classes the "
         "class that remains. A bare identifier: camelCase for attributes and methods, PascalCase "
         "for classes."
     ))
-    type: Optional[str] = Field(default=None, description="New type for attribute/parameter changes")
-    visibility: Optional[Literal["public", "private", "protected", "package"]] = None
-    returnType: Optional[str] = None
-    parameters: Optional[List[MethodParameterSpec]] = None
-    relationshipType: Optional[Literal[
-        "Association", "Inheritance", "Composition", "Aggregation",
-        "Realization", "Dependency",
-    ]] = None
-    sourceMultiplicity: Optional[str] = None
-    targetMultiplicity: Optional[str] = None
-    roleName: Optional[str] = Field(
+    type: str | None = Field(default=None, description="New type for attribute/parameter changes")
+    visibility: Literal["public", "private", "protected", "package"] | None = None
+    returnType: str | None = None
+    parameters: list[MethodParameterSpec] | None = None
+    relationshipType: Literal["Association", "Inheritance", "Composition", "Aggregation", "Realization", "Dependency"] | None = None
+    sourceMultiplicity: str | None = None
+    targetMultiplicity: str | None = None
+    roleName: str | None = Field(
         default=None,
         max_length=50,
         description=(
@@ -266,18 +262,18 @@ class ClassModificationChanges(BaseModel):
             "'name' renames the relationship label itself."
         ),
     )
-    className: Optional[str] = Field(default=None, max_length=30, description="Class name in PascalCase for add_class action (ONE word only, e.g. User, Order)")
-    attributes: Optional[List[AttributeSpec]] = Field(default=None, description="Attributes for add_class action")
-    methods: Optional[List[MethodSpec]] = Field(default=None, description="Methods for add_class action")
-    isDerived: Optional[bool] = Field(default=None, description="Set derived status for attribute")
-    defaultValue: Optional[str] = Field(default=None, description="Set default value for attribute")
-    isOptional: Optional[bool] = Field(default=None, description="Set optional status for attribute")
-    isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
-    implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
-    code: Optional[str] = Field(default=None, description="Python code for method implementation")
-    isEnumeration: Optional[bool] = Field(default=None, description="Set enumeration status for class")
-    constraint: Optional[str] = Field(default=None, description="Full BOCL block ('context Class (inv|pre|post) [name]: body') for add_ocl_constraint")
-    text: Optional[str] = Field(default=None, description="Plain-language description surfaced when an OCL constraint fails (used by add_ocl_constraint)")
+    className: str | None = Field(default=None, max_length=30, description="Class name in PascalCase for add_class action (ONE word only, e.g. User, Order)")
+    attributes: list[AttributeSpec] | None = Field(default=None, description="Attributes for add_class action")
+    methods: list[MethodSpec] | None = Field(default=None, description="Methods for add_class action")
+    isDerived: bool | None = Field(default=None, description="Set derived status for attribute")
+    defaultValue: str | None = Field(default=None, description="Set default value for attribute")
+    isOptional: bool | None = Field(default=None, description="Set optional status for attribute")
+    isAbstract: bool | None = Field(default=None, description="Set abstract status for class")
+    implementationType: Literal["none", "code", "bal", "state_machine", "quantum_circuit"] | None = Field(default=None, description="Implementation type for method.")
+    code: str | None = Field(default=None, description="Python code for method implementation")
+    isEnumeration: bool | None = Field(default=None, description="Set enumeration status for class")
+    constraint: str | None = Field(default=None, description="Full BOCL block ('context Class (inv|pre|post) [name]: body') for add_ocl_constraint")
+    text: str | None = Field(default=None, description="Plain-language description surfaced when an OCL constraint fails (used by add_ocl_constraint)")
 
     @field_validator('name', 'className', mode='before')
     @classmethod
@@ -294,7 +290,7 @@ class ClassModificationChanges(BaseModel):
         return v
 
     @model_validator(mode='after')
-    def strip_json_artifacts(self) -> 'ClassModificationChanges':
+    def strip_json_artifacts(self) -> ClassModificationChanges:
         """Strip JSON artifacts and null any hallucinated placeholder name.
 
         Also drops placeholder-named attributes/methods (their ``name`` field
@@ -340,10 +336,10 @@ class ClassModification(BaseModel):
         "existing element."
     ))
     target: ClassModificationTarget
-    changes: Optional[ClassModificationChanges] = Field(default=None, description="Changes to apply. Required for all actions except remove_element.")
+    changes: ClassModificationChanges | None = Field(default=None, description="Changes to apply. Required for all actions except remove_element.")
 
     @model_validator(mode='after')
-    def cap_class_renames(self) -> 'ClassModification':
+    def cap_class_renames(self) -> ClassModification:
         """changes.name allows a member's 50 characters; a name it gives a
         class keeps the class cap of 30 (ClassSpec.className)."""
         name = self.changes.name if self.changes else None
@@ -352,7 +348,7 @@ class ClassModification(BaseModel):
         return self
 
     @model_validator(mode='after')
-    def resolve_add_class_name(self) -> 'ClassModification':
+    def resolve_add_class_name(self) -> ClassModification:
         """For add_class, source the real class name and clear junk target.
 
         The new class name belongs in ``changes.className``; ``target.className``
@@ -386,7 +382,7 @@ class ClassModification(BaseModel):
 
 
 class ClassModificationResponse(BaseModel):
-    modifications: List[ClassModification] = Field(min_length=1, description="List of modifications to apply")
+    modifications: list[ClassModification] = Field(min_length=1, description="List of modifications to apply")
 
 
 class RecoveredEnumerationSpec(BaseModel):
@@ -398,7 +394,7 @@ class RecoveredEnumerationSpec(BaseModel):
     NOT_ARRIVED.
     """
     typeName: str = Field(description="The referenced type name, echoed back exactly.")
-    literals: List[str] = Field(
+    literals: list[str] = Field(
         description="The values this attribute is restricted to, in the order "
                     "the specification lists them, as UPPER_SNAKE_CASE "
                     "identifiers. EMPTY when the specification does not "
@@ -408,4 +404,4 @@ class RecoveredEnumerationSpec(BaseModel):
 
 class RecoveredEnumerationsSpec(BaseModel):
     """One entry per referenced-but-undeclared type."""
-    enumerations: List[RecoveredEnumerationSpec] = Field(default_factory=list)
+    enumerations: list[RecoveredEnumerationSpec] = Field(default_factory=list)

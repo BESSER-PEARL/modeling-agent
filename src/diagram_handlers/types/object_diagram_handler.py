@@ -5,24 +5,26 @@ Handles generation of UML Object Diagrams (instances of classes)
 
 import logging
 import re
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Any
+
+from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
+from prompts import object_diagram as object_prompts
+from protocol.actions import Action, inject_complete_system, inject_element
+from schemas import ObjectModificationResponse, SingleObjectSpec, SystemObjectSpec
+from utilities.model_context import detailed_model_summary
+
 from ..core.base_handler import (
     BaseDiagramHandler,
 )
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
-from prompts import object_diagram as object_prompts
-from schemas import SingleObjectSpec, SystemObjectSpec, ObjectModificationResponse
-from utilities.model_context import detailed_model_summary
-from protocol.actions import Action, inject_complete_system, inject_element
 
 logger = logging.getLogger(__name__)
 
 _GENERALIZATION_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
 
 
-def _class_parents(relationships: Any) -> Dict[str, List[str]]:
+def _class_parents(relationships: Any) -> dict[str, list[str]]:
     """child class id -> parent class ids (Apollon arrows point child -> parent)."""
-    parents: Dict[str, List[str]] = {}
+    parents: dict[str, list[str]] = {}
     if not isinstance(relationships, dict):
         return parents
     for rel in relationships.values():
@@ -36,9 +38,9 @@ def _class_parents(relationships: Any) -> Dict[str, List[str]]:
     return parents
 
 
-def _lineage(class_id: str, parents: Dict[str, List[str]]) -> List[str]:
+def _lineage(class_id: str, parents: dict[str, list[str]]) -> list[str]:
     """Ancestor class ids first, then class_id itself."""
-    order: List[str] = []
+    order: list[str] = []
     seen: set = set()
 
     def visit(cid: str) -> None:
@@ -74,7 +76,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
 
     def _value_for_attribute(
         self, attr_name: str, attr_type: str, class_name: str, index: int,
-        enum_literals: Dict[str, List[str]],
+        enum_literals: dict[str, list[str]],
     ) -> str:
         normalized_type = (attr_type or "").strip().lower()
         key = (attr_name or "").strip().lower()
@@ -117,8 +119,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         return f"sample_{attr_name or 'value'}_{index}"
 
     def _extract_reference_catalog(
-        self, reference_diagram: Optional[Dict[str, Any]]
-    ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, str]]]:
+        self, reference_diagram: dict[str, Any] | None
+    ) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
         if not isinstance(reference_diagram, dict):
             return {}, []
 
@@ -127,9 +129,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         if not isinstance(elements, dict):
             return {}, []
 
-        classes: Dict[str, Dict[str, Any]] = {}
-        by_id: Dict[str, Dict[str, Any]] = {}
-        own_attrs: Dict[str, List[Dict[str, str]]] = {}
+        classes: dict[str, dict[str, Any]] = {}
+        by_id: dict[str, dict[str, Any]] = {}
+        own_attrs: dict[str, list[dict[str, str]]] = {}
         abstract_ids: set = set()
 
         for class_id, element in elements.items():
@@ -141,7 +143,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             if not isinstance(class_name, str) or not class_name.strip():
                 continue
             class_name = class_name.strip()
-            class_attrs: List[Dict[str, str]] = []
+            class_attrs: list[dict[str, str]] = []
             for attr_id in element.get("attributes", []):
                 if attr_id not in elements:
                     continue
@@ -171,7 +173,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         # Objects carry inherited attributes too; abstract classes are not instantiable.
         parents = _class_parents(relationships)
         for class_id, class_info in by_id.items():
-            merged: Dict[str, Dict[str, str]] = {}
+            merged: dict[str, dict[str, str]] = {}
             for cid in _lineage(class_id, parents):
                 for attr in own_attrs.get(cid, []):
                     merged[attr["name"].lower()] = attr
@@ -179,12 +181,12 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             if class_id not in abstract_ids:
                 classes[class_info["name"].lower()] = class_info
 
-        children: Dict[str, List[str]] = {}
+        children: dict[str, list[str]] = {}
         for child, parent_ids in parents.items():
             for parent in parent_ids:
                 children.setdefault(parent, []).append(child)
 
-        def concrete_family(cid: str) -> List[str]:
+        def concrete_family(cid: str) -> list[str]:
             family, stack = [], [cid]
             while stack:
                 current = stack.pop()
@@ -194,7 +196,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 stack.extend(children.get(current, []))
             return [c for c in family if c in by_id and c not in abstract_ids]
 
-        class_relationships: List[Dict[str, str]] = []
+        class_relationships: list[dict[str, str]] = []
         if isinstance(relationships, dict):
             for relation in relationships.values():
                 if not isinstance(relation, dict) or relation.get("type") in _GENERALIZATION_TYPES:
@@ -222,7 +224,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
 
         return classes, class_relationships
 
-    def _format_reference_relationships(self, relationships: List[Dict[str, str]]) -> str:
+    def _format_reference_relationships(self, relationships: list[dict[str, str]]) -> str:
         if not relationships:
             return "No explicit class relationships were found."
         lines = []
@@ -234,10 +236,10 @@ class ObjectDiagramHandler(BaseDiagramHandler):
 
     def _build_reference_fallback_system(
         self,
-        classes: Dict[str, Dict[str, Any]],
-        relationships: List[Dict[str, str]],
-        enum_literals: Dict[str, List[str]],
-    ) -> Dict[str, Any]:
+        classes: dict[str, dict[str, Any]],
+        relationships: list[dict[str, str]],
+        enum_literals: dict[str, list[str]],
+    ) -> dict[str, Any]:
         if not classes:
             return {
                 "systemName": "BasicObjectDiagram",
@@ -246,8 +248,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             }
 
         sorted_classes = sorted(classes.values(), key=lambda item: item["name"])[:6]
-        objects: List[Dict[str, Any]] = []
-        class_to_object: Dict[str, str] = {}
+        objects: list[dict[str, Any]] = []
+        class_to_object: dict[str, str] = {}
 
         for index, class_info in enumerate(sorted_classes, start=1):
             class_name = class_info["name"]
@@ -275,7 +277,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 }
             )
 
-        links: List[Dict[str, str]] = []
+        links: list[dict[str, str]] = []
         for relation in relationships:
             source_obj = class_to_object.get(relation["sourceClass"].lower())
             target_obj = class_to_object.get(relation["targetClass"].lower())
@@ -297,11 +299,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
 
     def _normalize_system_from_reference(
         self,
-        system_spec: Dict[str, Any],
-        classes: Dict[str, Dict[str, Any]],
-        relationships: List[Dict[str, str]],
-        enum_literals: Dict[str, List[str]],
-    ) -> Dict[str, Any]:
+        system_spec: dict[str, Any],
+        classes: dict[str, dict[str, Any]],
+        relationships: list[dict[str, str]],
+        enum_literals: dict[str, list[str]],
+    ) -> dict[str, Any]:
         if not isinstance(system_spec, dict):
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
@@ -309,9 +311,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         if not isinstance(raw_objects, list):
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
-        normalized_objects: List[Dict[str, Any]] = []
-        object_lookup: Dict[str, Dict[str, str]] = {}
-        per_class_counter: Dict[str, int] = {}
+        normalized_objects: list[dict[str, Any]] = []
+        object_lookup: dict[str, dict[str, str]] = {}
+        per_class_counter: dict[str, int] = {}
 
         for raw_obj in raw_objects:
             if not isinstance(raw_obj, dict):
@@ -334,7 +336,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             )
 
             raw_attrs = raw_obj.get("attributes") if isinstance(raw_obj.get("attributes"), list) else []
-            incoming_by_name: Dict[str, Dict[str, Any]] = {}
+            incoming_by_name: dict[str, dict[str, Any]] = {}
             for attr in raw_attrs:
                 if not isinstance(attr, dict):
                     continue
@@ -343,7 +345,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                     continue
                 incoming_by_name[attr_name.strip().lower()] = attr
 
-            normalized_attrs: List[Dict[str, str]] = []
+            normalized_attrs: list[dict[str, str]] = []
             for ref_attr in class_info.get("attributes", []):
                 ref_attr_name = ref_attr["name"]
                 incoming_attr = incoming_by_name.get(ref_attr_name.lower(), {})
@@ -389,7 +391,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             }
         )
 
-        normalized_links: List[Dict[str, str]] = []
+        normalized_links: list[dict[str, str]] = []
         raw_links = system_spec.get("links") if isinstance(system_spec.get("links"), list) else []
         for raw_link in raw_links:
             if not isinstance(raw_link, dict):
@@ -422,7 +424,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             )
 
         if not normalized_links and relationships:
-            first_obj_by_class: Dict[str, str] = {}
+            first_obj_by_class: dict[str, str] = {}
             for obj in normalized_objects:
                 class_key = obj["className"].lower()
                 if class_key not in first_obj_by_class:
@@ -454,8 +456,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return object_prompts.SYSTEM_PROMPT
     
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
+                                reference_diagram: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         system_prompt = self.get_system_prompt()
 
         # Build user prompt with reference diagram context
@@ -467,9 +469,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 reference_diagram['elements'], reference_diagram.get('relationships'))
         return system_prompt, user_prompt
 
-    def _build_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, *, prepared=None,
-                                **kwargs) -> Dict[str, Any]:
+    def _build_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
+                                reference_diagram: dict[str, Any] = None, *, prepared=None,
+                                **kwargs) -> dict[str, Any]:
         """Generate a single object instance with deterministic positioning."""
         system_prompt, user_prompt = prepared
 
@@ -502,8 +504,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             self._build_single_object_message(object_spec),
         )
     
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None,
+                                reference_diagram: dict[str, Any] = None, **kwargs) -> tuple:
         """``(classes, class_relationships, enum_literals, system_prompt, user_prompt)``."""
         classes, class_relationships = self._extract_reference_catalog(reference_diagram)
         enum_literals = self._enum_literals(reference_diagram["elements"]) if classes else {}
@@ -518,9 +520,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             user_prompt += self._format_reference_relationships(class_relationships)
         return classes, class_relationships, enum_literals, system_prompt, user_prompt
 
-    def _build_system(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, *, prepared=None,
-                                **kwargs) -> Dict[str, Any]:
+    def _build_system(self, user_request: str, existing_model: dict[str, Any] = None,
+                                reference_diagram: dict[str, Any] = None, *, prepared=None,
+                                **kwargs) -> dict[str, Any]:
         """Generate a complete object diagram with deterministic positioning."""
         classes, class_relationships, enum_literals, system_prompt, user_prompt = prepared
 
@@ -548,7 +550,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             self._build_object_system_message(system_spec, mode_note),
         )
     
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Generate a fallback object when AI generation fails"""
         object_name = self.extract_name_from_request(request, "object1").lower()
         class_name = self.extract_name_from_request(request, "Entity")
@@ -571,7 +573,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             f"I created a starter **{object_name}** object (instance of {class_name}). Describe the scenario in more detail (e.g. which class it represents and its attribute values) for a more accurate result!",
         )
     
-    def generate_fallback_system(self) -> Dict[str, Any]:
+    def generate_fallback_system(self) -> dict[str, Any]:
         """Generate a fallback object diagram"""
         fallback_system = {
             "systemName": "BasicObjectDiagram",
@@ -596,7 +598,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "I created a starter object diagram. Describe your scenario in more detail (e.g. *'Create objects for a library with 2 books and 1 author'*) and I'll build a richer diagram!",
         )
     
-    def _enrich_attribute_types(self, object_spec: Dict[str, Any], reference_diagram: Optional[Dict[str, Any]]) -> None:
+    def _enrich_attribute_types(self, object_spec: dict[str, Any], reference_diagram: dict[str, Any] | None) -> None:
         """Populate each attribute's 'type' field from the reference class diagram.
 
         The LLM only returns name/value/attributeId. The frontend needs the
@@ -634,16 +636,16 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             attr['type'] = (attr_el.get('attributeType') if isinstance(attr_el, dict) else None) or 'str'
 
     @staticmethod
-    def _enum_literals(elements: Dict[str, Any]) -> Dict[str, List[str]]:
+    def _enum_literals(elements: dict[str, Any]) -> dict[str, list[str]]:
         """``{enumeration name: [literal names]}`` of a class diagram's elements."""
-        enum_literals: Dict[str, List[str]] = {}
+        enum_literals: dict[str, list[str]] = {}
         for el in elements.values():
             if not isinstance(el, dict) or el.get('type') != 'Enumeration':
                 continue
             enum_name = (el.get('name') or '').strip()
             if not enum_name:
                 continue
-            literals: List[str] = []
+            literals: list[str] = []
             for attr_id in el.get('attributes', []):
                 attr = elements.get(attr_id)
                 if isinstance(attr, dict):
@@ -653,7 +655,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             enum_literals[enum_name] = literals
         return enum_literals
 
-    def _format_reference_classes(self, elements: Dict[str, Any], relationships: Any = None) -> str:
+    def _format_reference_classes(self, elements: dict[str, Any], relationships: Any = None) -> str:
         """Format reference diagram classes for LLM context"""
         formatted = []
 
@@ -699,7 +701,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     # Message Builders
     # ------------------------------------------------------------------
 
-    def _build_single_object_message(self, spec: Dict[str, Any]) -> str:
+    def _build_single_object_message(self, spec: dict[str, Any]) -> str:
         """Build a descriptive message for a single object creation."""
         obj_name = spec.get("objectName", "object")
         cls_name = spec.get("className", "Class")
@@ -713,7 +715,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         msg += ". You can ask me to add more objects or links between them!"
         return msg
 
-    def _build_object_system_message(self, spec: Dict[str, Any], mode_note: str = "") -> str:
+    def _build_object_system_message(self, spec: dict[str, Any], mode_note: str = "") -> str:
         """Build a descriptive message for a complete object diagram."""
         system_name = spec.get("systemName", "ObjectDiagram")
         objects = spec.get("objects", [])
@@ -734,7 +736,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _mirror_object_rename(mod_list: list, elements: Dict[str, Any]) -> None:
+    def _mirror_object_rename(mod_list: list, elements: dict[str, Any]) -> None:
         """Copy a modify_object rename into ``changes.name``, the field both editors read (mutates *mod_list*).
 
         A v3 object without a classId carries its class in the name
@@ -752,12 +754,12 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             suffix = current.split(":", 1)[1].strip() if ":" in current and ":" not in new_name else ""
             changes["name"] = f"{new_name.strip()}: {suffix}" if suffix else new_name.strip()
 
-    def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple:
         """``(system_prompt, user_prompt, reference_classes)``."""
         # If a reference class diagram is available, include it for context
         reference_diagram = kwargs.get("reference_diagram")
         reference_context = ""
-        reference_classes: Dict[str, Dict[str, Any]] = {}
+        reference_classes: dict[str, dict[str, Any]] = {}
         if reference_diagram and isinstance(reference_diagram, dict):
             ref_elements = reference_diagram.get("elements")
             if isinstance(ref_elements, dict):
@@ -785,8 +787,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         return system_prompt, user_prompt, reference_classes
 
     def _build_modification(
-        self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
+        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+    ) -> dict[str, Any]:
         """Generate modifications for existing object diagram elements."""
         system_prompt, user_prompt, reference_classes = prepared
 
@@ -845,7 +847,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             post_processor=_post_process,
         )
 
-    def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+    def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         return {
             "action": Action.MODIFY_MODEL,
             "modification": {

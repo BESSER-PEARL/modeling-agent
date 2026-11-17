@@ -6,59 +6,77 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 
 import logging
 import threading
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, NamedTuple
 
 from baf.core.session import Session
 
-from conversation import agent_context as ctx
-from common.agent_config import MAX_TABS, CONVERSATION_HISTORY_DEPTH
-from common.errors import ErrorCode
-from protocol.types import AssistantRequest
-from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
-from utilities.model_utils import model_has_elements
-from diagram_handlers.registry.metadata import get_diagram_type_info
-from orchestrator import determine_target_diagram_type, resolve_diagram_id
-from prompts import model_operations as operation_prompts
-from routing.generation_signals import detect_generator_type
-from routing.guards import auto_fix_verdict
-from utilities.model_resolution import (
-    resolve_target_model,
-    resolve_object_reference_diagram,
-    count_reference_classes,
-    resolve_agent_diagram_refs,
-    resolve_class_diagram,
-)
-from utilities.workspace_context import build_workspace_context_block, record_session_action
-from utilities.class_metadata import extract_class_metadata
-from utilities.model_context import is_diagram_nontrivial
-from utilities.original_request import (
-    current_target, original_request_for_project, remember_original_request, request_project_id,
-)
-from conversation.reply_copy import (
-    AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
-)
-from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
-from common.session_keys import (
-    LAST_EXECUTED_DIAGRAM_TYPE,
-    LAST_MATCHED_INTENT,
-    UNIFIED_CLASSIFICATION,
-)
 from common import pending_dialogs
+from common.agent_config import CONVERSATION_HISTORY_DEPTH, MAX_TABS
+from common.errors import ErrorCode
 from common.pending_dialogs import (
     MISMATCH_REGEN_PENDING,
     PENDING_COMPLETE_SYSTEM,
     PENDING_GENERATOR_CONFIG,
     PENDING_GENERATOR_TYPE,
     PENDING_GUI_CHOICE,
-    PENDING_WEBAPP_GENERATE,
-    PLAN_GENERATION_CONFIRM_FLAG,
-    PLAN_PAUSED_GENERATION_OP_KEY,
     PENDING_SMART_GEN_INSTRUCTIONS,
     PENDING_SMART_GEN_PRIOR_ORIGINAL,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_TIMESTAMP,
+    PENDING_WEBAPP_GENERATE,
+    PLAN_GENERATION_CONFIRM_FLAG,
+    PLAN_PAUSED_GENERATION_OP_KEY,
 )
+from common.session_keys import (
+    LAST_EXECUTED_DIAGRAM_TYPE,
+    LAST_MATCHED_INTENT,
+    UNIFIED_CLASSIFICATION,
+)
+from conversation import agent_context as ctx
+from conversation.reply_copy import (
+    AUTO_FIX_UNFIXED,
+    REFINE_MODEL_PROMPT,
+    REFINE_SCREENS_PROMPT,
+    continue_generating_prompt,
+)
+from conversation.session_helpers import (
+    reply_message,
+    reply_payload,
+    reply_progress,
+    user_key_reply,
+)
+from conversation.suggestions import (
+    get_artifact_label,
+    get_post_spec_suggestions,
+    get_suggested_actions,
+)
+from diagram_handlers.registry.metadata import get_diagram_type_info
+from orchestrator import determine_target_diagram_type, resolve_diagram_id
+from prompts import model_operations as operation_prompts
 from protocol.actions import Action, assistant_message
+from protocol.types import AssistantRequest
+from routing.generation_signals import detect_generator_type
+from routing.guards import auto_fix_verdict
+from utilities.class_metadata import extract_class_metadata
+from utilities.model_context import is_diagram_nontrivial
+from utilities.model_resolution import (
+    count_reference_classes,
+    resolve_agent_diagram_refs,
+    resolve_class_diagram,
+    resolve_object_reference_diagram,
+    resolve_target_model,
+)
+from utilities.model_utils import model_has_elements
+from utilities.original_request import (
+    current_target,
+    original_request_for_project,
+    remember_original_request,
+    request_project_id,
+)
+from utilities.workspace_context import (
+    build_workspace_context_block,
+    record_session_action,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +88,7 @@ class Deferred(NamedTuple):
     *operation* is what to queue; a destructive modify carries its computed
     change under :data:`_QUEUED_DESTRUCTIVE` so asking later costs no LLM call.
     """
-    operation: Dict[str, Any]
+    operation: dict[str, Any]
 
 
 _QUEUED_DESTRUCTIVE = "_queued_destructive_confirmation"
@@ -103,7 +121,7 @@ def _non_web_target_label(session, request):
     return None
 
 
-def _paused_generator(session, operation) -> Optional[str]:
+def _paused_generator(session, operation) -> str | None:
     """The generator this request asked for and its plan paused, or None.
 
     A mixed "design X and generate Y" plan pauses its generation op before the
@@ -153,8 +171,8 @@ def original_request_to_stash(request, operation_mode, target_diagram_type):
 # ------------------------------------------------------------------
 def _elements_from_result(
     result_payload: Any,
-    diagram_type: Optional[str] = None,
-) -> Dict[str, Any]:
+    diagram_type: str | None = None,
+) -> dict[str, Any]:
     """Extract a non-empty ``elements`` map from a handler result payload.
 
     Understands class and agent ``systemSpec`` payloads, an editor-model
@@ -173,7 +191,7 @@ def _elements_from_result(
     # Class-diagram style: {"systemSpec": {"classes": [...], ...}}
     spec = result_payload.get("systemSpec")
     if isinstance(spec, dict):
-        elements: Dict[str, Any] = {}
+        elements: dict[str, Any] = {}
         if diagram_type == "AgentDiagram":
             for index, state in enumerate(spec.get("states") or []):
                 if not isinstance(state, dict):
@@ -215,7 +233,7 @@ def _elements_from_result(
 
 
 def _record_created_model_in_snapshot(
-    context: Any, diagram_type: str, result_payload: Dict[str, Any],
+    context: Any, diagram_type: str, result_payload: dict[str, Any],
 ) -> bool:
     """Make an in-turn creation visible to a later generate step in the same plan.
 
@@ -426,7 +444,7 @@ def _is_top_level_removal(target: Any) -> bool:
     )
 
 
-def _count_removed_top_level_elements(result: Dict[str, Any]) -> int:
+def _count_removed_top_level_elements(result: dict[str, Any]) -> int:
     """Count how many TOP-LEVEL elements a modify_model result would delete.
 
     Handles both the single-``modification`` and batch-``modifications``
@@ -452,7 +470,7 @@ def _count_removed_top_level_elements(result: Dict[str, Any]) -> int:
     )
 
 
-def _count_existing_top_level_elements(model: Optional[Dict[str, Any]]) -> int:
+def _count_existing_top_level_elements(model: dict[str, Any] | None) -> int:
     """Count top-level (non-child) elements in the CURRENT model."""
     if not isinstance(model, dict):
         return 0
@@ -494,7 +512,7 @@ def _build_destructive_modify_confirmation(
     target_diagram_type: str,
     removed_count: int,
     existing_count: int,
-    result: Dict[str, Any],
+    result: dict[str, Any],
 ) -> None:
     """Ask the user to confirm a modify_model plan that would wipe out most
     or all of the existing model, instead of silently applying it.
@@ -566,10 +584,10 @@ def _complete_system_progress_steps(target_diagram_type: str, diagram_label: str
 def execute_model_operation(
     session: Session,
     request: AssistantRequest,
-    operation: Dict[str, Any],
+    operation: dict[str, Any],
     default_mode: str,
     _skip_existing_check: bool = False,
-    _replace_existing: Optional[bool] = None,
+    _replace_existing: bool | None = None,
     _skip_gui_choice: bool = False,
     _create_new_tab: bool = False,
 ) -> Any:
@@ -868,12 +886,12 @@ def execute_model_operation(
         progress_thread = None
 
     # BPMN agentDiagramRef must point at one of the project's AgentDiagrams.
-    bpmn_kwargs: Dict[str, Any] = (
+    bpmn_kwargs: dict[str, Any] = (
         {"agent_diagram_refs": resolve_agent_diagram_refs(request)}
         if target_diagram_type == "BPMN" else {}
     )
     # Screenshots / mockups the GUI reproduces (see ingestion/file_handling.py).
-    mockup_kwargs: Dict[str, Any] = (
+    mockup_kwargs: dict[str, Any] = (
         {"images": operation["images"]}
         if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
     )
@@ -886,7 +904,7 @@ def execute_model_operation(
             # ``raw_request`` lets handlers distinguish the user's actual
             # message from the context-enriched modeling prompt (used for the
             # two-pass fast-path length check).
-            extra_kwargs: Dict[str, Any] = {
+            extra_kwargs: dict[str, Any] = {
                 "class_metadata": gui_class_metadata,
                 "raw_request": operation_request,
                 **bpmn_kwargs,
@@ -964,7 +982,7 @@ def execute_model_operation(
         # own key, prompt them to add one (BYOK); when the user's OWN key
         # fails, tell them to check it. errorCode (rate_limit / auth_error) is
         # carried so the frontend can offer "Add your API key".
-        from common.errors import classify_error, ErrorCode
+        from common.errors import ErrorCode, classify_error
         try:
             _code = classify_error(exc)
         except Exception:
@@ -1242,7 +1260,7 @@ def _get_model_summary(result: dict) -> dict:
     """Summarize what was created/modified from a handler result payload."""
     if not isinstance(result, dict):
         return {}
-    summary: Dict[str, Any] = {
+    summary: dict[str, Any] = {
         "action": result.get("action", "unknown"),
     }
     elements = result.get("elements")

@@ -43,7 +43,7 @@ from __future__ import annotations
 import contextvars
 import enum
 import logging
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from common.agent_config import (
     LLM_MAX_TOKENS_LARGE,
@@ -51,6 +51,8 @@ from common.agent_config import (
 )
 from common.errors import is_key_rejection, non_recoverable_cause
 from common.settings import AgentSettings
+from llm.byok_config import BYOKConfig, current_byok
+from llm.model_catalog import load_model_catalog
 from llm.model_config import (
     MODEL_CLASSIFIER,
     MODEL_GENERATION_GUI,
@@ -63,8 +65,6 @@ from llm.model_config import (
     reasoning_effort_for,
     supports_custom_temperature,
 )
-from llm.byok_config import BYOKConfig, current_byok
-from llm.model_catalog import load_model_catalog
 from llm.retry import _permanent_error_code
 from utilities.image_inputs import anthropic_content, openai_content
 
@@ -128,8 +128,8 @@ _PROVIDER_TIER_MODELS = {
 
 
 def _image_model(
-    provider: str, base_url: Optional[str], requested_model: Optional[str], user_model: Optional[str],
-) -> Optional[str]:
+    provider: str, base_url: str | None, requested_model: str | None, user_model: str | None,
+) -> str | None:
     """The model a call with images requesting *requested_model* runs on, or
     ``None`` when the key cannot take it (see ``vision`` above)."""
     if base_url:
@@ -140,7 +140,7 @@ def _image_model(
     return vision
 
 
-def _tier_of(requested_model: Optional[str]) -> str:
+def _tier_of(requested_model: str | None) -> str:
     """Bucket a requested model into a BYOK tier by the ``model_config`` tier it
     names. ``None``/empty is the instance default, the CLASSIFIER tier. A large
     tier wins when two tiers share a model; a name that is no tier's falls back
@@ -160,8 +160,8 @@ def _tier_of(requested_model: Optional[str]) -> str:
 
 def resolve_model(
     provider: str,
-    requested_model: Optional[str],
-    user_model: Optional[str],
+    requested_model: str | None,
+    user_model: str | None,
 ) -> str:
     """Map the agent's per-call (OpenAI) model request to a concrete model
     name for *provider*. A model the user picked is used for every call; the
@@ -189,11 +189,11 @@ def _allow_custom_base_url() -> bool:
 
 
 def set_current(
-    provider: Optional[str],
-    api_key: Optional[str],
-    model: Optional[str] = None,
-    base_url: Optional[str] = None,
-) -> "contextvars.Token":
+    provider: str | None,
+    api_key: str | None,
+    model: str | None = None,
+    base_url: str | None = None,
+) -> contextvars.Token:
     """Set the per-request BYOK config from raw session values.
 
     A missing key/provider (or an unsupported provider) clears BYOK so the
@@ -238,7 +238,7 @@ def set_current(
     return current_byok.set(cfg)
 
 
-def reset_current(token: "contextvars.Token") -> None:
+def reset_current(token: contextvars.Token) -> None:
     """Restore the previous BYOK config (best effort)."""
     try:
         current_byok.reset(token)
@@ -246,7 +246,7 @@ def reset_current(token: "contextvars.Token") -> None:
         pass
 
 
-def active_vision_model() -> Optional[str]:
+def active_vision_model() -> str | None:
     """The model the active key's vision call runs on, or ``None`` (no key, or
     one that cannot read images: vision then runs on the server key)."""
     cfg = current_byok.get()
@@ -283,7 +283,7 @@ def _account_exhausted(error: BaseException) -> bool:
     )
 
 
-def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
+def user_key_fault(error: BaseException | None) -> KeyFault | None:
     """How *error* says the provider refused this request's BYOK key, else None.
     With no key active the credentials and limits are the server's own."""
     if not is_active():
@@ -314,8 +314,8 @@ class BYOKClient:
         self,
         provider: str,
         api_key: str,
-        model: Optional[str] = None,
-        base_url: Optional[str] = None,
+        model: str | None = None,
+        base_url: str | None = None,
     ) -> None:
         self.provider = (provider or "").strip().lower()
         self._user_model = (model or "").strip() or None
@@ -368,12 +368,12 @@ class BYOKClient:
         self,
         prompt: str,
         *,
-        model: Optional[str] = None,
+        model: str | None = None,
         json_mode: bool = False,
-        temperature: Optional[float] = None,
-        reasoning_effort: Optional[str] = None,
-        max_tokens: Optional[int] = None,
-        system: Optional[str] = None,
+        temperature: float | None = None,
+        reasoning_effort: str | None = None,
+        max_tokens: int | None = None,
+        system: str | None = None,
         images: Sequence[str] = (),
     ) -> str:
         """Single free-text chat-completion call, returning the text.
@@ -397,7 +397,7 @@ class BYOKClient:
         )
 
     @property
-    def vision_model(self) -> Optional[str]:
+    def vision_model(self) -> str | None:
         """The model a file-conversion vision call runs on, or ``None`` when
         this key cannot read images (see :func:`_image_model`)."""
         return _image_model(self.provider, self._base_url, MODEL_VISION, self._user_model)
@@ -421,12 +421,12 @@ class BYOKClient:
         prompt: str,
         target: str,
         json_mode: bool,
-        temperature: Optional[float],
-        reasoning_effort: Optional[str],
-        max_tokens: Optional[int],
-        system: Optional[str],
+        temperature: float | None,
+        reasoning_effort: str | None,
+        max_tokens: int | None,
+        system: str | None,
         images: Sequence[str],
-        timeout: Optional[float] = None,
+        timeout: float | None = None,
     ) -> str:
         temp = LLM_TEMPERATURE if temperature is None else temperature
         cap = max_tokens or LLM_MAX_TOKENS_LARGE
@@ -446,10 +446,10 @@ class BYOKClient:
         model: str,
         json_mode: bool,
         temperature: float,
-        reasoning_effort: Optional[str],
+        reasoning_effort: str | None,
         max_tokens: int = LLM_MAX_TOKENS_LARGE,
         images: Sequence[str] = (),
-        timeout: Optional[float] = None,
+        timeout: float | None = None,
     ) -> str:
         kwargs = {
             "model": model,
@@ -486,9 +486,9 @@ class BYOKClient:
         model: str,
         json_mode: bool,
         max_tokens: int = LLM_MAX_TOKENS_LARGE,
-        system: Optional[str] = None,
+        system: str | None = None,
         images: Sequence[str] = (),
-        timeout: Optional[float] = None,
+        timeout: float | None = None,
     ) -> str:
         content = prompt
         if json_mode:
@@ -572,7 +572,7 @@ def _strip_code_fences(text: str) -> str:
     return t.strip()
 
 
-def get_active_client() -> Optional[BYOKClient]:
+def get_active_client() -> BYOKClient | None:
     """Build a :class:`BYOKClient` from the active context, or ``None``.
 
     A fresh client is built per call (SDK client construction is local and

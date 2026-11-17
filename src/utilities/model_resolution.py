@@ -6,7 +6,7 @@ Functions to resolve the correct model and reference data from the
 workspace-context builder.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from protocol.types import AssistantRequest
 from utilities.model_context import is_diagram_nontrivial
@@ -14,7 +14,7 @@ from utilities.model_context import is_diagram_nontrivial
 
 def resolve_target_model(
     request: AssistantRequest, target_diagram_type: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Find the best available model for *target_diagram_type* in the request context.
 
     The model is always resolved from ``projectSnapshot``.  The legacy
@@ -68,8 +68,8 @@ def resolve_target_model(
 
 def resolve_object_reference_diagram(
     request: AssistantRequest,
-    target_model: Optional[Dict[str, Any]],
-) -> Optional[Dict[str, Any]]:
+    target_model: dict[str, Any] | None,
+) -> dict[str, Any] | None:
     """Resolve the best available ClassDiagram model for ObjectDiagram grounding.
 
     Priority:
@@ -129,7 +129,7 @@ def resolve_object_reference_diagram(
 _INSTANTIABLE_CLASS_TYPES = ("Class", "AbstractClass")
 
 
-def count_reference_classes(reference_diagram: Optional[Dict[str, Any]]) -> int:
+def count_reference_classes(reference_diagram: dict[str, Any] | None) -> int:
     """Count how many class-like elements exist in a reference diagram.
 
     Includes both concrete and abstract classes so a class diagram of only
@@ -148,7 +148,7 @@ def count_reference_classes(reference_diagram: Optional[Dict[str, Any]]) -> int:
     )
 
 
-def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]:
+def resolve_class_diagram(request: AssistantRequest) -> dict[str, Any] | None:
     """Return the ClassDiagram model from the workspace context, if available.
 
     Checks the project snapshot first (handling both array/multi-tab and legacy
@@ -185,7 +185,7 @@ def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]
     return None
 
 
-def resolve_agent_diagram_refs(request: AssistantRequest) -> Dict[str, str]:
+def resolve_agent_diagram_refs(request: AssistantRequest) -> dict[str, str]:
     """Map each non-empty AgentDiagram id in the project snapshot to its tab title.
 
     A BPMN lane/task ``agentDiagramRef`` is a project diagram id in the editor
@@ -193,7 +193,7 @@ def resolve_agent_diagram_refs(request: AssistantRequest) -> Dict[str, str]:
     only values the agent may emit for it. Empty diagrams (such as the default
     one every project starts with) are left out: there is no agent to link to.
     """
-    refs: Dict[str, str] = {}
+    refs: dict[str, str] = {}
     for diagram in request.context.get_all_diagrams_of_type("AgentDiagram"):
         diagram_id = diagram.get("id")
         if not is_diagram_nontrivial(diagram.get("model"), "AgentDiagram"):

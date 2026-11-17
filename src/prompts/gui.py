@@ -1,7 +1,6 @@
 """GUI (no-code) prompts: authoring a themed app, its reasoning pass, interactions, mockups and modification."""
 
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 # A cheap, always-valid, CSP-safe inline-SVG placeholder the LLM can reuse (and
 # recolor) so cards/heroes are never image-less. Kept tiny so it can be inlined
@@ -317,7 +316,7 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
-def modification_prompt(outline: str, class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
+def modification_prompt(outline: str, class_metadata: list[dict[str, Any]] | None, class_block: str) -> str:
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for.
 
 CURRENT APP (pages with their sections, in order):
