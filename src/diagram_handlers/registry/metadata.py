@@ -79,4 +79,3 @@ DIAGRAM_TYPE_METADATA = {
 def get_diagram_type_info(diagram_type: str) -> dict:
     """Get metadata for a diagram type."""
     return DIAGRAM_TYPE_METADATA.get(diagram_type, DIAGRAM_TYPE_METADATA["ClassDiagram"])
-

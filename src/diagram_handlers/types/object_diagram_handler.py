@@ -60,7 +60,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that object diagram. Please try again or rephrase your request."
     _SINGLE_FAILURE_MESSAGE = "I couldn't generate that object. Please try again or rephrase your request."
 
-    
+
     def get_diagram_type(self) -> str:
         return "ObjectDiagram"
 
@@ -452,10 +452,10 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "objects": normalized_objects,
             "links": normalized_links,
         }
-    
+
     def get_system_prompt(self) -> str:
         return object_prompts.SYSTEM_PROMPT
-    
+
     def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
                                 reference_diagram: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
         system_prompt = self.get_system_prompt()
@@ -497,13 +497,13 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         # Remove any hallucinated position and apply deterministic layout
         object_spec.pop("position", None)
         self.apply_single_layout(object_spec, existing_model)
-            
+
         return inject_element(
             object_spec,
             "ObjectDiagram",
             self._build_single_object_message(object_spec),
         )
-    
+
     def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None,
                                 reference_diagram: dict[str, Any] = None, **kwargs) -> tuple:
         """``(classes, class_relationships, enum_literals, system_prompt, user_prompt)``."""
@@ -537,24 +537,24 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             system_spec = self._normalize_system_from_reference(
                 system_spec, classes, class_relationships, enum_literals,
             )
-            
+
         # Strip any hallucinated positions and apply deterministic layout
         for obj in system_spec.get("objects", []):
             obj.pop("position", None)
         self.apply_system_layout(system_spec, existing_model)
-            
+
         mode_note = " from structural model" if classes else ""
         return inject_complete_system(
             system_spec,
             "ObjectDiagram",
             self._build_object_system_message(system_spec, mode_note),
         )
-    
+
     def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Generate a fallback object when AI generation fails"""
         object_name = self.extract_name_from_request(request, "object1").lower()
         class_name = self.extract_name_from_request(request, "Entity")
-        
+
         fallback_spec = {
             "objectName": object_name,
             "className": class_name,
@@ -566,13 +566,13 @@ class ObjectDiagramHandler(BaseDiagramHandler):
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
         self.apply_single_layout(fallback_spec)
-        
+
         return inject_element(
             fallback_spec,
             "ObjectDiagram",
             f"I created a starter **{object_name}** object (instance of {class_name}). Describe the scenario in more detail (e.g. which class it represents and its attribute values) for a more accurate result!",
         )
-    
+
     def generate_fallback_system(self) -> dict[str, Any]:
         """Generate a fallback object diagram"""
         fallback_system = {
@@ -597,7 +597,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "ObjectDiagram",
             "I created a starter object diagram. Describe your scenario in more detail (e.g. *'Create objects for a library with 2 books and 1 author'*) and I'll build a richer diagram!",
         )
-    
+
     def _enrich_attribute_types(self, object_spec: dict[str, Any], reference_diagram: dict[str, Any] | None) -> None:
         """Populate each attribute's 'type' field from the reference class diagram.
 

@@ -371,11 +371,11 @@ class StateMachineHandler(BaseDiagramHandler):
         spec["states"] = states
         spec["transitions"] = transitions
         return spec
-    
+
     def generate_fallback_element(self, request: str) -> dict[str, Any]:
         """Generate a fallback state when AI generation fails"""
         state_name = self.extract_name_from_request(request, "NewState")
-        
+
         fallback_spec = {
             "stateName": state_name,
             "stateType": "regular",
@@ -386,13 +386,13 @@ class StateMachineHandler(BaseDiagramHandler):
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
         self.apply_single_layout(fallback_spec)
-        
+
         return inject_element(
             fallback_spec,
             "StateMachineDiagram",
             f"I created a starter **{state_name}** state. Describe the state machine flow in more detail and I'll add transitions and guards!",
         )
-    
+
     def generate_fallback_system(self) -> dict[str, Any]:
         """Generate a fallback state machine"""
         fallback_system = {

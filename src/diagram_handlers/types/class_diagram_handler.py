@@ -2584,7 +2584,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             self.get_diagram_type(),
             "I created a starter diagram with a basic **Entity** class. Describe your system in more detail (e.g. *'Create a library with books, authors, and members'*) and I'll build a richer model!",
         )
-    
+
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
@@ -3680,7 +3680,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         )
 
         return modification_spec
-    
+
     def generate_fallback_modification(self, request: str) -> dict[str, Any]:
         """The reply when ``_build_modification`` crashes. It applies nothing:
         a placeholder op (``modify_class Unknown``) only made the editor report

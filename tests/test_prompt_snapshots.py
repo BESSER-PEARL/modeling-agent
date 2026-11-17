@@ -251,4 +251,3 @@ def test_every_prompt_matches_its_pinned_hash():
         + "\n".join(f'    "{k}": "{v}",' for k, v in sorted(changed.items()))
     )
     assert set(EXPECTED) == set(rendered), f"pinned but gone: {sorted(set(EXPECTED) - set(rendered))}"
-

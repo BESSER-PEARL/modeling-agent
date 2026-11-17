@@ -9,4 +9,3 @@ __all__ = [
     "validate_spec",
     "apply_layout",
 ]
-

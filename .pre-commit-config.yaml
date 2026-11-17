@@ -1,0 +1,36 @@
+# pre-commit hooks: the same checks CI runs, before each commit.
+#   pip install pre-commit   (or pipx; kept out of requirements-dev.txt, whose
+#                             langchain pins conflict with its virtualenv)
+#   pre-commit install
+#   pre-commit run --all-files
+# Files the hooks must not rewrite: pinned fixtures, specs, certificates, data
+# copied from BESSER, the generated schema and the file vendored over BAF.
+exclude: ^(uml_specs/|ca-certs-extra/|tests/fixtures/|src/.*/data/|schemas/agent-protocol\.schema\.json$|patches/)
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.6  # the ruff pin in requirements-dev.txt
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        # The paths CI lints (rules in ruff.toml).
+        files: ^(src/|scripts/|modeling_agent\.py$)
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]  # two trailing spaces are a Markdown line break
+      - id: check-yaml
+
+  - repo: local
+    hooks:
+      # Import layers (contracts in pyproject.toml). Runs in your environment:
+      # pip install -r requirements-dev.txt && pip install -e .
+      - id: lint-imports
+        name: import layers (lint-imports)
+        entry: lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]

@@ -1,6 +1,6 @@
 ---
 name: Proposal & Issue Report
-about: Suggest an idea for improving 
+about: Suggest an idea for improving
 labels: ''
 ---
 

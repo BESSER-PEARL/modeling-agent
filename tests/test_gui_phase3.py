@@ -272,7 +272,7 @@ def test_html_table_without_a_class_keeps_its_heading():
 # ---------------------------------------------------------------------------
 
 def test_complete_system_populates_domain_styles(handler):
-    _stub_structured(handler, 
+    _stub_structured(handler,
         {
             "projectName": "Residency Portal",
             "domain": "government",
@@ -311,7 +311,7 @@ def test_complete_system_populates_domain_styles(handler):
 
 def test_domain_falls_back_to_pick_domain_when_spec_omits_it(handler):
     # Spec has no top-level "domain" -> assembly derives it from the request text.
-    _stub_structured(handler, 
+    _stub_structured(handler,
         {"projectName": "Bank", "pages": [{"name": "H", "sections": [
             {"html": "<section class='ds-section'><h2 class='ds-heading'>Accounts</h2></section>"}]}]}
     )
@@ -422,7 +422,7 @@ def test_legacy_no_type_defaults_to_content():
 # ---------------------------------------------------------------------------
 
 def test_end_to_end_html_and_bind_system(handler):
-    _stub_structured(handler, 
+    _stub_structured(handler,
         {
             "projectName": "Care Portal",
             "domain": "health",

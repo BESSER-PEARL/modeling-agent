@@ -8,4 +8,3 @@ __all__ = [
     "DIAGRAM_TYPE_METADATA",
     "get_diagram_type_info",
 ]
-

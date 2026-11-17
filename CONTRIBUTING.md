@@ -4,7 +4,7 @@ First of all, thank you for your interest in contributing to our project!
 
 There are several ways in which you can contribute, beyond writing code. The goal of this document is to provide a high-level overview of how you can get involved and how your contribution will be considered.
 
-## Asking Questions 
+## Asking Questions
 
 Do you have a question? Feel free to [open an issue](https://github.com/BESSER-PEARL/modeling-agent/issues/new?assignees=&labels=question&template=question.md).
 
@@ -31,6 +31,29 @@ As you can imagine, the more information you can provide, the more likely someon
 ### Creating Pull Requests
 
 If you feel brave enough to contribute directly code to the repository, you are more than welcome. Feel free to submit pull requests to this repository, which we will review according to the governance rules of the project.
+
+### Local checks (pre-commit)
+
+CI runs ruff, the import layers (`lint-imports`), the type-check ratchet and the unit tests on every pull
+request. To run the fast ones before each commit, install the [pre-commit](https://pre-commit.com) hooks in
+`.pre-commit-config.yaml` (ruff with `--fix`, end-of-file and trailing-whitespace fixers, `check-yaml`, and
+`lint-imports`):
+
+```bash
+pip install -r requirements-dev.txt && pip install -e .   # lint-imports runs in this environment
+pipx install pre-commit                                   # or pip install pre-commit in another venv
+pre-commit install                                        # run on every git commit
+pre-commit run --all-files                                # run once over the whole repository
+```
+
+`pre-commit` stays out of `requirements-dev.txt`: its `virtualenv` needs a newer `packaging` than the
+pinned langchain allows. The hooks leave data files alone (`uml_specs/`, `tests/fixtures/`, `src/*/data/`,
+the generated protocol schema) and `patches/`, which is vendored over BAF. The slower checks stay in CI:
+
+```bash
+python -m pytest tests -q --ignore=tests/live
+python scripts/typecheck.py
+```
 
 ### Governance
 

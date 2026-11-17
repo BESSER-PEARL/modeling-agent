@@ -1137,4 +1137,3 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "unchanged. Could you rephrase it? For example: *'Rename the greeting state to "
             "welcome'* or *'Add a new intent called OrderPizza'*."
         )
-

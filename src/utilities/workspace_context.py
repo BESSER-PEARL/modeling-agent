@@ -152,5 +152,3 @@ def record_session_action(session: Session, action_summary: str) -> None:
     if len(history) > _MAX_HISTORY_ENTRIES:
         history = history[-_MAX_HISTORY_ENTRIES:]
     session.set(SESSION_ACTION_HISTORY, history)
-
-

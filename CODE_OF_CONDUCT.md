@@ -49,7 +49,7 @@ Project maintainers have the right and responsibility to remove, edit, or reject
 
 ## Scope
 
-This Code of Conduct applies within all project spaces, including contributors, maintainers, administrators, and any kind of participant in the project. 
+This Code of Conduct applies within all project spaces, including contributors, maintainers, administrators, and any kind of participant in the project.
 
 Project maintainers will enforce this code at all times. We expect cooperation from all participants to ensure a safe environment for everyone.
 
@@ -58,11 +58,11 @@ The Code of Conduct, and the project leaders, can only address behavior in the p
 ## Enforcement
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported by contacting the project maintainers at:
 
-* [Maintainer 1](https://github.com/USER1/) 
-* [Maintainer 2](https://github.com/USER2/) 
-* [Maintainer 3](https://github.com/USER3/) 
+* [Maintainer 1](https://github.com/USER1/)
+* [Maintainer 2](https://github.com/USER2/)
+* [Maintainer 3](https://github.com/USER3/)
 
-Complaints will be reviewed and investigated and will result in a response that is deemed necessary and appropriate to the circumstances. 
+Complaints will be reviewed and investigated and will result in a response that is deemed necessary and appropriate to the circumstances.
 
 The project team is obligated to maintain confidentiality with regard to the reporter of an incident. Further details of specific enforcement policies may be posted separately.
 
