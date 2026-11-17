@@ -20,7 +20,6 @@ ALLOWLIST: dict[str, int] = {
     "src/app/state_bodies.py": 1084,
     "src/codegen/generation_handler.py": 2059,
     "src/diagram_handlers/core/base_handler.py": 1899,
-    "src/diagram_handlers/core/layout_engine.py": 2029,
     "src/diagram_handlers/types/agent_diagram_handler.py": 1139,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1074,
     "src/diagram_handlers/types/class_diagram_handler.py": 4316,

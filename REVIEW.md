@@ -41,7 +41,7 @@ Important is for findings that break behavior, the wire protocol, or a security 
 - a new `MODEL_*` default that neither the model catalog nor `llm/tracking/data/model_prices.json` prices, or a price
   typed into code instead
 - the structured `gpt` and free-text `gpt_text` instances swapped
-- an LLM asked to emit positions (layout belongs to `core/layout_engine.py`)
+- an LLM asked to emit positions (layout belongs to `core/layout_engine/`)
 - `patches/websocket_platform.py` changed, or the BAF pin in `requirements.txt` changed without re-vendoring it
 
 Missing tests for a routing or handler change are Important. Cosmetic convention breaks, naming, and style

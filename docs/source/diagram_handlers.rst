@@ -781,7 +781,9 @@ Features
 Layout Engine
 -------------
 
-**Location:** ``src/diagram_handlers/core/layout_engine.py``
+**Location:** ``src/diagram_handlers/core/layout_engine/`` (``geometry.py``,
+``sugiyama.py`` and one ``<type>_layout.py`` per diagram type; ``__init__.py``
+holds ``apply_layout`` and re-exports the rest)
 
 Deterministic canvas positioning engine. LLMs never emit element positions —
 the layout engine runs after every generation.

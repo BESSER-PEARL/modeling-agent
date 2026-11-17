@@ -40,3 +40,6 @@ known-first-party = [
 # ErrorCode subclasses str and Enum on purpose: StrEnum would change str() and
 # format() of its members, which reach logs and replies.
 "src/common/errors.py" = ["UP042"]
+# Re-exports every name of the former single-module layout_engine.py, so its
+# import path keeps working (private helpers included: tests import them).
+"src/diagram_handlers/core/layout_engine/__init__.py" = ["F401"]

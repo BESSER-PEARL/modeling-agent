@@ -196,7 +196,7 @@ generation are inherited. Details: `docs/source/diagram_handlers.rst`.
 - **Deterministic post-generation repair** (`_validate_and_refine` / `_connect_orphaned_nodes` in
   `bpmn_diagram_handler.py`): prefer fixing the root cause in the prompt; add a repair pass only for invariants the
   LLM statistically violates and where a cheap, evidence-grounded heuristic exists — never a blind guess.
-- **LLMs never emit positions.** `core/layout_engine.py` runs after every generation (Sugiyama layout for class
+- **LLMs never emit positions.** `core/layout_engine/` runs after every generation (Sugiyama layout for class
   diagrams, per-type grids otherwise).
 
 ## Prompts
@@ -286,7 +286,8 @@ src/
   routing/                        unified_classifier.py (layer 1 router), guards.py (deterministic routing
                                   rules), generation_signals.py (generator vocabulary + signals), intents.py
   memory/                         Verbatim window + rolling LLM summary per session
-  diagram_handlers/               core/ (base_handler, layout_engine), types/ (one handler per
+  diagram_handlers/               core/ (base_handler, layout_engine/: one module per
+                                  diagram type plus geometry and sugiyama), types/ (one handler per
                                   type + gui_design_system.py, gui_html_converter.py), registry/ (factory, metadata)
   prompts/                        Prompt text, one module per diagram type or state (see Prompts)
   schemas/<type>.py               Structured-output schemas

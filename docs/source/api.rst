@@ -270,8 +270,13 @@ Diagram Handlers
   - ``apply_single_layout(...)`` / ``apply_system_layout(...)``
   - ``LLMPredictionError``, ``validate_spec``
 
-``src/diagram_handlers/core/layout_engine.py``
-  Deterministic canvas layout. Public entry point plus per-type layouts:
+``src/diagram_handlers/core/layout_engine/``
+  Deterministic canvas layout, a package: ``geometry`` (constants, sizes,
+  collision helpers), ``sugiyama`` (the layered-layout phases) and one module per
+  diagram type (``class_layout``, ``object_layout``, ``state_layout``,
+  ``agent_layout``). The package re-exports every name, so
+  ``from diagram_handlers.core.layout_engine import ...`` works for all of them.
+  Public entry point plus per-type layouts:
 
   - ``apply_layout(...)`` — dispatches by diagram type and mode
   - ``layout_class_single`` / ``layout_class_system`` (Sugiyama layered layout)
