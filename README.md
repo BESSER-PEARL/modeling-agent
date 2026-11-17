@@ -248,8 +248,8 @@ the same gate CI runs.
 
 `develop` is the integration branch and `main` is production; open pull requests against
 `develop`. Keep behavior changes synchronized across `src/`, `tests/` and `docs/source/`.
-See [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md) and the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](https://github.com/BESSER-PEARL/.github/blob/main/GOVERNANCE.md) and the
+[Code of Conduct](https://github.com/BESSER-PEARL/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## Security
 

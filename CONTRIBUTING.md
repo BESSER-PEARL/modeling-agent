@@ -57,7 +57,7 @@ python scripts/typecheck.py
 
 ### Governance
 
-Any contribution you send to us will be addressed by the project maintainers following the governance rules described in the [GOVERNANCE.md](GOVERNANCE.md)
+Any contribution you send to us will be addressed by the project maintainers following the governance rules described in the [GOVERNANCE.md](https://github.com/BESSER-PEARL/.github/blob/main/GOVERNANCE.md)
 
 # Thank You!
 

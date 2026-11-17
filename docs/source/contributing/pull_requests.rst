@@ -51,5 +51,5 @@ If your PR modifies intent recognition, reviewers will verify:
 Code of Conduct
 ---------------
 
-This project follows the code of conduct defined in ``CODE_OF_CONDUCT.md``.
+This project follows the code of conduct defined in the organisation's `Code of Conduct <https://github.com/BESSER-PEARL/.github/blob/main/CODE_OF_CONDUCT.md>`_.
 Please read it before contributing.
