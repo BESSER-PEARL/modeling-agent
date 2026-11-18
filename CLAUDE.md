@@ -252,7 +252,10 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
 - Emitted actions — terminal: `inject_element`, `inject_complete_system`, `modify_model`, `assistant_message`,
   `agent_error`, `create_diagram_tab`, `trigger_generator`, `trigger_smart_generator`, `trigger_github_import`,
   `trigger_export`, `trigger_deploy`, `auto_generate_gui`; non-terminal: `progress`, `stream_start`,
-  `stream_chunk`, `stream_done`. There is **no `switch_diagram` action**.
+  `stream_chunk`, `stream_done`. There is **no `switch_diagram` action**. An assistant-engine fault's
+  `agent_error` adds `engineStatus` / `engine` (`user_key_reply`), so the editor offers the engine's fix, not a key.
+- The editor's `context.projectName` / `projectMetadata` / `activeModel` are declared in `wire.py` and ignored
+  (everything is read from `projectSnapshot`).
 - **Every action name is `protocol.actions.Action`** (a `StrEnum`: equal to its string, serialized as it): never
   write an action literal (`tests/test_protocol_actions.py` fails on one outside `protocol/`). Build the repeated
   envelopes with its builders (`assistant_message`, `inject_element`, `inject_complete_system`, `model_reply`);

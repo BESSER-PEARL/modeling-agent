@@ -429,12 +429,18 @@ def user_key_reply(error: BaseException | None) -> dict[str, Any] | None:
     engine = engine_fault(error)
     if engine is not None:
         limited = isinstance(engine, EngineRateLimited)
-        return {
+        reply = {
             "action": Action.AGENT_ERROR,
             "errorCode": (ErrorCode.RATE_LIMIT if limited else ErrorCode.AUTH_ERROR).value,
             "message": engine.user_message(),
             "retryable": limited,
+            # What the user must fix is the engine, not an API key: the editor
+            # shows its engine action for these instead of "Add your API key".
+            "engineStatus": engine.status,
         }
+        if engine.engine:
+            reply["engine"] = engine.engine
+        return reply
     fault = byok.user_key_fault(error)
     if fault is None:
         return None

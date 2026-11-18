@@ -229,7 +229,7 @@ class RunResult:
 
 def run_cli(
     argv: Sequence[str], stdin_text: str, *, env: Mapping[str, str], cwd: str, timeout: float, label: str,
-    install_hint: str = "",
+    install_hint: str = "", engine: str = "",
 ) -> RunResult:
     """Run *argv* with *stdin_text* on stdin and collect its output.
 
@@ -244,7 +244,7 @@ def run_cli(
             cwd=cwd, env=dict(env), text=True, encoding="utf-8", errors="replace",
         )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
-        raise EngineNotInstalled(label, f"{argv[0]}: {exc}", hint=install_hint) from exc
+        raise EngineNotInstalled(label, f"{argv[0]}: {exc}", hint=install_hint, engine=engine) from exc
     with _running_lock:
         _running.add(proc)
     try:
@@ -253,7 +253,7 @@ def run_cli(
         _kill(proc)
         proc.communicate()
         raise EngineTimeout(label, f"no answer within {timeout:.0f} s",
-                            hint="The request took too long; try again or a smaller step.") from exc
+                            hint="The request took too long; try again or a smaller step.", engine=engine) from exc
     finally:
         with _running_lock:
             _running.discard(proc)
@@ -342,7 +342,8 @@ class CLIEngineClient:
             else:
                 argv, stdin_text = self._codex_invocation(prompt, system, model, images, workdir)
             run = self._runner(argv, stdin_text, env=child_environment(self._environ), cwd=workdir,
-                               timeout=timeout, label=spec.label, install_hint=spec.install_hint)
+                               timeout=timeout, label=spec.label, install_hint=spec.install_hint,
+                               engine=self.config.engine)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
         parse = cli_output.parse_claude if self.config.engine == CLAUDE_CODE else cli_output.parse_codex
@@ -397,13 +398,14 @@ class CLIEngineClient:
             outcome.error or f"exit status {run.returncode}", stderr[-1500:]) if part)
         kind = cli_output.classify(" ".join([outcome.error or "", outcome.error_kind or "", run.stderr[-4000:]]))
         logger.warning("[engine] %s failed (%s): %s", self.config.engine, kind or "error", detail[:500])
+        engine = self.config.engine
         if kind == "auth":
-            return EngineNotSignedIn(spec.label, detail, hint=spec.sign_in_hint)
+            return EngineNotSignedIn(spec.label, detail, hint=spec.sign_in_hint, engine=engine)
         if kind == "rate":
-            return EngineRateLimited(spec.label, detail)
+            return EngineRateLimited(spec.label, detail, engine=engine)
         if kind == "missing":
-            return EngineNotInstalled(spec.label, detail, hint=spec.install_hint)
-        return EngineFailed(spec.label, detail, hint="Try again in a moment.")
+            return EngineNotInstalled(spec.label, detail, hint=spec.install_hint, engine=engine)
+        return EngineFailed(spec.label, detail, hint="Try again in a moment.", engine=engine)
 
     def _track(self, outcome: cli_output.Outcome) -> None:
         usage = outcome.usage

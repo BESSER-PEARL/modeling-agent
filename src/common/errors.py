@@ -65,10 +65,15 @@ class EngineError(LLMPredictionError):
     ``llm.cli_engine``) could not answer. ``user_message`` says what to do;
     the tool's own output stays in ``detail`` (logs only)."""
 
-    def __init__(self, label: str, detail: str = "", *, hint: str = "") -> None:
+    # Machine-readable state for the editor (``engineStatus`` on the reply),
+    # in the desktop app's engine-state vocabulary; None: no user action helps.
+    status: str | None = None
+
+    def __init__(self, label: str, detail: str = "", *, hint: str = "", engine: str = "") -> None:
         self.label = label
         self.detail = detail
         self.hint = hint
+        self.engine = engine
         super().__init__(f"{label}: {type(self).__name__}" + (f": {detail[:500]}" if detail else ""))
 
     def user_message(self) -> str:
@@ -78,6 +83,8 @@ class EngineError(LLMPredictionError):
 class EngineNotInstalled(EngineError):
     """The engine's command was not found or cannot be run."""
 
+    status = "not-installed"
+
     def user_message(self) -> str:
         return (f"The assistant is set to use {self.label}, but it was not found on this "
                 f"computer. {self.hint}").strip()
@@ -86,12 +93,16 @@ class EngineNotInstalled(EngineError):
 class EngineNotSignedIn(EngineError):
     """The engine's command runs but is not signed in (or its key was refused)."""
 
+    status = "needs-sign-in"
+
     def user_message(self) -> str:
         return f"{self.label} is not signed in. {self.hint}".strip()
 
 
 class EngineRateLimited(EngineError):
     """The account behind the engine hit a rate or usage limit."""
+
+    status = "rate-limited"
 
     def user_message(self) -> str:
         return (f"{self.label} reached a usage or rate limit of your account. Wait a while "

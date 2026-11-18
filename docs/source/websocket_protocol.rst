@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.1"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.2"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -52,7 +52,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.1"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.2"}
 
 
 Inbound Messages (Frontend → Backend)
@@ -210,7 +210,15 @@ Field Reference
      - **Deprecated and ignored.** The agent resolves the active model from
        ``projectSnapshot`` using ``activeDiagramType`` and
        ``currentDiagramIndices``. The field is tolerated if an older frontend
-       still sends it.
+       still sends it; editors should stop sending it (it repeats the model).
+   * - ``context.projectName``
+     - No
+     - **Ignored** (declared so the editor's generated types carry it). The
+       agent reads the project name from ``projectSnapshot.name``.
+   * - ``context.projectMetadata``
+     - No
+     - **Ignored**: ``{totalDiagrams, diagramTypes}``, which the agent derives
+       from ``projectSnapshot``.
    * - ``context.projectSnapshot``
      - No
      - Full project state. ``diagrams`` maps each diagram type to an **array**
@@ -794,6 +802,40 @@ keys on ``rate_limit`` / ``auth_error``).
 
 The editor's "Try again" chip appears when ``retryable`` is true and
 ``suggestedRecovery`` is set, and sends that text as the next prompt.
+
+**Assistant engine faults** (the user's installed AI CLI, see
+:doc:`configuration`) add two machine-readable fields, so the editor can offer
+the engine's own action instead of "Add your API key":
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Field
+     - Values
+   * - ``engineStatus``
+     - ``not-installed`` (the CLI was not found or cannot run), ``needs-sign-in``
+       (it runs but is not signed in, or its key was refused), ``rate-limited``
+       (the account behind it hit a rate or usage limit). The first two use the
+       desktop app's engine-state names.
+   * - ``engine``
+     - ``claude-code`` or ``codex``: the engine the status is about.
+
+``errorCode`` stays ``auth_error`` (``rate_limit`` for ``rate-limited``) so an
+older editor still shows an error; an editor that knows ``engineStatus`` checks it
+first. A timeout or another failure of the CLI carries no ``engineStatus`` (a
+retry may help).
+
+.. code-block:: json
+
+   {
+     "action": "agent_error",
+     "errorCode": "auth_error",
+     "message": "Codex (your installed CLI) is not signed in. Run `codex login` ...",
+     "retryable": false,
+     "engineStatus": "needs-sign-in",
+     "engine": "codex"
+   }
 
 Most structured errors are instead sent as an ``assistant_message`` carrying
 the same fields plus ``"error": true`` — see ``build_error_response()`` in

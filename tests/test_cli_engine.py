@@ -419,10 +419,52 @@ def test_engine_faults_reach_the_user_reply(fake_bin, monkeypatch):
             assert non_recoverable_cause(wrapped) is signed_out
         assert reply["errorCode"] == "auth_error" and "codex login" in reply["message"]
         assert reply["retryable"] is False
-        limited = user_key_reply(EngineRateLimited("Claude Code (your installed CLI)"))
+        assert reply["engineStatus"] == "needs-sign-in" and "engine" not in reply
+        limited = user_key_reply(EngineRateLimited("Claude Code (your installed CLI)", engine="claude-code"))
         assert limited["errorCode"] == "rate_limit" and limited["retryable"] is True
+        assert limited["engineStatus"] == "rate-limited" and limited["engine"] == "claude-code"
     finally:
         byok_config.current_byok.reset(token)
+
+
+@pytest.mark.parametrize("engine", ["claude-code", "codex"])
+def test_engine_errors_carry_a_machine_readable_status(fake_bin, monkeypatch, tmp_path, engine):
+    """Every user-actionable engine fault reaches the editor as an agent_error
+    with engineStatus + engine, valid against the wire contract."""
+    from conversation.session_helpers import user_key_reply
+    from protocol.wire import OUTBOUND_ADAPTER
+
+    outputs = {"claude-code": (CLAUDE_NOT_SIGNED_IN, CLAUDE_RATE_LIMITED),
+               "codex": (CODEX_NOT_SIGNED_IN, CODEX_RATE_LIMITED)}[engine]
+    seen = {}
+    for lines in outputs:
+        _engine(monkeypatch, engine, lines, exit_code=1)
+        with pytest.raises(LLMPredictionError) as info:
+            LLMProvider(_NoServer()).complete("hi")
+        reply = user_key_reply(info.value)
+        seen[reply["engineStatus"]] = reply
+    monkeypatch.setenv("BESSER_LLM_CLI_PATH", str(tmp_path / "nowhere" / engine))
+    with pytest.raises(LLMPredictionError) as info:
+        LLMProvider(_NoServer()).complete("hi")
+    reply = user_key_reply(info.value)
+    seen[reply["engineStatus"]] = reply
+    assert set(seen) == {"needs-sign-in", "rate-limited", "not-installed"}
+    for reply in seen.values():
+        assert reply["engine"] == engine
+        OUTBOUND_ADAPTER.validate_python(reply)
+
+
+def test_engine_vocabulary_matches_the_wire_contract():
+    from typing import get_args
+
+    from common import errors
+    from protocol import wire
+
+    assert set(get_args(wire.EngineName)) == set(cli_engine.ENGINES)
+    statuses = {cls.status for cls in (errors.EngineNotInstalled, errors.EngineNotSignedIn,
+                                       errors.EngineRateLimited)}
+    assert set(get_args(wire.EngineStatus)) == statuses
+    assert errors.EngineTimeout.status is None and errors.EngineFailed.status is None
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.1"
+PROTOCOL_VERSION = "2.2"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -98,6 +98,13 @@ class DiagramSummary(_WireModel):
     title: str | None = None
 
 
+class ProjectMetadata(_WireModel):
+    """Counts the editor derives from the project; the agent ignores them."""
+
+    total_diagrams: int | None = None
+    diagram_types: list[str] | None = None
+
+
 class WorkspaceContext(_WireModel):
     """``context`` of a ``user_message``: the editor's workspace."""
 
@@ -105,13 +112,21 @@ class WorkspaceContext(_WireModel):
         None, description="Active tab's diagram type; one outside DiagramType is read as ClassDiagram.",
     )
     active_diagram_id: str | None = None
-    active_model: Any | None = Field(None, description="Deprecated and ignored; the model is read from projectSnapshot.")
+    active_model: Any | None = Field(
+        None,
+        description="Deprecated and ignored; the model is read from projectSnapshot. Editors should stop "
+        "sending it (it repeats the active model).",
+    )
     project_snapshot: JsonObject | None = Field(
         None,
         description="Full project: diagrams maps each diagram type to an array of tabs {id, title, model}; "
         "a model may be v3 {elements, relationships} or v4 {nodes, edges}.",
     )
     diagram_summaries: list[DiagramSummary] | None = None
+    # Editor extras: accepted and ignored (the agent derives both from
+    # projectSnapshot). Declared so the generated editor types include them.
+    project_name: str | None = Field(None, description="Ignored; the agent reads projectSnapshot.name.")
+    project_metadata: ProjectMetadata | None = Field(None, description="Ignored; derived from projectSnapshot.")
     current_diagram_indices: dict[str, int] | None = None
     session_id: str | None = Field(None, description="Legacy place of the payload's sessionId.")
     pilot_participant: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,16}$")
@@ -202,11 +217,22 @@ class AssistantMessage(_Reply):
     retryable: bool | None = None
 
 
+EngineStatus = Literal["not-installed", "needs-sign-in", "rate-limited"]
+EngineName = Literal["claude-code", "codex"]
+
+
 class AgentError(_Reply):
     action: Literal[Action.AGENT_ERROR]
     error_code: ErrorCode | None = None
     suggested_recovery: str | None = None
     retryable: bool | None = None
+    engine_status: EngineStatus | None = Field(
+        None,
+        description="Set when the assistant engine (the user's installed AI CLI) needs the user: show the "
+        "engine's own action (install it, sign it in, wait for its limit), not \"Add your API key\". "
+        "errorCode stays auth_error / rate_limit for older editors.",
+    )
+    engine: EngineName | None = Field(None, description="The engine engineStatus is about.")
 
 
 class InjectElement(_Reply):

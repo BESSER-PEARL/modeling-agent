@@ -133,3 +133,28 @@ def test_a_newer_2x_payload_is_still_unwrapped():
     del inner["context"]
     envelope["message"] = json.dumps(inner)
     assert parse_v2_payload(envelope).message == "create a User class"
+
+
+def test_editor_extras_are_declared_and_ignored():
+    """The editor sends projectName / projectMetadata / activeModel: the schema
+    declares them (so its generated types carry them) and the agent's parsed
+    request is the same with or without them."""
+    schema = wire.json_schema()
+    context_props = schema["$defs"]["WorkspaceContext"]["properties"]
+    assert {"projectName", "projectMetadata", "activeModel"} <= set(context_props)
+    extras = {"projectName": "Shop", "projectMetadata": {"totalDiagrams": 2, "diagramTypes": ["ClassDiagram"]},
+              "activeModel": {"nodes": [], "edges": []}}
+    plain = json.loads(make_v2_payload("add a class Order")["message"])
+    with_extras = json.loads(json.dumps(plain))
+    with_extras["context"].update(extras)
+    wire.INBOUND_PAYLOAD_ADAPTER.validate_python(with_extras)
+    a = parse_v2_payload({"action": "user_message", "message": json.dumps(plain)})
+    b = parse_v2_payload({"action": "user_message", "message": json.dumps(with_extras)})
+    assert a.message == b.message
+    assert a.context.active_diagram_type == b.context.active_diagram_type
+    assert a.context.project_snapshot == b.context.project_snapshot
+
+
+def test_switch_diagram_is_not_part_of_the_contract():
+    assert "switch_diagram" not in {a.value for a in Action}
+    assert "switch_diagram" not in json.dumps(wire.json_schema())

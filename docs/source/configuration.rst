@@ -402,7 +402,9 @@ non-OpenAI BYOK providers). Failures become ``EngineNotInstalled`` /
 ``EngineNotSignedIn`` / ``EngineRateLimited`` / ``EngineTimeout`` /
 ``EngineFailed`` (``common.errors``); the first three reach the user as an
 ``agent_error`` that names the command to run (``claude auth login``,
-``codex login``).
+``codex login``) and carries ``engineStatus`` (``not-installed``,
+``needs-sign-in``, ``rate-limited``) and ``engine`` for the editor
+(:doc:`websocket_protocol`, "agent_error").
 
 .. list-table::
    :header-rows: 1
