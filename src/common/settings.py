@@ -98,3 +98,27 @@ class AgentSettings(BaseSettings):
     log_prompts: Annotated[bool, _one_of("1", "true", "yes")] = Field(
         False, validation_alias="LOG_PROMPTS",
         description="Log full LLM prompts at INFO (1, true, yes). Read at import.")
+
+    # -- Assistant engine: the user's installed AI CLI (llm.cli_engine) ----------
+    llm_provider: Annotated[str, BeforeValidator(lambda v: str(v).strip().lower())] = Field(
+        "", validation_alias="BESSER_LLM_PROVIDER",
+        description="claude-code or codex: answer through that installed CLI (else API keys). Read per call.")
+    llm_model: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
+        "", validation_alias="BESSER_LLM_MODEL",
+        description="Model the CLI engine uses for every call (blank: the CLI's default). Read per call.")
+    llm_small_model: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
+        "", validation_alias="BESSER_LLM_SMALL_MODEL",
+        description="Model the CLI engine uses for routing and edits (blank: BESSER_LLM_MODEL). Read per call.")
+    llm_cli_path: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
+        "", validation_alias="BESSER_LLM_CLI_PATH",
+        description="Path of the CLI engine's executable (blank: claude / codex on PATH). Read per call.")
+    # Text: parsed where it is used (a bad value falls back to 300).
+    llm_cli_timeout: str = Field(
+        "300", validation_alias="BESSER_LLM_CLI_TIMEOUT",
+        description="Seconds a CLI engine call may take before it is stopped. Read per call.")
+    enable_claude_code_provider: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
+        False, validation_alias="BESSER_ENABLE_CLAUDE_CODE_PROVIDER",
+        description="Feature flag: allow the claude-code engine (1, true, yes, on). Read per call.")
+    enable_codex_provider: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
+        False, validation_alias="BESSER_ENABLE_CODEX_PROVIDER",
+        description="Feature flag: allow the codex engine (1, true, yes, on). Read per call.")

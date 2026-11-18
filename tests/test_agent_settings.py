@@ -95,6 +95,23 @@ ROWS = [
      lambda: os.environ.get("BESSER_BACKEND_URL", "http://localhost:3001").rstrip("/"), _telemetry_base),
     ("log_prompts", "LOG_PROMPTS", False,
      lambda: os.getenv("LOG_PROMPTS", "").strip().lower() in {"1", "true", "yes"}, lambda s: s.log_prompts),
+    # The assistant engine (llm.cli_engine): new variables, so "old" is their specification.
+    ("llm_provider", "BESSER_LLM_PROVIDER", "",
+     lambda: os.getenv("BESSER_LLM_PROVIDER", "").strip().lower(), lambda s: s.llm_provider),
+    ("llm_model", "BESSER_LLM_MODEL", "",
+     lambda: os.getenv("BESSER_LLM_MODEL", "").strip(), lambda s: s.llm_model),
+    ("llm_small_model", "BESSER_LLM_SMALL_MODEL", "",
+     lambda: os.getenv("BESSER_LLM_SMALL_MODEL", "").strip(), lambda s: s.llm_small_model),
+    ("llm_cli_path", "BESSER_LLM_CLI_PATH", "",
+     lambda: os.getenv("BESSER_LLM_CLI_PATH", "").strip(), lambda s: s.llm_cli_path),
+    ("llm_cli_timeout", "BESSER_LLM_CLI_TIMEOUT", "300",
+     lambda: os.getenv("BESSER_LLM_CLI_TIMEOUT", "300"), lambda s: s.llm_cli_timeout),
+    ("enable_claude_code_provider", "BESSER_ENABLE_CLAUDE_CODE_PROVIDER", False,
+     lambda: os.getenv("BESSER_ENABLE_CLAUDE_CODE_PROVIDER", "").strip().lower() in ("1", "true", "yes", "on"),
+     lambda s: s.enable_claude_code_provider),
+    ("enable_codex_provider", "BESSER_ENABLE_CODEX_PROVIDER", False,
+     lambda: os.getenv("BESSER_ENABLE_CODEX_PROVIDER", "").strip().lower() in ("1", "true", "yes", "on"),
+     lambda s: s.enable_codex_provider),
 ]
 
 EDGE_VALUES = [

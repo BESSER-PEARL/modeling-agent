@@ -60,6 +60,68 @@ class ImagesNotSupported(LLMPredictionError):
         )
 
 
+class EngineError(LLMPredictionError):
+    """The assistant engine (the user's installed AI command-line tool,
+    ``llm.cli_engine``) could not answer. ``user_message`` says what to do;
+    the tool's own output stays in ``detail`` (logs only)."""
+
+    def __init__(self, label: str, detail: str = "", *, hint: str = "") -> None:
+        self.label = label
+        self.detail = detail
+        self.hint = hint
+        super().__init__(f"{label}: {type(self).__name__}" + (f": {detail[:500]}" if detail else ""))
+
+    def user_message(self) -> str:
+        return f"{self.label} could not answer. {self.hint}".strip()
+
+
+class EngineNotInstalled(EngineError):
+    """The engine's command was not found or cannot be run."""
+
+    def user_message(self) -> str:
+        return (f"The assistant is set to use {self.label}, but it was not found on this "
+                f"computer. {self.hint}").strip()
+
+
+class EngineNotSignedIn(EngineError):
+    """The engine's command runs but is not signed in (or its key was refused)."""
+
+    def user_message(self) -> str:
+        return f"{self.label} is not signed in. {self.hint}".strip()
+
+
+class EngineRateLimited(EngineError):
+    """The account behind the engine hit a rate or usage limit."""
+
+    def user_message(self) -> str:
+        return (f"{self.label} reached a usage or rate limit of your account. Wait a while "
+                "and send your message again, or choose another assistant engine in Settings.")
+
+
+class EngineTimeout(EngineError):
+    """The engine's command did not answer in time (it was stopped)."""
+
+
+class EngineFailed(EngineError):
+    """The engine's command failed for another reason (see ``detail``)."""
+
+
+# Engine errors the user has to act on: a retry cannot fix them.
+_ENGINE_FAULTS = (EngineNotInstalled, EngineNotSignedIn, EngineRateLimited)
+
+
+def engine_fault(error: BaseException | None) -> EngineError | None:
+    """The engine error in *error*'s cause/context chain that needs the user
+    (not installed, not signed in, rate-limited), else None."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, _ENGINE_FAULTS):
+            return error
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def _field(obj: Any, name: str) -> Any:
     if isinstance(obj, dict):
         return obj.get(name)
@@ -91,6 +153,7 @@ def raise_if_openai_refusal(choice: Any) -> None:
 _NON_RECOVERABLE_ERRORS = frozenset({
     "RateLimitError", "AuthenticationError", "PermissionDeniedError",
     "BadRequestError", "LengthFinishReasonError",
+    "EngineNotInstalled", "EngineNotSignedIn", "EngineRateLimited",
 })
 
 
@@ -252,6 +315,9 @@ def classify_error(error: Exception) -> ErrorCode:
     """
     if isinstance(error, ModelRefusal):
         return ErrorCode.MODEL_REFUSAL
+    fault = engine_fault(error)
+    if fault is not None:
+        return ErrorCode.RATE_LIMIT if isinstance(fault, EngineRateLimited) else ErrorCode.AUTH_ERROR
     if is_key_rejection(error):
         return ErrorCode.AUTH_ERROR
 
