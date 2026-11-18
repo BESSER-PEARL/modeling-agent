@@ -3,6 +3,10 @@
 -r requirements.txt
 pytest==7.4.0
 hypothesis==6.156.1
+# The protocol schema (schemas/agent-protocol.schema.json) is pydantic's JSON
+# Schema output, compared byte for byte by CI: pin the version that wrote it, so
+# a pydantic release cannot fail an unrelated PR. Bump it with a re-export.
+pydantic==2.14.3
 # tests/test_diagram_v4_schema.py (the vendored v4 diagram schema); chromadb pulls
 # in the same version, pinned here because the tests use it directly.
 jsonschema==4.26.0
