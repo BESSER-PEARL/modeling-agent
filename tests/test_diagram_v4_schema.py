@@ -71,10 +71,10 @@ def _types(kind):
 
 
 def test_schema_is_the_vendored_one():
-    assert SCHEMA["diagramSchemaVersion"] == "1.0.0"
+    assert SCHEMA["diagramSchemaVersion"] == "1.1.0"
     assert SCHEMA["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
-    assert "5a239658" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
+    assert "5d4f1046" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
 
 
 def test_the_fixtures_cover_the_agents_v4_diagram_types():
