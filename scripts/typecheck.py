@@ -25,12 +25,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> int:
-    pyright = shutil.which("pyright")
+    # The pyright installed next to this interpreter (requirements-dev.txt),
+    # else the one on PATH; told which Python to resolve imports in, so a
+    # run without an activated venv counts the same errors as CI.
+    pyright = shutil.which("pyright", path=str(Path(sys.executable).parent)) or shutil.which("pyright")
     if pyright is None:
         print("::error::pyright is not installed (pip install -r requirements-dev.txt).", file=sys.stderr)
         return 1
     result = subprocess.run(
-        [pyright, "--outputjson"],
+        [pyright, "--outputjson", "--pythonpath", sys.executable],
         cwd=ROOT,
         capture_output=True,
         text=True,
