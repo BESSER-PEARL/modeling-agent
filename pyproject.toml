@@ -99,6 +99,12 @@ containers = ["routing"]
 layers = ["unified_classifier", "guards", "generation_signals | intents"]
 
 [[tool.importlinter.contracts]]
+name = "codegen: the generation handler above its dialogs and generator settings"
+type = "layers"
+containers = ["codegen"]
+layers = ["generation_handler", "generation_dialogs", "smart_generation_handler | generator_config"]
+
+[[tool.importlinter.contracts]]
 name = "GUI No-Code: the handler above its builder modules, each above the ones it uses"
 type = "layers"
 containers = ["diagram_handlers.types"]

@@ -285,8 +285,10 @@ src/
   ingestion/                      file_handling.py (the attachment step of a turn), file_conversion_handler.py
                                   (file → diagram spec)
   execution/                      planning.py (multi-op dispatch), model_operations.py, progress.py
-  codegen/                        generation_handler.py (generator requests and pending generator flows),
-                                  smart_generation_handler.py (Spec-Driven Agent trigger)
+  codegen/                        generation_handler.py (generator requests and pending generator flows; re-exports
+                                  generation_dialogs.py: Spec-Driven confirmation/mismatch dialogs, and
+                                  generator_config.py: generator settings), smart_generation_handler.py
+                                  (Spec-Driven Agent trigger)
   orchestrator/                   workspace_orchestrator.py (layer 2), request_planner.py (multi-op planning),
                                   request_builders.py (re-targeted requests)
   conversation/                   session_helpers.py (reply/stream helpers), reply_language.py, reply_copy.py,

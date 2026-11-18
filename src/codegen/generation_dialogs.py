@@ -1,0 +1,775 @@
+"""Generation requests: the Spec-Driven confirmation and mismatch dialogs (their wording, phrase sets, follow-up detection and the project checks they rely on)."""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any
+
+from baf.core.session import Session
+
+from common import pending_dialogs
+from common.pending_dialogs import (
+    MISMATCH_REGEN_PENDING,
+    PENDING_SMART_GEN_INSTRUCTIONS,
+    PENDING_SMART_GEN_MODE,
+    PENDING_SMART_GEN_ORIGINAL_REQUEST,
+    PENDING_SMART_GEN_PRIOR_ORIGINAL,
+    PENDING_SMART_GEN_PROVIDER,
+    PENDING_SMART_GEN_TIMESTAMP,
+)
+from common.session_keys import LAST_SMART_GEN_AT, SMART_GEN_ARMED_PROJECT_ID, UNIFIED_CLASSIFICATION
+from llm import byok_config
+from llm.byok import PROVIDER_NAMES
+from protocol.actions import Action
+from routing.generation_signals import (
+    GENERATOR_PREREQUISITES,
+    _active_project_id,
+    _smart_gen_project_has_app,
+    linked_repo_name,
+    repo_holds_app,
+)
+from routing.guards import generation_route
+from routing.unified_classifier import UnifiedClassification
+from utilities.model_context import is_diagram_nontrivial
+from utilities.original_request import (
+    current_target,
+    original_request_for_project,
+    remember_original_request,
+    restore_original_request,
+    snapshot_original_request,
+)
+
+# The log name of the module this code came from, so log lines stay as they were.
+logger = logging.getLogger("codegen.generation_handler")
+
+
+def _classification_to_legacy(cls_obj: UnifiedClassification):
+    """Adapt a :class:`UnifiedClassification` to the
+    :class:`GenerationClassification` shape the dispatch code below
+    expects (attributes ``route / generator_type / refined_instructions /
+    provider / reason``). The route is :func:`routing.guards.generation_route`.
+    """
+    from codegen.smart_generation_handler import GenerationClassification
+
+    return GenerationClassification(
+        route=generation_route(cls_obj),
+        generator_type=cls_obj.generator_type,
+        refined_instructions=cls_obj.refined_instructions,
+        provider=cls_obj.provider,
+        reason=cls_obj.reason,
+    )
+
+
+def _read_unified_mismatch_info(session: Session) -> tuple[bool, str | None]:
+    """Read domain_mismatch / suggested_new_domain from the cached
+    unified classification. Returns ``(False, None)`` when the cache is
+    empty or the fields are not populated. Never raises.
+    """
+    cached: UnifiedClassification | None = session.get(UNIFIED_CLASSIFICATION)
+    if cached is None:
+        return False, None
+    is_mismatch = bool(getattr(cached, "domain_mismatch", False))
+    suggested = getattr(cached, "suggested_new_domain", None)
+    return is_mismatch, suggested
+
+
+# Stashed smart-gen payloads expire after this long. The confirm handler
+# rejects anything older so an abandoned dialog can never trigger a
+# BYOK-spending run days later.
+_SMART_GEN_STASH_TTL_SECONDS = 30 * 60
+
+
+def _smart_gen_stash_is_fresh(timestamp: Any) -> bool:
+    """True when the stash timestamp exists and is within the TTL.
+
+    Stashes written before the timestamp key existed return False — they
+    are by definition of unknown age and must not fire.
+    """
+    if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        return False
+    return (time.time() - timestamp) <= _SMART_GEN_STASH_TTL_SECONDS
+
+
+def _stash_smart_gen(
+    session: Session,
+    instructions: str,
+    provider: str,
+    *,
+    original_request: str = "",
+    mode: str | None = None,
+) -> None:
+    """Stash a smart-gen payload with a fresh timestamp (see TTL above).
+
+    Also records the project the run is being armed in. A run can ONLY start
+    from a confirmation built on top of this stash, so this is the single
+    choke point where the project behind a future run is observable — the
+    completion callback (``_handle_smart_generator_result``) arrives as a
+    context-free ``frontend_event`` and promotes this id once the run
+    succeeds.
+    """
+    pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, instructions)
+    pending_dialogs.put(session, PENDING_SMART_GEN_PROVIDER, provider)
+    pending_dialogs.put(session, PENDING_SMART_GEN_TIMESTAMP, time.time())
+    pending_dialogs.put(session, PENDING_SMART_GEN_ORIGINAL_REQUEST, original_request)
+    pending_dialogs.put(session, PENDING_SMART_GEN_MODE, mode)
+    session.set(SMART_GEN_ARMED_PROJECT_ID, _active_project_id(session))
+
+
+# Vocabulary of the matchers below, which read a lowercased message with
+# punctuation dropped.
+_POLITE_PREFIX = r"(?:(?:can|could) you )?(?:please )?"
+_POLITE_SUFFIX = r"(?: now)?(?: please)?"
+_APP_OBJECT = r"(?:it|(?:(?:the|my|this|a|an) )?(?:web ?)?(?:app|application|code))"
+
+# A bare "generate the app" command: it names nothing to build, so it is not
+# a requirement of the run.
+_BARE_GENERATE_RE = re.compile(_POLITE_PREFIX + r"(?:generate|build|create) " + _APP_OBJECT + _POLITE_SUFFIX)
+
+# A content-free follow-up about the previous generation ("regenerate with
+# fixes", "try again", "fix the errors"): it re-runs the earlier request and
+# names nothing new to build.
+# Only the whole app: a single part ("regenerate the backend") names what to rebuild.
+_WHOLE_APP = r"(?:(?:web ?)?(?:app|application)|code|project|generation|build|run|result|output)"
+_APP_SIDE = r"(?:frontend|front[- ]end|backend|back[- ]end)"
+_FOLLOW_UP_OBJECT = (
+    rf"(?:{_APP_OBJECT}|that|them|everything|(?:(?:the|my|this|that) )?{_WHOLE_APP}"
+    rf"|(?:both )?(?:the )?(?:(?:app|application)'s )?{_APP_SIDE} and (?:the )?{_APP_SIDE})"
+)
+_FIX_OBJECT = (
+    rf"(?:{_APP_OBJECT}|that|them|everything|(?:the |all (?:the )?)?(?:(?:remaining|reported|open|same) )?"
+    r"(?:errors?|issues?|problems?|bugs?|blockers?|failures?))"
+)
+_AGAIN = r"(?:again|once more|one more time)"
+_REDO = (
+    rf"(?:(?:re-?generate|re-?build|re-?do|re-?run|re-?try)(?: {_FOLLOW_UP_OBJECT})?(?: {_AGAIN})?"
+    rf"|(?:try|run|generate|build|do) (?:{_FOLLOW_UP_OBJECT} )?{_AGAIN})"
+)
+_FIX = rf"fix {_FIX_OBJECT}(?: {_AGAIN})?"
+_CONTENT_FREE_FOLLOW_UP_RE = re.compile(
+    r"(?:(?:ok|okay|yes|so) )?"
+    + _POLITE_PREFIX
+    + rf"(?:{_REDO}(?: (?:with|including) (?:the )?fix(?:es)?| and fix {_FIX_OBJECT})?"
+    + rf"|{_FIX}(?: and {_REDO})?)"
+    + _POLITE_SUFFIX
+)
+_FIX_FOLLOW_UP_NOTE = "The user asked to fix the issues of the previous result."
+_NO_EARLIER_REQUEST_MESSAGE = (
+    "I no longer have your earlier request here, so I can't tell what to generate again. "
+    "Please describe again what the application should do."
+)
+
+
+def _normalized_message(message: str) -> str:
+    return _norm_prompt(re.sub(r"[,.!?]+", " ", message or ""))
+
+
+def _is_content_free_follow_up(message: str) -> bool:
+    return bool(_CONTENT_FREE_FOLLOW_UP_RE.fullmatch(_normalized_message(message)))
+
+
+def _with_subsequent_request(previous: str, message: str) -> str:
+    return (
+        f"{previous}\n\n## Subsequent user request, verbatim\n\n"
+        "This later request takes precedence where it changes earlier requirements.\n\n"
+        f"{message}"
+    )
+
+
+def _original_for_smart_generation(session, user_message, *, replace=False):
+    """The user's own request for the run, or None for a content-free
+    follow-up with no earlier request to re-run.
+
+    The earlier request is the one remembered for the project, else the one the
+    editor's last run was started with (unless this message replaces it)."""
+    project_id = _active_project_id(session)
+    previous = original_request_for_project(session, project_id)
+    if not previous and not replace:
+        last_generation = getattr(_request_context(session), "last_generation", None) or {}
+        previous = last_generation.get("request") or ""
+    message = (user_message or "").strip()
+    normalized = _normalized_message(message)
+    generic = _SMART_GEN_CONFIRM_PHRASES | _PLAN_GEN_CONFIRM_PHRASES
+    if not message or normalized in generic or _BARE_GENERATE_RE.fullmatch(normalized):
+        return previous
+    if _CONTENT_FREE_FOLLOW_UP_RE.fullmatch(normalized):
+        if not previous:
+            return None
+        if re.search(r"\bfix", normalized) and not _previous_result_gone(session):
+            return f"{previous}\n\n## Subsequent user request\n\n{_FIX_FOLLOW_UP_NOTE}"
+        return previous
+    if previous and not replace and (message == previous or previous.endswith("\n" + message)):
+        return previous
+    if previous and not replace:
+        message = _with_subsequent_request(previous, message)
+    if not pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS):
+        pending_dialogs.put(session, PENDING_SMART_GEN_PRIOR_ORIGINAL, snapshot_original_request(session))
+    remember_original_request(session, message, project_id)
+    return message
+
+
+def _pending_smart_gen_project_changed(session):
+    armed = session.get(SMART_GEN_ARMED_PROJECT_ID)
+    current = _active_project_id(session)
+    return bool(armed or current) and armed != current
+
+
+_SMART_GEN_CONFIRM_PHRASES = {
+    "yes",
+    "yes please",
+    "confirm",
+    "confirm it",
+    "run it",
+    "run it now",
+    "please run it",
+    "go ahead",
+    "proceed",
+    "start it",
+    "start the generation",
+    "generate anyway",
+    "generate anyway with my current model",
+    "continue with the generation",
+    "continue",
+    "please continue",
+    "yes continue",
+    "ok",
+    "ok go ahead",
+    "sure",
+    "sure go ahead",
+    "continue please",
+}
+# Whole-message phrases that EXIT a pending config-collection flow. Bare "no"
+# is deliberately absent: mid-config it is usually a field answer ("Docker?"
+# -> "no"); classifier decline verdicts cover the novel opt-out phrasings.
+_CONFIG_CANCEL_PHRASES = {
+    "cancel",
+    "cancel it",
+    "cancel that",
+    "cancel generation",
+    "cancel the generation",
+    "stop",
+    "stop it",
+    "abort",
+    "quit",
+    "never mind",
+    "nevermind",
+    "forget it",
+    "don't generate",
+    "do not generate",
+}
+_SMART_GEN_CANCEL_PHRASES = {
+    "no",
+    "no thanks",
+    "cancel",
+    "cancel it",
+    "cancel generation",
+    "cancel the generation",
+    "stop",
+    "stop it",
+    "abort",
+    "never mind",
+    "do not run it",
+    "don't run it",
+}
+
+# Extra whole-message affirmatives accepted ONLY for a plan-paused built-in
+# generator (see PLAN_GENERATION_CONFIRM_FLAG). Deliberately NOT merged into
+# _SMART_GEN_CONFIRM_PHRASES: a bare "generate" must never auto-confirm a
+# smart-gen run (which spends the user's own API key), but it is an
+# unambiguous answer to "continue with generating your <artifact>?" for the
+# free built-in generators.
+_PLAN_GEN_CONFIRM_PHRASES = {
+    "generate",
+    "generate it",
+    "generate now",
+    "generate the code",
+    "yes generate",
+    "yes generate it",
+    "do it",
+    "go for it",
+}
+
+
+def _smart_gen_confirmation_decision(message: str) -> str | None:
+    """Return ``confirm``/``cancel`` only for an unambiguous whole reply."""
+    normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
+    normalized = " ".join(normalized.split())
+    if normalized in _SMART_GEN_CONFIRM_PHRASES:
+        return "confirm"
+    if normalized in _SMART_GEN_CANCEL_PHRASES:
+        return "cancel"
+    return None
+
+
+def _plan_pause_exact_decision(message: str) -> str | None:
+    """Deterministic whole-message answer to the plan-pause question.
+
+    Exact confirm phrases (the shared smart-gen list plus the plan-only
+    extras) return ``confirm``; exact cancel phrases return ``cancel``;
+    anything else returns ``None``. This list takes PRECEDENCE over any
+    classifier verdict: the classifier stamps short acknowledgments
+    like a literal "ok" as ``decline_intent`` (a known short-answer misread
+    — see ``decline_body``), and that verdict must never override a
+    deterministic affirmative.
+    """
+    decision = _smart_gen_confirmation_decision(message)
+    if decision is not None:
+        return decision
+    normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
+    normalized = " ".join(normalized.split())
+    if normalized in _PLAN_GEN_CONFIRM_PHRASES:
+        return "confirm"
+    return None
+
+
+def _norm_prompt(message: str) -> str:
+    """Normalize a message for exact-prompt matching (mismatch-regen chain)."""
+    return " ".join((message or "").strip().lower().split())
+
+
+def _iter_models_of_type(context: Any, diagram_type: str):
+    """Yield active and snapshot models for one diagram type."""
+    seen: set[int] = set()
+    if getattr(context, "active_diagram_type", None) == diagram_type:
+        active_model = getattr(context, "active_model", None)
+        if isinstance(active_model, dict):
+            seen.add(id(active_model))
+            yield active_model
+
+    snapshot = getattr(context, "project_snapshot", None)
+    diagrams = snapshot.get("diagrams") if isinstance(snapshot, dict) else None
+    target = diagrams.get(diagram_type) if isinstance(diagrams, dict) else None
+    entries = target if isinstance(target, list) else ([target] if target is not None else [])
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        model = entry.get("model")
+        if not isinstance(model, dict) and ("elements" in entry or "pages" in entry or "cols" in entry):
+            model = entry
+        if isinstance(model, dict) and id(model) not in seen:
+            seen.add(id(model))
+            yield model
+
+
+def _project_has_diagram_model(context: Any, diagram_type: str) -> bool:
+    if context is None:
+        return True
+    return any(is_diagram_nontrivial(model, diagram_type) for model in _iter_models_of_type(context, diagram_type))
+
+
+def _project_has_any_model(context: Any) -> bool:
+    """True if any canonical diagram model has meaningful content."""
+    if context is None:
+        return True
+    diagram_types = {dtype for required in GENERATOR_PREREQUISITES.values() for dtype in required}
+    snapshot = getattr(context, "project_snapshot", None)
+    diagrams = snapshot.get("diagrams") if isinstance(snapshot, dict) else None
+    if isinstance(diagrams, dict):
+        diagram_types.update(key for key in diagrams if isinstance(key, str))
+    active_type = getattr(context, "active_diagram_type", None)
+    if isinstance(active_type, str):
+        diagram_types.add(active_type)
+    return any(_project_has_diagram_model(context, dtype) for dtype in diagram_types)
+
+
+def _missing_generator_prerequisites(context: Any, generator_type: str) -> list[str]:
+    """Return required diagram types that are absent or only seed content."""
+    if context is None:
+        return []
+    return [
+        dtype
+        for dtype in GENERATOR_PREREQUISITES.get(generator_type, [])
+        if not _project_has_diagram_model(context, dtype)
+    ]
+
+
+# Fix/error vocabulary in the USER'S OWN words. Used only to frame the
+# confirmation copy honestly (from-scratch wording reads wrong when the user
+# just pasted a traceback / asked for a fix). Strong, unambiguous
+# fix/error vocabulary only — plus HTTP 4xx/5xx status codes.
+#
+# NOT matched against the classifier's refined instructions: those are
+# machine-written feature prose, and a perfectly ordinary first build ("I want
+# a todo app") refines into sentences like "show clear error messages on
+# invalid input" or "return 404 for unknown tasks" — both of which match here
+# and would flip a from-scratch build to the fix copy.
+_FIX_INTENT_RE = re.compile(
+    r"\b(?:fix|fixes|fixed|fixing|"
+    r"error|errors|traceback|stack\s?trace|exception|"
+    r"bug|bugs|broken|crash(?:es|ed|ing)?|"
+    r"fails?|failing|failed|"
+    r"not\s+working|does(?:n['’]?t| not)\s+work|"
+    r"update\s+the\s+code|re-?generate|re-?run)\b"
+    r"|\b[45]\d{2}\b",
+    re.IGNORECASE,
+)
+
+
+# The verdicts that say the request does not build on what exists. Only
+# ``replace_existing`` is the user asking to discard it: ``new_from_scratch`` also
+# means "the editor's model is empty", which says nothing about the repo's code.
+_STARTING_OVER_DISPOSITIONS = frozenset({"replace_existing", "new_from_scratch"})
+
+
+def _looks_like_fix_request(
+    session: Session,
+    user_message: str | None,
+    project_id: str | None,
+) -> bool:
+    """True when the pending smart-gen run edits an app that ALREADY exists
+    (a fix / modify) rather than building one from scratch.
+
+    INVARIANT: this can only return True when the project the user is looking
+    at right now has an app: its linked GitHub repo holds one, or a smart-gen
+    run has SUCCEEDED for ``project_id``. There is no path to the fix copy for
+    a project that has never produced an app.
+
+    Without the project gate, a first message in a brand-new project would get
+    the fix copy ("I'll update your existing app") because a run in a PREVIOUS
+    project of the same session was still within the 30-min window.
+
+    With the project gate necessary, the two signals only choose WHICH
+    flavour of fix framing applies:
+
+    * **Fresh run for this project** (within 30 min) — the next smart-gen
+      request edits that app in place, mirroring the frontend's incremental
+      modify (which reuses the last run as its base), whether or not the
+      user used fix words.
+    * **Older run for this project** — only fix/error vocabulary in the
+      user's OWN message still reads as a fix; anything else gets the
+      neutral from-scratch copy.
+    """
+    # The editor continues from the repo's code, however old the last run is.
+    if repo_holds_app(session):
+        return True
+    if not _smart_gen_project_has_app(session, project_id):
+        return False
+    if _FIX_INTENT_RE.search(user_message or ""):
+        return True
+    ts = session.get(LAST_SMART_GEN_AT)
+    return isinstance(ts, (int, float)) and not isinstance(ts, bool) and (time.time() - ts) <= 30 * 60
+
+
+def _starting_over_on_linked_repo(session: Session) -> str | None:
+    """The verdict's starting-over disposition when the linked repo holds an app, else None."""
+    disposition = getattr(session.get(UNIFIED_CLASSIFICATION), "model_disposition", None)
+    return disposition if disposition in _STARTING_OVER_DISPOSITIONS and repo_holds_app(session) else None
+
+
+def _build_smart_gen_confirmation(
+    session: Session,
+    instructions: str,
+    provider: str,
+    *,
+    reason_prefix: str = "",
+    user_message: str | None = None,
+) -> dict[str, Any]:
+    """Stash the smart-gen payload and ask for explicit confirmation.
+
+    The Spec-Driven Agent runs on the USER'S OWN API key, so it must
+    never start without an explicit confirmation — with a stored key the
+    run would otherwise begin silently. The confirm/cancel phrases
+    are handled at the top of :func:`handle_generation_request`.
+
+    The copy is CONTEXT-AWARE: a first build gets from-scratch wording +
+    a "Continue" button; a fix / modify of an already-generated app gets
+    fix-framing + a "Fix it" button (from-scratch wording reads wrong when
+    the user only wants a fix). Both branches keep the
+    same confirm token so the confirm gate fires identically, and each says
+    which key the run will use (``_key_note``). The fix branch is gated to the direct path
+    (no ``reason_prefix``): the mismatch/rebuild resumes always produce a
+    freshly rebuilt model, which is a from-scratch build by definition — and,
+    per ``_looks_like_fix_request``, to projects that have actually produced
+    an app before.
+    """
+    provider = provider or "anthropic"
+    target = _request_target(session)
+    refined = _instructions_naming_target((instructions or "").strip(), target)
+    # Resolve the open project BEFORE stashing: _stash_smart_gen records the
+    # armed project too, and the fix decision must never read state this very
+    # call wrote.
+    project_id = _active_project_id(session)
+    original = _original_for_smart_generation(session, user_message)
+    if original is None:
+        if not reason_prefix:
+            _clear_pending_smart_gen(session)
+            return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
+        original = ""
+    starting_over = None if reason_prefix else _starting_over_on_linked_repo(session)
+    replaces_repo_app = starting_over == "replace_existing"
+    _stash_smart_gen(
+        session,
+        refined,
+        provider,
+        original_request=original,
+        mode="generate" if replaces_repo_app else None,
+    )
+
+    # Without the previous result the run is not an update of the existing app.
+    result_expired = _previous_result_gone(session)
+    prefix = f"{reason_prefix}\n\n" if reason_prefix else ""
+    if result_expired:
+        sources = "your model and your original request" if original else "your model"
+        prefix += (
+            f"Your previous result is no longer available, so I'll build the application again from {sources}.\n\n"
+        )
+
+    is_fix = (
+        (not reason_prefix)
+        and (not starting_over)
+        and (not result_expired)
+        and _looks_like_fix_request(
+            session,
+            user_message,
+            project_id,
+        )
+    )
+
+    # The instructions are NOT echoed back to the user: showing the LLM's
+    # refined instructions read as fabricated requirements the user never
+    # wrote. The run still uses the stashed ``refined`` instructions above.
+    # "set up your own API key" is a clickable markdown link
+    # (``[...](wme:add-key)``) that the frontend markdown renderer intercepts
+    # to open the BYOK key dialog (see markdown-renderer.tsx — it dispatches
+    # ``wme:specdriven-open-byok``); it never navigates anywhere.
+    if replaces_repo_app:
+        message = (
+            f"{prefix}I'll rebuild the app from scratch instead of changing the code in "
+            f"**{linked_repo_name(session)}**. Pushing the result will replace that code. "
+            f"{_key_note(session, short=True)}\n\n"
+            f"Do you want to continue?"
+        )
+        confirm_label = "Rebuild"
+    elif is_fix:
+        message = (
+            f"{prefix}I'll update your existing app to make that change. "
+            f"{_key_note(session, short=True)}\n\n"
+            f"Do you want to continue?"
+        )
+        confirm_label = "Fix it"
+    elif target.get("kind") == "other" and target.get("description"):
+        message = (
+            f"{prefix}I'll build a **{target['description']}** from your "
+            f"designed specs. BESSER has no built-in generator for it, so the "
+            f"AI writes the code; our build server can't compile it, so it "
+            f"isn't test-run before you get it.{_architecture_note(target)}\n\n"
+            f"{_key_note(session, short=False)}\n\n"
+            f"Do you want to continue?"
+        )
+        confirm_label = "Continue"
+    else:
+        message = (
+            f"{prefix}BESSER will generate your application from the "
+            f"designed specs using its built-in generators. If some of your "
+            f"requirements are not supported by these generators, BESSER can "
+            f"use an LLM to handle them.{_architecture_note(target)}\n\n"
+            f"{_key_note(session, short=False)}\n\n"
+            f"Do you want to continue?"
+        )
+        confirm_label = "Continue"
+
+    return {
+        "action": Action.ASSISTANT_MESSAGE,
+        "message": message,
+        # No Cancel action — the proposition offers
+        # only Run; the user can simply not click it (or type another request)
+        # to not proceed. The confirm PROMPT is identical in both branches so
+        # the existing confirm gate (``_SMART_GEN_CONFIRM_PHRASES``) fires the
+        # same way whether the button says "Continue" or "Fix it".
+        "suggestedActions": [
+            {
+                "label": confirm_label,
+                "prompt": "continue with the generation",
+            },
+        ],
+    }
+
+
+def _request_target(session: Session) -> dict[str, Any]:
+    """The target of the request being handled (see ``current_target``)."""
+    from protocol.adapters import parse_assistant_request
+
+    try:
+        return current_target(session, parse_assistant_request(session)) or {}
+    except Exception:  # pragma: no cover — copy must never crash
+        logger.debug("Could not resolve the request target", exc_info=True)
+        return {}
+
+
+def _request_context(session: Session):
+    """The workspace context of the request being handled, or None."""
+    from protocol.adapters import parse_assistant_request
+
+    try:
+        return parse_assistant_request(session).context
+    except Exception:  # pragma: no cover — an unreadable request has no context
+        logger.debug("Could not read the request context", exc_info=True)
+        return None
+
+
+def _previous_result_gone(session: Session) -> bool:
+    """True when the editor says its last run's result has expired and no
+    linked repo holds the app: the run builds the app again."""
+    last_generation = getattr(_request_context(session), "last_generation", None) or {}
+    return last_generation.get("expired") is True and not repo_holds_app(session)
+
+
+# A model value that is not shown: markup, a URL, or what looks like a key.
+_HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.IGNORECASE)
+_MAX_SHOWN_MODEL_CHARS = 80
+
+
+def _shown_model(model: str | None) -> str:
+    """`` (`model`)`` for a model id, empty for anything else."""
+    if not model or len(model) > _MAX_SHOWN_MODEL_CHARS or _HIDDEN_MODEL_RE.search(model):
+        return ""
+    return f" (`{model}`)"
+
+
+def _generation_key(session: Session) -> dict[str, Any]:
+    """What the run will use: the editor's ``generationKey``, else the key
+    armed on this socket, else the free tier."""
+    key = getattr(_request_context(session), "generation_key", None)
+    if key:
+        return key
+    cfg = byok_config.get_current()
+    if cfg is None:
+        return {"tier": "free"}
+    # An endpoint of its own (a gateway or a local server) is not the vendor.
+    return {"tier": "own", "provider": None if cfg.base_url else cfg.provider, "model": cfg.model}
+
+
+def _key_note(session: Session, *, short: bool) -> str:
+    """The confirmation's sentence about the key the run will use."""
+    key = _generation_key(session)
+    if key["tier"] == "own":
+        name = PROVIDER_NAMES.get(key.get("provider") or "", "API")
+        return f"It will use your own {name} key{_shown_model(key.get('model'))}."
+    if key["tier"] == "none":
+        return "You need an API key to generate: [set up your own API key](wme:add-key) first."
+    if short:
+        return "It uses the free model by default — [set up your own API key](wme:add-key) for higher quality."
+    return (
+        "BESSER includes a free model by default, so you can generate at no cost. "
+        "For higher-quality results, you can [set up your own API key](wme:add-key) "
+        "and use a stronger provider or model."
+    )
+
+
+def _architecture_note(target: dict[str, Any]) -> str:
+    architecture = target.get("architecture")
+    return f" It will follow the **{architecture}** architecture you asked for." if architecture else ""
+
+
+def _instructions_naming_target(instructions: str, target: dict[str, Any]) -> str:
+    """Make sure the run's instructions name a non-web target and a requested
+    architecture, whatever the classifier's summary kept."""
+    lines = []
+    description = target.get("description")
+    if target.get("kind") == "other" and description and description.lower() not in instructions.lower():
+        lines.append(f"Target: {description} (not a web app).")
+    architecture = target.get("architecture")
+    if architecture and architecture.lower() not in instructions.lower():
+        lines.append(f"Architecture: {architecture}.")
+    return "\n".join(lines + [instructions]).strip() if lines else instructions
+
+
+def _build_mismatch_confirmation(
+    session: Session,
+    classification,
+    suggested: str,
+    *,
+    user_message: str | None = None,
+) -> dict[str, Any]:
+    """Stash the smart-gen instructions and ask the user how to proceed.
+
+    Triggered when the user's request describes a different domain than
+    their existing class diagram. The user picks one of three quick
+    actions and the agent reroutes accordingly:
+
+    * "Update model + generate" → the create choke point in
+      execution.model_operations picks up the stashed
+      instructions and runs smart-gen after the new model is built.
+    * "Generate anyway"         → :func:`handle_pending_smart_gen_confirmation`
+      runs the stash against the current model.
+    * "Cancel"                  → clears all stashed state and stops.
+    """
+    refined = (classification.refined_instructions or "").strip()
+    provider = classification.provider or "anthropic"
+    rebuild_prompt = f"create a class diagram for {suggested}"
+    original = _original_for_smart_generation(session, user_message, replace=True)
+    if original is None:
+        _clear_pending_smart_gen(session)
+        return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
+    _stash_smart_gen(session, refined, provider, original_request=original)
+    # Arm the one-shot resume with the EXACT rebuild prompt the button sends.
+    # The guard below and the create choke point
+    # (execution.model_operations.execute_model_operation) only keep the stash
+    # / fire the resume when the incoming message equals this prompt — so a
+    # DIFFERENT create typed right after a mismatch abandons normally instead
+    # of spuriously resuming the old domain's smart-gen.
+    pending_dialogs.put(session, MISMATCH_REGEN_PENDING, rebuild_prompt)
+
+    return {
+        "action": Action.ASSISTANT_MESSAGE,
+        "message": (
+            f"Your existing class diagram doesn't match **{suggested}**. "
+            f"Pick one:\n\n"
+            f"• **Update model + generate** — I'll redesign the class "
+            f"diagram for {suggested} first, then run the Spec-Driven "
+            f"Generator. Your current classes will be replaced.\n"
+            f"• **Generate anyway** — keep your current model; the "
+            f"generator will produce {suggested} code, but your diagram "
+            f"won't match the generated code.\n"
+            f"• **Cancel** — do nothing; you can edit the model yourself "
+            f"first."
+        ),
+        "suggestedActions": [
+            {
+                "label": "Update model + generate",
+                # Route this to a pure CREATE (not the smart/generation route,
+                # which would re-run this very mismatch check and loop). The
+                # create rebuilds the new domain model; because this exact prompt
+                # was stashed in MISMATCH_REGEN_PENDING above, the create choke
+                # point recognizes it and resumes the stashed smart-gen right
+                # after the rebuild, so "+ generate" actually runs.
+                "prompt": rebuild_prompt,
+            },
+            {
+                "label": "Generate anyway",
+                "prompt": "generate anyway with my current model",
+            },
+            {
+                "label": "Cancel",
+                "prompt": "cancel the generation",
+            },
+        ],
+    }
+
+
+def _clear_pending_smart_gen(session: Session, *, run_fired: bool = False) -> None:
+    """Clear stashed smart-gen instructions and the mismatch-regen marker.
+
+    Called after the user resolves a mismatch confirmation (via Generate
+    Anyway, Cancel, or after a chained mismatch-regen run completes)
+    so a stale stash doesn't leak into a future unrelated request.
+
+    Unless the run fired, the remembered original request reverts to its
+    pre-arm value, so a later bare "yes, continue" cannot rebuild the
+    abandoned request (e.g. an injected "push and deploy").
+    """
+    prior = pending_dialogs.get(session, PENDING_SMART_GEN_PRIOR_ORIGINAL)
+    if isinstance(prior, dict) and not run_fired:
+        restore_original_request(session, prior)
+
+    pending_dialogs.clear(
+        session,
+        PENDING_SMART_GEN_PRIOR_ORIGINAL,
+        PENDING_SMART_GEN_INSTRUCTIONS,
+        PENDING_SMART_GEN_PROVIDER,
+        PENDING_SMART_GEN_TIMESTAMP,
+        PENDING_SMART_GEN_ORIGINAL_REQUEST,
+        PENDING_SMART_GEN_MODE,
+        MISMATCH_REGEN_PENDING,
+    )

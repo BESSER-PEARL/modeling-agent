@@ -19,7 +19,7 @@ MAX_LINES = 1000
 # once when the code was first formatted with ruff format (line breaks, not code).
 ALLOWLIST: dict[str, int] = {
     "src/app/state_bodies.py": 1077,
-    "src/codegen/generation_handler.py": 2104,
+    "src/codegen/generation_handler.py": 1182,
     "src/diagram_handlers/core/base_handler.py": 1998,
     "src/diagram_handlers/types/agent_diagram_handler.py": 1209,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1150,

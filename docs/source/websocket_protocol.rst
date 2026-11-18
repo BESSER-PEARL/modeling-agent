@@ -1133,7 +1133,8 @@ Multi-Step: Create Model → Generate Code
    needs ``dbms``, ``qiskit`` needs ``backend`` and ``shots``, ``export`` needs
    ``format``) ask for those values in the same way before the
    ``trigger_generator`` payload is emitted; ``GENERATOR_REQUIRED_FIELDS`` in
-   ``src/codegen/generation_handler.py`` is the source of truth.
+   ``src/codegen/generator_config.py`` (re-exported by ``generation_handler.py``)
+   is the source of truth.
 
 Streaming Response (Help/Explanation)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

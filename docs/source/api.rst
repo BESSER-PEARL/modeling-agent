@@ -114,6 +114,13 @@ Code Generation (``src/codegen/``)
   - ``GENERATOR_REQUIRED_FIELDS`` — Required configuration fields per generator
   - ``EXPORT_FORMATS`` / ``DIALECT_VALUES`` / ``MODE_VALUES`` / ``QISKIT_BACKENDS``
 
+  Re-exported from two modules below it: ``generator_config.py`` (generator
+  settings: required fields, inline ``key=value`` parsing, validation, the
+  settings question and its pending state) and ``generation_dialogs.py`` (the
+  Spec-Driven confirmation and mismatch dialogs: wording, phrase sets,
+  follow-up detection and the project checks they use). Patch a helper in the
+  module that calls it (e.g. ``generation_dialogs._active_project_id``).
+
 ``src/codegen/smart_generation_handler.py``
   Smart (LLM-authored) generation dispatch:
 

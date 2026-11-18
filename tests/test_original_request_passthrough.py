@@ -160,6 +160,7 @@ def test_missing_message_attribute_is_tolerated():
 
 
 def test_original_context_is_project_scoped_and_direct_requests_are_frozen(monkeypatch):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from common.pending_dialogs import PENDING_SMART_GEN_ORIGINAL_REQUEST
     from utilities.original_request import remember_original_request, original_request_for_project
@@ -177,7 +178,7 @@ def test_original_context_is_project_scoped_and_direct_requests_are_frozen(monke
             self.data[key] = value
 
     session = Session()
-    monkeypatch.setattr(generation, "_active_project_id", lambda s: s.project_id)
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: s.project_id)
     remember_original_request(session, FULL_SPEC, "hotel")
     assert original_request_for_project(session, None) == ""
     assert original_request_for_project(session, "other") == ""
@@ -203,6 +204,7 @@ def test_original_context_is_project_scoped_and_direct_requests_are_frozen(monke
 
 
 def test_same_project_create_gui_confirm_keeps_raw_spec_and_followups(monkeypatch):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from common.pending_dialogs import PENDING_SMART_GEN_ORIGINAL_REQUEST
     from utilities.original_request import remember_original_request, original_request_for_project
@@ -218,7 +220,7 @@ def test_same_project_create_gui_confirm_keeps_raw_spec_and_followups(monkeypatc
             self.data[key] = value
 
     session = Session()
-    monkeypatch.setattr(generation, "_active_project_id", lambda s: "hotel")
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: "hotel")
     remember_original_request(session, FULL_SPEC, "hotel")
     assert original_request_to_stash(_Req("Generate GUI screens"), "complete_system", "GUINoCodeDiagram") is None
     generation._build_smart_gen_confirmation(session, SUMMARY, "openai", reason_prefix="Model rebuilt and ready.")
@@ -334,11 +336,12 @@ _STORED_SPEC = "An order has a status: open, paid or shipped. A customer places 
 ])
 def test_bare_generate_command_is_not_carried_as_a_requirement(monkeypatch, command):
     """A command that only says "generate it" adds nothing to the user's spec."""
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request, original_request_for_project
 
     session = _DictSession()
-    monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop")
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: "shop")
     remember_original_request(session, _STORED_SPEC, "shop")
 
     assert generation._original_for_smart_generation(session, command) == _STORED_SPEC
@@ -350,11 +353,12 @@ def test_bare_generate_command_is_not_carried_as_a_requirement(monkeypatch, comm
     "generate anyway with my current model",
 ])
 def test_confirmation_sentence_is_never_stored_as_the_request(monkeypatch, command):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project
 
     session = _DictSession()
-    monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop")
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: "shop")
 
     assert generation._original_for_smart_generation(session, command) == ""
     assert original_request_for_project(session, "shop") == ""
@@ -368,11 +372,12 @@ def test_confirmation_sentence_is_never_stored_as_the_request(monkeypatch, comma
     "generate the invoice report",
 ])
 def test_generate_request_with_content_is_carried(monkeypatch, request_text):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request
 
     session = _DictSession()
-    monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop")
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: "shop")
     remember_original_request(session, _STORED_SPEC, "shop")
 
     combined = generation._original_for_smart_generation(session, request_text)
@@ -525,6 +530,7 @@ _CONTENT_REQUESTS = [
 
 @pytest.mark.parametrize("message", _FOLLOW_UPS)
 def test_content_free_follow_up_is_recognised(message):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     assert generation._is_content_free_follow_up(message)
@@ -532,12 +538,14 @@ def test_content_free_follow_up_is_recognised(message):
 
 @pytest.mark.parametrize("message", _CONTENT_REQUESTS)
 def test_request_with_content_is_not_a_content_free_follow_up(message):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     assert not generation._is_content_free_follow_up(message)
 
 
 def test_the_bare_generate_matcher_is_unchanged():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     assert generation._BARE_GENERATE_RE.pattern == (
@@ -574,6 +582,7 @@ def _follow_up_session(message, *, last_generation=None, history=()):
 
 
 def test_follow_up_uses_the_remembered_request_first():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project, remember_original_request
 
@@ -592,6 +601,7 @@ def test_follow_up_uses_the_remembered_request_first():
 
 
 def test_follow_up_without_fix_words_adds_nothing():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request
 
@@ -602,6 +612,7 @@ def test_follow_up_without_fix_words_adds_nothing():
 
 
 def test_follow_up_uses_the_editors_last_run_request_next():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project
 
@@ -620,6 +631,7 @@ def test_follow_up_uses_the_editors_last_run_request_next():
 def test_follow_up_never_rebuilds_the_request_from_the_conversation():
     # The chat may hold another project's app, a question, an edit or an app the
     # user started over from; none of it is reliably this project's request.
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project
 
@@ -636,6 +648,7 @@ def test_follow_up_never_rebuilds_the_request_from_the_conversation():
 
 
 def test_follow_up_with_nothing_to_go_on_finds_no_request():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project
 
@@ -646,6 +659,7 @@ def test_follow_up_with_nothing_to_go_on_finds_no_request():
 
 
 def test_a_follow_up_with_content_is_still_carried():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request
 
@@ -659,6 +673,7 @@ def test_a_follow_up_with_content_is_still_carried():
 
 @pytest.mark.parametrize("message", ["generate the app", "continue with the generation", ""])
 def test_a_command_without_content_runs_the_editors_last_request(message):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     session = _follow_up_session(message, last_generation={"request": _LAST_RUN_SPEC, "expired": True})
@@ -667,6 +682,7 @@ def test_a_command_without_content_runs_the_editors_last_request(message):
 
 
 def test_a_follow_up_with_content_extends_the_editors_last_request():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import original_request_for_project
 
@@ -682,6 +698,7 @@ def test_a_follow_up_with_content_extends_the_editors_last_request():
 
 
 def test_the_remembered_request_wins_over_the_editors_last_request():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request
 
@@ -692,6 +709,7 @@ def test_the_remembered_request_wins_over_the_editors_last_request():
 
 
 def test_a_replacing_request_ignores_the_editors_last_request():
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     message = "a recipe app with ingredients and steps"
@@ -711,6 +729,7 @@ class _FollowUpProvider:
 
 
 def _generation_turn(session, message, monkeypatch):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from protocol.types import AssistantRequest
 
@@ -761,6 +780,7 @@ def test_nothing_to_go_on_asks_again_and_arms_nothing(monkeypatch):
     ({"request": _LAST_RUN_SPEC}, True),
 ])
 def test_no_fix_note_when_the_previous_result_is_gone(last_generation, note):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
 
     session = _follow_up_session("regenerate with fixes.", last_generation=last_generation)
@@ -772,6 +792,7 @@ def test_no_fix_note_when_the_previous_result_is_gone(last_generation, note):
 
 @pytest.mark.parametrize("message", ["regenerate the backend", "regenerate the ui"])
 def test_a_part_scoped_redo_keeps_its_scope(message):
+    from codegen import generation_dialogs
     from codegen import generation_handler as generation
     from utilities.original_request import remember_original_request
 

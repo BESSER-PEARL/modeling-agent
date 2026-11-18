@@ -54,3 +54,5 @@ known-first-party = [
 # (gui_widgets_base, gui_forms_charts, gui_blocks, gui_sections,
 # gui_page_actions, gui_salvage), so its import path keeps working.
 "src/diagram_handlers/types/gui_nocode_diagram_handler.py" = ["F401"]
+# Re-exports the names that moved to generation_dialogs.py / generator_config.py.
+"src/codegen/generation_handler.py" = ["F401"]

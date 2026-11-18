@@ -155,7 +155,10 @@ def test_chip_sentences_confirm_and_never_become_a_requirement(monkeypatch, repl
     from utilities.original_request import remember_original_request
 
     _patch_provider(monkeypatch, _smart_classification())
-    monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+    # Looked up where the Spec-Driven dialogs live (codegen.generation_dialogs).
+    from codegen import generation_dialogs
+
+    monkeypatch.setattr(generation_dialogs, "_active_project_id", lambda s: "proj-1")
     session = FakeSession()
     remember_original_request(session, "A library lends books to members.", "proj-1")
     gen_mod.handle_generation_request(session, _make_request("build me a rails api"))
