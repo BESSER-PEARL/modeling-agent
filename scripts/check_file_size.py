@@ -25,7 +25,7 @@ ALLOWLIST: dict[str, int] = {
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1150,
     "src/diagram_handlers/types/class_diagram_handler.py": 4498,
     "src/diagram_handlers/types/gui_design_system.py": 1145,
-    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1099,
+    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1101,
     "src/execution/model_operations.py": 1296,
     "src/ingestion/file_conversion_handler.py": 1093,
     "src/orchestrator/request_planner.py": 1052,

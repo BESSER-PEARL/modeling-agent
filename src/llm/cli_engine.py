@@ -177,7 +177,7 @@ def _warn_once(key: str, message: str, *args: Any) -> None:
 def load_config(settings: AgentSettings | None = None) -> EngineConfig | None:
     """The configured engine, or None (API keys as before). An engine whose
     feature flag is off is ignored with a warning."""
-    s = AgentSettings(**{}) if settings is None else settings
+    s = AgentSettings() if settings is None else settings
     engine = s.llm_provider
     if engine not in SPECS:
         return None

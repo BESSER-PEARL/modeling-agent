@@ -654,15 +654,17 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # metamodel links, so even a "single" request produces a complete,
     # structured profile rather than an isolated box: the complete-system
     # flow answers it, failure replies included.
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> ReplyNow:
+    def _prepare_single_element(
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
+    ) -> ReplyNow:
         return ReplyNow(self.generate_complete_system(user_request, existing_model, **kwargs))
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs
+        self, user_request: str, existing_model: dict[str, Any] | None = None, *, prepared=None, **kwargs
     ) -> dict[str, Any]:
         raise AssertionError("unreachable: _prepare_single_element always replies")
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> tuple:
         """``(elements, classes, class_relationships, system_prompt, user_prompt)``."""
         reference = self._reference()
         elements = reference.get("elements", {})
@@ -679,7 +681,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         return elements, classes, class_relationships, system_prompt, user_prompt
 
     def _build_system(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs
+        self, user_request: str, existing_model: dict[str, Any] | None = None, *, prepared=None, **kwargs
     ) -> dict[str, Any]:
         elements, classes, class_relationships, system_prompt, user_prompt = prepared
         parsed = self.predict_structured(user_prompt, SystemUserProfileSpec, system_prompt=system_prompt)
@@ -798,7 +800,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # Modification
     # ------------------------------------------------------------------
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> tuple:
         """``(user_prompt, elements, reference_classes, existing_by_class, existing_links)``."""
         reference = self._reference()
         elements = reference.get("elements", {})
@@ -819,7 +821,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         return user_prompt, elements, reference_classes, existing_by_class, existing_links
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs
+        self, user_request: str, current_model: dict[str, Any] | None = None, *, prepared=None, **kwargs
     ) -> dict[str, Any]:
         user_prompt, elements, reference_classes, existing_by_class, existing_links = prepared
 
@@ -874,7 +876,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         self,
         action: str,
         target: dict,
-        mod: dict = None,
+        mod: dict | None = None,
         elements: dict[str, Any] | None = None,
     ) -> str:
         """Resolve user-profile target names for friendly modification messages."""

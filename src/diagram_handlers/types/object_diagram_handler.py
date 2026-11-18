@@ -465,8 +465,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _prepare_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
-        reference_diagram: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
+        reference_diagram: dict[str, Any] | None = None,
         **kwargs,
     ) -> tuple[str, str]:
         system_prompt = self.get_system_prompt()
@@ -484,8 +484,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
-        reference_diagram: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
+        reference_diagram: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -529,8 +529,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _prepare_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
-        reference_diagram: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
+        reference_diagram: dict[str, Any] | None = None,
         **kwargs,
     ) -> tuple:
         """``(classes, class_relationships, enum_literals, system_prompt, user_prompt)``."""
@@ -551,8 +551,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
-        reference_diagram: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
+        reference_diagram: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -798,7 +798,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             suffix = current.split(":", 1)[1].strip() if ":" in current and ":" not in new_name else ""
             changes["name"] = f"{new_name.strip()}: {suffix}" if suffix else new_name.strip()
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> tuple:
         """``(system_prompt, user_prompt, reference_classes)``."""
         # If a reference class diagram is available, include it for context
         reference_diagram = kwargs.get("reference_diagram")
@@ -832,7 +832,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

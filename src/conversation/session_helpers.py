@@ -500,7 +500,7 @@ def _record_assistant_response(session: Session, content: str) -> None:
 # ------------------------------------------------------------------
 
 
-def reply_stream_start(session: Session, stream_id: str = None) -> str:
+def reply_stream_start(session: Session, stream_id: str | None = None) -> str:
     """Start a streaming response.  Returns the stream ID."""
     if stream_id is None:
         stream_id = str(uuid.uuid4())[:8]

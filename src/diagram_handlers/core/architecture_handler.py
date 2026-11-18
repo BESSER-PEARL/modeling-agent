@@ -61,7 +61,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         raw_request: str | None = None,
         *,
         prepared=None,
@@ -88,7 +88,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _prepare_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         **kwargs,
     ) -> tuple[dict[str, Any], str]:
         tag = self.get_diagram_type()
@@ -108,7 +108,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -132,7 +132,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _prepare_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         **kwargs,
     ) -> str:
         return self.extract_name_from_request(user_request, self._STARTER_DEFAULT_NAME)
@@ -140,7 +140,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

@@ -82,14 +82,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return agent_prompts.SYSTEM_PROMPT
 
     def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
     ) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create an agent diagram element specification for: {user_request}"
 
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -117,7 +117,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_element(normalized_spec, self.get_diagram_type(), message)
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> Any:
         # Multi-agent guard: the editor models ONE agent per Agent diagram, so
         # a "multi-agent system" request must not be silently flattened. Detect
         # it on the RAW user message (not the context-enriched prompt, which
@@ -150,7 +150,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -1034,7 +1034,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "message": message,
         }
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> Any:
         """Generate modifications for existing agent diagram elements.
 
         Safety contract (never violate): a modify request must NEVER delete or
@@ -1080,7 +1080,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

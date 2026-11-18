@@ -349,7 +349,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         msg += " Want me to add more screens or change the layout?"
         return msg
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> str:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> str:
         class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
         class_info = ""
         if class_metadata:
@@ -359,7 +359,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -400,7 +400,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return GUI_COMPLETE_SYSTEM_MAX_TOKENS
         return super()._structured_max_tokens(response_schema)
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_system(
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
+    ) -> tuple[str, str]:
         """``(domain, system_prompt)``."""
         class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
         class_block = ""
@@ -433,7 +435,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -575,7 +577,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             "Something went wrong while assembling that GUI — your current screens are untouched. Please try again."
         )
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> Any:
         """``(model, page_names, raw_request, prompt)``, or the deterministic edit as ``ReplyNow``.
 
         ``model`` is edited in place, so every reply after the LLM call
@@ -621,7 +623,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

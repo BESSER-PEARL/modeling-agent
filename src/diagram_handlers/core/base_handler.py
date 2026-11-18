@@ -589,7 +589,7 @@ class BaseDiagramHandler(ABC):
         self,
         action: str,
         target: dict,
-        mod: dict = None,
+        mod: dict | None = None,
         elements: dict[str, Any] | None = None,
     ) -> str:
         """Name the element a modification targets, for the reply message.

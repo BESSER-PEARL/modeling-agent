@@ -166,7 +166,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _is_agentic_bpmn_request(user_request: str, current_model: dict[str, Any] = None) -> bool:
+    def _is_agentic_bpmn_request(user_request: str, current_model: dict[str, Any] | None = None) -> bool:
         """True only on explicit agentic intent or an existing agentic lane.
 
         Pools, participants or orchestration alone describe an ordinary
@@ -185,7 +185,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _prepare_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         **kwargs,
     ) -> tuple[bool, str, str, str]:
         """``(agentic, system_prompt, request_prompt, reasoning_prompt)``."""
@@ -202,7 +202,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -624,7 +624,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _prepare_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         **kwargs,
     ) -> tuple[str, str, dict[str, Any]]:
         """``(system_prompt, user_prompt, elements)``."""
@@ -657,7 +657,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -919,7 +919,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _prepare_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         **kwargs,
     ) -> str:
         return self.extract_name_from_request(user_request, "Task")
@@ -927,7 +927,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -1080,7 +1080,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         self,
         action: str,
         target: dict,
-        mod: dict = None,
+        mod: dict | None = None,
         elements: dict[str, Any] | None = None,
     ) -> str:
         """Extend base name resolution for BPMN-specific operations.

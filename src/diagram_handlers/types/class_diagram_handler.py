@@ -112,14 +112,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return class_prompts.SYSTEM_PROMPT
 
     def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
     ) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create a class specification for: {user_request}"
 
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -150,13 +150,13 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """Return the system prompt for complete class diagram generation."""
         return class_prompts.SYSTEM_GENERATION_PROMPT
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> str:
+    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> str:
         return self._get_system_generation_prompt()
 
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         raw_request: str | None = None,
         *,
         prepared=None,
@@ -3579,7 +3579,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec.pop("modification", None)
             spec["modifications"] = all_mods
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> Any:
+    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> Any:
         """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``.
 
         Enhanced with impact analysis: when renaming or removing a class,
@@ -3619,7 +3619,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

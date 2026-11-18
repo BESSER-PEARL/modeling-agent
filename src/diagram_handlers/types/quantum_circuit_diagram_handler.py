@@ -460,13 +460,13 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         normalized["gateMetadata"] = gate_metadata
         return normalized
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> str:
+    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> str:
         return self.get_system_prompt()
 
     def _build_single_element(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -538,14 +538,16 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         header = quantum_prompts.ALGORITHM_TEMPLATES_HEADER
         return header + "\n\n".join(templates)
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_system(
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
+    ) -> tuple[str, str]:
         algorithm_section = self._select_algorithm_templates(user_request)
         return quantum_prompts.complete_system_prompt(algorithm_section), f"User Request: {user_request}"
 
     def _build_system(
         self,
         user_request: str,
-        existing_model: dict[str, Any] = None,
+        existing_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
@@ -590,7 +592,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         )
 
     def _prepare_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, **kwargs
+        self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs
     ) -> tuple[dict[str, Any], str, str]:
         """``(base_model, context_block, system_prompt)``."""
         base_model = _normalize_quantum_model(current_model)
@@ -607,7 +609,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,
