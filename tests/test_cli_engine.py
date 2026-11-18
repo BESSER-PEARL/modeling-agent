@@ -239,6 +239,37 @@ def test_claude_completion_round_trip(fake_bin, monkeypatch):
     assert not os.path.exists(rec["cwd"])  # the scratch directory is removed
 
 
+@pytest.mark.parametrize("engine", ["claude-code", "codex"])
+@pytest.mark.parametrize("answer", [
+    'Here is the JSON:\n```json\n{"name": "Library", "tags": ["a"]}\n```\nLet me know!',
+    'Sure. {"name": "Library", "tags": ["a"]} That is all.',
+    '```\n{"name": "Library", "tags": ["a"]}\n```',
+])
+def test_structured_parse_survives_prose_around_the_json(fake_bin, monkeypatch, engine, answer):
+    """The CLIs are agents and sometimes wrap the JSON in prose: the
+    structured path (LLMProvider.parse over JSON mode) still validates it."""
+
+    class Answer(BaseModel):
+        name: str
+        tags: list[str]
+
+    _engine(monkeypatch, engine, CLAUDE_SUCCESS if engine == "claude-code" else CODEX_SUCCESS)
+    monkeypatch.setenv("FAKE_TEXT", answer)
+    result = LLMProvider(_NoServer()).parse([{"role": "user", "content": "make it"}], Answer)
+    assert result == Answer(name="Library", tags=["a"])
+
+
+@pytest.mark.parametrize("text, expected", [
+    ('{"a": 1}', '{"a": 1}'),
+    ("[1, 2]", "[1, 2]"),
+    ('note {not json} then {"a": {"b": [1]}} end', '{"a": {"b": [1]}}'),
+    ("no json at all", "no json at all"),
+    ("{" * 5000, "{" * 5000),  # bounded scan, no hang
+])
+def test_extract_json(text, expected):
+    assert cli_output.extract_json(text) == expected
+
+
 def test_claude_json_mode_and_structured_parse(fake_bin, monkeypatch):
     class Answer(BaseModel):
         name: str

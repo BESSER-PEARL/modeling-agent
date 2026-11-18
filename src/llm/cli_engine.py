@@ -456,7 +456,7 @@ class CLIEngineClient:
         answer = self._call(
             text, system or _DEFAULT_SYSTEM, self.resolve_model(model), images, timeout or self.config.timeout
         )
-        return cli_output.strip_code_fences(answer) if json_mode else answer
+        return cli_output.extract_json(answer) if json_mode else answer
 
     def vision(self, prompt: str, images: Sequence[str], *, temperature: float, max_tokens: int, timeout: float) -> str:
         """The file-conversion image call (JSON mode)."""

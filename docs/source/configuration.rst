@@ -407,7 +407,9 @@ completion: no saved session, no tools, MCP servers or slash commands
 (Claude Code), a read-only sandbox in an empty working directory (Codex). The
 prompt goes on stdin, images as Claude content blocks or Codex ``--image``
 files, structured output as JSON mode plus local validation (as for the
-non-OpenAI BYOK providers). Failures become ``EngineNotInstalled`` /
+non-OpenAI BYOK providers; JSON an answer wraps in prose or a code fence is
+extracted first). Claude Code's own ``--json-schema`` is not used: it could not
+be checked against the real CLI here, and the agent validates locally anyway. Failures become ``EngineNotInstalled`` /
 ``EngineNotSignedIn`` / ``EngineRateLimited`` / ``EngineTimeout`` /
 ``EngineFailed`` (``common.errors``). Each call runs in its own process group
 (a process tree on Windows): a timeout or the agent's shutdown kills the CLI and

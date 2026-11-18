@@ -166,6 +166,33 @@ def strip_code_fences(text: str) -> str:
     return t.strip()
 
 
+# Bounds the scan of a pathological answer (each try parses from that point).
+_MAX_JSON_STARTS = 64
+_FENCED_JSON = re.compile(r"```(?:json)?\s*\n(.*?)\n?```", re.DOTALL)
+
+
+def extract_json(text: str) -> str:
+    """The JSON a JSON-mode answer carries. A CLI may wrap it in prose ("Here
+    is the JSON: ```json {...} ```") even when told not to: the text itself
+    when it already starts with an object or array, else the first fenced
+    block, else the first complete object or array in it, else the text."""
+    t = strip_code_fences(text)
+    if t.startswith(("{", "[")):
+        return t
+    fenced = _FENCED_JSON.search(t)
+    if fenced and fenced.group(1).strip().startswith(("{", "[")):
+        return fenced.group(1).strip()
+    decoder = json.JSONDecoder()
+    starts = (i for i, char in enumerate(t) if char in "{[")
+    for _, start in zip(range(_MAX_JSON_STARTS), starts):
+        try:
+            _, end = decoder.raw_decode(t, start)
+        except ValueError:
+            continue
+        return t[start:end]
+    return t
+
+
 def write_images(images: list[str] | tuple[str, ...] | Any, directory: str) -> list[str]:
     """Write ``data:`` URL images into *directory* (for ``codex --image``);
     returns their paths. A URL that is not base64 ``data:`` (an https URL, an
