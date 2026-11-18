@@ -265,6 +265,15 @@ use.
      - ``http://localhost:3001``
      - Base URL of the BESSER backend, used by the opt-in study telemetry
        collector (``src/conversation/telemetry.py``).
+   * - ``BESSER_LOCAL_TOKEN``
+     - unset (no check)
+     - The desktop app's per-launch local-service token (``common/local_token.py``).
+       When set and non-empty, the WebSocket handshake must carry
+       ``?token=<token>`` (else HTTP ``401`` before the upgrade), ``GET /health``
+       needs it as ``?token=`` or the ``X-BESSER-Local-Token`` header, and every
+       call to the backend sends that header. Compared in constant time, never
+       logged, never passed to an assistant-engine CLI. Never set it on the
+       hosted deployment (the editor sends no token there).
    * - ``BESSER_AGENT_ALLOW_CUSTOM_BASE_URL``
      - unset (off)
      - Whether a BYOK request may specify its own API base URL. Set to

@@ -211,12 +211,28 @@ The generated file also whitelists ``http://localhost`` on ports 8080, 5173 and
 Health Monitoring
 -----------------
 
-The image's healthcheck simply opens a TCP connection to the WebSocket port:
+The WebSocket port also answers a plain ``GET /health`` (or ``/healthz``)
+without opening a WebSocket and without calling a model (``src/app/handshake.py``,
+installed by ``patches/websocket_platform.py`` as the server's
+``process_request`` hook):
+
+.. code-block:: console
+
+   $ curl -s http://localhost:8765/health
+   {"status": "ok", "service": "modeling-agent", "protocolVersion": "2.2"}
+
+The socket only listens once BAF has finished training, so ``200`` means the
+agent is ready for messages (``503`` with ``"status": "starting"`` is reserved
+for a server that answers before that). With an assistant engine configured
+the body adds ``"engine": "claude-code"`` / ``"codex"``; it never carries a model
+name or a credential. When ``BESSER_LOCAL_TOKEN`` is set (the desktop app, see
+:doc:`configuration`), ``/health`` needs ``?token=<token>`` or the
+``X-BESSER-Local-Token`` header too, else ``401``. The image's healthcheck uses it:
 
 .. code-block:: dockerfile
 
    HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
-       CMD python -c "import socket; s=socket.socket(); s.connect(('localhost', 8765)); s.close()" || exit 1
+       CMD python -c "import sys, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); sys.exit(0 if o.open('http://localhost:8765/health', timeout=5).status == 200 else 1)" || exit 1
 
 .. warning::
 

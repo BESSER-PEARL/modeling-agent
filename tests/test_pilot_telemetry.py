@@ -235,7 +235,7 @@ def test_emit_prompt_event_posts_the_contract_shape_off_thread(monkeypatch):
         def start(self):
             self._target(*self._args)
 
-    def _fake_post(url, json=None, timeout=None):
+    def _fake_post(url, json=None, headers=None, timeout=None):
         captured["url"] = url
         captured["body"] = json
         captured["timeout"] = timeout

@@ -90,6 +90,16 @@ payload and merges it over the outer one.
 
 .. note::
 
+   **Desktop app only:** when the agent runs with ``BESSER_LOCAL_TOKEN`` set, the
+   URL must also carry ``?token=<token>`` (the per-launch token the desktop app
+   exposes to the editor as ``window.besserDesktop.runtime.localToken``);
+   without it the handshake is refused with HTTP ``401`` (the browser sees a
+   failed connection). Send it only to the local agent, never to a hosted one.
+   The same port answers ``GET /health`` for readiness (:doc:`deployment`,
+   "Health Monitoring").
+
+.. note::
+
    The same double-encoding applies in reverse to streamed replies: each
    chunk arrives wrapped as ``{"action": "agent_reply_str", "message":
    "<JSON string>", "history": false}``, where the inner string is the

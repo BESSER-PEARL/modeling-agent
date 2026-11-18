@@ -51,6 +51,12 @@ def _telemetry_base(_settings):
     return telemetry._telemetry_url().removesuffix("/besser_api/telemetry/event")
 
 
+def _local_token():
+    from common import local_token
+
+    return local_token.expected_token()
+
+
 # (field, variable, default, old read, new read)
 ROWS = [
     # The Dockerfile's ${OPENAI_API_KEY:-} and ${BESSER_AGENT_WS_ORIGIN:-https://...}.
@@ -95,6 +101,9 @@ ROWS = [
      lambda: os.environ.get("BESSER_BACKEND_URL", "http://localhost:3001").rstrip("/"), _telemetry_base),
     ("log_prompts", "LOG_PROMPTS", False,
      lambda: os.getenv("LOG_PROMPTS", "").strip().lower() in {"1", "true", "yes"}, lambda s: s.log_prompts),
+    # The desktop app's local-service token (common.local_token): new, so "old" is its specification.
+    ("local_token", "BESSER_LOCAL_TOKEN", "",
+     lambda: os.getenv("BESSER_LOCAL_TOKEN", "").strip() or None, lambda s: _local_token()),
     # The assistant engine (llm.cli_engine): new variables, so "old" is their specification.
     ("llm_provider", "BESSER_LLM_PROVIDER", "",
      lambda: os.getenv("BESSER_LLM_PROVIDER", "").strip().lower(), lambda s: s.llm_provider),

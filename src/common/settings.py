@@ -95,6 +95,10 @@ class AgentSettings(BaseSettings):
     backend_url: str = Field(
         "http://localhost:3001", validation_alias="BESSER_BACKEND_URL",
         description="BESSER backend base URL for the opt-in study telemetry. Read per event.")
+    local_token: SecretStr = Field(
+        SecretStr(""), validation_alias="BESSER_LOCAL_TOKEN",
+        description="Desktop app's per-launch token: required on the WebSocket handshake (?token=) and "
+        "/health, sent to the backend as X-BESSER-Local-Token (blank: no check). Read per connection.")
     log_prompts: Annotated[bool, _one_of("1", "true", "yes")] = Field(
         False, validation_alias="LOG_PROMPTS",
         description="Log full LLM prompts at INFO (1, true, yes). Read at import.")

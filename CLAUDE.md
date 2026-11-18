@@ -242,6 +242,9 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   them with their own modifiers, and the agent ships first. Changed specs (state-machine `remove_transition` by
   `transitionId` and `add_transition` endpoints in `changes`, BPMN `governanceDsl` generated from `governancePolicy`,
   …) are listed in `websocket_protocol.rst`; check a new spec shape against both editors' `modifiers/`.
+- **Handshake hook** (`app/handshake.py`, passed as `process_request` by the BAF patch): `GET /health` answers
+  readiness without an LLM; with `BESSER_LOCAL_TOKEN` set (desktop app), the handshake needs `?token=` (else 401)
+  and backend calls send `X-BESSER-Local-Token` (`common/local_token.py`). Unset: unchanged.
 - **`user_id` is a URL query param** (`wss://host/agent?user_id=…`), read by `_extract_user_id_from_request` in
   `patches/websocket_platform.py`. It keys the BAF session; conversation memory keys on the inner `sessionId`
   (`memory.memory_session_key`).
@@ -315,7 +318,8 @@ src/
 slot unconditionally on close; with the stable `?user_id=`, a tab's two sockets (widget + drawer) share one
 session key, so a closing socket would drop the live one's replies. The patch adds an ownership-guarded delete and
 reply-route-to-sender, keeps the BYOK variables with their socket (never on the session), and sets/resets the
-per-request BYOK contextvar. **Re-vendor it if the BAF pin changes.**
+per-request BYOK contextvar, and passes the agent's handshake hook (`app/handshake.py`: `/health`, local token) as
+`process_request`. **Re-vendor it if the BAF pin changes.**
 
 ## LLM Pitfalls
 

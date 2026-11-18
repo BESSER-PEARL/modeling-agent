@@ -91,6 +91,21 @@ def _reset_request_byok(token) -> None:
         logger.warning(f"BYOK: could not reset per-request key: {exc}")
 
 
+def _process_request_hook(agent):
+    """The handshake hook: ``GET /health`` and the desktop's local token.
+
+    Lives in the agent's ``app.handshake`` (imported lazily, like ``llm.byok``
+    above); stock BAF passes no ``process_request``, so without the agent's
+    modules the server behaves as stock BAF does.
+    """
+    try:
+        from app.handshake import make_process_request
+    except Exception as exc:  # pragma: no cover - only without the agent's src/
+        logger.warning(f"Handshake hook unavailable (no /health, no local token check): {exc}")
+        return None
+    return make_process_request(lambda: bool(getattr(agent, "_trained", False)))
+
+
 def _keep_conversation_alive(tab_id) -> None:
     """Tell the conversation memory that this tab is still connected.
 
@@ -419,6 +434,7 @@ class WebSocketPlatform(Platform):
             port=self._port,
             max_size=self._agent.get_property(websocket.WEBSOCKET_MAX_SIZE),
             origins=origins,
+            process_request=_process_request_hook(self._agent),
         )
 
     def start(self) -> None:

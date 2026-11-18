@@ -63,7 +63,7 @@ ENV PYTHONUNBUFFERED=1
 # NER model plus one intent classifier per state (~20s each, 10 states) and
 # only then opens the WebSocket, which takes several minutes.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
-    CMD python -c "import socket; s=socket.socket(); s.connect(('localhost', 8765)); s.close()" || exit 1
+    CMD python -c "import sys, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); sys.exit(0 if o.open('http://localhost:8765/health', timeout=5).status == 200 else 1)" || exit 1
 
 # Write config.yaml from the environment (src/app/container_config.py), then
 # exec the agent.

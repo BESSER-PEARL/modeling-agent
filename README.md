@@ -147,6 +147,7 @@ environment overrides are below; the full list is in
 | --- | --- |
 | `BESSER_AGENT_MODEL_*` | Re-point one model tier (`CLASSIFIER`, `GENERATION_LARGE`, `GENERATION_GUI`, `GENERATION_SMALL`, `REASONING`, `VISION`, `EMBEDDINGS`), plus `REASONING_EFFORT` |
 | `BESSER_BACKEND_URL` | BESSER backend base URL (diagram validation and telemetry) |
+| `BESSER_LOCAL_TOKEN` | Desktop app only: per-launch token the WebSocket handshake (`?token=`) and `GET /health` require, and that backend calls send as `X-BESSER-Local-Token` |
 | `BESSER_AGENT_ALLOW_CUSTOM_BASE_URL` | Whether a BYOK request may supply its own API base URL (required for PIA, Ollama and other OpenAI-compatible endpoints) |
 | `BESSER_AGENT_STT_LANGUAGE` | Pin speech-to-text to a language instead of auto-detect |
 | `BESSER_AGENT_COST_LOG_INTERVAL` | Seconds between INFO log lines with the token and cost totals (default 600, `0` disables) |

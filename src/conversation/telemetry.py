@@ -10,7 +10,8 @@ Contract (frozen, shared with the collector):
     POST {BESSER_BACKEND_URL}/besser_api/telemetry/event
     {"session": str, "participant": str, "kind": "prompt", "payload": {...}}
 The collector answers 204 whether or not telemetry is enabled server-side,
-so posting is always safe.
+so posting is always safe. With ``BESSER_LOCAL_TOKEN`` set (the desktop app),
+the post carries the ``X-BESSER-Local-Token`` header (``common.local_token``).
 
 Everything here is best-effort by design: the POST runs on a short-timeout
 daemon thread, every exception is swallowed and logged at debug level, and a
@@ -20,6 +21,7 @@ telemetry hiccup can NEVER delay or break a reply.
 import logging
 import threading
 
+from common import local_token
 from common.settings import AgentSettings
 
 logger = logging.getLogger(__name__)
@@ -44,7 +46,8 @@ def _post_event(url: str, body: dict) -> None:
     try:
         import requests
 
-        requests.post(url, json=body, timeout=_POST_TIMEOUT_SECONDS)
+        # The desktop app's local backend requires its per-launch token.
+        requests.post(url, json=body, headers=local_token.backend_headers(), timeout=_POST_TIMEOUT_SECONDS)
     except Exception as exc:
         logger.debug(f"[Telemetry] post failed (best-effort): {exc}")
 
