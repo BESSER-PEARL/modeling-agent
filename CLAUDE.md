@@ -239,7 +239,10 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   v4 model in `projectSnapshot` to the v3 `{elements, relationships}` shape via `protocol/v4_to_v3.py` (a
   legacy `activeModel` is ignored). If the active tab fails to convert, the request fails with
   `ModelConversionError`; a failed background tab gets `model: None`. This inverts the frontend's `versionConverter.ts`; the mapping lives in BESSER's
-  `docs/source/migrations/uml-v4-shape.md`. All downstream code reads v3 only; never add a v4 branch downstream.
+  `docs/source/migrations/uml-v4-shape.md`; BESSER's JSON Schema of the v4 format is vendored at
+  `schemas/diagram-v4.schema.json` (source in `.SOURCE.txt`, never edit it), and `tests/test_diagram_v4_schema.py`
+  validates the v4 fixtures and the converter's type tables against it. All downstream code reads v3 only; never
+  add a v4 branch downstream.
   GUI, Quantum and Knowledge Graph models pass through.
 - **Outbound specs must work in both editors**: the production v3 editor and the v4 (React Flow) editor apply
   them with their own modifiers, and the agent ships first. Changed specs (state-machine `remove_transition` by

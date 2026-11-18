@@ -3,6 +3,9 @@
 -r requirements.txt
 pytest==7.4.0
 hypothesis==6.156.1
+# tests/test_diagram_v4_schema.py (the vendored v4 diagram schema); chromadb pulls
+# in the same version, pinned here because the tests use it directly.
+jsonschema==4.26.0
 ruff==0.16.6
 import-linter==2.15
 pyright==1.1.414

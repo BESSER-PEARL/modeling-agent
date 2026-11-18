@@ -5,7 +5,7 @@
 #   pre-commit run --all-files
 # Files the hooks must not rewrite: pinned fixtures, specs, certificates, data
 # copied from BESSER, the generated schema and locks, and the file vendored over BAF.
-exclude: ^(uml_specs/|ca-certs-extra/|tests/fixtures/|src/.*/data/|schemas/agent-protocol\.schema\.json$|requirements-desktop.*\.lock$|patches/)
+exclude: ^(uml_specs/|ca-certs-extra/|tests/fixtures/|src/.*/data/|schemas/agent-protocol\.schema\.json$|schemas/diagram-v4\.schema\.json$|requirements-desktop.*\.lock$|patches/)
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit

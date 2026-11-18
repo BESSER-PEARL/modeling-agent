@@ -315,7 +315,11 @@ empty or missing ``nodes`` is v3 and a model with ``nodes`` is v4. A legacy
 ``activeModel`` field is ignored: the current model is always read from the
 snapshot. The conversion is the Python inverse of the frontend migrator
 ``packages/library/lib/utils/versionConverter.ts``. The canonical mapping is
-BESSER's ``docs/source/migrations/uml-v4-shape.md``. The conversion rules:
+BESSER's ``docs/source/migrations/uml-v4-shape.md``; its JSON Schema (BESSER's
+Pydantic models, ``diagramSchemaVersion`` 1.0.0) is vendored at
+``schemas/diagram-v4.schema.json``, and ``tests/test_diagram_v4_schema.py``
+checks the agent's v4 fixtures and the converter's node / edge type tables
+against it. The conversion rules:
 
 * v3 models, ``GUINoCodeDiagram``, ``QuantumCircuitDiagram`` and
   ``KnowledgeGraphDiagram`` (its model has its own ``nodes`` list) pass through
