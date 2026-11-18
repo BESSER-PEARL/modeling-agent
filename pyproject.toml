@@ -99,6 +99,20 @@ containers = ["routing"]
 layers = ["unified_classifier", "guards", "generation_signals | intents"]
 
 [[tool.importlinter.contracts]]
+name = "GUI No-Code: the handler above its builder modules, each above the ones it uses"
+type = "layers"
+containers = ["diagram_handlers.types"]
+layers = [
+    "gui_nocode_diagram_handler",
+    "gui_page_actions | gui_salvage",
+    "gui_sections",
+    "gui_blocks",
+    "gui_forms_charts",
+    "gui_widgets_base",
+    "gui_design_system | gui_html_converter",
+]
+
+[[tool.importlinter.contracts]]
 name = "llm: provider above BYOK and the CLI engine above tracking above the per-request config"
 type = "layers"
 containers = ["llm"]

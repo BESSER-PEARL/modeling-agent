@@ -297,7 +297,9 @@ src/
   memory/                         Verbatim window + rolling LLM summary per session
   diagram_handlers/               core/ (base_handler, layout_engine/: one module per
                                   diagram type plus geometry and sugiyama), types/ (one handler per
-                                  type + gui_design_system.py, gui_html_converter.py), registry/ (factory, metadata)
+                                  type + gui_design_system.py, gui_html_converter.py; the GUI handler's builders
+                                  in gui_widgets_base / gui_forms_charts / gui_blocks / gui_sections /
+                                  gui_page_actions / gui_salvage), registry/ (factory, metadata)
   prompts/                        Prompt text, one module per diagram type or state (see Prompts)
   schemas/<type>.py               Structured-output schemas
   llm/                            provider.py (the only SDK caller: text, JSON, structured, stream, vision), retry.py

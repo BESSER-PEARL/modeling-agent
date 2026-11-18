@@ -3,7 +3,7 @@
 This module turns rich themed markup
 written by the LLM into the nested component-definition nodes the GUI editor
 already loads via ``loadProjectData`` — the same node shape the typed Python
-builders in ``gui_nocode_diagram_handler.py`` emit (e.g. ``_hero_component``).
+builders in ``gui_widgets_base.py`` and its siblings emit (e.g. ``_hero_component``).
 
 Node shapes (matching the existing builders exactly):
 

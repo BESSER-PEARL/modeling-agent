@@ -519,6 +519,16 @@ GUINoCodeDiagramHandler
 -----------------------
 
 **Location:** ``src/diagram_handlers/types/gui_nocode_diagram_handler.py``
+(the handler class), with its free-function builders in
+``gui_widgets_base`` (scaffolding, CSS intake, colors, hero/feature/content
+sections, routes), ``gui_forms_charts`` (forms, charts, tables, dashboards),
+``gui_blocks`` (metric cards and filters, stats grids, footers, buttons,
+navigation, class pages), ``gui_sections`` (authored HTML sections, bound
+widgets), ``gui_page_actions`` (page routes, buttons, CRUD forms, navigation
+wiring) and ``gui_salvage`` (data-URI assets, truncated-answer salvage). They are layered in that order (``lint-imports``); the handler
+module re-exports every builder, so ``from
+diagram_handlers.types.gui_nocode_diagram_handler import _chart_component`` keeps
+working.
 
 Generates GrapesJS-compatible GUI models for no-code web application design.
 

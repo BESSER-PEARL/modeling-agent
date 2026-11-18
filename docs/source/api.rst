@@ -333,6 +333,13 @@ Diagram Handlers
 ``src/diagram_handlers/types/gui_nocode_diagram_handler.py``
   - ``GUINoCodeDiagramHandler(llm)``
   - Auto-generate and LLM generation modes
+  - Its component builders live in sibling modules, ``gui_widgets_base`` (scaffolding, CSS intake, colors, hero/feature/content
+    sections, routes), ``gui_forms_charts`` (forms, charts, tables, dashboards),
+    ``gui_blocks`` (metric cards and filters, stats grids, footers, buttons,
+    navigation, class pages), ``gui_sections`` (authored HTML sections, bound
+    widgets), ``gui_page_actions`` (page routes, buttons, CRUD forms, navigation
+    wiring) and ``gui_salvage`` (data-URI assets, truncated-answer salvage); the
+    handler module re-exports every one of their names
 
 ``src/diagram_handlers/types/quantum_circuit_diagram_handler.py``
   - ``QuantumCircuitDiagramHandler(llm)``
