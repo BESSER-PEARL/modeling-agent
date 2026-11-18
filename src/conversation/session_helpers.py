@@ -22,8 +22,10 @@ from common.errors import (
     EXHAUSTED_KEY_MESSAGE,
     RATE_LIMITED_KEY_MESSAGE,
     REJECTED_KEY_MESSAGE,
+    EngineRateLimited,
     ErrorCode,
     ModelRefusal,
+    engine_fault,
 )
 from common.session_keys import (
     LAST_SUGGESTED_PROMPTS,
@@ -421,8 +423,18 @@ _USER_KEY_REPLIES: dict[byok.KeyFault, dict[str, Any]] = {
 
 
 def user_key_reply(error: BaseException | None) -> dict[str, Any] | None:
-    """The reply for a provider refusing or limiting the user's own key, else
-    ``None``. The provider's text never reaches the user."""
+    """The reply for a provider refusing or limiting the user's own key, or for
+    the assistant engine (the user's AI CLI) needing them, else ``None``. The
+    provider's text never reaches the user."""
+    engine = engine_fault(error)
+    if engine is not None:
+        limited = isinstance(engine, EngineRateLimited)
+        return {
+            "action": Action.AGENT_ERROR,
+            "errorCode": (ErrorCode.RATE_LIMIT if limited else ErrorCode.AUTH_ERROR).value,
+            "message": engine.user_message(),
+            "retryable": limited,
+        }
     fault = byok.user_key_fault(error)
     if fault is None:
         return None

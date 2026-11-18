@@ -10,7 +10,8 @@ RAG / intent classification goes through :class:`LLMProvider`:
 * ``vision`` — the file-conversion image / PDF call.
 
 Every method resolves the request's BYOK key first
-(``byok.get_active_client``) and otherwise uses the wrapped BAF ``LLMOpenAI``
+(``byok.get_active_client``), then the configured assistant engine (the
+user's installed AI CLI, ``cli_engine``), and otherwise uses the wrapped BAF ``LLMOpenAI``
 instance (its shared client, or BAF's ``predict`` with the instance's model
 and constructor parameters), whose network calls ``app.agent_setup`` patches
 with ``llm.retry`` (BYOK clients use the SDK's own retries). Sampling
@@ -30,7 +31,7 @@ import json
 import logging
 import threading
 from collections.abc import Iterator, Sequence
-from typing import Any, Optional
+from typing import Any
 
 from openai import LengthFinishReasonError
 from pydantic import BaseModel
@@ -46,7 +47,7 @@ from common.errors import (
     LLMPredictionError,
     raise_if_openai_refusal,
 )
-from llm import byok, tracking
+from llm import byok, cli_engine, tracking
 from llm.byok_config import get_current
 from llm.model_config import (
     MODEL_CLASSIFIER,
@@ -86,7 +87,15 @@ def _vision_params(model: str) -> dict[str, Any]:
     return {cap: _VISION_MAX_TOKENS, **sampling_params(model, _VISION_TEMPERATURE)}
 
 
-def _image_capable(byok_client: Optional["byok.BYOKClient"], images: Sequence[str]):
+def _active_client() -> "byok.BYOKClient | cli_engine.CLIEngineClient | None":
+    """The request's own key (BYOK) first, then the configured assistant
+    engine (the user's installed AI CLI), else None: the server key."""
+    return byok.get_active_client() or cli_engine.get_engine_client()
+
+
+def _image_capable(
+    byok_client: "byok.BYOKClient | cli_engine.CLIEngineClient | None", images: Sequence[str],
+):
     """*byok_client*, or None when it must not get *images*: its provider has no
     image-capable model (Nebius, a gateway, a custom endpoint), so the call
     runs on the server key."""
@@ -177,7 +186,7 @@ class LLMProvider:
         instance. ``images`` are data URLs sent with the prompt, routed as
         in :meth:`vision` (the server key when the user's cannot read them).
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        byok_client = _image_capable(_active_client(), images)
         if byok_client is not None:
             return byok_client.predict_raw(
                 prompt,
@@ -220,7 +229,7 @@ class LLMProvider:
             ImagesNotSupported: the provider rejected the image input (an
                 HTTP 400 about the image); other errors propagate as is.
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        byok_client = _image_capable(_active_client(), images)
         model = byok_client.vision_model if byok_client is not None else MODEL_VISION
         try:
             if byok_client is not None and byok_client.openai_client is None:
@@ -249,7 +258,7 @@ class LLMProvider:
 
     def supports_structured_outputs(self) -> bool:
         """Whether :meth:`parse` uses the OpenAI Structured Outputs API (else JSON mode)."""
-        byok_client = byok.get_active_client()
+        byok_client = _active_client()
         if byok_client is not None:
             return byok_client.openai_client is not None
         client = self.client
@@ -284,8 +293,8 @@ class LLMProvider:
             ValueError: the reply had no choices.
         """
         effective_model = model or self._model
-        # BYOK: a user who saved a key pays for this call too.
-        byok_client = byok.get_active_client()
+        # BYOK: a user who saved a key pays for this call too (or their CLI engine).
+        byok_client = _active_client()
         if byok_client is not None:
             client = byok_client.openai_client
             if client is None:
@@ -295,7 +304,7 @@ class LLMProvider:
                     + json.dumps(schema.model_json_schema())
                 )
                 system = None
-                if byok_client.provider == "anthropic":
+                if byok_client.provider in ("anthropic", *cli_engine.ENGINES):
                     # Static system prompt + schema form the cached prefix,
                     # ahead of the per-message content.
                     system = "\n".join(m["content"] for m in messages if m["role"] == "system")
@@ -370,7 +379,10 @@ class LLMProvider:
         OpenAI's chunk shape) and a client-less instance come as one chunk.
         Iteration raises ``ModelRefusal`` at the end when the model declined.
         """
-        byok_client = byok.get_active_client()
+        byok_client = _active_client()
+        if isinstance(byok_client, cli_engine.CLIEngineClient):
+            text = byok_client.predict_raw(prompt, model=model, system=system_prompt or None)
+            return iter([text] if text else [])
         if byok_client is not None:
             # The free-text BYOK shape has no system/user split.
             text = byok_client.predict_raw(

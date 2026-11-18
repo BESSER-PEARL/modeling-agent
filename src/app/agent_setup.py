@@ -29,6 +29,7 @@ from common.agent_config import (
     LLM_TEXT_TEMPERATURE,
 )
 from common.settings import AgentSettings
+from llm import cli_engine
 from llm.model_config import MODEL_CLASSIFIER, MODEL_EMBEDDINGS, sampling_params
 from llm.provider import LLMProvider
 from prompts import uml_rag as uml_prompts
@@ -152,6 +153,10 @@ def init_llm(agent: Agent) -> tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
         f"LLMs initialized: {MODEL_CLASSIFIER} (json, t={LLM_TEMPERATURE}), "
         f"{MODEL_CLASSIFIER} (text, t={LLM_TEXT_TEMPERATURE})"
     )
+    engine = cli_engine.describe()
+    if engine:
+        # Every LLMProvider call without a request key of its own runs on it.
+        logger.info(engine)
     return gpt, gpt_text, gpt_predict_json
 
 

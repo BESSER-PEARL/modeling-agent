@@ -34,6 +34,7 @@ from common.errors import (
     LLMPredictionError,
     ModelRefusal,
     build_error_response,
+    engine_fault,
     non_recoverable_cause,
 )
 from common.settings import AgentSettings
@@ -138,9 +139,8 @@ _ERROR_RECOVERY = _RECOVERY_HINTS
 
 
 def _raise_if_user_key_at_fault(error: Exception) -> None:
-    """A refused or limited user key is no case for "please rephrase" or a fallback
-    diagram: hand the provider's error to the caller, which says what to do."""
-    if user_key_fault(error) is not None:
+    """A refused/limited user key or AI engine: no "please rephrase", no fallback diagram."""
+    if user_key_fault(error) is not None or engine_fault(error) is not None:
         raise non_recoverable_cause(error) from None
 
 
