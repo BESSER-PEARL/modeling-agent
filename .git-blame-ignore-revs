@@ -1,0 +1,6 @@
+# Formatting-only commits: git blame skips them with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub reads this file on its own.)
+
+# style: adopt ruff format (120 columns) for src, scripts and the entrypoint
+ec86f6e05dc52cf37ec4ac844d0e132766f4960b
