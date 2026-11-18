@@ -14,6 +14,8 @@ from protocol.adapters import (
 
 from tests.conftest import make_v2_payload
 
+_MISSING = object()
+
 
 # ---------------------------------------------------------------------------
 # safe_json_loads
@@ -108,6 +110,39 @@ class TestUnwrapV2Envelope:
 
     def test_handles_non_dict(self):
         assert _unwrap_v2_envelope("not a dict") == {}  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("version", ["2.0", "2.1", "2.7"])
+    @pytest.mark.parametrize("message", [_MISSING, None, 3, ["x"], True])
+    def test_frontend_event_without_string_message_is_unwrapped(self, version, message):
+        # Older editors sent a successful generator_result with no message
+        # (JSON drops undefined): it must still be a frontend_event, never chat.
+        inner = {"action": "frontend_event", "protocolVersion": version, "eventType": "generator_result",
+                 "ok": True, "metadata": {"generator": "django"}}
+        if message is not _MISSING:
+            inner["message"] = message
+        outer_message = json.dumps(inner)
+        result = _unwrap_v2_envelope({"action": "user_message", "message": outer_message})
+        assert result["action"] == "frontend_event"
+        assert result["eventType"] == "generator_result"
+        assert result["message"] == ""
+
+    def test_frontend_event_without_message_parses_as_an_event(self):
+        inner = {"action": "frontend_event", "protocolVersion": "2.0", "eventType": "generator_result",
+                 "ok": True}
+        request = parse_v2_payload({"action": "user_message", "message": json.dumps(inner)})
+        assert request.action == "frontend_event"
+        assert request.message == ""
+
+    def test_replay_without_message_is_unwrapped(self):
+        inner = {"action": "replay_last_response", "protocolVersion": "2.0", "turnId": "t1"}
+        result = _unwrap_v2_envelope({"action": "user_message", "message": json.dumps(inner)})
+        assert result["action"] == "replay_last_response"
+        assert result["message"] == ""
+
+    def test_v1_shaped_json_text_is_not_unwrapped(self):
+        # No protocolVersion and no context: a plain message that happens to be JSON.
+        raw = {"action": "user_message", "message": json.dumps({"action": "x", "message": "hi"})}
+        assert _unwrap_v2_envelope(raw) == raw
 
 
 # ---------------------------------------------------------------------------

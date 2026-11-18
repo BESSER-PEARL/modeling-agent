@@ -35,7 +35,10 @@ page describe the same contract in prose; when they disagree, the schema wins.
 ``src/protocol/wire.py`` (``"2.1"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
-  ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value.
+  ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
+  with a ``2.x`` version and an ``action`` is unwrapped whether or not its
+  ``message`` is a string: a missing or non-string ``message`` (an older editor's
+  ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
 

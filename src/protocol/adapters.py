@@ -181,15 +181,21 @@ def _unwrap_v2_envelope(raw_payload: dict[str, Any]) -> dict[str, Any]:
     has_context = isinstance(nested_payload.get("context"), dict)
     has_v2_shape = (
         # Any 2.x: the minor only adds fields (protocol.wire.PROTOCOL_VERSION).
+        # ``message`` may be missing or not a string: older editors sent a
+        # frontend_event without one, which used to fall through as chat.
         str(nested_payload.get("protocolVersion")).startswith("2.")
         and isinstance(nested_payload.get("action"), str)
-        and isinstance(nested_payload.get("message"), str)
     )
     if not has_context and not has_v2_shape:
         return raw_payload
 
     merged_payload = dict(raw_payload)
     merged_payload.update(nested_payload)
+    # Never keep the outer envelope's message (the JSON string itself) as the
+    # user's text: the inner message, or "" when it is missing or not text
+    # (a legacy object message is kept; parse_v2_payload reads its "message").
+    inner_message = nested_payload.get("message")
+    merged_payload["message"] = inner_message if isinstance(inner_message, str | dict) else ""
     return merged_payload
 
 
