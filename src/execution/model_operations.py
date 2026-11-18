@@ -363,10 +363,7 @@ def _build_existing_model_confirmation(
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
 
     # Build message
-    if can_add_tab:
-        tab_info = f"({tab_count}/{max_tabs} tabs used)"
-    else:
-        tab_info = f"(All {max_tabs} tabs are in use)"
+    tab_info = f"({tab_count}/{max_tabs} tabs used)" if can_add_tab else f"(All {max_tabs} tabs are in use)"
 
     # source_description differentiates file-upload vs model-operation path
     confirmation_msg = (

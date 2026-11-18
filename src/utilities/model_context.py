@@ -1212,10 +1212,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         elements = model_data.get("elements")
         if not isinstance(elements, dict):
             return False
-        for el in elements.values():
-            if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES:
-                return True
-        return False
+        return any(isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES for el in elements.values())
 
     if diagram_type == "StateMachineDiagram":
         elements = model_data.get("elements")
@@ -1223,10 +1220,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
             return False
         # Any State element counts; pure initial/final markers without a
         # named state are seed content.
-        for el in elements.values():
-            if isinstance(el, dict) and el.get("type") == "State":
-                return True
-        return False
+        return any(isinstance(el, dict) and el.get("type") == "State" for el in elements.values())
 
     if diagram_type == "AgentDiagram":
         elements = model_data.get("elements")
