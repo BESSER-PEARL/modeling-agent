@@ -271,6 +271,64 @@ For a non-containerized install:
    [Install]
    WantedBy=multi-user.target
 
+Desktop Bundle
+--------------
+
+The BESSER desktop app bundles the agent into its own Python
+(``packages/desktop/scripts/bundle-python.mjs`` in the Web Modeling Editor) and
+installs its dependencies from a hash-locked file at this repository's root,
+with ``pip install --require-hashes --no-deps``:
+
+* ``requirements-desktop.lock``: the default bundle, **without TensorFlow** (the
+  desktop launcher replaces BAF's Keras intent classifier with a lexical one);
+* ``requirements-desktop-tensorflow.lock``: for ``--with-tensorflow``. BAF's
+  extra pins ``tensorflow-cpu``, which publishes Linux x64 and Windows x64
+  wheels only, so this variant cannot be installed on macOS.
+
+Both are ``uv pip compile --universal --generate-hashes`` for Python 3.11 (one
+file for Linux x64, macOS arm64/x64 and Windows x64), generated from
+``requirements.txt`` by ``scripts/lock_desktop.py``. Refresh them in the same
+commit as any change to ``requirements.txt``:
+
+.. code-block:: bash
+
+   pip install uv
+   python scripts/lock_desktop.py            # keeps every pin it can (uv preferences)
+   python scripts/lock_desktop.py --upgrade  # moves every pin forward
+   python scripts/lock_desktop.py --check    # what CI's lint job runs
+
+``tests/test_desktop_lock.py`` checks offline that every requirement is pinned
+with hashes; CI re-runs uv and fails on a stale lock.
+
+**Left out of both locks** (``EXCLUDED`` in the script), because a dependency
+requires them but the agent never imports them:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 18 64
+
+   * - Package
+     - Required by
+     - Why it is not needed
+   * - ``pyarrow`` (~165 MB)
+     - ``streamlit`` (BAF)
+     - Only ``st.dataframe`` and friends import it, inside functions; the agent
+       never starts BAF's Streamlit UI.
+   * - ``onnxruntime`` (~75 MB)
+     - ``chromadb``
+     - Chroma's default local embedding function; the agent passes
+       ``OpenAIEmbeddings``.
+   * - ``kubernetes`` (~20 MB)
+     - ``chromadb``
+     - Chroma's distributed segment directory; the agent runs an embedded client.
+
+Checked with a Python 3.11 environment installed from
+``requirements-desktop.lock`` alone (no TensorFlow, none of the three): the full
+unit suite passes, and the agent started through the desktop launcher
+(``besser_sidecar.py --lexical-ic-fallback``) answers ``GET /health`` with ``200``
+after about 4 s. A full ``pip install -r requirements.txt`` (Docker, CI) still
+installs them; it does not use ``--no-deps``.
+
 Scaling Considerations
 ----------------------
 
