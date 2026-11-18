@@ -22,8 +22,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 _TASK_TYPE = Literal[
-    "default", "user", "service", "send", "receive",
-    "manual", "business-rule", "script",
+    "default",
+    "user",
+    "service",
+    "send",
+    "receive",
+    "manual",
+    "business-rule",
+    "script",
 ]
 _GATEWAY_TYPE = Literal["exclusive", "parallel", "inclusive", "event-based", "complex"]
 
@@ -57,6 +63,7 @@ _AGENT_DIAGRAM_REF_DESCRIPTION = (
 
 
 # -- Generation schemas --
+
 
 class BPMNNodeSpec(BaseModel):
     id: str = Field(
@@ -148,10 +155,14 @@ class BPMNNodeSpec(BaseModel):
         ),
     )
     trustScore: int | None = Field(
-        default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
+        default=None,
+        ge=0,
+        le=100,
+        description=_TRUST_SCORE_DESCRIPTION,
     )
     agentDiagramRef: str | None = Field(
-        default=None, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
+        default=None,
+        description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
     gatewayRole: _GATEWAY_ROLE | None = Field(
         default=None,
@@ -161,7 +172,8 @@ class BPMNNodeSpec(BaseModel):
         ),
     )
     governancePolicy: _GOV_POLICY | None = Field(
-        default=None, description=_GOV_POLICY_DESCRIPTION + " Null on every other node.",
+        default=None,
+        description=_GOV_POLICY_DESCRIPTION + " Null on every other node.",
     )
 
 
@@ -182,8 +194,7 @@ class BPMNLaneSpec(BaseModel):
     isAgentic: bool = Field(
         default=False,
         description=(
-            "True when this lane is an AI agent (an Agentic BPMN swarm member) rather "
-            "than a person or department."
+            "True when this lane is an AI agent (an Agentic BPMN swarm member) rather than a person or department."
         ),
     )
     role: _AGENT_ROLE | None = Field(
@@ -194,7 +205,10 @@ class BPMNLaneSpec(BaseModel):
         ),
     )
     trustScore: int | None = Field(
-        default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
+        default=None,
+        ge=0,
+        le=100,
+        description=_TRUST_SCORE_DESCRIPTION,
     )
     multiplicity: int | None = Field(
         default=None,
@@ -205,7 +219,9 @@ class BPMNLaneSpec(BaseModel):
         ),
     )
     agentDiagramRef: str | None = Field(
-        default=None, max_length=100, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
+        default=None,
+        max_length=100,
+        description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
 
 
@@ -324,6 +340,7 @@ class SystemBPMNSpec(BaseModel):
 
 # -- Modification schemas --
 
+
 class BPMNModificationTarget(BaseModel):
     nodeId: str | None = Field(
         default=None,
@@ -376,15 +393,13 @@ class BPMNModificationChanges(BaseModel):
     source: str | None = Field(
         default=None,
         description=(
-            "Source node id (exact [id] from context) or name for add_flow / remove_flow. "
-            "Use the id for unnamed nodes."
+            "Source node id (exact [id] from context) or name for add_flow / remove_flow. Use the id for unnamed nodes."
         ),
     )
     target: str | None = Field(
         default=None,
         description=(
-            "Target node id (exact [id] from context) or name for add_flow / remove_flow. "
-            "Use the id for unnamed nodes."
+            "Target node id (exact [id] from context) or name for add_flow / remove_flow. Use the id for unnamed nodes."
         ),
     )
     label: str | None = Field(
@@ -409,7 +424,10 @@ class BPMNModificationChanges(BaseModel):
         ),
     )
     trustScore: int | None = Field(
-        default=None, ge=0, le=100, description=_TRUST_SCORE_DESCRIPTION,
+        default=None,
+        ge=0,
+        le=100,
+        description=_TRUST_SCORE_DESCRIPTION,
     )
     multiplicity: int | None = Field(
         default=None,
@@ -417,7 +435,8 @@ class BPMNModificationChanges(BaseModel):
         description="add_swimlane / modify_swimlane: agent swarm size, an integer >= 1.",
     )
     agentDiagramRef: str | None = Field(
-        default=None, description=_AGENT_DIAGRAM_REF_DESCRIPTION,
+        default=None,
+        description=_AGENT_DIAGRAM_REF_DESCRIPTION,
     )
     reflectionMode: _REFLECTION_MODE | None = Field(
         default=None,
@@ -436,7 +455,8 @@ class BPMNModificationChanges(BaseModel):
         description="modify_node on an agentic gateway: 'diverging' or 'merging'.",
     )
     governancePolicy: _GOV_POLICY | None = Field(
-        default=None, description="modify_node: " + _GOV_POLICY_DESCRIPTION,
+        default=None,
+        description="modify_node: " + _GOV_POLICY_DESCRIPTION,
     )
     poolName: str | None = Field(
         default=None,
@@ -453,9 +473,19 @@ class BPMNModificationChanges(BaseModel):
 
 class BPMNModification(BaseModel):
     action: Literal[
-        "add_task", "add_gateway", "add_event", "add_data_object",
-        "add_flow", "modify_node", "remove_flow", "remove_element",
-        "add_pool", "add_swimlane", "modify_swimlane", "remove_swimlane", "remove_pool",
+        "add_task",
+        "add_gateway",
+        "add_event",
+        "add_data_object",
+        "add_flow",
+        "modify_node",
+        "remove_flow",
+        "remove_element",
+        "add_pool",
+        "add_swimlane",
+        "modify_swimlane",
+        "remove_swimlane",
+        "remove_pool",
     ] = Field(description="Action to perform.")
     target: BPMNModificationTarget = Field(description="Identifies the element to act on.")
     changes: BPMNModificationChanges | None = Field(

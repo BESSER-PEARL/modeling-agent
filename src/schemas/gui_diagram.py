@@ -34,6 +34,7 @@ class GUIStatItem(BaseModel):
     Concrete-typed so it survives OpenAI strict structured output — see the
     module note above about why ``Any``/open-dict fields are forbidden here.
     """
+
     label: str = Field(
         default="",
         description="Stat card label, e.g. 'Total Users'.",
@@ -52,6 +53,7 @@ class GUITableRow(BaseModel):
     ``List[str]`` — never an open dict — so OpenAI strict structured output
     still validates (see the ``GUISampleDataPoint`` note above).
     """
+
     cells: list[str] = Field(
         default_factory=list,
         description="Cell values for this row as strings, one per column, in column order.",
@@ -67,6 +69,7 @@ _FILTER_TEXT_RE = re.compile(r"^\s*([\w.]+)\s*(==|=|!=|<>|>=|<=|>|<)\s*(.+?)\s*$
 # used, so one it cannot read costs its own card, never the whole design.
 class GUIBindFilter(BaseModel):
     """One condition on an attribute of the bound class."""
+
     field: str = Field(
         default="",
         description="Attribute of className the condition tests.",
@@ -108,9 +111,16 @@ class GUIBindSpec(BaseModel):
     why ``Any``/open-dict fields are forbidden (a single one 400s EVERY GUI
     generate/modification call).
     """
+
     kind: Literal[
-        "table", "bar_chart", "pie_chart", "line_chart", "radar_chart",
-        "metric_card", "form", "dashboard",
+        "table",
+        "bar_chart",
+        "pie_chart",
+        "line_chart",
+        "radar_chart",
+        "metric_card",
+        "form",
+        "dashboard",
     ] = Field(
         description="Which typed data widget to bind (e.g. table, bar_chart, form).",
     )
@@ -132,8 +142,7 @@ class GUIBindSpec(BaseModel):
     valueField: str | None = Field(
         default=None,
         description=(
-            "Chart / metric_card: NUMERIC attribute of className plotted on the "
-            "y-axis or shown as the metric value."
+            "Chart / metric_card: NUMERIC attribute of className plotted on the y-axis or shown as the metric value."
         ),
     )
     aggregation: Literal["count", "sum", "avg", "min", "max"] | None = Field(
@@ -154,6 +163,7 @@ class GUIBindSpec(BaseModel):
             "Omit for a figure over all records."
         ),
     )
+
     @field_validator("filter", mode="before")
     @classmethod
     def _filter_as_condition(cls, value: Any) -> Any:
@@ -193,7 +203,25 @@ class GUISectionSpec(BaseModel):
     # rich HTML (``html``) or bound to a typed widget (``bind``). Kept as a
     # concrete Optional[Literal] (never Any) so strict structured output still
     # validates. When absent, the legacy typed builder defaults to "content".
-    type: Literal["hero", "feature_list", "content", "form", "table", "bar_chart", "pie_chart", "line_chart", "radar_chart", "dashboard", "metric_card", "stats_grid", "footer", "two_column"] | None = Field(
+    type: (
+        Literal[
+            "hero",
+            "feature_list",
+            "content",
+            "form",
+            "table",
+            "bar_chart",
+            "pie_chart",
+            "line_chart",
+            "radar_chart",
+            "dashboard",
+            "metric_card",
+            "stats_grid",
+            "footer",
+            "two_column",
+        ]
+        | None
+    ) = Field(
         default=None,
         description="Legacy section layout type (hero, content, form, table, ...). Optional; prefer 'html' or 'bind'.",
     )
@@ -242,7 +270,7 @@ class GUISectionSpec(BaseModel):
         default_factory=list,
         description=(
             "Stat cards for a 'stats_grid' section, each a {label, value} pair "
-            "(e.g. [{\"label\": \"Total Users\", \"value\": \"1,234\"}]). Prefer "
+            '(e.g. [{"label": "Total Users", "value": "1,234"}]). Prefer '
             "this over 'items' for stats_grid so the displayed figures survive."
         ),
     )
@@ -261,6 +289,7 @@ class GUISectionSpec(BaseModel):
 
 class SingleGUIElementSpec(BaseModel):
     """Schema for a single GUI element (page with one section)."""
+
     pageName: str = Field(
         min_length=1,
         description="Name of the page this element belongs to",
@@ -283,16 +312,14 @@ class GUIPageSpec(BaseModel):
 
 class SystemGUISpec(BaseModel):
     """Schema for a complete GUI system with multiple pages."""
+
     systemName: str = Field(
         default="",
         description="Name of the GUI application or system",
     )
     domain: str | None = Field(
         default=None,
-        description=(
-            "Design domain driving the visual theme: one of government, finance, "
-            "health, startup, default."
-        ),
+        description=("Design domain driving the visual theme: one of government, finance, health, startup, default."),
     )
     pages: list[GUIPageSpec] = Field(
         min_length=1,
@@ -302,12 +329,14 @@ class SystemGUISpec(BaseModel):
 
 # -- Complete-system wire schema (authored sections) --
 
+
 class AuthoredGUISectionSpec(BaseModel):
     """One authored section of a generated page — the structured mirror of the
     authoring prompt's two shapes: rich themed HTML, or a data binding with
     optional HTML chrome. Both fields optional so OpenAI strict structured
     output validates; the handler drops a section carrying neither.
     """
+
     html: str | None = Field(
         default=None,
         description=(
@@ -349,6 +378,7 @@ class GUIThemeSpec(BaseModel):
     .ds-* stylesheet is regenerated from the merged tokens, so the result
     stays coherent. Omit entirely to use the domain preset.
     """
+
     primary: str | None = Field(default=None, description="Primary brand color (CSS color).")
     secondary: str | None = Field(default=None, description="Secondary color (CSS color).")
     accent: str | None = Field(default=None, description="Accent color (CSS color).")
@@ -372,6 +402,7 @@ class AuthoredSystemGUISpec(BaseModel):
     downstream page assembly is untouched — but the output is now schema-
     enforced: no truncated JSON, no parse-and-salvage, no malformed specs.
     """
+
     projectName: str = Field(default="App", description="Application name.")
     domain: Literal["government", "finance", "health", "startup", "default"] | None = Field(
         default=None,
@@ -403,6 +434,7 @@ class AuthoredSystemGUISpec(BaseModel):
 
 # -- Modification schema --
 
+
 class GUIModificationSpec(BaseModel):
     """Schema for GUI diagram modification operations.
 
@@ -410,6 +442,7 @@ class GUIModificationSpec(BaseModel):
     renaming them, recoloring a section or the whole page, and reordering
     a section to the top/bottom of its page.
     """
+
     operation: Literal[
         "append_section",
         "edit_section",
@@ -482,6 +515,7 @@ class GUIModificationBatchSpec(BaseModel):
     make the hero red') — the batch applies them in order, each one a
     :class:`GUIModificationSpec`.
     """
+
     operations: list[GUIModificationSpec] = Field(
         min_length=1,
         max_length=5,

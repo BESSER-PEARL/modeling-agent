@@ -81,11 +81,18 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return agent_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_single_element(
+        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs
+    ) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create an agent diagram element specification for: {user_request}"
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate a single agent diagram element with deterministic positioning."""
 
@@ -93,7 +100,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         # Single element → SMALL generation tier (latency-sensitive).
         parsed = self.predict_structured(
-            user_prompt, AgentSingleElementSpec, system_prompt=system_prompt,
+            user_prompt,
+            AgentSingleElementSpec,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_SMALL,
         )
         agent_spec = parsed.model_dump()
@@ -114,35 +123,46 @@ class AgentDiagramHandler(BaseDiagramHandler):
         # it on the RAW user message (not the context-enriched prompt, which
         # mentions existing AgentDiagrams) and explain instead of misleading.
         import re as _re
+
         _raw = kwargs.get("raw_request") or user_request or ""
         if _re.search(
             r"\bmulti[\s-]?agents?\b|\bmultiple\s+agents?\b|\bseveral\s+agents?\b"
             r"|\b(?:two|three|four|five|\d+)\s+(?:separate\s+|different\s+|distinct\s+)?agents?\b"
             r"|\bagents?\s+that\s+(?:delegate|coordinate|communicate|hand\s*off|talk)\b",
-            _raw, _re.IGNORECASE,
+            _raw,
+            _re.IGNORECASE,
         ):
-            return ReplyNow(assistant_message(
-                "BESSER's editor models **one agent per Agent diagram**, so I can't build "
-                "a true multi-agent system (agents delegating to each other) inside a single "
-                "diagram yet. I can either:\n\n"
-                "1. Build **one agent** that handles all those responsibilities as separate "
-                "conversation flows, or\n"
-                "2. Create **separate Agent diagrams** (one per agent) in their own tabs.\n\n"
-                "Which would you prefer? (For real agent-to-agent orchestration you'd wire "
-                "them together in Python with the BESSER Agentic Framework.)",
-            ))
+            return ReplyNow(
+                assistant_message(
+                    "BESSER's editor models **one agent per Agent diagram**, so I can't build "
+                    "a true multi-agent system (agents delegating to each other) inside a single "
+                    "diagram yet. I can either:\n\n"
+                    "1. Build **one agent** that handles all those responsibilities as separate "
+                    "conversation flows, or\n"
+                    "2. Create **separate Agent diagrams** (one per agent) in their own tabs.\n\n"
+                    "Which would you prefer? (For real agent-to-agent orchestration you'd wire "
+                    "them together in Python with the BESSER Agentic Framework.)",
+                )
+            )
 
         return agent_prompts.COMPLETE_SYSTEM_PROMPT, f"{user_request}"
 
     def _build_system(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate a complete agent conversation flow with deterministic positioning."""
         system_prompt, user_request_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
         parsed = self.predict_structured(
-            user_request_prompt, SystemAgentSpec, system_prompt=system_prompt,
+            user_request_prompt,
+            SystemAgentSpec,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_LARGE,
         )
         system_spec = parsed.model_dump()
@@ -162,19 +182,25 @@ class AgentDiagramHandler(BaseDiagramHandler):
             initial_node.pop("position", None)
         self.apply_system_layout(normalized_system, existing_model)
 
-        states = normalized_system.get('states', [])
-        intents = normalized_system.get('intents', [])
-        sys_name = normalized_system.get('systemName', 'AgentSystem')
-        state_names = [s.get('stateName', '?') for s in states[:5]]
-        intent_names = [i.get('intentName', '?') for i in intents[:5]]
+        states = normalized_system.get("states", [])
+        intents = normalized_system.get("intents", [])
+        sys_name = normalized_system.get("systemName", "AgentSystem")
+        state_names = [s.get("stateName", "?") for s in states[:5]]
+        intent_names = [i.get("intentName", "?") for i in intents[:5]]
         parts = [f"Built the **{sys_name}** agent system"]
         if state_names:
             parts.append(f" with states: {', '.join(f'**{n}**' for n in state_names)}")
         if intent_names:
             parts.append(f" and intents: {', '.join(f'**{n}**' for n in intent_names)}")
         component_counts = []
-        for key, label in [("llms", "LLM"), ("ragElements", "RAG DB"), ("tools", "tool"),
-                            ("skills", "skill"), ("workspaces", "workspace"), ("guis", "GUI")]:
+        for key, label in [
+            ("llms", "LLM"),
+            ("ragElements", "RAG DB"),
+            ("tools", "tool"),
+            ("skills", "skill"),
+            ("workspaces", "workspace"),
+            ("guis", "GUI"),
+        ]:
             n = len(normalized_system.get(key, []))
             if n:
                 component_counts.append(f"{n} {label}{'s' if n > 1 else ''}")
@@ -196,11 +222,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "stateName": state_name.lower(),
             "replies": [
                 {"text": f"How can I assist with {state_name}?", "replyType": "text"},
-                {"text": "I'm here to help you move forward.", "replyType": "text"}
+                {"text": "I'm here to help you move forward.", "replyType": "text"},
             ],
-            "fallbackBodies": [
-                {"text": "Let me know how else I can help.", "replyType": "text"}
-            ]
+            "fallbackBodies": [{"text": "Let me know how else I can help.", "replyType": "text"}],
         }
 
         # Apply deterministic positioning so the element doesn't render at 0,0
@@ -219,16 +243,12 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "systemName": f"{base_name}AgentSystem",
             "hasInitialNode": True,
             "intents": [
-                {
-                    "type": "intent",
-                    "intentName": "Greeting",
-                    "trainingPhrases": ["hi", "hello", "hey"]
-                },
+                {"type": "intent", "intentName": "Greeting", "trainingPhrases": ["hi", "hello", "hey"]},
                 {
                     "type": "intent",
                     "intentName": "Support",
-                    "trainingPhrases": ["I need help", "support please", "can you assist"]
-                }
+                    "trainingPhrases": ["I need help", "support please", "can you assist"],
+                },
             ],
             "states": [
                 {
@@ -236,23 +256,19 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     "stateName": "initialGreeting",
                     "replies": [
                         {"text": "Hi there!", "replyType": "text"},
-                        {"text": "How are you doing today?", "replyType": "text"}
+                        {"text": "How are you doing today?", "replyType": "text"},
                     ],
-                    "fallbackBodies": [
-                        {"text": "If you need help just ask.", "replyType": "text"}
-                    ]
+                    "fallbackBodies": [{"text": "If you need help just ask.", "replyType": "text"}],
                 },
                 {
                     "type": "state",
                     "stateName": "supportResponse",
                     "replies": [
                         {"text": "I'm sorry you're facing trouble.", "replyType": "text"},
-                        {"text": "Let me gather some details to help.", "replyType": "text"}
+                        {"text": "Let me gather some details to help.", "replyType": "text"},
                     ],
-                    "fallbackBodies": [
-                        {"text": "You can rephrase what you need help with.", "replyType": "text"}
-                    ]
-                }
+                    "fallbackBodies": [{"text": "You can rephrase what you need help with.", "replyType": "text"}],
+                },
             ],
             "transitions": [
                 {
@@ -260,23 +276,23 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     "target": "initialGreeting",
                     "condition": "when_intent_matched",
                     "conditionValue": "Greeting",
-                    "label": ""
+                    "label": "",
                 },
                 {
                     "source": "initialGreeting",
                     "target": "supportResponse",
                     "condition": "when_intent_matched",
                     "conditionValue": "Support",
-                    "label": ""
+                    "label": "",
                 },
                 {
                     "source": "supportResponse",
                     "target": "initialGreeting",
                     "condition": "auto",
                     "conditionValue": "",
-                    "label": ""
-                }
-            ]
+                    "label": "",
+                },
+            ],
         }
 
         # Apply deterministic positioning so elements don't render at 0,0
@@ -306,9 +322,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 # synthesize a couple of starter phrases from the intent name
                 # so we still create an intent the user can flesh out.
                 intent_name = (
-                    spec.get("intentName")
-                    or spec.get("name")
-                    or self.extract_name_from_request(request, "Intent")
+                    spec.get("intentName") or spec.get("name") or self.extract_name_from_request(request, "Intent")
                 )
                 normalized_intent = {
                     "type": "intent",
@@ -351,7 +365,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "type": "state",
             "stateName": state_name,
             "replies": replies,
-            "fallbackBodies": fallback_bodies
+            "fallbackBodies": fallback_bodies,
         }
         position = self._normalize_position(spec)
         if position:
@@ -382,7 +396,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         normalized_intent: dict[str, Any] = {
             "type": "intent",
             "intentName": intent_name,
-            "trainingPhrases": phrases[:5]
+            "trainingPhrases": phrases[:5],
         }
         intent_desc = spec.get("intentDescription") or spec.get("description")
         if intent_desc:
@@ -417,7 +431,10 @@ class AgentDiagramHandler(BaseDiagramHandler):
         return unique
 
     def _normalize_reply_list(
-        self, replies: Any, default_text: str, name_hint: str = "custom_action",
+        self,
+        replies: Any,
+        default_text: str,
+        name_hint: str = "custom_action",
     ) -> list[dict[str, Any]]:
         """Normalize reply/fallback entries into structured dictionaries, preserving all extra action fields."""
         normalized: list[dict[str, Any]] = []
@@ -428,12 +445,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     if text:
                         normalized.append({"text": text, "replyType": "text"})
                 elif isinstance(entry, dict):
-                    text = (
-                        entry.get("text")
-                        or entry.get("message")
-                        or entry.get("name")
-                        or ""
-                    ).strip()
+                    text = (entry.get("text") or entry.get("message") or entry.get("name") or "").strip()
                     if not text:
                         continue
                     reply_type = entry.get("replyType") or entry.get("type") or "text"
@@ -442,9 +454,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     # Start with all extra fields the LLM may have filled in, then
                     # overwrite the two canonical ones so they are always correct.
                     result: dict[str, Any] = {
-                        k: v for k, v in entry.items()
-                        if k not in {"text", "replyType", "type", "message", "name"}
-                        and v is not None
+                        k: v
+                        for k, v in entry.items()
+                        if k not in {"text", "replyType", "type", "message", "name"} and v is not None
                     }
                     result["text"] = text
                     result["replyType"] = reply_type
@@ -466,10 +478,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             if normalized
         ]
 
-        states = [
-            self._normalize_state_spec(state_spec, request)
-            for state_spec in spec.get("states", [])
-        ]
+        states = [self._normalize_state_spec(state_spec, request) for state_spec in spec.get("states", [])]
 
         transitions: list[dict[str, Any]] = []
         for transition in spec.get("transitions", []):
@@ -483,13 +492,16 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if has_initial and states:
             has_initial_transition = any(t.get("source") == "initial" for t in transitions)
             if not has_initial_transition:
-                transitions.insert(0, {
-                    "source": "initial",
-                    "target": states[0]["stateName"],
-                    "condition": "auto",
-                    "conditionValue": "",
-                    "label": ""
-                })
+                transitions.insert(
+                    0,
+                    {
+                        "source": "initial",
+                        "target": states[0]["stateName"],
+                        "condition": "auto",
+                        "conditionValue": "",
+                        "label": "",
+                    },
+                )
 
         # Agent components (no canvas bounds — go to the components section)
         rag_elements = [r for r in spec.get("ragElements", []) if isinstance(r, dict) and r.get("name")]
@@ -541,7 +553,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
         except (TypeError, ValueError):
             return None
 
-    def _normalize_transition_spec(self, transition: dict[str, Any], states: list[dict[str, Any]]) -> dict[str, Any] | None:
+    def _normalize_transition_spec(
+        self, transition: dict[str, Any], states: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
         """Normalize transition specification"""
         if not states:
             return None
@@ -568,10 +582,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         condition = transition.get("condition") or transition.get("trigger") or "auto"
         condition_value = (
-            transition.get("conditionValue")
-            or transition.get("intent")
-            or transition.get("triggerValue")
-            or ""
+            transition.get("conditionValue") or transition.get("intent") or transition.get("triggerValue") or ""
         )
         label = transition.get("label") or transition.get("name") or ""
 
@@ -580,7 +591,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "target": target,
             "condition": condition,
             "conditionValue": condition_value,
-            "label": label
+            "label": label,
         }
 
         if transition.get("sourceDirection"):
@@ -607,7 +618,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
             return msg
 
         if element_type == "initial":
-            return "Created the **initial node** for the agent flow. Add states and intents to build out the conversation!"
+            return (
+                "Created the **initial node** for the agent flow. Add states and intents to build out the conversation!"
+            )
 
         name = spec.get("stateName", "State")
         replies = spec.get("replies", [])
@@ -638,8 +651,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
     # Actions that create brand-new elements.
     _MODS_THAT_ADD = {
-        "add_state", "add_intent", "add_rag_element",
-        "add_llm", "add_tool", "add_skill", "add_workspace", "add_gui",
+        "add_state",
+        "add_intent",
+        "add_rag_element",
+        "add_llm",
+        "add_tool",
+        "add_skill",
+        "add_workspace",
+        "add_gui",
     }
 
     # Component add action -> element type it creates (duplicate check by name).
@@ -657,13 +676,46 @@ class AgentDiagramHandler(BaseDiagramHandler):
     # treated as ambiguous: we ask for clarification rather than letting the
     # LLM invent an arbitrary add/remove.
     _MODIFY_INTENT_KEYWORDS = (
-        "add", "create", "new", "make", "insert", "append",
-        "remove", "delete", "drop", "erase",
-        "rename", "change", "update", "modify", "edit", "set", "replace",
-        "connect", "link", "transition", "branch", "route", "flow",
-        "state", "intent", "reply", "response", "phrase", "training",
-        "between", "from", "to", "rag", "knowledge", "fallback",
-        "llm", "tool", "skill", "workspace", "gui",
+        "add",
+        "create",
+        "new",
+        "make",
+        "insert",
+        "append",
+        "remove",
+        "delete",
+        "drop",
+        "erase",
+        "rename",
+        "change",
+        "update",
+        "modify",
+        "edit",
+        "set",
+        "replace",
+        "connect",
+        "link",
+        "transition",
+        "branch",
+        "route",
+        "flow",
+        "state",
+        "intent",
+        "reply",
+        "response",
+        "phrase",
+        "training",
+        "between",
+        "from",
+        "to",
+        "rag",
+        "knowledge",
+        "fallback",
+        "llm",
+        "tool",
+        "skill",
+        "workspace",
+        "gui",
     )
 
     @classmethod
@@ -689,6 +741,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         # This is deliberate: "gggIntent" must NOT match the keyword "intent"
         # (a stray-word case), while "add intent" does.
         import re
+
         tokens = {t for t in re.split(r"[^a-z0-9]+", text.lower()) if t}
         if tokens & set(cls._MODIFY_INTENT_KEYWORDS):
             return True
@@ -755,7 +808,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
         }
 
     def _validate_modifications(
-        self, mod_list: list[dict[str, Any]], current_model: dict[str, Any],
+        self,
+        mod_list: list[dict[str, Any]],
+        current_model: dict[str, Any],
     ) -> dict[str, Any]:
         """Drop modifications that can't be safely applied to *current_model*.
 
@@ -848,7 +903,13 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 intent_target = names["intentName"]
 
                 if action in ("remove_element", "modify_state", "add_state_body"):
-                    if state_target and state_target in states or intent_target and intent_target in intents and action in ("remove_element", "modify_intent"):
+                    if (
+                        state_target
+                        and state_target in states
+                        or intent_target
+                        and intent_target in intents
+                        and action in ("remove_element", "modify_intent")
+                    ):
                         kept.append(mod)
                     else:
                         skipped.append({"reason": "missing_target", "mod": mod})
@@ -995,27 +1056,34 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 "(%r) — asking for clarification, diagram left unchanged.",
                 (raw_request or "")[:60],
             )
-            return ReplyNow(self._clarify_response(
-                "I'm not sure what change you'd like me to make to the agent diagram. "
-                f"\"{(raw_request or '').strip()[:60]}\" doesn't map to a specific edit, so "
-                "I left the diagram unchanged. Try something like *'Add an intent called "
-                "Greeting'*, *'Rename the welcome state to start'*, or *'Add a transition "
-                "from greeting to support'*."
-            ))
+            return ReplyNow(
+                self._clarify_response(
+                    "I'm not sure what change you'd like me to make to the agent diagram. "
+                    f'"{(raw_request or "").strip()[:60]}" doesn\'t map to a specific edit, so '
+                    "I left the diagram unchanged. Try something like *'Add an intent called "
+                    "Greeting'*, *'Rename the welcome state to start'*, or *'Add a transition "
+                    "from greeting to support'*."
+                )
+            )
 
         system_prompt = agent_prompts.MODIFY_SYSTEM_PROMPT_AGENT
 
         # Build context from current model using centralized summariser
-        context_block = ''
+        context_block = ""
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'AgentDiagram')
-            if summary and 'no model data' not in summary and 'no structured model' not in summary:
-                context_block = '\n\n' + summary
+            summary = detailed_model_summary(current_model, "AgentDiagram")
+            if summary and "no model data" not in summary and "no structured model" not in summary:
+                context_block = "\n\n" + summary
 
         return system_prompt, f"Modify the agent diagram: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         system_prompt, user_prompt = prepared
         # Per-request results of the post-processor, kept local: handlers
@@ -1044,7 +1112,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
             return self._fix_code_replies_in_modifications(kept)
 
         spec = self._execute_modification(
-            user_prompt, system_prompt, AgentModificationResponse,
+            user_prompt,
+            system_prompt,
+            AgentModificationResponse,
             post_processor=_post_processor,
         )
         # Surface orphaned new states so a modify never silently leaves a

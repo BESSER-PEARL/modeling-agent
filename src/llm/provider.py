@@ -94,7 +94,8 @@ def _active_client() -> "byok.BYOKClient | cli_engine.CLIEngineClient | None":
 
 
 def _image_capable(
-    byok_client: "byok.BYOKClient | cli_engine.CLIEngineClient | None", images: Sequence[str],
+    byok_client: "byok.BYOKClient | cli_engine.CLIEngineClient | None",
+    images: Sequence[str],
 ):
     """*byok_client*, or None when it must not get *images*: its provider has no
     image-capable model (Nebius, a gateway, a custom endpoint), so the call
@@ -129,7 +130,7 @@ class LLMProvider:
     @property
     def client(self) -> Any:
         """The shared OpenAI SDK client of the wrapped instance, or None."""
-        return getattr(self._llm, 'client', None)
+        return getattr(self._llm, "client", None)
 
     @property
     def model_name(self) -> str:
@@ -200,7 +201,7 @@ class LLMProvider:
         client = self.client
         if images and not model:
             model = self._model
-        if model and client is not None and hasattr(client, 'chat'):
+        if model and client is not None and hasattr(client, "chat"):
             kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": [{"role": "user", "content": openai_content(prompt, images)}],
@@ -234,19 +235,25 @@ class LLMProvider:
         try:
             if byok_client is not None and byok_client.openai_client is None:
                 return byok_client.vision(
-                    prompt, images, temperature=_VISION_TEMPERATURE,
-                    max_tokens=_VISION_MAX_TOKENS, timeout=timeout,
+                    prompt,
+                    images,
+                    temperature=_VISION_TEMPERATURE,
+                    max_tokens=_VISION_MAX_TOKENS,
+                    timeout=timeout,
                 )
             client = byok_client.openai_client if byok_client is not None else self.client
             if client is None:
                 raise LLMPredictionError("No LLM client is available for vision")
-            return self._create(client, {
-                "model": model,
-                "messages": [{"role": "user", "content": openai_content(prompt, images)}],
-                "response_format": {"type": "json_object"},
-                **_vision_params(model),
-                "timeout": timeout,
-            })
+            return self._create(
+                client,
+                {
+                    "model": model,
+                    "messages": [{"role": "user", "content": openai_content(prompt, images)}],
+                    "response_format": {"type": "json_object"},
+                    **_vision_params(model),
+                    "timeout": timeout,
+                },
+            )
         except Exception as exc:
             if _rejects_images(exc):
                 raise ImagesNotSupported(model, str(exc)) from exc
@@ -262,7 +269,7 @@ class LLMProvider:
         if byok_client is not None:
             return byok_client.openai_client is not None
         client = self.client
-        return client is not None and hasattr(client, 'beta') and hasattr(client.beta, 'chat')
+        return client is not None and hasattr(client, "beta") and hasattr(client.beta, "chat")
 
     def structured_model(self, model: str | None = None) -> str:
         """The model a Structured Outputs :meth:`parse` calls for *model*: a
@@ -299,9 +306,8 @@ class LLMProvider:
             client = byok_client.openai_client
             if client is None:
                 # Anthropic / Mistral / custom endpoint: JSON mode + validation.
-                schema_note = (
-                    "\n\nReturn ONLY a JSON object matching this JSON schema:\n"
-                    + json.dumps(schema.model_json_schema())
+                schema_note = "\n\nReturn ONLY a JSON object matching this JSON schema:\n" + json.dumps(
+                    schema.model_json_schema()
                 )
                 system = None
                 if byok_client.provider in ("anthropic", *cli_engine.ENGINES):
@@ -313,14 +319,18 @@ class LLMProvider:
                 else:
                     prompt = "\n".join(m["content"] for m in messages) + schema_note
                 raw = byok_client.predict_raw(
-                    prompt, model=effective_model, json_mode=True,
-                    temperature=temperature, max_tokens=max_tokens, system=system,
+                    prompt,
+                    model=effective_model,
+                    json_mode=True,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    system=system,
                 )
                 return validate_llm_json(schema, byok._strip_code_fences(raw))
             effective_model = self.structured_model(model)
         else:
             client = self.client
-        if client is None or not hasattr(client, 'beta'):
+        if client is None or not hasattr(client, "beta"):
             prompt = "\n".join(m["content"] for m in messages)
             return validate_llm_json(schema, self._predict(prompt))
 
@@ -336,17 +346,17 @@ class LLMProvider:
         except LengthFinishReasonError as exc:
             # A truncated parse is still billed.
             self._record(exc.completion.usage, effective_model)
-            raise OutputTruncated(
-                f"Structured output truncated at max_tokens={max_tokens}"
-            ) from exc
+            raise OutputTruncated(f"Structured output truncated at max_tokens={max_tokens}") from exc
 
-        usage = getattr(completion, 'usage', None)
+        usage = getattr(completion, "usage", None)
         self._record(usage, effective_model)
         if usage is not None:
             logger.info(
                 "Structured call usage: model=%s prompt=%s completion=%s total=%s finish_reason=%s",
-                effective_model, getattr(usage, "prompt_tokens", None),
-                getattr(usage, "completion_tokens", None), getattr(usage, "total_tokens", None),
+                effective_model,
+                getattr(usage, "prompt_tokens", None),
+                getattr(usage, "completion_tokens", None),
+                getattr(usage, "total_tokens", None),
                 completion.choices[0].finish_reason if completion.choices else None,
             )
 
@@ -393,7 +403,7 @@ class LLMProvider:
             )
             return iter([text] if text else [])
         client = self.client
-        if client is None or not hasattr(client, 'chat'):
+        if client is None or not hasattr(client, "chat"):
             response = self._predict(prompt)
             return iter([response if isinstance(response, str) else str(response)])
 
@@ -419,16 +429,16 @@ class LLMProvider:
         produced = False
         try:
             for event in events:
-                if getattr(event, 'usage', None) is not None:
+                if getattr(event, "usage", None) is not None:
                     usage = event.usage
                 if not event.choices:
                     continue
-                finish_reason = getattr(event.choices[0], 'finish_reason', None) or finish_reason
+                finish_reason = getattr(event.choices[0], "finish_reason", None) or finish_reason
                 delta = event.choices[0].delta
-                delta_refusal = getattr(delta, 'refusal', None)
+                delta_refusal = getattr(delta, "refusal", None)
                 if isinstance(delta_refusal, str):
                     refusal += delta_refusal
-                content = getattr(delta, 'content', None)
+                content = getattr(delta, "content", None)
                 if content:
                     produced = True
                     yield content

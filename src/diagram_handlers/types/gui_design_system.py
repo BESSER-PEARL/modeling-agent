@@ -42,19 +42,10 @@ import re
 # System-only font stacks (no external webfonts — CSP blocks @font-face/<link>)
 # ---------------------------------------------------------------------------
 
-_SANS = (
-    "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, "
-    "Helvetica, Arial, sans-serif"
-)
-_UI = (
-    "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', "
-    "Roboto, 'Helvetica Neue', Arial, sans-serif"
-)
+_SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+_UI = "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
 _SERIF = "'Fraunces', Georgia, Cambria, 'Times New Roman', Times, serif"
-_MONO = (
-    "ui-monospace, SFMono-Regular, 'SF Mono', Consolas, 'Liberation Mono', "
-    "Menlo, monospace"
-)
+_MONO = "ui-monospace, SFMono-Regular, 'SF Mono', Consolas, 'Liberation Mono', Menlo, monospace"
 
 DOMAINS = ("government", "finance", "health", "startup", "default")
 DEFAULT_DOMAIN = "default"
@@ -91,8 +82,12 @@ THEMES: dict[str, dict] = {
             "small": {"size": "0.8125rem", "weight": "400"},
         },
         "spacing": {
-            "xs": "0.25rem", "sm": "0.5rem", "md": "0.875rem",
-            "lg": "1.25rem", "xl": "2rem", "section": "3rem",
+            "xs": "0.25rem",
+            "sm": "0.5rem",
+            "md": "0.875rem",
+            "lg": "1.25rem",
+            "xl": "2rem",
+            "section": "3rem",
         },
         "radius": "2px",
         "shadow": "0 1px 2px rgba(20, 33, 61, 0.10)",
@@ -126,8 +121,12 @@ THEMES: dict[str, dict] = {
             "small": {"size": "0.8125rem", "weight": "500"},
         },
         "spacing": {
-            "xs": "0.25rem", "sm": "0.375rem", "md": "0.75rem",
-            "lg": "1rem", "xl": "1.5rem", "section": "2.5rem",
+            "xs": "0.25rem",
+            "sm": "0.375rem",
+            "md": "0.75rem",
+            "lg": "1rem",
+            "xl": "1.5rem",
+            "section": "2.5rem",
         },
         "radius": "4px",
         "shadow": "0 1px 3px rgba(15, 42, 30, 0.12)",
@@ -161,8 +160,12 @@ THEMES: dict[str, dict] = {
             "small": {"size": "0.875rem", "weight": "400"},
         },
         "spacing": {
-            "xs": "0.375rem", "sm": "0.75rem", "md": "1.25rem",
-            "lg": "2rem", "xl": "3rem", "section": "5rem",
+            "xs": "0.375rem",
+            "sm": "0.75rem",
+            "md": "1.25rem",
+            "lg": "2rem",
+            "xl": "3rem",
+            "section": "5rem",
         },
         "radius": "14px",
         "shadow": "0 4px 16px rgba(13, 139, 139, 0.12)",
@@ -196,8 +199,12 @@ THEMES: dict[str, dict] = {
             "small": {"size": "0.875rem", "weight": "500"},
         },
         "spacing": {
-            "xs": "0.5rem", "sm": "1rem", "md": "1.5rem",
-            "lg": "2.5rem", "xl": "4rem", "section": "6rem",
+            "xs": "0.5rem",
+            "sm": "1rem",
+            "md": "1.5rem",
+            "lg": "2.5rem",
+            "xl": "4rem",
+            "section": "6rem",
         },
         "radius": "18px",
         "shadow": "0 10px 30px rgba(109, 40, 217, 0.18)",
@@ -231,8 +238,12 @@ THEMES: dict[str, dict] = {
             "small": {"size": "0.875rem", "weight": "400"},
         },
         "spacing": {
-            "xs": "0.25rem", "sm": "0.5rem", "md": "1rem",
-            "lg": "1.5rem", "xl": "2.5rem", "section": "4rem",
+            "xs": "0.25rem",
+            "sm": "0.5rem",
+            "md": "1rem",
+            "lg": "1.5rem",
+            "xl": "2.5rem",
+            "section": "4rem",
         },
         "radius": "8px",
         "shadow": "0 2px 8px rgba(15, 23, 42, 0.08)",
@@ -257,31 +268,114 @@ THEMES: dict[str, dict] = {
 # keywords wins; ties and no-matches fall back to ``default``.
 _DOMAIN_KEYWORDS: dict[str, tuple] = {
     "government": (
-        "government", "governmental", "govt", "ministry", "municipal",
-        "municipality", "public sector", "citizen", "residency", "resident",
-        "certificate", "permit", "license", "licence", "passport", "visa",
-        "council", "agency", "civic", "immigration", "welfare", "benefits",
-        "court", "official", "tax office", "public service", "e-government",
+        "government",
+        "governmental",
+        "govt",
+        "ministry",
+        "municipal",
+        "municipality",
+        "public sector",
+        "citizen",
+        "residency",
+        "resident",
+        "certificate",
+        "permit",
+        "license",
+        "licence",
+        "passport",
+        "visa",
+        "council",
+        "agency",
+        "civic",
+        "immigration",
+        "welfare",
+        "benefits",
+        "court",
+        "official",
+        "tax office",
+        "public service",
+        "e-government",
     ),
     "finance": (
-        "finance", "financial", "bank", "banking", "trading", "trade", "trader",
-        "invest", "investment", "portfolio", "stock", "stocks", "crypto",
-        "fintech", "ledger", "accounting", "invoice", "invoicing", "payment",
-        "payments", "revenue", "budget", "expense", "expenses", "wallet",
-        "loan", "mortgage", "insurance", "brokerage", "treasury", "billing",
+        "finance",
+        "financial",
+        "bank",
+        "banking",
+        "trading",
+        "trade",
+        "trader",
+        "invest",
+        "investment",
+        "portfolio",
+        "stock",
+        "stocks",
+        "crypto",
+        "fintech",
+        "ledger",
+        "accounting",
+        "invoice",
+        "invoicing",
+        "payment",
+        "payments",
+        "revenue",
+        "budget",
+        "expense",
+        "expenses",
+        "wallet",
+        "loan",
+        "mortgage",
+        "insurance",
+        "brokerage",
+        "treasury",
+        "billing",
     ),
     "health": (
-        "health", "healthcare", "patient", "clinic", "clinical", "hospital",
-        "medical", "medicine", "doctor", "appointment", "prescription",
-        "pharmacy", "telehealth", "telemedicine", "wellness", "therapy",
-        "dental", "nurse", "nursing", "diagnosis", "symptom", "ehr", "vitals",
+        "health",
+        "healthcare",
+        "patient",
+        "clinic",
+        "clinical",
+        "hospital",
+        "medical",
+        "medicine",
+        "doctor",
+        "appointment",
+        "prescription",
+        "pharmacy",
+        "telehealth",
+        "telemedicine",
+        "wellness",
+        "therapy",
+        "dental",
+        "nurse",
+        "nursing",
+        "diagnosis",
+        "symptom",
+        "ehr",
+        "vitals",
         "care portal",
     ),
     "startup": (
-        "startup", "saas", "landing", "landing page", "launch", "waitlist",
-        "mvp", "pitch", "growth", "subscription", "onboarding", "early access",
-        "beta", "founder", "founders", "marketing site", "product launch",
-        "sign up", "signup", "freemium",
+        "startup",
+        "saas",
+        "landing",
+        "landing page",
+        "launch",
+        "waitlist",
+        "mvp",
+        "pitch",
+        "growth",
+        "subscription",
+        "onboarding",
+        "early access",
+        "beta",
+        "founder",
+        "founders",
+        "marketing site",
+        "product launch",
+        "sign up",
+        "signup",
+        "freemium",
     ),
 }
 
@@ -355,7 +449,7 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     if len(h) != 6:
         return hex_color
     try:
-        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
     except ValueError:
         return hex_color
     return f"rgba({r}, {g}, {b}, {alpha})"
@@ -381,8 +475,7 @@ def merge_theme_overrides(domain: str, overrides: dict) -> dict:
     value passes the CSS sanitizer; empty/invalid overrides are ignored.
     """
     t = theme_tokens(domain)
-    palette_keys = ("primary", "secondary", "accent", "surface", "background",
-                    "text", "muted", "border")
+    palette_keys = ("primary", "secondary", "accent", "surface", "background", "text", "muted", "border")
     for key in palette_keys:
         v = _safe_css_value(overrides.get(key))
         if v:
@@ -427,302 +520,451 @@ def stylesheet_rules_from_tokens(t: dict) -> list[dict]:
 
     # --- Base reset + design-token custom properties ---------------------
     rules.append(_raw_rule("*", {"box-sizing": "border-box"}))
-    rules.append(_raw_rule(
-        ":root",
-        {
-            "--ds-primary": p["primary"],
-            "--ds-secondary": p["secondary"],
-            "--ds-accent": p["accent"],
-            "--ds-surface": p["surface"],
-            "--ds-background": p["background"],
-            "--ds-text": p["text"],
-            "--ds-muted": p["muted"],
-            "--ds-border": p["border"],
-            "--ds-radius": radius,
-            "--ds-shadow": shadow,
-            "--ds-space-md": sp["md"],
-            "--ds-space-lg": sp["lg"],
-            "--ds-font": t["font"],
-            "--ds-font-heading": t["font_heading"],
-        },
-    ))
+    rules.append(
+        _raw_rule(
+            ":root",
+            {
+                "--ds-primary": p["primary"],
+                "--ds-secondary": p["secondary"],
+                "--ds-accent": p["accent"],
+                "--ds-surface": p["surface"],
+                "--ds-background": p["background"],
+                "--ds-text": p["text"],
+                "--ds-muted": p["muted"],
+                "--ds-border": p["border"],
+                "--ds-radius": radius,
+                "--ds-shadow": shadow,
+                "--ds-space-md": sp["md"],
+                "--ds-space-lg": sp["lg"],
+                "--ds-font": t["font"],
+                "--ds-font-heading": t["font_heading"],
+            },
+        )
+    )
 
     # --- Layout primitives ----------------------------------------------
-    rules.append(_class_rule("ds-page", {
-        "margin": "0",
-        "background-color": p["background"],
-        "color": p["text"],
-        "font-family": t["font"],
-        "font-size": ts["body"]["size"],
-        "font-weight": ts["body"]["weight"],
-        "line-height": t["line_height"],
-        "min-height": "100vh",
-    }))
-    rules.append(_class_rule("ds-container", {
-        "max-width": t["container"],
-        "margin": "0 auto",
-        "padding-left": sp["md"],
-        "padding-right": sp["md"],
-        "width": "100%",
-    }))
-    rules.append(_class_rule("ds-section", {
-        "padding-top": sp["section"],
-        "padding-bottom": sp["section"],
-        "padding-left": sp["md"],
-        "padding-right": sp["md"],
-    }))
+    rules.append(
+        _class_rule(
+            "ds-page",
+            {
+                "margin": "0",
+                "background-color": p["background"],
+                "color": p["text"],
+                "font-family": t["font"],
+                "font-size": ts["body"]["size"],
+                "font-weight": ts["body"]["weight"],
+                "line-height": t["line_height"],
+                "min-height": "100vh",
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-container",
+            {
+                "max-width": t["container"],
+                "margin": "0 auto",
+                "padding-left": sp["md"],
+                "padding-right": sp["md"],
+                "width": "100%",
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-section",
+            {
+                "padding-top": sp["section"],
+                "padding-bottom": sp["section"],
+                "padding-left": sp["md"],
+                "padding-right": sp["md"],
+            },
+        )
+    )
 
     # --- Navigation ------------------------------------------------------
-    rules.append(_class_rule("ds-nav", {
-        "display": "flex",
-        "align-items": "center",
-        "justify-content": "space-between",
-        "gap": sp["md"],
-        "padding-top": sp["sm"],
-        "padding-bottom": sp["sm"],
-        "padding-left": sp["md"],
-        "padding-right": sp["md"],
-        "background-color": p["surface"],
-        "border-bottom": f"1px solid {p['border']}",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-nav",
+            {
+                "display": "flex",
+                "align-items": "center",
+                "justify-content": "space-between",
+                "gap": sp["md"],
+                "padding-top": sp["sm"],
+                "padding-bottom": sp["sm"],
+                "padding-left": sp["md"],
+                "padding-right": sp["md"],
+                "background-color": p["surface"],
+                "border-bottom": f"1px solid {p['border']}",
+            },
+        )
+    )
 
     # --- Hero ------------------------------------------------------------
-    rules.append(_class_rule("ds-hero", {
-        "background": t["hero_bg"],
-        "color": t["hero_text"],
-        "padding-top": sp["section"],
-        "padding-bottom": sp["section"],
-        "padding-left": sp["md"],
-        "padding-right": sp["md"],
-        "text-align": "left",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-hero",
+            {
+                "background": t["hero_bg"],
+                "color": t["hero_text"],
+                "padding-top": sp["section"],
+                "padding-bottom": sp["section"],
+                "padding-left": sp["md"],
+                "padding-right": sp["md"],
+                "text-align": "left",
+            },
+        )
+    )
     # Headings inside the hero inherit the hero's foreground colour.
     rules.append(_raw_rule(".ds-hero .ds-heading", {"color": t["hero_text"]}))
 
     # --- Headings --------------------------------------------------------
-    rules.append(_class_rule("ds-heading", {
-        "margin": f"0 0 {sp['sm']} 0",
-        "font-family": t["font_heading"],
-        "font-size": ts["h2"]["size"],
-        "font-weight": ts["h2"]["weight"],
-        "line-height": "1.15",
-        "letter-spacing": "-0.02em",
-        "color": p["text"],
-    }))
+    rules.append(
+        _class_rule(
+            "ds-heading",
+            {
+                "margin": f"0 0 {sp['sm']} 0",
+                "font-family": t["font_heading"],
+                "font-size": ts["h2"]["size"],
+                "font-weight": ts["h2"]["weight"],
+                "line-height": "1.15",
+                "letter-spacing": "-0.02em",
+                "color": p["text"],
+            },
+        )
+    )
     # Hero headings jump to display scale — size contrast is what separates a
     # designed page from a wireframe with colors.
-    rules.append(_raw_rule(".ds-hero h1.ds-heading, .ds-hero .ds-heading", {
-        "font-size": ts["h1"]["size"],
-        "font-weight": ts["h1"]["weight"],
-        "letter-spacing": "-0.03em",
-        "line-height": "1.08",
-        "max-width": "22ch",
-    }))
+    rules.append(
+        _raw_rule(
+            ".ds-hero h1.ds-heading, .ds-hero .ds-heading",
+            {
+                "font-size": ts["h1"]["size"],
+                "font-weight": ts["h1"]["weight"],
+                "letter-spacing": "-0.03em",
+                "line-height": "1.08",
+                "max-width": "22ch",
+            },
+        )
+    )
 
     # --- Card ------------------------------------------------------------
-    layered_shadow = (
-        f"0 1px 2px {_hex_to_rgba(p['text'], 0.05)}, "
-        f"0 4px 16px {_hex_to_rgba(p['text'], 0.06)}"
+    layered_shadow = f"0 1px 2px {_hex_to_rgba(p['text'], 0.05)}, 0 4px 16px {_hex_to_rgba(p['text'], 0.06)}"
+    raised_shadow = f"0 2px 4px {_hex_to_rgba(p['text'], 0.06)}, 0 12px 32px {_hex_to_rgba(p['text'], 0.10)}"
+    rules.append(
+        _class_rule(
+            "ds-card",
+            {
+                "background-color": p["surface"],
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+                "padding": sp["lg"],
+                "box-shadow": layered_shadow,
+                "transition": "box-shadow .2s ease, transform .2s ease",
+            },
+        )
     )
-    raised_shadow = (
-        f"0 2px 4px {_hex_to_rgba(p['text'], 0.06)}, "
-        f"0 12px 32px {_hex_to_rgba(p['text'], 0.10)}"
+    rules.append(
+        _raw_rule(
+            ".ds-card:hover",
+            {
+                "box-shadow": raised_shadow,
+                "transform": "translateY(-1px)",
+            },
+        )
     )
-    rules.append(_class_rule("ds-card", {
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-        "padding": sp["lg"],
-        "box-shadow": layered_shadow,
-        "transition": "box-shadow .2s ease, transform .2s ease",
-    }))
-    rules.append(_raw_rule(".ds-card:hover", {
-        "box-shadow": raised_shadow,
-        "transform": "translateY(-1px)",
-    }))
 
     # --- Responsive grids ------------------------------------------------
-    rules.append(_class_rule("ds-grid-2", {
-        "display": "grid",
-        "grid-template-columns": "repeat(2, minmax(0, 1fr))",
-        "gap": sp["lg"],
-    }))
-    rules.append(_class_rule("ds-grid-3", {
-        "display": "grid",
-        "grid-template-columns": "repeat(3, minmax(0, 1fr))",
-        "gap": sp["lg"],
-    }))
-    rules.append(_media_class_rule(
-        "ds-grid-2", "(max-width: 768px)", {"grid-template-columns": "1fr"}))
-    rules.append(_media_class_rule(
-        "ds-grid-3", "(max-width: 768px)", {"grid-template-columns": "1fr"}))
+    rules.append(
+        _class_rule(
+            "ds-grid-2",
+            {
+                "display": "grid",
+                "grid-template-columns": "repeat(2, minmax(0, 1fr))",
+                "gap": sp["lg"],
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-grid-3",
+            {
+                "display": "grid",
+                "grid-template-columns": "repeat(3, minmax(0, 1fr))",
+                "gap": sp["lg"],
+            },
+        )
+    )
+    rules.append(_media_class_rule("ds-grid-2", "(max-width: 768px)", {"grid-template-columns": "1fr"}))
+    rules.append(_media_class_rule("ds-grid-3", "(max-width: 768px)", {"grid-template-columns": "1fr"}))
 
     # --- KPI / metric card -----------------------------------------------
-    rules.append(_class_rule("ds-kpi", {
-        "display": "flex",
-        "flex-direction": "column",
-        "gap": sp["xs"],
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-        "padding": sp["lg"],
-        "box-shadow": layered_shadow,
-        "transition": "box-shadow .2s ease, transform .2s ease",
-    }))
-    rules.append(_raw_rule(".ds-kpi:hover", {
-        "box-shadow": raised_shadow,
-        "transform": "translateY(-1px)",
-    }))
-    rules.append(_class_rule("ds-kpi-value", {
-        "font-family": t["font_mono"] if t.get("name") == "finance" else t["font_heading"],
-        "font-size": ts["h1"]["size"],
-        "font-weight": "700",
-        "line-height": "1.05",
-        "letter-spacing": "-0.02em",
-        "color": p["primary"],
-    }))
-    rules.append(_class_rule("ds-kpi-label", {
-        "font-size": ts["small"]["size"],
-        "font-weight": "600",
-        "letter-spacing": "0.04em",
-        "text-transform": "uppercase",
-        "color": p["muted"],
-    }))
+    rules.append(
+        _class_rule(
+            "ds-kpi",
+            {
+                "display": "flex",
+                "flex-direction": "column",
+                "gap": sp["xs"],
+                "background-color": p["surface"],
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+                "padding": sp["lg"],
+                "box-shadow": layered_shadow,
+                "transition": "box-shadow .2s ease, transform .2s ease",
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-kpi:hover",
+            {
+                "box-shadow": raised_shadow,
+                "transform": "translateY(-1px)",
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-kpi-value",
+            {
+                "font-family": t["font_mono"] if t.get("name") == "finance" else t["font_heading"],
+                "font-size": ts["h1"]["size"],
+                "font-weight": "700",
+                "line-height": "1.05",
+                "letter-spacing": "-0.02em",
+                "color": p["primary"],
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-kpi-label",
+            {
+                "font-size": ts["small"]["size"],
+                "font-weight": "600",
+                "letter-spacing": "0.04em",
+                "text-transform": "uppercase",
+                "color": p["muted"],
+            },
+        )
+    )
 
     # --- Table wrapper ---------------------------------------------------
-    rules.append(_class_rule("ds-table-wrap", {
-        "overflow-x": "auto",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-    }))
+    rules.append(
+        _class_rule(
+            "ds-table-wrap",
+            {
+                "overflow-x": "auto",
+                "background-color": p["surface"],
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+            },
+        )
+    )
 
     # --- Plain data table (class-less standalone GUIs) -------------------
-    rules.append(_class_rule("ds-table", {
-        "width": "100%",
-        "border-collapse": "collapse",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-        "overflow": "hidden",
-        "font-size": ts["body"]["size"],
-        "color": p["text"],
-    }))
-    rules.append(_raw_rule(".ds-table th", {
-        "text-align": "left",
-        "padding": "0.75rem 1rem",
-        "background-color": p["background"],
-        "border-bottom": f"2px solid {p['border']}",
-        "font-weight": "600",
-        "font-size": "0.8125rem",
-        "letter-spacing": "0.02em",
-        "text-transform": "uppercase",
-        "color": p["muted"],
-    }))
-    rules.append(_raw_rule(".ds-table td", {
-        "padding": "0.75rem 1rem",
-        "border-bottom": f"1px solid {p['border']}",
-    }))
-    rules.append(_raw_rule(".ds-table tbody tr:last-child td", {
-        "border-bottom": "none",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-table",
+            {
+                "width": "100%",
+                "border-collapse": "collapse",
+                "background-color": p["surface"],
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+                "overflow": "hidden",
+                "font-size": ts["body"]["size"],
+                "color": p["text"],
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-table th",
+            {
+                "text-align": "left",
+                "padding": "0.75rem 1rem",
+                "background-color": p["background"],
+                "border-bottom": f"2px solid {p['border']}",
+                "font-weight": "600",
+                "font-size": "0.8125rem",
+                "letter-spacing": "0.02em",
+                "text-transform": "uppercase",
+                "color": p["muted"],
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-table td",
+            {
+                "padding": "0.75rem 1rem",
+                "border-bottom": f"1px solid {p['border']}",
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-table tbody tr:last-child td",
+            {
+                "border-bottom": "none",
+            },
+        )
+    )
 
     # --- Buttons ---------------------------------------------------------
-    rules.append(_class_rule("ds-btn", {
-        "display": "inline-flex",
-        "align-items": "center",
-        "justify-content": "center",
-        "gap": sp["xs"],
-        "padding": "0.625rem 1.25rem",
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-        "background-color": p["surface"],
-        "color": p["text"],
-        "font-family": t["font"],
-        "font-size": ts["body"]["size"],
-        "font-weight": "600",
-        "text-decoration": "none",
-        "cursor": "pointer",
-        "transition": "background-color .15s ease, border-color .15s ease, "
-                      "filter .15s ease, transform .15s ease",
-    }))
-    rules.append(_raw_rule(".ds-btn:hover", {
-        "border-color": p["muted"],
-        "background-color": p["background"],
-    }))
-    rules.append(_class_rule("ds-btn-primary", {
-        "background": btn_primary_bg,
-        "border-color": p["primary"],
-        "color": "#ffffff",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-btn",
+            {
+                "display": "inline-flex",
+                "align-items": "center",
+                "justify-content": "center",
+                "gap": sp["xs"],
+                "padding": "0.625rem 1.25rem",
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+                "background-color": p["surface"],
+                "color": p["text"],
+                "font-family": t["font"],
+                "font-size": ts["body"]["size"],
+                "font-weight": "600",
+                "text-decoration": "none",
+                "cursor": "pointer",
+                "transition": "background-color .15s ease, border-color .15s ease, "
+                "filter .15s ease, transform .15s ease",
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-btn:hover",
+            {
+                "border-color": p["muted"],
+                "background-color": p["background"],
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-btn-primary",
+            {
+                "background": btn_primary_bg,
+                "border-color": p["primary"],
+                "color": "#ffffff",
+            },
+        )
+    )
     # Restates the primary look: .ds-btn:hover would otherwise put the page
     # background and a muted border under the white label.
-    rules.append(_raw_rule(".ds-btn-primary:hover", {
-        "filter": "brightness(1.08)",
-        "background": btn_primary_bg,
-        "border-color": p["primary"],
-        "transform": "translateY(-1px)",
-    }))
+    rules.append(
+        _raw_rule(
+            ".ds-btn-primary:hover",
+            {
+                "filter": "brightness(1.08)",
+                "background": btn_primary_bg,
+                "border-color": p["primary"],
+                "transform": "translateY(-1px)",
+            },
+        )
+    )
 
     # --- Notice / alert banner ------------------------------------------
-    rules.append(_class_rule("ds-notice", {
-        "display": "flex",
-        "align-items": "center",
-        "gap": sp["sm"],
-        "padding": f"{sp['sm']} {sp['md']}",
-        "background-color": accent_tint,
-        "border-left": f"4px solid {p['accent']}",
-        "border-radius": radius,
-        "color": p["text"],
-        "font-size": ts["body"]["size"],
-    }))
+    rules.append(
+        _class_rule(
+            "ds-notice",
+            {
+                "display": "flex",
+                "align-items": "center",
+                "gap": sp["sm"],
+                "padding": f"{sp['sm']} {sp['md']}",
+                "background-color": accent_tint,
+                "border-left": f"4px solid {p['accent']}",
+                "border-radius": radius,
+                "color": p["text"],
+                "font-size": ts["body"]["size"],
+            },
+        )
+    )
 
     # --- Badge -----------------------------------------------------------
-    rules.append(_class_rule("ds-badge", {
-        "display": "inline-block",
-        "padding": "0.125rem 0.5rem",
-        "background-color": accent_tint,
-        "border-radius": "999px",
-        "color": p["accent"],
-        "font-size": ts["small"]["size"],
-        "font-weight": "600",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-badge",
+            {
+                "display": "inline-block",
+                "padding": "0.125rem 0.5rem",
+                "background-color": accent_tint,
+                "border-radius": "999px",
+                "color": p["accent"],
+                "font-size": ts["small"]["size"],
+                "font-weight": "600",
+            },
+        )
+    )
 
     # --- Form controls ---------------------------------------------------
-    rules.append(_class_rule("ds-field", {
-        "display": "flex",
-        "flex-direction": "column",
-        "gap": sp["xs"],
-        "margin-bottom": sp["md"],
-    }))
-    rules.append(_class_rule("ds-label", {
-        "font-size": ts["small"]["size"],
-        "font-weight": "600",
-        "color": p["text"],
-    }))
-    rules.append(_class_rule("ds-input", {
-        "width": "100%",
-        "padding": "0.5rem 0.75rem",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
-        "border-radius": radius,
-        "color": p["text"],
-        "font-family": t["font"],
-        "font-size": ts["body"]["size"],
-    }))
-    rules.append(_raw_rule(".ds-input:focus", {
-        "outline": "none",
-        "border-color": p["primary"],
-        "box-shadow": f"0 0 0 3px {_hex_to_rgba(p['primary'], 0.15)}",
-    }))
+    rules.append(
+        _class_rule(
+            "ds-field",
+            {
+                "display": "flex",
+                "flex-direction": "column",
+                "gap": sp["xs"],
+                "margin-bottom": sp["md"],
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-label",
+            {
+                "font-size": ts["small"]["size"],
+                "font-weight": "600",
+                "color": p["text"],
+            },
+        )
+    )
+    rules.append(
+        _class_rule(
+            "ds-input",
+            {
+                "width": "100%",
+                "padding": "0.5rem 0.75rem",
+                "background-color": p["surface"],
+                "border": f"1px solid {p['border']}",
+                "border-radius": radius,
+                "color": p["text"],
+                "font-family": t["font"],
+                "font-size": ts["body"]["size"],
+            },
+        )
+    )
+    rules.append(
+        _raw_rule(
+            ".ds-input:focus",
+            {
+                "outline": "none",
+                "border-color": p["primary"],
+                "box-shadow": f"0 0 0 3px {_hex_to_rgba(p['primary'], 0.15)}",
+            },
+        )
+    )
 
     # --- Footer ----------------------------------------------------------
-    rules.append(_class_rule("ds-footer", {
-        "background-color": p["secondary"],
-        "color": "#ffffff",
-        "padding": f"{sp['xl']} {sp['md']}",
-        "font-size": ts["small"]["size"],
-    }))
+    rules.append(
+        _class_rule(
+            "ds-footer",
+            {
+                "background-color": p["secondary"],
+                "color": "#ffffff",
+                "padding": f"{sp['xl']} {sp['md']}",
+                "font-size": ts["small"]["size"],
+            },
+        )
+    )
 
     return rules
 
@@ -741,80 +983,64 @@ _CONTENT: dict[str, dict] = {
         "hero_title": "Residency Certificate Services",
         "hero_body": "Apply for and track official residency certificates online.",
         "cta": "Start an application",
-        "kpis": [("12,480", "Applications processed"),
-                 ("3.2 days", "Average wait time"),
-                 ("28", "Service offices open")],
+        "kpis": [
+            ("12,480", "Applications processed"),
+            ("3.2 days", "Average wait time"),
+            ("28", "Service offices open"),
+        ],
         "table_title": "Recent applications",
         "chart_title": "Applications by district",
         "notice": "Scheduled maintenance on Sunday 02:00-04:00 CET.",
         "form_title": "Request a certificate",
-        "fields": [("Full legal name", "text"),
-                   ("National ID number", "text"),
-                   ("Purpose of request", "text")],
+        "fields": [("Full legal name", "text"), ("National ID number", "text"), ("Purpose of request", "text")],
         "footer": "Ministry of Civic Services",
     },
     "finance": {
         "hero_title": "Portfolio Overview",
         "hero_body": "Track positions, performance and cash flow in real time.",
         "cta": "Open dashboard",
-        "kpis": [("$1.24M", "Total assets"),
-                 ("+2.8%", "Daily P&L"),
-                 ("47", "Open positions")],
+        "kpis": [("$1.24M", "Total assets"), ("+2.8%", "Daily P&L"), ("47", "Open positions")],
         "table_title": "Recent transactions",
         "chart_title": "Revenue by quarter",
         "notice": "Markets close today at 16:00 EST.",
         "form_title": "New trade order",
-        "fields": [("Ticker symbol", "text"),
-                   ("Quantity", "number"),
-                   ("Order type", "text")],
+        "fields": [("Ticker symbol", "text"), ("Quantity", "number"), ("Order type", "text")],
         "footer": "Meridian Capital",
     },
     "health": {
         "hero_title": "Your Patient Portal",
         "hero_body": "Book appointments, message your care team and view results.",
         "cta": "Book an appointment",
-        "kpis": [("2", "Upcoming appointments"),
-                 ("5", "Unread messages"),
-                 ("3", "Active prescriptions")],
+        "kpis": [("2", "Upcoming appointments"), ("5", "Unread messages"), ("3", "Active prescriptions")],
         "table_title": "Appointment history",
         "chart_title": "Vitals over time",
         "notice": "Your next appointment is Thursday at 10:30 AM.",
         "form_title": "Book an appointment",
-        "fields": [("Full name", "text"),
-                   ("Reason for visit", "text"),
-                   ("Preferred date", "date")],
+        "fields": [("Full name", "text"), ("Reason for visit", "text"), ("Preferred date", "date")],
         "footer": "Lakeside Health Network",
     },
     "startup": {
         "hero_title": "Ship products your users love",
         "hero_body": "The all-in-one workspace to plan, build and launch faster.",
         "cta": "Get early access",
-        "kpis": [("18.2K", "Active users"),
-                 ("$42K", "Monthly recurring revenue"),
-                 ("+31%", "Month-over-month growth")],
+        "kpis": [("18.2K", "Active users"), ("$42K", "Monthly recurring revenue"), ("+31%", "Month-over-month growth")],
         "table_title": "Recent signups",
         "chart_title": "Weekly active users",
         "notice": "New: launch-week deals are live for 7 days only.",
         "form_title": "Get early access",
-        "fields": [("Work email", "email"),
-                   ("Company", "text"),
-                   ("Team size", "number")],
+        "fields": [("Work email", "email"), ("Company", "text"), ("Team size", "number")],
         "footer": "Nova Labs",
     },
     "default": {
         "hero_title": "Welcome to your dashboard",
         "hero_body": "A clean starting point to view and manage your data.",
         "cta": "Get started",
-        "kpis": [("1,204", "Total items"),
-                 ("312", "Active"),
-                 ("18", "Pending")],
+        "kpis": [("1,204", "Total items"), ("312", "Active"), ("18", "Pending")],
         "table_title": "Recent records",
         "chart_title": "Overview",
         "notice": "Tip: use the sidebar to switch between views.",
         "form_title": "Add new record",
-        "fields": [("Name", "text"),
-                   ("Category", "text"),
-                   ("Notes", "text")],
+        "fields": [("Name", "text"), ("Category", "text"), ("Notes", "text")],
         "footer": "Your Company",
     },
 }
@@ -844,36 +1070,30 @@ def block_exemplars(domain: str) -> dict[str, str]:
         '<section class="ds-hero">\n'
         '  <div class="ds-container">\n'
         f'    <h1 class="ds-heading">{c["hero_title"]}</h1>\n'
-        f'    <p>{c["hero_body"]}</p>\n'
+        f"    <p>{c['hero_body']}</p>\n"
         f'    <a class="ds-btn ds-btn-primary" href="#">{c["cta"]}</a>\n'
-        '  </div>\n'
-        '</section>'
+        "  </div>\n"
+        "</section>"
     )
 
     kpi_cards = "\n".join(
         '    <div class="ds-kpi">\n'
         f'      <span class="ds-kpi-value">{value}</span>\n'
         f'      <span class="ds-kpi-label">{label}</span>\n'
-        '    </div>'
+        "    </div>"
         for value, label in c["kpis"]
     )
-    kpi_row = (
-        '<section class="ds-section">\n'
-        '  <div class="ds-grid-3">\n'
-        f'{kpi_cards}\n'
-        '  </div>\n'
-        '</section>'
-    )
+    kpi_row = f'<section class="ds-section">\n  <div class="ds-grid-3">\n{kpi_cards}\n  </div>\n</section>'
 
     table_card = (
         '<section class="ds-section">\n'
         '  <div class="ds-card">\n'
         f'    <h3 class="ds-heading">{c["table_title"]}</h3>\n'
         '    <div class="ds-table-wrap">\n'
-        '      <!--WIDGET:table-->\n'
-        '    </div>\n'
-        '  </div>\n'
-        '</section>'
+        "      <!--WIDGET:table-->\n"
+        "    </div>\n"
+        "  </div>\n"
+        "</section>"
     )
 
     chart_card = (
@@ -881,43 +1101,38 @@ def block_exemplars(domain: str) -> dict[str, str]:
         '  <div class="ds-card">\n'
         f'    <h3 class="ds-heading">{c["chart_title"]}</h3>\n'
         '    <div class="ds-chart">\n'
-        '      <!--WIDGET:chart-->\n'
-        '    </div>\n'
-        '  </div>\n'
-        '</section>'
+        "      <!--WIDGET:chart-->\n"
+        "    </div>\n"
+        "  </div>\n"
+        "</section>"
     )
 
     footer = (
         '<footer class="ds-footer">\n'
         '  <div class="ds-container">\n'
-        f'    <p>&copy; {c["footer"]}. All rights reserved.</p>\n'
-        '  </div>\n'
-        '</footer>'
+        f"    <p>&copy; {c['footer']}. All rights reserved.</p>\n"
+        "  </div>\n"
+        "</footer>"
     )
 
     field_html = "\n".join(
         '    <div class="ds-field">\n'
         f'      <label class="ds-label">{label}</label>\n'
         f'      <input class="ds-input" type="{ftype}" />\n'
-        '    </div>'
+        "    </div>"
         for label, ftype in c["fields"]
     )
     form = (
         '<section class="ds-section">\n'
         '  <form class="ds-card">\n'
         f'    <h3 class="ds-heading">{c["form_title"]}</h3>\n'
-        f'{field_html}\n'
+        f"{field_html}\n"
         f'    <button class="ds-btn ds-btn-primary" type="submit">{c["cta"]}</button>\n'
-        '  </form>\n'
-        '</section>'
+        "  </form>\n"
+        "</section>"
     )
 
-    notice = (
-        '<div class="ds-notice">\n'
-        f'  {_INFO_SVG}\n'
-        f'  <span>{c["notice"]}</span>\n'
-        '</div>'
-    )
+    notice = f'<div class="ds-notice">\n  {_INFO_SVG}\n  <span>{c["notice"]}</span>\n</div>'
 
     return {
         "hero": hero,

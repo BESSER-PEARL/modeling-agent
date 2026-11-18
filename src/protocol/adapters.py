@@ -27,6 +27,7 @@ def _cap_user_message(msg: str) -> str:
     """Accept the full request or reject it; a partial spec is not safe input."""
     return validate_message_length(msg)
 
+
 logger = logging.getLogger(__name__)
 
 DIAGRAM_PREFIX_PATTERN = re.compile(r"^\[DIAGRAM_TYPE:(\w+)\]\s*(.+)$", re.DOTALL)
@@ -183,8 +184,7 @@ def _unwrap_v2_envelope(raw_payload: dict[str, Any]) -> dict[str, Any]:
         # Any 2.x: the minor only adds fields (protocol.wire.PROTOCOL_VERSION).
         # ``message`` may be missing or not a string: older editors sent a
         # frontend_event without one, which used to fall through as chat.
-        str(nested_payload.get("protocolVersion")).startswith("2.")
-        and isinstance(nested_payload.get("action"), str)
+        str(nested_payload.get("protocolVersion")).startswith("2.") and isinstance(nested_payload.get("action"), str)
     )
     if not has_context and not has_v2_shape:
         return raw_payload
@@ -311,9 +311,7 @@ def parse_v2_payload(raw_payload: dict[str, Any], default_diagram_type: str = "C
     context_payload = context_payload if isinstance(context_payload, dict) else {}
 
     project_snapshot = (
-        context_payload.get("projectSnapshot")
-        if isinstance(context_payload.get("projectSnapshot"), dict)
-        else None
+        context_payload.get("projectSnapshot") if isinstance(context_payload.get("projectSnapshot"), dict) else None
     )
 
     # Resolve the current model from the project snapshot using the active
@@ -326,11 +324,7 @@ def parse_v2_payload(raw_payload: dict[str, Any], default_diagram_type: str = "C
             if isinstance(target, list):
                 # Multi-tab format: use currentDiagramIndices to pick the right tab.
                 raw_indices = context_payload.get("currentDiagramIndices")
-                idx = (
-                    raw_indices.get(active_diagram_type, 0)
-                    if isinstance(raw_indices, dict)
-                    else 0
-                )
+                idx = raw_indices.get(active_diagram_type, 0) if isinstance(raw_indices, dict) else 0
                 if 0 <= idx < len(target) and isinstance(target[idx], dict):
                     model_candidate = target[idx].get("model")
                     if isinstance(model_candidate, dict):
@@ -460,7 +454,9 @@ def parse_assistant_request(session: Session, default_diagram_type: str = "Class
 
     if not raw_payload:
         event_message = getattr(session.event, "message", "")
-        cleaned_message, prefixed_diagram = strip_diagram_prefix(event_message if isinstance(event_message, str) else "")
+        cleaned_message, prefixed_diagram = strip_diagram_prefix(
+            event_message if isinstance(event_message, str) else ""
+        )
         cleaned_message = _cap_user_message(cleaned_message)
         diagram_type = normalize_diagram_type(prefixed_diagram or default_diagram_type, default=default_diagram_type)
 

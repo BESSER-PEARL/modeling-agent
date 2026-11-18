@@ -57,9 +57,9 @@ def _lineage(class_id: str, parents: dict[str, list[str]]) -> list[str]:
 
 class ObjectDiagramHandler(BaseDiagramHandler):
     """Handler for Object Diagram generation"""
+
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that object diagram. Please try again or rephrase your request."
     _SINGLE_FAILURE_MESSAGE = "I couldn't generate that object. Please try again or rephrase your request."
-
 
     def get_diagram_type(self) -> str:
         return "ObjectDiagram"
@@ -75,7 +75,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         return base[0].lower() + base[1:]
 
     def _value_for_attribute(
-        self, attr_name: str, attr_type: str, class_name: str, index: int,
+        self,
+        attr_name: str,
+        attr_type: str,
+        class_name: str,
+        index: int,
         enum_literals: dict[str, list[str]],
     ) -> str:
         normalized_type = (attr_type or "").strip().lower()
@@ -229,9 +233,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             return "No explicit class relationships were found."
         lines = []
         for rel in relationships:
-            lines.append(
-                f"- {rel['sourceClass']} -> {rel['targetClass']} (name: {rel['name']})"
-            )
+            lines.append(f"- {rel['sourceClass']} -> {rel['targetClass']} (name: {rel['name']})")
         return "\n".join(lines)
 
     def _build_reference_fallback_system(
@@ -263,7 +265,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                         "attributeId": attr["id"],
                         "type": attr.get("type", "str"),  # carry type through
                         "value": self._value_for_attribute(
-                            attr["name"], attr.get("type", "str"), class_name, index, enum_literals,
+                            attr["name"],
+                            attr.get("type", "str"),
+                            class_name,
+                            index,
+                            enum_literals,
                         ),
                     }
                 )
@@ -352,7 +358,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 value = incoming_attr.get("value")
                 if not isinstance(value, str) or not value.strip():
                     value = self._value_for_attribute(
-                        ref_attr_name, ref_attr.get("type", "str"), class_name, object_index, enum_literals,
+                        ref_attr_name,
+                        ref_attr.get("type", "str"),
+                        class_name,
+                        object_index,
+                        enum_literals,
                     )
                 normalized_attrs.append(
                     {
@@ -381,14 +391,10 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             return self._build_reference_fallback_system(classes, relationships)
 
         known_class_pairs = {
-            (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
-            for rel in relationships
+            (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"] for rel in relationships
         }
         known_class_pairs.update(
-            {
-                (rel["targetClass"].lower(), rel["sourceClass"].lower()): rel["name"]
-                for rel in relationships
-            }
+            {(rel["targetClass"].lower(), rel["sourceClass"].lower()): rel["name"] for rel in relationships}
         )
 
         normalized_links: list[dict[str, str]] = []
@@ -456,28 +462,42 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return object_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
-                                reference_diagram: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_single_element(
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        reference_diagram: dict[str, Any] = None,
+        **kwargs,
+    ) -> tuple[str, str]:
         system_prompt = self.get_system_prompt()
 
         # Build user prompt with reference diagram context
         user_prompt = f"Create an object specification for: {user_request}"
 
-        if reference_diagram and reference_diagram.get('elements'):
+        if reference_diagram and reference_diagram.get("elements"):
             user_prompt += "\n\nREFERENCE CLASS DIAGRAM (use these exact class and attribute definitions):\n"
             user_prompt += self._format_reference_classes(
-                reference_diagram['elements'], reference_diagram.get('relationships'))
+                reference_diagram["elements"], reference_diagram.get("relationships")
+            )
         return system_prompt, user_prompt
 
-    def _build_single_element(self, user_request: str, existing_model: dict[str, Any] = None,
-                                reference_diagram: dict[str, Any] = None, *, prepared=None,
-                                **kwargs) -> dict[str, Any]:
+    def _build_single_element(
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        reference_diagram: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
+    ) -> dict[str, Any]:
         """Generate a single object instance with deterministic positioning."""
         system_prompt, user_prompt = prepared
 
         # Single element → SMALL generation tier (latency-sensitive).
         parsed = self.predict_structured(
-            user_prompt, SingleObjectSpec, system_prompt=system_prompt,
+            user_prompt,
+            SingleObjectSpec,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_SMALL,
         )
         object_spec = parsed.model_dump()
@@ -487,7 +507,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         class_name = object_spec.get("className", "")
         if class_name and ":" in raw_name:
             raw_name = raw_name.split(":")[0].strip()
-        object_spec["objectName"] = self._sanitize_object_name(raw_name, default_name=f"{class_name[0].lower()}{class_name[1:]}1" if class_name else "object1")
+        object_spec["objectName"] = self._sanitize_object_name(
+            raw_name, default_name=f"{class_name[0].lower()}{class_name[1:]}1" if class_name else "object1"
+        )
 
         # Enrich each attribute with its type from the reference class diagram so the
         # frontend ObjectAttribute element can carry the correct attributeType
@@ -504,8 +526,13 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             self._build_single_object_message(object_spec),
         )
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] = None,
-                                reference_diagram: dict[str, Any] = None, **kwargs) -> tuple:
+    def _prepare_system(
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        reference_diagram: dict[str, Any] = None,
+        **kwargs,
+    ) -> tuple:
         """``(classes, class_relationships, enum_literals, system_prompt, user_prompt)``."""
         classes, class_relationships = self._extract_reference_catalog(reference_diagram)
         enum_literals = self._enum_literals(reference_diagram["elements"]) if classes else {}
@@ -515,27 +542,39 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         if classes:
             user_prompt += "\n\nREFERENCE CLASS DIAGRAM (use these exact classes and attributes):\n"
             user_prompt += self._format_reference_classes(
-                reference_diagram.get("elements", {}), reference_diagram.get("relationships"))
+                reference_diagram.get("elements", {}), reference_diagram.get("relationships")
+            )
             user_prompt += "\n\nREFERENCE CLASS RELATIONSHIPS:\n"
             user_prompt += self._format_reference_relationships(class_relationships)
         return classes, class_relationships, enum_literals, system_prompt, user_prompt
 
-    def _build_system(self, user_request: str, existing_model: dict[str, Any] = None,
-                                reference_diagram: dict[str, Any] = None, *, prepared=None,
-                                **kwargs) -> dict[str, Any]:
+    def _build_system(
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        reference_diagram: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
+    ) -> dict[str, Any]:
         """Generate a complete object diagram with deterministic positioning."""
         classes, class_relationships, enum_literals, system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
         parsed = self.predict_structured(
-            user_prompt, SystemObjectSpec, system_prompt=system_prompt,
+            user_prompt,
+            SystemObjectSpec,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_LARGE,
         )
         system_spec = parsed.model_dump()
 
         if classes:
             system_spec = self._normalize_system_from_reference(
-                system_spec, classes, class_relationships, enum_literals,
+                system_spec,
+                classes,
+                class_relationships,
+                enum_literals,
             )
 
         # Strip any hallucinated positions and apply deterministic layout
@@ -558,10 +597,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         fallback_spec = {
             "objectName": object_name,
             "className": class_name,
-            "attributes": [
-                {"name": "id", "value": "001"},
-                {"name": "name", "value": "Sample"}
-            ]
+            "attributes": [{"name": "id", "value": "001"}, {"name": "name", "value": "Sample"}],
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -578,15 +614,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         fallback_system = {
             "systemName": "BasicObjectDiagram",
             "objects": [
-                {
-                    "objectName": "instance1",
-                    "className": "Entity",
-                    "attributes": [
-                        {"name": "id", "value": "001"}
-                    ]
-                }
+                {"objectName": "instance1", "className": "Entity", "attributes": [{"name": "id", "value": "001"}]}
             ],
-            "links": []
+            "links": [],
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -607,7 +637,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         """
         if not isinstance(reference_diagram, dict):
             return
-        elements = reference_diagram.get('elements')
+        elements = reference_diagram.get("elements")
         if not isinstance(elements, dict):
             return
 
@@ -615,41 +645,48 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         # or attribute matched by name wins over the id the LLM copied, which
         # it sometimes omits or mis-copies.
         classes, _ = self._extract_reference_catalog(reference_diagram)
-        class_info = classes.get((object_spec.get('className') or '').strip().lower())
+        class_info = classes.get((object_spec.get("className") or "").strip().lower())
         if class_info:
-            object_spec['className'] = class_info['name']
-            object_spec['classId'] = class_info['id']
+            object_spec["className"] = class_info["name"]
+            object_spec["classId"] = class_info["id"]
         else:
-            class_id = object_spec.get('classId')
-            class_info = next((c for c in classes.values() if class_id and c['id'] == class_id), None)
-        attrs_by_name = {a['name'].lower(): a for a in (class_info or {}).get('attributes', [])}
+            class_id = object_spec.get("classId")
+            class_info = next((c for c in classes.values() if class_id and c["id"] == class_id), None)
+        attrs_by_name = {a["name"].lower(): a for a in (class_info or {}).get("attributes", [])}
 
-        for attr in object_spec.get('attributes', []) or []:
+        for attr in object_spec.get("attributes", []) or []:
             if not isinstance(attr, dict):
                 continue
-            ref_attr = attrs_by_name.get((attr.get('name') or '').strip().lower())
+            ref_attr = attrs_by_name.get((attr.get("name") or "").strip().lower())
             if ref_attr:
-                attr['attributeId'] = ref_attr['id']
-                attr['type'] = ref_attr['type']
+                attr["attributeId"] = ref_attr["id"]
+                attr["type"] = ref_attr["type"]
                 continue
-            attr_el = elements.get(attr.get('attributeId'))
-            attr['type'] = (attr_el.get('attributeType') if isinstance(attr_el, dict) else None) or 'str'
+            attr_el = elements.get(attr.get("attributeId"))
+            attr["type"] = (attr_el.get("attributeType") if isinstance(attr_el, dict) else None) or "str"
 
     @staticmethod
     def _enum_literals(elements: dict[str, Any]) -> dict[str, list[str]]:
         """``{enumeration name: [literal names]}`` of a class diagram's elements."""
         enum_literals: dict[str, list[str]] = {}
         for el in elements.values():
-            if not isinstance(el, dict) or el.get('type') != 'Enumeration':
+            if not isinstance(el, dict) or el.get("type") != "Enumeration":
                 continue
-            enum_name = (el.get('name') or '').strip()
+            enum_name = (el.get("name") or "").strip()
             if not enum_name:
                 continue
             literals: list[str] = []
-            for attr_id in el.get('attributes', []):
+            for attr_id in el.get("attributes", []):
                 attr = elements.get(attr_id)
                 if isinstance(attr, dict):
-                    lit_name = (attr.get('name') or '').replace('+ ', '').replace('- ', '').replace('# ', '').split(':')[0].strip()
+                    lit_name = (
+                        (attr.get("name") or "")
+                        .replace("+ ", "")
+                        .replace("- ", "")
+                        .replace("# ", "")
+                        .split(":")[0]
+                        .strip()
+                    )
                     if lit_name:
                         literals.append(lit_name)
             enum_literals[enum_name] = literals
@@ -667,35 +704,35 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 formatted.append(f"\nEnumeration: {enum_name} — valid values: {', '.join(literals)}")
 
         # Group elements by class
-        classes = {k: v for k, v in elements.items() if v.get('type') in ('Class', 'AbstractClass')}
+        classes = {k: v for k, v in elements.items() if v.get("type") in ("Class", "AbstractClass")}
         parents = _class_parents(relationships)
 
         for class_id, class_data in classes.items():
-            class_name = class_data.get('name', 'Unknown')
+            class_name = class_data.get("name", "Unknown")
             lineage = [cid for cid in _lineage(class_id, parents) if cid in classes]
             header = f"\nClass: {class_name} (classId: {class_id})"
-            supers = [classes[p].get('name', p) for p in parents.get(class_id, []) if p in classes]
+            supers = [classes[p].get("name", p) for p in parents.get(class_id, []) if p in classes]
             if supers:
                 header += f" extends {', '.join(supers)}"
-            if class_data.get('type') == 'AbstractClass':
+            if class_data.get("type") == "AbstractClass":
                 header += " — ABSTRACT: never instantiate it; instantiate a subclass instead"
             formatted.append(header)
             formatted.append("Attributes (including inherited):" if len(lineage) > 1 else "Attributes:")
 
             # Inherited attribute ids point at the declaring class's attribute.
-            for attr_id in [a for cid in lineage for a in classes[cid].get('attributes', [])]:
+            for attr_id in [a for cid in lineage for a in classes[cid].get("attributes", [])]:
                 if attr_id in elements:
                     attr = elements[attr_id]
-                    attr_name = attr.get('name', '').replace('+ ', '').replace('- ', '').replace('# ', '')
-                    attr_name_only = attr_name.split(':')[0].strip()
-                    attr_type = attr.get('attributeType', 'str')
+                    attr_name = attr.get("name", "").replace("+ ", "").replace("- ", "").replace("# ", "")
+                    attr_name_only = attr_name.split(":")[0].strip()
+                    attr_type = attr.get("attributeType", "str")
                     type_info = f", type: {attr_type}" if attr_type else ""
                     # If this is an enum type, show valid values
                     if attr_type in enum_literals:
                         type_info += f" [valid values: {', '.join(enum_literals[attr_type])}]"
                     formatted.append(f"  - {attr_name_only} (attributeId: {attr_id}{type_info})")
 
-        return '\n'.join(formatted)
+        return "\n".join(formatted)
 
     # ------------------------------------------------------------------
     # Message Builders
@@ -708,7 +745,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         attrs = spec.get("attributes", [])
         msg = f"Created **{obj_name}** (an instance of **{cls_name}**)"
         if attrs:
-            preview = [f'`{a.get("name", "")}={a.get("value", "")}`' for a in attrs[:4]]
+            preview = [f"`{a.get('name', '')}={a.get('value', '')}`" for a in attrs[:4]]
             msg += f" with values: {', '.join(preview)}"
             if len(attrs) > 4:
                 msg += f" (+{len(attrs) - 4} more)"
@@ -748,9 +785,16 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             if not isinstance(new_name, str) or not new_name.strip():
                 continue
             ref = ((mod.get("target") or {}).get("objectName") or "").strip().lower()
-            current = next((el.get("name") or "" for el in elements.values()
-                            if isinstance(el, dict) and el.get("type") in ("ObjectName", "Object")
-                            and (el.get("name") or "").strip().lower() == ref), "")
+            current = next(
+                (
+                    el.get("name") or ""
+                    for el in elements.values()
+                    if isinstance(el, dict)
+                    and el.get("type") in ("ObjectName", "Object")
+                    and (el.get("name") or "").strip().lower() == ref
+                ),
+                "",
+            )
             suffix = current.split(":", 1)[1].strip() if ":" in current and ":" not in new_name else ""
             changes["name"] = f"{new_name.strip()}: {suffix}" if suffix else new_name.strip()
 
@@ -763,8 +807,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         if reference_diagram and isinstance(reference_diagram, dict):
             ref_elements = reference_diagram.get("elements")
             if isinstance(ref_elements, dict):
-                ref_classes = self._format_reference_classes(
-                    ref_elements, reference_diagram.get("relationships"))
+                ref_classes = self._format_reference_classes(ref_elements, reference_diagram.get("relationships"))
                 if ref_classes:
                     reference_context = (
                         "\n\nReference class diagram (use these classes and attributes "
@@ -777,9 +820,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         system_prompt = object_prompts.MODIFY_SYSTEM_PROMPT_OBJECT
 
         # Build context from current model using centralized helper
-        context_block = ''
+        context_block = ""
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'ObjectDiagram')
+            summary = detailed_model_summary(current_model, "ObjectDiagram")
             if summary:
                 context_block = f"\n\n{summary}"
 
@@ -787,7 +830,12 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         return system_prompt, user_prompt, reference_classes
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate modifications for existing object diagram elements."""
         system_prompt, user_prompt, reference_classes = prepared
@@ -819,9 +867,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 changes["classId"] = class_info["id"]
 
                 # Resolve attributeId per attribute by matching name (case-insensitive).
-                attr_by_name = {
-                    a["name"].lower(): a for a in class_info.get("attributes", [])
-                }
+                attr_by_name = {a["name"].lower(): a for a in class_info.get("attributes", [])}
                 for attr in changes.get("attributes") or []:
                     if not isinstance(attr, dict):
                         continue
@@ -843,7 +889,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             return mod_list
 
         return self._execute_modification(
-            user_prompt, system_prompt, ObjectModificationResponse,
+            user_prompt,
+            system_prompt,
+            ObjectModificationResponse,
             post_processor=_post_process,
         )
 
@@ -853,8 +901,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "modification": {
                 "action": "modify_object",
                 "target": {"objectName": "Unknown"},
-                "changes": {"objectName": "ModifiedObject"}
+                "changes": {"objectName": "ModifiedObject"},
             },
             "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*."
+            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*.",
         }

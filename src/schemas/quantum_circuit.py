@@ -43,6 +43,7 @@ class QuantumOperationSpec(BaseModel):
 
 class SingleQuantumGateSpec(BaseModel):
     """Schema for a single quantum gate operation."""
+
     operation: QuantumOperationSpec = Field(
         description="The quantum gate operation to perform",
     )
@@ -50,6 +51,7 @@ class SingleQuantumGateSpec(BaseModel):
 
 class SystemQuantumCircuitSpec(BaseModel):
     """Schema for a complete quantum circuit system."""
+
     qubitCount: int = Field(
         default=2,
         ge=1,
@@ -67,8 +69,10 @@ class SystemQuantumCircuitSpec(BaseModel):
 
 # -- Modification schema --
 
+
 class QuantumModificationSpec(BaseModel):
     """Schema for quantum circuit modification operations."""
+
     mode: Literal["append", "replace"] = Field(
         default="append",
         description="Modification mode: append or replace.",

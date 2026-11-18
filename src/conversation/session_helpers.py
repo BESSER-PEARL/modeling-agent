@@ -53,13 +53,14 @@ logger = logging.getLogger(__name__)
 # Message extraction helpers
 # ------------------------------------------------------------------
 
+
 def get_user_message(session: Session) -> str:
     """Extract normalized message using protocol adapters."""
     request = parse_assistant_request(session)
     return request.message or ""
 
 
-def get_diagram_type(session: Session, default: str = 'ClassDiagram') -> str:
+def get_diagram_type(session: Session, default: str = "ClassDiagram") -> str:
     """Extract normalized diagram type using protocol adapters."""
     request = parse_assistant_request(session, default_diagram_type=default)
     return request.diagram_type or default
@@ -74,6 +75,7 @@ def get_current_model(session: Session) -> dict[str, Any] | None:
 # ------------------------------------------------------------------
 # Intent-matching condition functions for JSON events
 # ------------------------------------------------------------------
+
 
 def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
     """Check if the predicted intent matches the target intent for JSON events.
@@ -104,7 +106,7 @@ def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
         if getattr(_uc_flow, "pending_flow_action", None) != "new_request":
             return False
 
-    target_intent_name = params.get('intent_name')
+    target_intent_name = params.get("intent_name")
     if not target_intent_name:
         return False
 
@@ -117,7 +119,7 @@ def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
     # Priority 2: BAF's description-based classifier. Fallback only —
     # runs when the unified classifier hook wasn't installed (tests,
     # unusual state machines). BAF's answer is trusted as-is here.
-    if hasattr(session.event, 'predicted_intent') and session.event.predicted_intent:
+    if hasattr(session.event, "predicted_intent") and session.event.predicted_intent:
         matched_intent = session.event.predicted_intent.intent
         return matched_intent.name == target_intent_name
 
@@ -134,9 +136,9 @@ def json_no_intent_matched(session: Session) -> bool:
         _uc_flow = session.get(UNIFIED_CLASSIFICATION)
         if getattr(_uc_flow, "pending_flow_action", None) != "new_request":
             return True
-    if hasattr(session.event, 'predicted_intent') and session.event.predicted_intent:
+    if hasattr(session.event, "predicted_intent") and session.event.predicted_intent:
         matched_intent = session.event.predicted_intent.intent
-        return matched_intent.name == 'fallback_intent'
+        return matched_intent.name == "fallback_intent"
     return True
 
 
@@ -155,19 +157,32 @@ def json_no_intent_matched(session: Session) -> bool:
 # the awaited turn and the seqs it already applied. Only that turn's
 # unacknowledged terminal replies are re-sent — never the previous turn's reply,
 # never one the reconnect's outbox flush already delivered.
-_TERMINAL_REPLY_ACTIONS = frozenset({
-    Action.INJECT_COMPLETE_SYSTEM, Action.MODIFY_MODEL, Action.AUTO_GENERATE_GUI,
-    Action.TRIGGER_GENERATOR, Action.TRIGGER_GITHUB_IMPORT, Action.ASSISTANT_MESSAGE,
-})
+_TERMINAL_REPLY_ACTIONS = frozenset(
+    {
+        Action.INJECT_COMPLETE_SYSTEM,
+        Action.MODIFY_MODEL,
+        Action.AUTO_GENERATE_GUI,
+        Action.TRIGGER_GENERATOR,
+        Action.TRIGGER_GITHUB_IMPORT,
+        Action.ASSISTANT_MESSAGE,
+    }
+)
 # Replayed only within a turn, where the client applies each (turnId, replySeq)
 # at most once: a missed trigger is recovered, an applied one is never re-sent.
 # Kept out of the legacy replay above, which has no dedupe (a paid run could
 # start twice). create_diagram_tab precedes an injection with replaceExisting,
 # so it must replay with it; stream_done carries the assembled streamed text.
-_TURN_REPLY_ACTIONS = _TERMINAL_REPLY_ACTIONS | frozenset({
-    Action.INJECT_ELEMENT, Action.TRIGGER_SMART_GENERATOR, Action.AGENT_ERROR,
-    Action.TRIGGER_EXPORT, Action.TRIGGER_DEPLOY, Action.CREATE_DIAGRAM_TAB, Action.STREAM_DONE,
-})
+_TURN_REPLY_ACTIONS = _TERMINAL_REPLY_ACTIONS | frozenset(
+    {
+        Action.INJECT_ELEMENT,
+        Action.TRIGGER_SMART_GENERATOR,
+        Action.AGENT_ERROR,
+        Action.TRIGGER_EXPORT,
+        Action.TRIGGER_DEPLOY,
+        Action.CREATE_DIAGRAM_TAB,
+        Action.STREAM_DONE,
+    }
+)
 _REPLY_BUFFER_MAX = 200
 _last_reply_buffer: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 # (session key, turn id) -> {"seq": last issued replySeq, "replies": [stamped terminal payloads]}
@@ -270,6 +285,7 @@ def replay_last_reply(session: Session, request: Any = None) -> bool:
 # Opt-in study telemetry
 # ------------------------------------------------------------------
 
+
 def _emit_prompt_telemetry(session: Session, action: str) -> None:
     """Record what the user asked and what the agent did with it.
 
@@ -309,6 +325,7 @@ def _emit_prompt_telemetry(session: Session, action: str) -> None:
 # ------------------------------------------------------------------
 # Reply helpers
 # ------------------------------------------------------------------
+
 
 def reply_message(session: Session, message: str, *, telemetry_exempt: bool = False):
     """Send assistant message, wrapped for v2 protocol clients."""
@@ -357,7 +374,7 @@ def reply_payload(session: Session, payload: dict[str, Any]):
         return
 
     # Record in conversation memory so follow-up messages have context
-    message = payload.get('message', '')
+    message = payload.get("message", "")
     if message:
         _record_assistant_response(session, message)
 
@@ -366,7 +383,7 @@ def reply_payload(session: Session, payload: dict[str, Any]):
 
     # Telemetry: record the reply's action as what the agent did with
     # the user's message (progress keep-alives are not the reply).
-    action = payload.get('action')
+    action = payload.get("action")
     if isinstance(action, str) and action != Action.PROGRESS:
         _emit_prompt_telemetry(session, action)
 
@@ -378,10 +395,14 @@ def _remember_suggested_prompts(session: Session, payload: dict[str, Any]) -> No
     if not isinstance(actions, list) or not actions:
         return
     try:
-        session.set(LAST_SUGGESTED_PROMPTS, [
-            a["prompt"].strip() for a in actions
-            if isinstance(a, dict) and isinstance(a.get("prompt"), str) and a["prompt"].strip()
-        ])
+        session.set(
+            LAST_SUGGESTED_PROMPTS,
+            [
+                a["prompt"].strip()
+                for a in actions
+                if isinstance(a, dict) and isinstance(a.get("prompt"), str) and a["prompt"].strip()
+            ],
+        )
     except Exception as exc:
         logger.debug(f"Remembering quick-action prompts failed (best-effort): {exc}")
 
@@ -393,10 +414,14 @@ def emit_webapp_generate_prompt(session: Session) -> None:
     completes)."""
     from conversation.reply_copy import continue_generating_prompt
     from conversation.suggestions import get_post_spec_suggestions
-    reply_payload(session, assistant_message(
-        "Your screens are ready. " + continue_generating_prompt("web app"),
-        suggestedActions=get_post_spec_suggestions("web_app"),
-    ))
+
+    reply_payload(
+        session,
+        assistant_message(
+            "Your screens are ready. " + continue_generating_prompt("web app"),
+            suggestedActions=get_post_spec_suggestions("web_app"),
+        ),
+    )
 
 
 # Both error codes make the editor offer its API key button.
@@ -474,6 +499,7 @@ def _record_assistant_response(session: Session, content: str) -> None:
 # Streaming reply helpers
 # ------------------------------------------------------------------
 
+
 def reply_stream_start(session: Session, stream_id: str = None) -> str:
     """Start a streaming response.  Returns the stream ID."""
     if stream_id is None:
@@ -524,7 +550,10 @@ def reply_progress(session: Session, message: str, step: int = 0, total: int = 0
 
 
 def stream_llm_response(
-    session: Session, llm_instance: Any, prompt: str, system_prompt: str = "",
+    session: Session,
+    llm_instance: Any,
+    prompt: str,
+    system_prompt: str = "",
     model: str | None = None,
 ) -> str:
     """Stream an LLM response token-by-token to the frontend.
@@ -558,6 +587,7 @@ def stream_llm_response(
             reply_payload(session, key_reply)
         elif not full_text:
             from common.errors import classify_error, get_recovery_hint
+
             if isinstance(e, ModelRefusal):
                 full_text = e.user_message()
             else:
@@ -583,10 +613,7 @@ def _send_chunks(session: Session, chunks: Iterable[str], stream_id: str) -> str
             chunk_buffer += content
             # Flush on a full buffer or a natural break: neither floods the
             # WebSocket nor holds text back.
-            if (
-                len(chunk_buffer) >= STREAM_BUFFER_THRESHOLD
-                or content.endswith(('\n', '.', '!', '?', ':'))
-            ):
+            if len(chunk_buffer) >= STREAM_BUFFER_THRESHOLD or content.endswith(("\n", ".", "!", "?", ":")):
                 reply_stream_chunk(session, chunk_buffer, stream_id)
                 chunk_buffer = ""
     except ModelRefusal:

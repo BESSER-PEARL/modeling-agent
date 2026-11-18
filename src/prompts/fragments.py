@@ -23,27 +23,17 @@ that varies per request belongs in the user message.
 # Cross-handler rules (used by 2+ handlers)
 # ---------------------------------------------------------------------------
 
-EXACT_NAMES_RULE = (
-    "For existing elements, use exact names from the current model in "
-    '"target".'
-)
+EXACT_NAMES_RULE = 'For existing elements, use exact names from the current model in "target".'
 
 MULTI_MOD_ARRAY_RULE = (
-    "When the user asks for multiple changes at once, return multiple "
-    'entries in the "modifications" array.'
+    'When the user asks for multiple changes at once, return multiple entries in the "modifications" array.'
 )
 
-CHANGES_FIELD_RULE = (
-    'Put what should change in "changes". Only include fields that differ.'
-)
+CHANGES_FIELD_RULE = 'Put what should change in "changes". Only include fields that differ.'
 
-REMOVE_ELEMENT_RULE = (
-    "For remove_element, only specify the target — no \"changes\" needed."
-)
+REMOVE_ELEMENT_RULE = 'For remove_element, only specify the target — no "changes" needed.'
 
-POSITION_DISCLAIMER = (
-    'Do NOT include any "position" field — positioning is handled automatically.'
-)
+POSITION_DISCLAIMER = 'Do NOT include any "position" field — positioning is handled automatically.'
 
 # ---------------------------------------------------------------------------
 # Class-diagram-specific blocks (kept here so the planner / future handlers
@@ -52,9 +42,9 @@ POSITION_DISCLAIMER = (
 
 NAMING_PASCAL_RULE = (
     "NAMING: class names are PascalCase nouns, as short as the concept "
-    "allows (\"User\", \"Payment\", \"OrderStatus\", \"BookCopy\"). Don't "
-    "glue a neighbouring class or the domain onto a name: \"UserLibraryUser\", "
-    "\"OrderPayment\" should be \"User\", \"Payment\"."
+    'allows ("User", "Payment", "OrderStatus", "BookCopy"). Don\'t '
+    'glue a neighbouring class or the domain onto a name: "UserLibraryUser", '
+    '"OrderPayment" should be "User", "Payment".'
 )
 
 WHOLE_PART_DIRECTION_RULE = (
@@ -76,7 +66,7 @@ DELETE_CLASS_CASCADE_RULE = (
     "DELETE a class: include a remove_element for the class AND a separate "
     "remove_element for EVERY relationship connected to it. If you mention "
     "the removal in your message but skip the remove_element entries, the "
-    "class WILL NOT be removed. Example: deleting \"Address\" with 2 "
+    'class WILL NOT be removed. Example: deleting "Address" with 2 '
     "relationships → 3 remove_element entries (1 for the class + 2 for the "
     "relationships).\n"
     "Delete ONLY the class the user named. Never remove a neighbouring class "
@@ -84,7 +74,7 @@ DELETE_CLASS_CASCADE_RULE = (
     "RECONNECT WHAT THE DELETION ORPHANS: if the deleted class was the only "
     "path between two classes that both survive, add_relationship between "
     "them so the model still means something, and say so in your message. "
-    "Example: with Book → BookCopy → Loan, deleting \"BookCopy\" leaves Loan "
+    'Example: with Book → BookCopy → Loan, deleting "BookCopy" leaves Loan '
     "with nothing borrowable, so also add_relationship Loan → Book and tell "
     "the user you reconnected them. If reconnecting is not obvious, still "
     "name the classes left stranded rather than reporting a clean success."

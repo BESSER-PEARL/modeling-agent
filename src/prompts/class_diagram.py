@@ -67,17 +67,19 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 # Built once at import time so the system message is byte-stable across calls
 # — that's what lets OpenAI's prompt cache hit on every modification turn
 # after the first.
-MODIFY_SYSTEM_PROMPT_CLASS = "\n\n".join([
-    "You are a UML modeling expert. Modify an existing class diagram.",
-    CLASS_ACTIONS_BLOCK,
-    OCL_CONSTRAINT_BLOCK,
-    MODIFY_CRITICAL_BLOCK,
-    NAMING_PASCAL_RULE,
-    CLASS_KEY_RULES_BLOCK,
-    ENUM_RULES_BLOCK,
-    CLASS_EXAMPLES_BLOCK,
-    OCL_EXAMPLES_BLOCK,
-])
+MODIFY_SYSTEM_PROMPT_CLASS = "\n\n".join(
+    [
+        "You are a UML modeling expert. Modify an existing class diagram.",
+        CLASS_ACTIONS_BLOCK,
+        OCL_CONSTRAINT_BLOCK,
+        MODIFY_CRITICAL_BLOCK,
+        NAMING_PASCAL_RULE,
+        CLASS_KEY_RULES_BLOCK,
+        ENUM_RULES_BLOCK,
+        CLASS_EXAMPLES_BLOCK,
+        OCL_EXAMPLES_BLOCK,
+    ]
+)
 
 
 SYSTEM_PROMPT = f"""You are a UML modeling expert. Create a focused class specification based on the user's request.

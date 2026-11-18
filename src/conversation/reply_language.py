@@ -35,12 +35,33 @@ from protocol.actions import Action
 logger = logging.getLogger(__name__)
 
 _LANGUAGE_NAMES = {
-    "en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
-    "pt": "Portuguese", "nl": "Dutch", "lb": "Luxembourgish", "ca": "Catalan",
-    "pl": "Polish", "ro": "Romanian", "el": "Greek", "tr": "Turkish", "ru": "Russian",
-    "uk": "Ukrainian", "sv": "Swedish", "da": "Danish", "no": "Norwegian",
-    "fi": "Finnish", "cs": "Czech", "hu": "Hungarian", "ar": "Arabic", "he": "Hebrew",
-    "zh": "Chinese", "ja": "Japanese", "ko": "Korean", "hi": "Hindi",
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "nl": "Dutch",
+    "lb": "Luxembourgish",
+    "ca": "Catalan",
+    "pl": "Polish",
+    "ro": "Romanian",
+    "el": "Greek",
+    "tr": "Turkish",
+    "ru": "Russian",
+    "uk": "Ukrainian",
+    "sv": "Swedish",
+    "da": "Danish",
+    "no": "Norwegian",
+    "fi": "Finnish",
+    "cs": "Czech",
+    "hu": "Hungarian",
+    "ar": "Arabic",
+    "he": "Hebrew",
+    "zh": "Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "hi": "Hindi",
 }
 
 _CACHE_MAX = 1000
@@ -114,7 +135,8 @@ def localize_payload(session: Any, payload: dict[str, Any]) -> dict[str, Any]:
     if actions:
         out["suggestedActions"] = [
             {**action, "label": translated.get(action.get("label"), action.get("label"))}
-            if isinstance(action, dict) else action
+            if isinstance(action, dict)
+            else action
             for action in actions
         ]
     return out
@@ -142,8 +164,9 @@ def translate_texts(texts: list[str], code: str) -> list[str]:
             translated = tuple(_translate_uncached(list(unique), code))
         except Exception as exc:
             _failed_until = time.monotonic() + _FAILURE_BACKOFF_SECONDS
-            logger.warning("Reply translation to %s failed; sending English for %.0fs: %s",
-                           code, _FAILURE_BACKOFF_SECONDS, exc)
+            logger.warning(
+                "Reply translation to %s failed; sending English for %.0fs: %s", code, _FAILURE_BACKOFF_SECONDS, exc
+            )
             return list(texts)
         if shared:
             with _cache_lock:
@@ -166,23 +189,24 @@ def _translate_uncached(texts: list[str], code: str) -> list[str]:
     predict = _predict_json
     if predict is None:
         from conversation import agent_context as ctx
+
         predict = ctx.gpt_predict_json
     if predict is None:
         raise RuntimeError("no LLM available")
     sources = [_protect_names(t) for t in texts]
-    prompt = reply_prompts.translation_prompt(language_name(code)) + json.dumps(
-        {"texts": sources}, ensure_ascii=False
-    )
+    prompt = reply_prompts.translation_prompt(language_name(code)) + json.dumps({"texts": sources}, ensure_ascii=False)
     raw = predict(prompt)
     out = json.loads(raw).get("texts") if raw else None
     if not isinstance(out, list) or len(out) != len(texts):
         raise ValueError("translation returned a different number of strings")
     result = []
     for text, source, target in zip(texts, sources, out):
-        ok = isinstance(target, str) and target.strip() and (
-            sorted(_LINK_TOKEN_RE.findall(source)) == sorted(_LINK_TOKEN_RE.findall(target))
-        ) and source.count("`") == target.count("`") and all(
-            source.count(mark) == target.count(mark) for mark in _PLACEHOLDERS
+        ok = (
+            isinstance(target, str)
+            and target.strip()
+            and (sorted(_LINK_TOKEN_RE.findall(source)) == sorted(_LINK_TOKEN_RE.findall(target)))
+            and source.count("`") == target.count("`")
+            and all(source.count(mark) == target.count(mark) for mark in _PLACEHOLDERS)
         )
         if not ok:
             logger.warning("Reply translation dropped markup; keeping English for one string")

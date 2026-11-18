@@ -32,6 +32,7 @@ from .sugiyama import (
 # Public layout functions
 # ---------------------------------------------------------------------------
 
+
 def layout_class_single(
     spec: dict[str, Any],
     existing_model: dict[str, Any] | None = None,
@@ -44,8 +45,7 @@ def layout_class_single(
     occupied = extract_occupied_rects(existing_model, "ClassDiagram")
     center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
     center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
+    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
     spec["position"] = {"x": x, "y": y}
     return spec
 
@@ -84,9 +84,7 @@ def layout_class_system(
     occupied = extract_occupied_rects(existing_model, "ClassDiagram")
 
     # --- Build lookup ---
-    class_names: dict[str, dict[str, Any]] = {
-        c.get("className", ""): c for c in classes
-    }
+    class_names: dict[str, dict[str, Any]] = {c.get("className", ""): c for c in classes}
     all_nodes = list(class_names.keys())
 
     # --- Compute element sizes ---
@@ -98,8 +96,9 @@ def layout_class_system(
     # ================================================================
     # Phase 0: Graph Construction
     # ================================================================
-    (successors, predecessors, parent_of, owner_of,
-     adjacency, directed_edges) = _sugiyama_build_graph(class_names, relationships)
+    (successors, predecessors, parent_of, owner_of, adjacency, directed_edges) = _sugiyama_build_graph(
+        class_names, relationships
+    )
 
     # ================================================================
     # Phase 1: Cycle Removal
@@ -123,14 +122,21 @@ def layout_class_system(
     # Phase 3: Crossing Minimization
     # ================================================================
     layers = _sugiyama_minimize_crossings(
-        layers, successors, predecessors, parent_of, num_sweeps=8,
+        layers,
+        successors,
+        predecessors,
+        parent_of,
+        num_sweeps=8,
     )
 
     # ================================================================
     # Phase 4: Coordinate Assignment
     # ================================================================
     positions = _sugiyama_assign_coordinates(
-        layers, sizes, parent_of, owner_of,
+        layers,
+        sizes,
+        parent_of,
+        owner_of,
         default_size=(CLASS_WIDTH, CLASS_MIN_HEIGHT),
         successors=successors,
         predecessors=predecessors,
@@ -143,8 +149,11 @@ def layout_class_system(
             continue
         w, h = sizes.get(name, (CLASS_WIDTH, CLASS_MIN_HEIGHT))
         x, y = _find_free_position(
-            w, h, occupied,
-            preferred_x=px, preferred_y=py,
+            w,
+            h,
+            occupied,
+            preferred_x=px,
+            preferred_y=py,
             canvas_bounds=canvas_bounds,
         )
         spec["position"] = {"x": x, "y": y}
@@ -153,8 +162,10 @@ def layout_class_system(
     # --- Compute relationship connection directions ---
     _compute_edge_directions(
         relationships,
-        {name: (spec.get("position", {}), sizes.get(name, (CLASS_WIDTH, CLASS_MIN_HEIGHT)))
-         for name, spec in class_names.items()},
+        {
+            name: (spec.get("position", {}), sizes.get(name, (CLASS_WIDTH, CLASS_MIN_HEIGHT)))
+            for name, spec in class_names.items()
+        },
     )
 
     return system_spec

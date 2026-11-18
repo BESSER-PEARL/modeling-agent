@@ -1,6 +1,5 @@
 """Quantum circuit prompts: single gate, complete circuit (with algorithm templates) and modification."""
 
-
 SYSTEM_PROMPT = """You are an expert quantum computing assistant that builds quantum circuits.
 
 Return ONLY JSON with this shape:
@@ -44,10 +43,7 @@ Rules:
 # injected into the prompt, saving ~800 tokens on average.
 ALGORITHM_TEMPLATES = {
     "bell": (
-        "**Bell State** (2 qubits):\n"
-        "  Col 0: H on q0\n"
-        "  Col 1: CNOT control=q0 target=q1\n"
-        "  Col 2: MEASURE q0, q1"
+        "**Bell State** (2 qubits):\n  Col 0: H on q0\n  Col 1: CNOT control=q0 target=q1\n  Col 2: MEASURE q0, q1"
     ),
     "ghz": (
         "**GHZ State** (3+ qubits):\n"
@@ -107,8 +103,7 @@ ALGORITHM_TEMPLATES = {
         "  H on input qubits, MEASURE input qubits"
     ),
     "superdense": (
-        "**Superdense Coding** (2 qubits):\n"
-        "  H q0, CNOT q0->q1, encode (X/Z on q0), CNOT q0->q1, H q0, MEASURE both"
+        "**Superdense Coding** (2 qubits):\n  H q0, CNOT q0->q1, encode (X/Z on q0), CNOT q0->q1, H q0, MEASURE both"
     ),
     "phase": (
         "**Phase Estimation** (N+1 qubits):\n"

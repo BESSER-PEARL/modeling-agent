@@ -1,6 +1,5 @@
 """Request planner: the LLM prompt that splits a request into model / generation operations."""
 
-
 FEW_SHOT_EXAMPLES = """
 EXAMPLES:
 User: "create a library system with books and authors" → [{"type":"model","diagramType":"ClassDiagram","mode":"complete_system","request":"create a library system with books and authors"}]
@@ -25,7 +24,14 @@ NON_WEB_APP_HINT = (
 )
 
 
-def planner_prompt(message: str, context_summary: str, intent_hint: str, detected_targets_hint: str, generation_hint: str, generator_prerequisites: str) -> str:
+def planner_prompt(
+    message: str,
+    context_summary: str,
+    intent_hint: str,
+    detected_targets_hint: str,
+    generation_hint: str,
+    generator_prerequisites: str,
+) -> str:
     return f"""You are an assistant operation planner for BESSER modeling.
 
 User request:

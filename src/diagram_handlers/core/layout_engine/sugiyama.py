@@ -19,11 +19,11 @@ def _sugiyama_build_graph(
     class_names: dict[str, dict[str, Any]],
     relationships: list[dict[str, Any]],
 ) -> tuple[
-    dict[str, set[str]],   # successors
-    dict[str, set[str]],   # predecessors
-    dict[str, str],        # parent_of  (child -> parent for inheritance)
-    dict[str, str],        # owner_of   (part -> whole for composition)
-    dict[str, set[str]],   # adjacency  (undirected)
+    dict[str, set[str]],  # successors
+    dict[str, set[str]],  # predecessors
+    dict[str, str],  # parent_of  (child -> parent for inheritance)
+    dict[str, str],  # owner_of   (part -> whole for composition)
+    dict[str, set[str]],  # adjacency  (undirected)
     list[tuple[str, str, int]],  # directed edges with priority
 ]:
     """Phase 0 – Build a directed graph from UML relationships.
@@ -170,8 +170,7 @@ def _sugiyama_assign_layers(
         n = queue.popleft()
         topo_order.append(n)
         # Layer = max of predecessor layers + 1, or 0 if no predecessors
-        pred_layers = [layer[p] for p in predecessors.get(n, set())
-                       if p in layer]
+        pred_layers = [layer[p] for p in predecessors.get(n, set()) if p in layer]
         layer[n] = (max(pred_layers) + 1) if pred_layers else 0
 
         for s in sorted(successors.get(n, set())):
@@ -190,8 +189,7 @@ def _sugiyama_assign_layers(
     for n in topo_order:
         if n not in layer:
             continue
-        pred_layers = [layer[p] for p in predecessors.get(n, set())
-                       if p in layer]
+        pred_layers = [layer[p] for p in predecessors.get(n, set()) if p in layer]
         min_allowed = (max(pred_layers) + 1) if pred_layers else 0
         layer[n] = min_allowed
 
@@ -207,6 +205,7 @@ def _sugiyama_assign_layers(
     # If a layer has more than max_per_layer nodes AND some can be pushed
     # down without violating constraints, redistribute to reduce width.
     import math as _math
+
     max_per_layer = max(3, int(_math.ceil(_math.sqrt(len(nodes)))))
 
     # Build layers dict temporarily
@@ -229,8 +228,7 @@ def _sugiyama_assign_layers(
             for n in _layers_tmp[li]:
                 # Can move n to li+1 if none of its successors are in li+1
                 # AND all its predecessors are in layers < li+1
-                succs_in_next = [s for s in successors.get(n, set())
-                                 if layer.get(s) == li + 1]
+                succs_in_next = [s for s in successors.get(n, set()) if layer.get(s) == li + 1]
                 # Don't move nodes that have inheritance children expecting
                 # them to stay in this layer
                 if not succs_in_next:
@@ -239,10 +237,7 @@ def _sugiyama_assign_layers(
                 continue
             # Move excess nodes (prefer those with fewer predecessors in this layer)
             n_to_move = len(_layers_tmp[li]) - max_per_layer
-            movable.sort(key=lambda n: (
-                len([p for p in predecessors.get(n, set()) if layer.get(p, -1) == li]),
-                n
-            ))
+            movable.sort(key=lambda n: (len([p for p in predecessors.get(n, set()) if layer.get(p, -1) == li]), n))
             moved = movable[:n_to_move]
             if not moved:
                 continue
@@ -299,8 +294,7 @@ def _sugiyama_minimize_crossings(
                 for node in layers[li]:
                     # Neighbors in the previous (upper) layer
                     upper_neighbors = [
-                        p for p in predecessors.get(node, set())
-                        if p in pos and p in set(layers.get(prev_li, []))
+                        p for p in predecessors.get(node, set()) if p in pos and p in set(layers.get(prev_li, []))
                     ]
                     if upper_neighbors:
                         barycenters[node] = sum(pos[p] for p in upper_neighbors) / len(upper_neighbors)
@@ -316,8 +310,7 @@ def _sugiyama_minimize_crossings(
                 barycenters: dict[str, float] = {}
                 for node in layers[li]:
                     lower_neighbors = [
-                        s for s in successors.get(node, set())
-                        if s in pos and s in set(layers.get(next_li, []))
+                        s for s in successors.get(node, set()) if s in pos and s in set(layers.get(next_li, []))
                     ]
                     if lower_neighbors:
                         barycenters[node] = sum(pos[s] for s in lower_neighbors) / len(lower_neighbors)
@@ -558,6 +551,7 @@ def _sugiyama_assign_coordinates(
     # --- Post-processing: swap nodes within layers to reduce long edges ---
     # Build adjacency from successors/predecessors for edge-distance check
     import math as _math
+
     all_edges: list[tuple[str, str]] = []
     all_adj: dict[str, set[str]] = defaultdict(set)
     for n in positions:
@@ -575,7 +569,7 @@ def _sugiyama_assign_coordinates(
         aw, ah = sizes.get(a, default_size)
         bx, by = positions[b]
         bw, bh = sizes.get(b, default_size)
-        return _math.sqrt((ax + aw/2 - bx - bw/2)**2 + (ay + ah/2 - by - bh/2)**2)
+        return _math.sqrt((ax + aw / 2 - bx - bw / 2) ** 2 + (ay + ah / 2 - by - bh / 2) ** 2)
 
     def _total_edge_cost() -> float:
         return sum(_edge_dist(a, b) for a, b in all_edges)

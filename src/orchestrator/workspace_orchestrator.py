@@ -84,9 +84,7 @@ KEYWORD_TARGETS = [
 # modelling", "bpmn2"), and "diagram" may be spelled "diagramm".
 _KEYWORD_TARGET_PATTERNS: list[tuple[re.Pattern, str]] = [
     (
-        re.compile(
-            rf"\b{re.escape(token)}{'m?' if token.endswith('diagram') else ''}(?:s|es|l?ing|\d+)?\b"
-        ),
+        re.compile(rf"\b{re.escape(token)}{'m?' if token.endswith('diagram') else ''}(?:s|es|l?ing|\d+)?\b"),
         diagram_type,
     )
     for token, diagram_type in KEYWORD_TARGETS
@@ -120,63 +118,85 @@ def keyword_target_hits(text_lower: str) -> list[tuple[int, str]]:
 _IMPLICIT_PATTERNS: list[tuple[str, re.Pattern]] = [
     # ── Quantum (very specific vocabulary — match first) ──
     # Any single quantum-specific term is sufficient.
-    ("QuantumCircuitDiagram", re.compile(
-        r"\b(?:quantum|qubits?|qiskit|grover|shor|hadamard|cnot|superposition"
-        r"|entangl\w*|qft|teleportation|bell\s*state"
-        r"|bernstein|deutsch|gates?)\b", re.I)),
-
+    (
+        "QuantumCircuitDiagram",
+        re.compile(
+            r"\b(?:quantum|qubits?|qiskit|grover|shor|hadamard|cnot|superposition"
+            r"|entangl\w*|qft|teleportation|bell\s*state"
+            r"|bernstein|deutsch|gates?)\b",
+            re.I,
+        ),
+    ),
     # ── Object Diagram ──
-    ("ObjectDiagram", re.compile(
-        r"\b(?:object\s*instances?|instances?\s+of|runtime\s+objects?|instances)\b", re.I)),
-
+    ("ObjectDiagram", re.compile(r"\b(?:object\s*instances?|instances?\s+of|runtime\s+objects?|instances)\b", re.I)),
     # ── BPMN (business-process vocabulary — check before State Machine since
     #    "process" appears in both) ──
-    ("BPMN", re.compile(
-        r"\b(?:bpmn|business\s+process(?:es)?|process\s+(?:diagram|model|flow)"
-        r"|(?:gateway|sequence\s+flow|swimlane|pool)s?"
-        r"|(?:create|model|design|draw)\b.{0,30}\bprocess\b.{0,30}\b(?:for|to|that|of)\b)\b",
-        re.I)),
-
+    (
+        "BPMN",
+        re.compile(
+            r"\b(?:bpmn|business\s+process(?:es)?|process\s+(?:diagram|model|flow)"
+            r"|(?:gateway|sequence\s+flow|swimlane|pool)s?"
+            r"|(?:create|model|design|draw)\b.{0,30}\bprocess\b.{0,30}\b(?:for|to|that|of)\b)\b",
+            re.I,
+        ),
+    ),
     # ── State Machine (requires state-specific vocabulary) ──
     # Either a strong standalone signal (lifecycle, workflow state, transition)
     # or "state(s)" co-occurring with transition/flow/event/process.
-    ("StateMachineDiagram", re.compile(
-        r"\b(?:lifecycle|workflow\s*states?"
-        r"|transitions?\b.{0,40}\b(?:states?|status)"
-        r"|(?:states?|status)\b.{0,40}\b(?:transitions?|flows?|events?|process))\b", re.I)),
-
+    (
+        "StateMachineDiagram",
+        re.compile(
+            r"\b(?:lifecycle|workflow\s*states?"
+            r"|transitions?\b.{0,40}\b(?:states?|status)"
+            r"|(?:states?|status)\b.{0,40}\b(?:transitions?|flows?|events?|process))\b",
+            re.I,
+        ),
+    ),
     # ── User Profile (persona / target-user vocabulary) ──
-    ("UserDiagram", re.compile(
-        r"\b(?:user\s+profile|user\s+persona|target\s+user|user\s+model"
-        r"|personas?\b|audience\s+profile)\b", re.I)),
-
+    (
+        "UserDiagram",
+        re.compile(
+            r"\b(?:user\s+profile|user\s+persona|target\s+user|user\s+model"
+            r"|personas?\b|audience\s+profile)\b",
+            re.I,
+        ),
+    ),
     # ── Agent Diagram ──
-    ("AgentDiagram", re.compile(
-        r"\b(?:multi[- ]?agents?|conversational\s+agents?|chatbots?"
-        r"|agents?\b.{0,30}\b(?:intents?|training|reply|response)"
-        r"|(?:intents?|training\s+phrases?)\b.{0,30}\b(?:agents?))\b", re.I)),
-
+    (
+        "AgentDiagram",
+        re.compile(
+            r"\b(?:multi[- ]?agents?|conversational\s+agents?|chatbots?"
+            r"|agents?\b.{0,30}\b(?:intents?|training|reply|response)"
+            r"|(?:intents?|training\s+phrases?)\b.{0,30}\b(?:agents?))\b",
+            re.I,
+        ),
+    ),
     # ── GUI / Frontend (must have explicit GUI vocabulary) ──
-    ("GUINoCodeDiagram", re.compile(
-        r"\b(?:gui|user\s*interface|wireframes?|no[- ]?code|grapesjs"
-        r"|(?:frontend|screens?|pages?|layouts?|dashboards?)\b.{0,30}\b(?:design|create|build|diagram)"
-        r"|(?:create|build|design)\b.{0,30}\b(?:frontend|screens?|pages?|layouts?))\b", re.I)),
-
+    (
+        "GUINoCodeDiagram",
+        re.compile(
+            r"\b(?:gui|user\s*interface|wireframes?|no[- ]?code|grapesjs"
+            r"|(?:frontend|screens?|pages?|layouts?|dashboards?)\b.{0,30}\b(?:design|create|build|diagram)"
+            r"|(?:create|build|design)\b.{0,30}\b(?:frontend|screens?|pages?|layouts?))\b",
+            re.I,
+        ),
+    ),
     # ── Component / Deployment Diagram (diagram-naming phrases only, see
     #    KEYWORD_TARGETS; these add the plural / "uml" spellings) ──
-    ("ComponentDiagram", re.compile(
-        r"\b(?:uml\s+)?components?\s+(?:diagram|model)s?\b", re.I)),
-    ("DeploymentDiagram", re.compile(
-        r"\b(?:uml\s+)?deployments?\s+(?:diagram|model)s?\b", re.I)),
-
+    ("ComponentDiagram", re.compile(r"\b(?:uml\s+)?components?\s+(?:diagram|model)s?\b", re.I)),
+    ("DeploymentDiagram", re.compile(r"\b(?:uml\s+)?deployments?\s+(?:diagram|model)s?\b", re.I)),
     # ── Class Diagram (structural vocabulary — checked last among specifics) ──
     # Either a strong standalone signal (structural, domain model) or
     # class/entity co-occurring with attribute/method/relationship.
-    ("ClassDiagram", re.compile(
-        r"\b(?:structural|domain\s+model|business\s+model|system\s+model"
-        r"|(?:class(?:es)?|entit(?:y|ies))\b.{0,40}\b(?:attributes?|methods?|relationships?|associations?|inheritance)"
-        r"|(?:attributes?|methods?|relationships?|associations?|inheritance)\b.{0,40}\b(?:class(?:es)?|entit(?:y|ies)))\b",
-        re.I)),
+    (
+        "ClassDiagram",
+        re.compile(
+            r"\b(?:structural|domain\s+model|business\s+model|system\s+model"
+            r"|(?:class(?:es)?|entit(?:y|ies))\b.{0,40}\b(?:attributes?|methods?|relationships?|associations?|inheritance)"
+            r"|(?:attributes?|methods?|relationships?|associations?|inheritance)\b.{0,40}\b(?:class(?:es)?|entit(?:y|ies)))\b",
+            re.I,
+        ),
+    ),
 ]
 
 
@@ -325,7 +345,8 @@ def determine_target_diagram_types(
         if keyword_primary and keyword_primary != llm_target_type:
             logger.info(
                 "[diagram-target] LLM=%s keyword=%s -> using LLM",
-                llm_target_type, keyword_primary,
+                llm_target_type,
+                keyword_primary,
             )
         # Only diagrams the message explicitly NAMES contribute ADDITIONAL
         # targets ("a class diagram and a state machine"); the LLM verdict
@@ -374,9 +395,7 @@ def resolve_diagram_id(request: AssistantRequest, target_diagram_type: str) -> s
     if isinstance(target_diagram, list):
         # Multi-tab: use the active index for this type, fall back to first entry.
         idx = (
-            request.context.get_active_index(target_diagram_type)
-            if hasattr(request.context, "get_active_index")
-            else 0
+            request.context.get_active_index(target_diagram_type) if hasattr(request.context, "get_active_index") else 0
         )
         # Try the active index first.
         if 0 <= idx < len(target_diagram) and isinstance(target_diagram[idx], dict):

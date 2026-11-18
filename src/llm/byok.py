@@ -115,20 +115,19 @@ class BYOKError(RuntimeError):
 USER_MODEL = "user"
 
 _PROVIDER_TIER_MODELS = {
-    "openai":    {"large": "gpt-6-sol",            "small": "gpt-6-luna",
-                  "vision": USER_MODEL},
-    "anthropic": {"large": "claude-sonnet-5-5",    "small": "claude-haiku-5-5",
-                  "vision": USER_MODEL},
-    "mistral":   {"large": "mistral-large-latest", "small": "mistral-small-latest",
-                  "vision": "mistral-large-latest"},
+    "openai": {"large": "gpt-6-sol", "small": "gpt-6-luna", "vision": USER_MODEL},
+    "anthropic": {"large": "claude-sonnet-5-5", "small": "claude-haiku-5-5", "vision": USER_MODEL},
+    "mistral": {"large": "mistral-large-latest", "small": "mistral-small-latest", "vision": "mistral-large-latest"},
     # One small-activation MoE serves both tiers (BESSER's Nebius default).
-    "nebius":    {"large": "Qwen/Qwen3-30B-A3B-Instruct-2507",
-                  "small": "Qwen/Qwen3-30B-A3B-Instruct-2507"},
+    "nebius": {"large": "Qwen/Qwen3-30B-A3B-Instruct-2507", "small": "Qwen/Qwen3-30B-A3B-Instruct-2507"},
 }
 
 
 def _image_model(
-    provider: str, base_url: str | None, requested_model: str | None, user_model: str | None,
+    provider: str,
+    base_url: str | None,
+    requested_model: str | None,
+    user_model: str | None,
 ) -> str | None:
     """The model a call with images requesting *requested_model* runs on, or
     ``None`` when the key cannot take it (see ``vision`` above)."""
@@ -177,6 +176,7 @@ def resolve_model(
 # Per-request config + context variable
 # ---------------------------------------------------------------------------
 
+
 def _allow_custom_base_url() -> bool:
     """Whether a per-request BYOK ``base_url`` (the local provider) is allowed.
 
@@ -208,11 +208,12 @@ def set_current(
         # A gateway of the deployment's model catalog (e.g. 'pia'): the
         # operator's endpoint, so no SSRF gate and any request URL is ignored.
         cfg = BYOKConfig(
-            provider="openai", api_key=key,
-            model=(model or "").strip() or None, base_url=gateway,
+            provider="openai",
+            api_key=key,
+            model=(model or "").strip() or None,
+            base_url=gateway,
         )
-        logger.info("BYOK active for this request (gateway %s): %s",
-                    provider_norm, cfg.redacted())
+        logger.info("BYOK active for this request (gateway %s): %s", provider_norm, cfg.redacted())
         return current_byok.set(cfg)
     if not key or provider_norm not in SUPPORTED_PROVIDERS:
         if key and provider_norm and provider_norm not in SUPPORTED_PROVIDERS:
@@ -278,9 +279,7 @@ _EXHAUSTED_TEXTS = ("credit balance is too low", "reached your specified api usa
 
 def _account_exhausted(error: BaseException) -> bool:
     text = str(error).lower()
-    return _permanent_error_code(error) in _EXHAUSTED_CODES or any(
-        words in text for words in _EXHAUSTED_TEXTS
-    )
+    return _permanent_error_code(error) in _EXHAUSTED_CODES or any(words in text for words in _EXHAUSTED_TEXTS)
 
 
 def user_key_fault(error: BaseException | None) -> KeyFault | None:
@@ -300,6 +299,7 @@ def user_key_fault(error: BaseException | None) -> KeyFault | None:
 # ---------------------------------------------------------------------------
 # Per-request multi-provider client
 # ---------------------------------------------------------------------------
+
 
 class BYOKClient:
     """A per-request LLM client for one of the three supported providers.
@@ -327,9 +327,7 @@ class BYOKClient:
             try:
                 from openai import OpenAI
             except ImportError as exc:  # pragma: no cover - openai is a hard dep
-                raise BYOKError(
-                    "The 'openai' SDK is required for OpenAI/Mistral BYOK."
-                ) from exc
+                raise BYOKError("The 'openai' SDK is required for OpenAI/Mistral BYOK.") from exc
             client_kwargs = {"api_key": api_key, "timeout": _SDK_TIMEOUT_SECONDS}
             if base_url:
                 # A catalog gateway (e.g. PIA) or the 'local' provider: a
@@ -393,7 +391,14 @@ class BYOKClient:
         else:
             target = resolve_model(self.provider, model, self._user_model)
         return self._call(
-            prompt, target, json_mode, temperature, reasoning_effort, max_tokens, system, images,
+            prompt,
+            target,
+            json_mode,
+            temperature,
+            reasoning_effort,
+            max_tokens,
+            system,
+            images,
         )
 
     @property
@@ -413,7 +418,15 @@ class BYOKClient:
     ) -> str:
         """One JSON-mode image call on :attr:`vision_model` (callers check it is set)."""
         return self._call(
-            prompt, self.vision_model, True, temperature, None, max_tokens, None, images, timeout,
+            prompt,
+            self.vision_model,
+            True,
+            temperature,
+            None,
+            max_tokens,
+            None,
+            images,
+            timeout,
         )
 
     def _call(
@@ -435,7 +448,14 @@ class BYOKClient:
         if system:
             prompt = f"{system}\n{prompt}"
         return self._openai_call(
-            prompt, target, json_mode, temp, reasoning_effort, cap, images, timeout,
+            prompt,
+            target,
+            json_mode,
+            temp,
+            reasoning_effort,
+            cap,
+            images,
+            timeout,
         )
 
     # -- provider implementations ------------------------------------------
@@ -477,6 +497,7 @@ class BYOKClient:
         if not completion.choices:
             return ""
         from common.errors import raise_if_openai_refusal
+
         raise_if_openai_refusal(completion.choices[0])
         return completion.choices[0].message.content or ""
 
@@ -492,10 +513,7 @@ class BYOKClient:
     ) -> str:
         content = prompt
         if json_mode:
-            content = (
-                prompt
-                + "\n\nReturn ONLY valid JSON. No markdown code fences, no prose."
-            )
+            content = prompt + "\n\nReturn ONLY valid JSON. No markdown code fences, no prose."
         kwargs = {
             "model": model,
             "max_tokens": max_tokens,
@@ -516,6 +534,7 @@ class BYOKClient:
         message = self._client.messages.create(**kwargs)
         self._track_anthropic(getattr(message, "usage", None), model)
         from common.errors import raise_if_anthropic_refusal
+
         raise_if_anthropic_refusal(message)
         text = "".join(
             getattr(block, "text", "")

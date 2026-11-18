@@ -167,7 +167,7 @@ def conversion_prompt(source_label: str, target_diagram_type: str) -> str:
         "1. Extract ALL relevant elements from the source content\n"
         "2. Use proper type names: String, int, boolean, double, Date, float, long\n"
         "3. Return ONLY valid JSON, no explanations or markdown\n"
-        "4. The \"diagramType\" field MUST be included and set correctly\n"
+        '4. The "diagramType" field MUST be included and set correctly\n'
     )
 
 
@@ -196,7 +196,7 @@ def auto_detect_prompt(source_label: str) -> str:
         "- ObjectDiagram: specific instances with concrete values (e.g., 'user1 : User, name=\"Alice\"')\n"
         "- AgentDiagram: chatbot flows, intent-response patterns, conversational AI\n\n"
         "IMPORTANT RULES:\n"
-        "1. You MUST include the \"diagramType\" field in your response\n"
+        '1. You MUST include the "diagramType" field in your response\n'
         "2. Extract ALL relevant elements from the source content\n"
         "3. Use proper type names: String, int, boolean, double, Date, float, long\n"
         "4. Return ONLY valid JSON, no explanations or markdown\n"
@@ -212,7 +212,7 @@ def image_prompt(target_diagram_type: str) -> str:
         f"and convert it into a structured JSON specification.\n\n"
         f"Return ONLY a JSON object with this exact structure:\n{schema}\n\n"
         "IMPORTANT: Extract EVERY element visible in the diagram. "
-        "Keep names exactly as shown. Include the \"diagramType\" field. "
+        'Keep names exactly as shown. Include the "diagramType" field. '
         "Return ONLY valid JSON."
     )
 
@@ -223,8 +223,9 @@ def auto_detect_image_prompt(detect_mockup: bool, mockup_type: str) -> str:
     mockup_rule = (
         "If the image is not a diagram but a user interface (a screenshot, mockup, "
         "wireframe or sketch of a web page or app screen), return exactly "
-        f"{{\"diagramType\": \"{mockup_type}\"}} and nothing else.\n\n"
-        if detect_mockup else ""
+        f'{{"diagramType": "{mockup_type}"}} and nothing else.\n\n'
+        if detect_mockup
+        else ""
     )
     subject = "this image" if detect_mockup else "this image of a UML diagram"
     return (
@@ -234,7 +235,7 @@ def auto_detect_image_prompt(detect_mockup: bool, mockup_type: str) -> str:
         "into the matching JSON format.\n\n"
         f"Supported formats:\n{ALL_SCHEMAS}\n\n"
         "IMPORTANT:\n"
-        "1. Include the \"diagramType\" field matching the diagram you see\n"
+        '1. Include the "diagramType" field matching the diagram you see\n'
         "2. Extract EVERY element visible in the diagram\n"
         "3. Keep names exactly as shown\n"
         "4. Return ONLY valid JSON, no explanations\n"

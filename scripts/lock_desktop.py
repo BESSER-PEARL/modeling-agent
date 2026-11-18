@@ -85,12 +85,24 @@ def compile_lock(with_tensorflow: bool, output: Path, *, upgrade: bool = False) 
     command = "python scripts/lock_desktop.py" + (" --tensorflow" if with_tensorflow else "")
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "requirements-desktop.in"
-        source.write_text(desktop_requirements(REQUIREMENTS.read_text(encoding="utf-8"), with_tensorflow),
-                          encoding="utf-8")
+        source.write_text(
+            desktop_requirements(REQUIREMENTS.read_text(encoding="utf-8"), with_tensorflow), encoding="utf-8"
+        )
         args = [
-            uv, "pip", "compile", str(source), "--output-file", str(output),
-            "--universal", "--python-version", PYTHON_VERSION, "--generate-hashes",
-            "--no-annotate", "--quiet", "--custom-compile-command", command,
+            uv,
+            "pip",
+            "compile",
+            str(source),
+            "--output-file",
+            str(output),
+            "--universal",
+            "--python-version",
+            PYTHON_VERSION,
+            "--generate-hashes",
+            "--no-annotate",
+            "--quiet",
+            "--custom-compile-command",
+            command,
         ]
         for name in sorted(EXCLUDED):
             args += ["--no-emit-package", name]
@@ -124,8 +136,11 @@ def main(argv: list[str] | None = None) -> int:
             compile_lock(with_tf, fresh)
             old, new = lock.read_text(encoding="utf-8"), fresh.read_text(encoding="utf-8")
         if old != new:
-            diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
-                                                f"{lock.name} (committed)", f"{lock.name} (fresh)", n=0))
+            diff = "".join(
+                difflib.unified_diff(
+                    old.splitlines(True), new.splitlines(True), f"{lock.name} (committed)", f"{lock.name} (fresh)", n=0
+                )
+            )
             stale.append(f"{lock.name} is stale:\n{diff[:4000]}")
     if stale:
         print("\n".join(stale))

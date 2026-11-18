@@ -109,7 +109,8 @@ class WorkspaceContext(_WireModel):
     """``context`` of a ``user_message``: the editor's workspace."""
 
     active_diagram_type: str | None = Field(
-        None, description="Active tab's diagram type; one outside DiagramType is read as ClassDiagram.",
+        None,
+        description="Active tab's diagram type; one outside DiagramType is read as ClassDiagram.",
     )
     active_diagram_id: str | None = None
     active_model: Any | None = Field(
@@ -158,7 +159,8 @@ class UserMessagePayload(_WireModel):
     context: WorkspaceContext | None = None
     attachments: list[FileAttachmentPayload] | None = None
     recent_history: list[HistoryTurn] | None = Field(
-        None, description="Sent on the first message after a (re)connect; at most 20 turns of 4,000 characters.",
+        None,
+        description="Sent on the first message after a (re)connect; at most 20 turns of 4,000 characters.",
     )
     # frontend_event
     event_type: str | None = Field(None, description="frontend_event: e.g. generator_result.")
@@ -166,7 +168,8 @@ class UserMessagePayload(_WireModel):
     metadata: JsonObject | None = Field(None, description="frontend_event: the action's result details.")
     # replay_last_response
     applied_seqs: list[int] | None = Field(
-        None, description="replay_last_response: the replySeq values of turnId the client already applied.",
+        None,
+        description="replay_last_response: the replySeq values of turnId the client already applied.",
     )
 
 
@@ -197,7 +200,8 @@ class _Frame(_OutboundModel):
     turn_id: str | None = Field(None, description="Echo of the request's turnId.")
     reply_seq: int | None = Field(None, description="Per-turn frame counter, from 1.")
     protocol_version: str | None = Field(
-        None, description="The agent's PROTOCOL_VERSION, on the first frame (replySeq 1) of a turn.",
+        None,
+        description="The agent's PROTOCOL_VERSION, on the first frame (replySeq 1) of a turn.",
     )
 
 
@@ -229,7 +233,7 @@ class AgentError(_Reply):
     engine_status: EngineStatus | None = Field(
         None,
         description="Set when the assistant engine (the user's installed AI CLI) needs the user: show the "
-        "engine's own action (install it, sign it in, wait for its limit), not \"Add your API key\". "
+        'engine\'s own action (install it, sign it in, wait for its limit), not "Add your API key". '
         "errorCode stays auth_error / rate_limit for older editors.",
     )
     engine: EngineName | None = Field(None, description="The engine engineStatus is about.")
@@ -338,7 +342,22 @@ class OutboundEnvelope(_WireModel):
 
 
 OutboundMessage = Annotated[
-    AssistantMessage | AgentError | InjectElement | InjectCompleteSystem | ModifyModel | CreateDiagramTab | TriggerGenerator | TriggerSmartGenerator | TriggerGithubImport | TriggerExport | TriggerDeploy | AutoGenerateGui | Progress | StreamStart | StreamChunk | StreamDone,
+    AssistantMessage
+    | AgentError
+    | InjectElement
+    | InjectCompleteSystem
+    | ModifyModel
+    | CreateDiagramTab
+    | TriggerGenerator
+    | TriggerSmartGenerator
+    | TriggerGithubImport
+    | TriggerExport
+    | TriggerDeploy
+    | AutoGenerateGui
+    | Progress
+    | StreamStart
+    | StreamChunk
+    | StreamDone,
     Field(discriminator="action"),
 ]
 

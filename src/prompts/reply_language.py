@@ -4,7 +4,7 @@
 def translation_prompt(language: str) -> str:
     """The instructions; the caller appends the JSON ``{"texts": [...]}`` to translate."""
     return (
-        f"Translate each string in \"texts\" from English into {language}. "
+        f'Translate each string in "texts" from English into {language}. '
         "They are messages and button labels of a software-modeling assistant. Rules:\n"
         "- Keep markdown exactly: line breaks, bullets, **bold** and *italic* markers.\n"
         "- Keep unchanged: anything in backticks, link targets in (...) such as "

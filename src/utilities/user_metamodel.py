@@ -55,10 +55,7 @@ def load_user_metamodel() -> dict[str, Any]:
         with open(_METAMODEL_PATH, encoding="utf-8") as fh:
             data = json.load(fh)
         if not isinstance(data, dict) or not isinstance(data.get("elements"), dict):
-            logger.error(
-                "[UserMetamodel] Bundled metamodel has unexpected shape; "
-                "using empty catalog."
-            )
+            logger.error("[UserMetamodel] Bundled metamodel has unexpected shape; using empty catalog.")
             data = {"elements": {}, "relationships": {}}
     except (OSError, json.JSONDecodeError) as exc:
         logger.error(f"[UserMetamodel] Failed to load bundled metamodel: {exc}")
@@ -95,6 +92,7 @@ def load_user_metamodel_semantics() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Metamodel guide (grounding text for natural-language explanations)
 # ---------------------------------------------------------------------------
+
 
 def _build_catalog(
     metamodel: dict[str, Any],
@@ -145,9 +143,7 @@ def _build_catalog(
             for cid in el.get("attributes", []) or []:
                 child = elements.get(cid)
                 if isinstance(child, dict) and child.get("type") == "ClassAttribute":
-                    attrs.append(
-                        (str(child.get("name", "")).strip(), str(child.get("attributeType", "")).strip())
-                    )
+                    attrs.append((str(child.get("name", "")).strip(), str(child.get("attributeType", "")).strip()))
             classes[name] = attrs
 
     # Undirected association adjacency (endpoint multiplicity kept per side),
@@ -260,7 +256,7 @@ def format_user_metamodel_guide() -> str:
     lines.append("")
     lines.append(
         "Note: each attribute row is a matching CRITERION with a comparison operator "
-        "(<, <=, ==, >=, >), e.g. \"age >= 18\" or \"level == B2\" — not a fixed value. "
+        '(<, <=, ==, >=, >), e.g. "age >= 18" or "level == B2" — not a fixed value. '
         "A profile represents a GROUP of target users, not one individual."
     )
 

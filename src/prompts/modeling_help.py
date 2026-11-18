@@ -6,9 +6,9 @@ from typing import Any
 def _expert_help_prompt(message: str, expert: str, editor: str, knowledge: str, advice: str) -> str:
     """The frame shared by the per-editor help prompts: who answers, for which editor, what it knows."""
     return (
-        f'You are an expert {expert}. '
+        f"You are an expert {expert}. "
         f'The user asked: "{message}"\n\n'
-        f'They are working with the {editor} editor.\n\n'
+        f"They are working with the {editor} editor.\n\n"
         "You have deep knowledge of:\n"
         f"{knowledge}\n\n"
         f"{advice}\n\n"
@@ -96,9 +96,9 @@ def quantum_help_prompt(message: str) -> str:
 
 def generic_help_prompt(message: str, diagram_info: dict[str, Any]) -> str:
     return (
-        f'You are an expert modeling assistant working with {diagram_info["name"]}. '
+        f"You are an expert modeling assistant working with {diagram_info['name']}. "
         f'The user asked: "{message}"\n\n'
-        f'Current diagram type: {diagram_info["name"]} - {diagram_info["description"]}\n\n'
+        f"Current diagram type: {diagram_info['name']} - {diagram_info['description']}\n\n"
         "Provide helpful, practical advice about modeling for this diagram type. "
         "If they're asking about concepts, explain them clearly. "
         "If they want to create something, guide them on how to express their requirements.\n\n"
@@ -137,6 +137,6 @@ def user_profile_help_prompt(message: str, guide: str) -> str:
         "- Remember attribute rows are matching CRITERIA with a comparison "
         "operator, not fixed values.\n\n"
         "Keep the answer concise and well-formatted in Markdown. Where useful, "
-        "tell them they can ask you to build it (e.g. \"create a profile for a "
-        "user older than 65 with a sight disability\")."
+        'tell them they can ask you to build it (e.g. "create a profile for a '
+        'user older than 65 with a sight disability").'
     )

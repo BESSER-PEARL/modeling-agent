@@ -105,12 +105,14 @@ def _listed_cost_table(model: str) -> dict[str, float] | None:
         row = table.get(prefix + model)
         # Image and embedding rows list no output price, so no chat rate either.
         if row and None not in (row.get("input_cost_per_token"), row.get("output_cost_per_token")):
-            return _per_1k({
-                "input": _per_million(row["input_cost_per_token"]),
-                "output": _per_million(row["output_cost_per_token"]),
-                "cache_read": _per_million(row.get("cache_read_input_token_cost")),
-                "cache_write": _per_million(row.get("cache_creation_input_token_cost")),
-            })
+            return _per_1k(
+                {
+                    "input": _per_million(row["input_cost_per_token"]),
+                    "output": _per_million(row["output_cost_per_token"]),
+                    "cache_read": _per_million(row.get("cache_read_input_token_cost")),
+                    "cache_write": _per_million(row.get("cache_creation_input_token_cost")),
+                }
+            )
     rates = _UNPUBLISHED.get(model)
     return _per_1k(rates) if rates else None
 
@@ -181,13 +183,16 @@ def _warn_unknown_model(model: str) -> None:
         "No price for model %r; reported costs for it are estimated from placeholder "
         "pricing (%s/1K prompt, %s/1K completion). Price it in the model catalog "
         "(BESSER_MODEL_CATALOG).",
-        model, _DEFAULT_COST["prompt"], _DEFAULT_COST["completion"],
+        model,
+        _DEFAULT_COST["prompt"],
+        _DEFAULT_COST["completion"],
     )
 
 
 @dataclass
 class _UsageBucket:
     """Accumulates token counts and cost for a scope (global or session)."""
+
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
@@ -238,8 +243,8 @@ class TokenTracker:
         cost = (
             (uncached / 1000) * cost_table["prompt"]
             + (cached_prompt_tokens / 1000) * cost_table.get("cached", cost_table["prompt"])
-            + (cache_write_tokens / 1000) * cost_table.get(
-                "cache_write", cost_table["prompt"] * _CACHE_WRITE_MULTIPLIER)
+            + (cache_write_tokens / 1000)
+            * cost_table.get("cache_write", cost_table["prompt"] * _CACHE_WRITE_MULTIPLIER)
             + (completion_tokens / 1000) * cost_table["completion"]
         )
 
@@ -270,20 +275,19 @@ class TokenTracker:
                 if cached:
                     bucket.cache_hits += 1
 
-            log_summary = (
-                _SUMMARY_INTERVAL_SECONDS > 0
-                and now - self._last_summary_ts >= _SUMMARY_INTERVAL_SECONDS
-            )
+            log_summary = _SUMMARY_INTERVAL_SECONDS > 0 and now - self._last_summary_ts >= _SUMMARY_INTERVAL_SECONDS
             if log_summary:
                 self._last_summary_ts = now
 
         if log_summary:
             g = self.summary()
             logger.info(
-                "[TokenTracker] totals since start: calls=%d prompt=%d (cached=%d) "
-                "completion=%d est_cost=$%.4f",
-                g["call_count"], g["prompt_tokens"], g["cached_prompt_tokens"],
-                g["completion_tokens"], g["estimated_cost_usd"],
+                "[TokenTracker] totals since start: calls=%d prompt=%d (cached=%d) completion=%d est_cost=$%.4f",
+                g["call_count"],
+                g["prompt_tokens"],
+                g["cached_prompt_tokens"],
+                g["completion_tokens"],
+                g["estimated_cost_usd"],
             )
 
         logger.debug(

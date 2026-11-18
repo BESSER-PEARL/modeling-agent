@@ -67,8 +67,7 @@ def layout_agent_single(
     else:
         pref_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2)
     pref_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=pref_x, preferred_y=pref_y)
+    x, y = _find_free_position(width, height, occupied, preferred_x=pref_x, preferred_y=pref_y)
     spec["position"] = {"x": x, "y": y}
     return spec
 
@@ -252,11 +251,16 @@ def layout_agent_system(
 
         # Run Sugiyama phases on the state subgraph
         _sugiyama_remove_cycles(
-            state_names, state_successors, state_predecessors, state_edges,
+            state_names,
+            state_successors,
+            state_predecessors,
+            state_edges,
         )
 
         state_layer = _sugiyama_assign_layers(
-            state_names, state_successors, state_predecessors,
+            state_names,
+            state_successors,
+            state_predecessors,
         )
 
         # If there is an initial state, force it to layer 0
@@ -276,14 +280,20 @@ def layout_agent_system(
 
         # Crossing minimization
         state_layers = _sugiyama_minimize_crossings(
-            state_layers, state_successors, state_predecessors,
-            parent_of={}, num_sweeps=8,
+            state_layers,
+            state_successors,
+            state_predecessors,
+            parent_of={},
+            num_sweeps=8,
         )
 
         # Coordinate assignment
         default_state_size = (AGENT_STATE_WIDTH, AGENT_NODE_MIN_HEIGHT)
         band2_positions = _sugiyama_assign_coordinates(
-            state_layers, sizes, parent_of={}, owner_of={},
+            state_layers,
+            sizes,
+            parent_of={},
+            owner_of={},
             default_size=default_state_size,
             successors=state_successors,
             predecessors=state_predecessors,
@@ -355,8 +365,11 @@ def layout_agent_system(
         w, h = sizes.get(name, default_size)
         if has_preexisting:
             x, y = _find_free_position(
-                w, h, occupied,
-                preferred_x=px, preferred_y=py,
+                w,
+                h,
+                occupied,
+                preferred_x=px,
+                preferred_y=py,
                 canvas_bounds=canvas_bounds,
             )
         else:
@@ -367,8 +380,7 @@ def layout_agent_system(
     # --- Compute transition directions ---
     _compute_edge_directions(
         agent_transitions,
-        {name: (spec.get("position", {}), sizes.get(name, default_size))
-         for name, spec in element_lookup.items()},
+        {name: (spec.get("position", {}), sizes.get(name, default_size)) for name, spec in element_lookup.items()},
     )
 
     return system_spec

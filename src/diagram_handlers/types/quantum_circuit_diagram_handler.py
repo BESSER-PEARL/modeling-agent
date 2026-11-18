@@ -34,22 +34,19 @@ GATE_SYMBOLS = {
     "MEASURE_X": "Measure X",
     "MEASURE_Y": "Measure Y",
     # CONTROL → "•" and ANTI_CONTROL → "◦" handled in _operation_to_placements
-
     # ---- Half Turns ----
     "H": "H",
     "X": "X",
     "Y": "Y",
     "Z": "Z",
     "SWAP": "Swap",
-
     # ---- Quarter Turns ----
-    "S": "S",                   # SGate type='Z^½', serialised via label fallback
+    "S": "S",  # SGate type='Z^½', serialised via label fallback
     "S_DAG": "Z^-½",
-    "V": "V",                   # VGate type='X^½', serialised via label fallback
+    "V": "V",  # VGate type='X^½', serialised via label fallback
     "V_DAG": "X^-½",
     "SQRT_Y": "Y^½",
     "SQRT_Y_DAG": "Y^-½",
-
     # ---- Eighth Turns ----
     "T": "Z^¼",
     "T_DAG": "Z^-¼",
@@ -57,7 +54,6 @@ GATE_SYMBOLS = {
     "SQRT_SQRT_X_DAG": "X^-¼",
     "SQRT_SQRT_Y": "Y^¼",
     "SQRT_SQRT_Y_DAG": "Y^-¼",
-
     # ---- Spinning (time-dependent) ----
     "Z_POW_T": "Z^t",
     "Z_POW_NEG_T": "Z^-t",
@@ -65,7 +61,6 @@ GATE_SYMBOLS = {
     "Y_POW_NEG_T": "Y^-t",
     "X_POW_T": "X^t",
     "X_POW_NEG_T": "X^-t",
-
     # ---- Parametrized Rotations ----
     "X_POW": "X^t",
     "Y_POW": "Y^t",
@@ -73,7 +68,6 @@ GATE_SYMBOLS = {
     "EXP_X": "Exp(-iXt)",
     "EXP_Y": "Exp(-iYt)",
     "EXP_Z": "Exp(-iZt)",
-
     # ---- Frequency ----
     "QFT": "QFT",
     "QFT_DAG": "QFT†",
@@ -81,7 +75,6 @@ GATE_SYMBOLS = {
     "PHASE_GRADIENT_DAG": "Grad†",
     "PHASE_GRADIENT_INV": "Grad⁻¹",
     "PHASE_GRADIENT_INV_DAG": "Grad⁻¹†",
-
     # ---- Arithmetic ----
     "INC": "+=1",
     "DEC": "-=1",
@@ -91,7 +84,6 @@ GATE_SYMBOLS = {
     "ADD_AB": "+AB",
     "SUB_AB": "-AB",
     "MUL_INV": "×A⁻¹",
-
     # ---- Modular Arithmetic ----
     "MOD_ADD": "+A mod R",
     "MOD_SUB": "-A mod R",
@@ -101,7 +93,6 @@ GATE_SYMBOLS = {
     "MOD_DEC": "-1 mod R",
     "MOD_MUL_B": "*B mod R",
     "MOD_MUL_B_INV": "*B A⁻¹ mod R",
-
     # ---- Compare / Logic ----
     "COMPARE": "A < B",
     "GREATER_THAN": "A > B",
@@ -115,21 +106,18 @@ GATE_SYMBOLS = {
     "COUNT_1S": "Count 1s",
     "CYCLE_BITS": "Cycle",
     "XOR": "⊕",
-
     # ---- Order ----
     "REVERSE_BITS": "Reverse",
     "ROTATE_BITS_LEFT": "<<",
     "ROTATE_BITS_RIGHT": ">>",
     # INTERLEAVE / DEINTERLEAVE → "<<N" handled in _operation_to_placements
-
     # ---- Scalar ----
-    "ONE": "1",              # string "1", distinct from integer 1 (empty)
+    "ONE": "1",  # string "1", distinct from integer 1 (empty)
     "MINUS_ONE": "-1",
     "PHASE_I": "i",
     "PHASE_MINUS_I": "-i",
     "PHASE_SQRT_I": "√i",
     "PHASE_SQRT_MINUS_I": "√-i",
-
     # ---- Displays ----
     "PROB": "Chance",
     "AMPLITUDE": "Amps",
@@ -140,20 +128,43 @@ GATE_SYMBOLS = {
 # Default heights for multi-qubit gates (height > 1).
 MULTI_QUBIT_HEIGHTS: dict[str, int] = {
     "SWAP": 2,
-    "QFT": 2, "QFT_DAG": 2,
-    "PHASE_GRADIENT": 2, "PHASE_GRADIENT_DAG": 2,
-    "PHASE_GRADIENT_INV": 2, "PHASE_GRADIENT_INV_DAG": 2,
-    "ADD": 2, "SUB": 2, "MUL": 2, "MUL_INV": 2,
-    "ADD_AB": 3, "SUB_AB": 3,
-    "MOD_ADD": 2, "MOD_SUB": 2, "MOD_MUL": 2, "MOD_INV_MUL": 2,
-    "MOD_INC": 2, "MOD_DEC": 2,
-    "MOD_MUL_B": 3, "MOD_MUL_B_INV": 3,
-    "COMPARE": 2, "GREATER_THAN": 2, "LESS_EQUAL": 2, "GREATER_EQUAL": 2,
-    "EQUAL": 2, "NOT_EQUAL": 2,
-    "COUNT_1S": 2, "CYCLE_BITS": 2, "XOR": 2,
-    "REVERSE_BITS": 2, "ROTATE_BITS_LEFT": 2, "ROTATE_BITS_RIGHT": 2,
-    "INTERLEAVE": 6, "DEINTERLEAVE": 6,
-    "FUNCTION": 2, "ORACLE": 2, "UNITARY": 2,
+    "QFT": 2,
+    "QFT_DAG": 2,
+    "PHASE_GRADIENT": 2,
+    "PHASE_GRADIENT_DAG": 2,
+    "PHASE_GRADIENT_INV": 2,
+    "PHASE_GRADIENT_INV_DAG": 2,
+    "ADD": 2,
+    "SUB": 2,
+    "MUL": 2,
+    "MUL_INV": 2,
+    "ADD_AB": 3,
+    "SUB_AB": 3,
+    "MOD_ADD": 2,
+    "MOD_SUB": 2,
+    "MOD_MUL": 2,
+    "MOD_INV_MUL": 2,
+    "MOD_INC": 2,
+    "MOD_DEC": 2,
+    "MOD_MUL_B": 3,
+    "MOD_MUL_B_INV": 3,
+    "COMPARE": 2,
+    "GREATER_THAN": 2,
+    "LESS_EQUAL": 2,
+    "GREATER_EQUAL": 2,
+    "EQUAL": 2,
+    "NOT_EQUAL": 2,
+    "COUNT_1S": 2,
+    "CYCLE_BITS": 2,
+    "XOR": 2,
+    "REVERSE_BITS": 2,
+    "ROTATE_BITS_LEFT": 2,
+    "ROTATE_BITS_RIGHT": 2,
+    "INTERLEAVE": 6,
+    "DEINTERLEAVE": 6,
+    "FUNCTION": 2,
+    "ORACLE": 2,
+    "UNITARY": 2,
 }
 
 # Gate types that use the __FUNC__ serialization prefix.
@@ -217,37 +228,65 @@ def _normalize_quantum_model(candidate: dict[str, Any] | None) -> dict[str, Any]
 
 _GATE_ALIASES: dict[str, str] = {
     # Controlled gates
-    "CX": "CNOT", "CNOT": "CNOT",
-    "CZ": "CZ", "CONTROLLED_Z": "CZ",
-    "CY": "CY", "CONTROLLED_Y": "CY",
-    "SWAP_PAIR": "SWAP_PAIR", "SWAP2": "SWAP_PAIR",
-    "TOFFOLI": "TOFFOLI", "CCX": "TOFFOLI", "CCNOT": "TOFFOLI",
+    "CX": "CNOT",
+    "CNOT": "CNOT",
+    "CZ": "CZ",
+    "CONTROLLED_Z": "CZ",
+    "CY": "CY",
+    "CONTROLLED_Y": "CY",
+    "SWAP_PAIR": "SWAP_PAIR",
+    "SWAP2": "SWAP_PAIR",
+    "TOFFOLI": "TOFFOLI",
+    "CCX": "TOFFOLI",
+    "CCNOT": "TOFFOLI",
     # Common readable aliases → canonical names
     "HADAMARD": "H",
-    "NOT": "X", "PAULI_X": "X", "BIT_FLIP": "X",
+    "NOT": "X",
+    "PAULI_X": "X",
+    "BIT_FLIP": "X",
     "PAULI_Y": "Y",
-    "PAULI_Z": "Z", "PHASE_FLIP": "Z",
-    "S_GATE": "S", "PHASE_90": "S", "SQRT_Z": "S",
-    "S_DAGGER": "S_DAG", "SDG": "S_DAG",
-    "SQRT_X": "V", "V_GATE": "V",
-    "V_DAGGER": "V_DAG", "VDG": "V_DAG",
+    "PAULI_Z": "Z",
+    "PHASE_FLIP": "Z",
+    "S_GATE": "S",
+    "PHASE_90": "S",
+    "SQRT_Z": "S",
+    "S_DAGGER": "S_DAG",
+    "SDG": "S_DAG",
+    "SQRT_X": "V",
+    "V_GATE": "V",
+    "V_DAGGER": "V_DAG",
+    "VDG": "V_DAG",
     "SQRT_Y_DAGGER": "SQRT_Y_DAG",
-    "T_GATE": "T", "PHASE_45": "T",
-    "T_DAGGER": "T_DAG", "TDG": "T_DAG",
-    "RX": "X_POW", "RY": "Y_POW", "RZ": "Z_POW",
+    "T_GATE": "T",
+    "PHASE_45": "T",
+    "T_DAGGER": "T_DAG",
+    "TDG": "T_DAG",
+    "RX": "X_POW",
+    "RY": "Y_POW",
+    "RZ": "Z_POW",
     "QUANTUM_FOURIER_TRANSFORM": "QFT",
-    "QFT_DAGGER": "QFT_DAG", "INVERSE_QFT": "QFT_DAG", "IQFT": "QFT_DAG",
+    "QFT_DAGGER": "QFT_DAG",
+    "INVERSE_QFT": "QFT_DAG",
+    "IQFT": "QFT_DAG",
     "GRAD": "PHASE_GRADIENT",
-    "INCREMENT": "INC", "DECREMENT": "DEC",
-    "ADDITION": "ADD", "SUBTRACT": "SUB", "SUBTRACTION": "SUB",
-    "MULTIPLY": "MUL", "MULTIPLICATION": "MUL",
+    "INCREMENT": "INC",
+    "DECREMENT": "DEC",
+    "ADDITION": "ADD",
+    "SUBTRACT": "SUB",
+    "SUBTRACTION": "SUB",
+    "MULTIPLY": "MUL",
+    "MULTIPLICATION": "MUL",
     "LESS_THAN": "COMPARE",
     "REVERSE": "REVERSE_BITS",
-    "ROL": "ROTATE_BITS_LEFT", "ROR": "ROTATE_BITS_RIGHT",
+    "ROL": "ROTATE_BITS_LEFT",
+    "ROR": "ROTATE_BITS_RIGHT",
     "IDENTITY_SCALAR": "ONE",
-    "CHANCE": "PROB", "AMPS": "AMPLITUDE",
-    "MEAS": "MEASURE", "MEASUREMENT": "MEASURE",
-    "CTRL": "CONTROL", "ANTI_CTRL": "ANTI_CONTROL",
+    "CHANCE": "PROB",
+    "AMPS": "AMPLITUDE",
+    "MEAS": "MEASURE",
+    "MEASUREMENT": "MEASURE",
+    "CTRL": "CONTROL",
+    "ANTI_CTRL": "ANTI_CONTROL",
     "FUNC": "FUNCTION",
 }
 
@@ -271,7 +310,9 @@ def _place_symbol(col: list[Any], row: int, symbol: Any) -> None:
     col[row] = symbol
 
 
-def _operation_to_placements(operation: dict[str, Any]) -> tuple[int | None, list[tuple[int, Any]], dict[str, Any] | None]:
+def _operation_to_placements(
+    operation: dict[str, Any],
+) -> tuple[int | None, list[tuple[int, Any]], dict[str, Any] | None]:
     """Convert a high-level operation dict into concrete (row, symbol) placements.
 
     Returns ``(column_or_None, placements, gate_metadata_or_None)`` where
@@ -320,7 +361,7 @@ def _operation_to_placements(operation: dict[str, Any]) -> tuple[int | None, lis
         return column, [(row, "\u2022")], None
     if gate_name == "ANTI_CONTROL":
         row = _to_int(operation.get("row"), 0)
-        return column, [(row, "\u25E6")], None
+        return column, [(row, "\u25e6")], None
 
     # --- Interleave / Deinterleave → "<<N" -----------------------------------
     if gate_name in {"INTERLEAVE", "DEINTERLEAVE"}:
@@ -423,13 +464,20 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         return self.get_system_prompt()
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         prompt = prepared
 
         # Single element → SMALL generation tier (latency-sensitive).
         parsed = self.predict_structured(
-            user_request, SingleQuantumGateSpec, system_prompt=prompt,
+            user_request,
+            SingleQuantumGateSpec,
+            system_prompt=prompt,
             model=MODEL_GENERATION_SMALL,
         )
         spec = parsed.model_dump()
@@ -495,13 +543,20 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         return quantum_prompts.complete_system_prompt(algorithm_section), f"User Request: {user_request}"
 
     def _build_system(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
         parsed = self.predict_structured(
-            user_prompt, SystemQuantumCircuitSpec, system_prompt=system_prompt,
+            user_prompt,
+            SystemQuantumCircuitSpec,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_LARGE,
         )
         spec = parsed.model_dump()
@@ -520,8 +575,8 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             qubit_count_hint=spec.get("qubitCount"),
         )
 
-        step_count = len(model.get('cols', []))
-        qubit_count = model.get('qubitCount', '?')
+        step_count = len(model.get("cols", []))
+        qubit_count = model.get("qubitCount", "?")
         algo_label = f" ({algorithm_name})" if algorithm_name else ""
         return model_reply(
             Action.INJECT_COMPLETE_SYSTEM,
@@ -534,27 +589,36 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             ),
         )
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple[dict[str, Any], str, str]:
+    def _prepare_modification(
+        self, user_request: str, current_model: dict[str, Any] = None, **kwargs
+    ) -> tuple[dict[str, Any], str, str]:
         """``(base_model, context_block, system_prompt)``."""
         base_model = _normalize_quantum_model(current_model)
 
         # Build context from current circuit using centralized helper
-        context_block = ''
+        context_block = ""
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'QuantumCircuitDiagram')
+            summary = detailed_model_summary(current_model, "QuantumCircuitDiagram")
             if summary:
                 context_block = f"\n\n{summary}"
 
         return base_model, context_block, quantum_prompts.MODIFY_SYSTEM_PROMPT
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         base_model, context_block, prompt = prepared
         user_prompt = f"User Request: {user_request}{context_block}"
         # Modification → SMALL generation tier (latency-sensitive).
         parsed = self.predict_structured(
-            user_prompt, QuantumModificationSpec, system_prompt=prompt,
+            user_prompt,
+            QuantumModificationSpec,
+            system_prompt=prompt,
             model=MODEL_GENERATION_SMALL,
         )
         spec = parsed.model_dump()

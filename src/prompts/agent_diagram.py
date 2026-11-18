@@ -66,11 +66,13 @@ AGENT_RULES_BLOCK = f"""RULES:
    state."""
 
 
-MODIFY_SYSTEM_PROMPT_AGENT = "\n\n".join([
-    "You are a conversational agent modeling expert. The user wants to modify an agent diagram.",
-    AGENT_ACTIONS_BLOCK,
-    AGENT_RULES_BLOCK,
-])
+MODIFY_SYSTEM_PROMPT_AGENT = "\n\n".join(
+    [
+        "You are a conversational agent modeling expert. The user wants to modify an agent diagram.",
+        AGENT_ACTIONS_BLOCK,
+        AGENT_RULES_BLOCK,
+    ]
+)
 
 
 SYSTEM_PROMPT = f"""You are a conversational agent modeling expert. Create a SINGLE agent diagram element specification.

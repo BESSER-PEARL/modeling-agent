@@ -46,7 +46,8 @@ python scripts/typecheck.py                         # pyright ratchet: errors ma
 python scripts/check_file_size.py                   # src/*.py over 1000 lines only if allowlisted, and may only shrink
 python scripts/lock_desktop.py                      # refresh requirements-desktop*.lock after editing requirements.txt
 ```
-CI (`.github/workflows/tests.yml`) runs this suite, ruff, `lint-imports`, the pyright and file-size ratchets and
+CI (`.github/workflows/tests.yml`) runs this suite, `ruff check`, `ruff format --check` (src, scripts, the
+entrypoint; 120 columns), the pyright and file-size ratchets and
 the desktop-lock check (`lock_desktop.py --check`: the desktop bundle installs `requirements-desktop.lock`, no
 TensorFlow, with `--require-hashes --no-deps`) on every PR and push. Fixing pyright errors? Lower `BASELINE` in `scripts/typecheck.py` in the same commit.
 

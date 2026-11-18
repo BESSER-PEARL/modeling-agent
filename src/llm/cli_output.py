@@ -22,8 +22,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/gif": ".gif",
-               "image/webp": ".webp"}
+_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
 
 
 @dataclass
@@ -170,7 +175,7 @@ def write_images(images: list[str] | tuple[str, ...] | Any, directory: str) -> l
         header, _, b64 = str(url).partition(",")
         if not header.lower().startswith("data:") or not header.lower().endswith(";base64"):
             continue
-        media_type = header[len("data:"):-len(";base64")].lower()
+        media_type = header[len("data:") : -len(";base64")].lower()
         try:
             data = base64.b64decode(b64, validate=True)
         except (binascii.Error, ValueError):

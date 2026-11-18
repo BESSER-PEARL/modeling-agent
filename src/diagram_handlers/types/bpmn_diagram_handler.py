@@ -66,6 +66,7 @@ def format_agent_diagram_refs(agent_diagram_refs: dict[str, str] | None) -> str:
 # so a requested governancePolicy also goes out as the DSL document the v4
 # editor generates from it. Like the v4 editor, only an agentic gateway gets one.
 
+
 def _spec_governance_dsl(spec: dict[str, Any]) -> None:
     """Write ``governanceDsl`` on generated agentic gateways that name a policy (mutates *spec*)."""
     graph = None
@@ -85,7 +86,8 @@ def _find_gateway(elements: dict[str, Any], target: dict[str, Any]) -> str | Non
         return None
     gateways = [(eid, el) for eid, el in elements.items() if isinstance(el, dict) and el.get("type") == "BPMNGateway"]
     return next((eid for eid, el in gateways if el.get("name") == name), None) or next(
-        (eid for eid, el in gateways if (el.get("name") or "").strip().lower() == name.strip().lower()), None)
+        (eid for eid, el in gateways if (el.get("name") or "").strip().lower() == name.strip().lower()), None
+    )
 
 
 def _modification_governance_dsl(mod_list: list[dict[str, Any]], current_model: dict[str, Any] | None) -> None:
@@ -124,11 +126,22 @@ def _modification_governance_dsl(mod_list: list[dict[str, Any]], current_model: 
                     node["data"] = data
         elif mod.get("action") == "add_gateway" and changes.get("isAgentic") is True:
             gateway_id = target.get("nodeId") or "gateway"
-            graph = {"nodes": [{"id": gateway_id, "type": "bpmnGateway", "parentId": None, "data": {
-                "name": target.get("nodeName") or changes.get("name") or "", "isAgentic": True,
-                "gatewayRole": changes.get("gatewayRole") or "diverging",
-                "trustScore": clamp_trust_score(changes.get("trustScore")),
-            }}], "edges": []}
+            graph = {
+                "nodes": [
+                    {
+                        "id": gateway_id,
+                        "type": "bpmnGateway",
+                        "parentId": None,
+                        "data": {
+                            "name": target.get("nodeName") or changes.get("name") or "",
+                            "isAgentic": True,
+                            "gatewayRole": changes.get("gatewayRole") or "diverging",
+                            "trustScore": clamp_trust_score(changes.get("trustScore")),
+                        },
+                    }
+                ],
+                "edges": [],
+            }
         else:
             continue
         changes["governanceDsl"] = generate_governance_dsl(gateway_id, graph, changes["governancePolicy"])
@@ -170,7 +183,10 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         return False
 
     def _prepare_system(
-        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        **kwargs,
     ) -> tuple[bool, str, str, str]:
         """``(agentic, system_prompt, request_prompt, reasoning_prompt)``."""
         # Detect on the user's own words: the enriched request also carries
@@ -184,7 +200,12 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         return False, self.get_system_prompt(), user_request, bpmn_prompts.reasoning_prompt(user_request)
 
     def _build_system(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         agentic, system_prompt, request_prompt, reasoning_prompt = prepared
         parsed = self.predict_two_pass_structured(
@@ -263,8 +284,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
 
         ids = {n.get("id") for n in nodes if n.get("id")}
         flows = [
-            f for f in flows
-            if f.get("source") in ids and f.get("target") in ids and f.get("source") != f.get("target")
+            f for f in flows if f.get("source") in ids and f.get("target") in ids and f.get("source") != f.get("target")
         ]
 
         has_start = any(n.get("type") == "startEvent" for n in nodes)
@@ -277,8 +297,11 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             nodes.insert(0, {"id": start_id, "name": "Start", "type": "startEvent"})
             ids.add(start_id)
             first = next(
-                (n.get("id") for n in nodes
-                 if n.get("type") not in ("startEvent", "endEvent") and n.get("id") not in targets),
+                (
+                    n.get("id")
+                    for n in nodes
+                    if n.get("type") not in ("startEvent", "endEvent") and n.get("id") not in targets
+                ),
                 None,
             )
             if first:
@@ -290,8 +313,11 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             nodes.append({"id": end_id, "name": "End", "type": "endEvent"})
             ids.add(end_id)
             last = next(
-                (n.get("id") for n in reversed(nodes)
-                 if n.get("type") not in ("startEvent", "endEvent") and n.get("id") not in sources),
+                (
+                    n.get("id")
+                    for n in reversed(nodes)
+                    if n.get("type") not in ("startEvent", "endEvent") and n.get("id") not in sources
+                ),
                 None,
             )
             if last:
@@ -394,9 +420,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             node["owner"] = lane_id if lane_id else None
 
     @staticmethod
-    def _place_nodes_in_pools(
-        spec: dict[str, Any], nodes: list[dict[str, Any]], flows: list[dict[str, Any]]
-    ) -> None:
+    def _place_nodes_in_pools(spec: dict[str, Any], nodes: list[dict[str, Any]], flows: list[dict[str, Any]]) -> None:
         """Put every node of a pooled process in a pool, and in a lane when that pool has lanes.
 
         A node left outside the pools lands in another BPMN process than its
@@ -473,8 +497,14 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             source, target = by_id.get(flow.get("source")), by_id.get(flow.get("target"))
             if not source or not target or source["poolId"] == target["poolId"]:
                 return None
-            bad = [node for node, ok in ((source, source["type"] in cls._MESSAGE_SOURCE_TYPES),
-                                         (target, target["type"] in cls._MESSAGE_TARGET_TYPES)) if not ok]
+            bad = [
+                node
+                for node, ok in (
+                    (source, source["type"] in cls._MESSAGE_SOURCE_TYPES),
+                    (target, target["type"] in cls._MESSAGE_TARGET_TYPES),
+                )
+                if not ok
+            ]
             return (source, target, bad) if bad else None
 
         for flow in flows:
@@ -522,7 +552,9 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             node["poolId"] = keep["id"]
             node["owner"] = node.get("laneId")
         pools.remove(gone)
-        logger.info(f"[BPMN] Validation: merged pool {gone['id']!r} into {keep['id']!r} (a flow between them cannot be a message flow)")
+        logger.info(
+            f"[BPMN] Validation: merged pool {gone['id']!r} into {keep['id']!r} (a flow between them cannot be a message flow)"
+        )
 
     @staticmethod
     def _connect_orphaned_nodes(nodes: list[dict[str, Any]], flows: list[dict[str, Any]]) -> None:
@@ -590,11 +622,16 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     def _prepare_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        **kwargs,
     ) -> tuple[str, str, dict[str, Any]]:
         """``(system_prompt, user_prompt, elements)``."""
         agentic = self._is_agentic_bpmn_request(kwargs.get("raw_request") or user_request, current_model)
-        system_prompt = bpmn_prompts.MODIFY_SYSTEM_PROMPT_AGENTIC_BPMN if agentic else bpmn_prompts.MODIFY_SYSTEM_PROMPT_BPMN
+        system_prompt = (
+            bpmn_prompts.MODIFY_SYSTEM_PROMPT_AGENTIC_BPMN if agentic else bpmn_prompts.MODIFY_SYSTEM_PROMPT_BPMN
+        )
         agent_diagram_refs = kwargs.get("agent_diagram_refs") or {}
 
         # The element map is passed explicitly to every helper: handlers are
@@ -618,7 +655,12 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         return system_prompt, f"Modify the BPMN process: {user_request}{context_block}", elements
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         system_prompt, user_prompt, elements = prepared
         agent_diagram_refs = kwargs.get("agent_diagram_refs") or {}
@@ -740,7 +782,9 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             return normalized
 
         result = self._execute_modification(
-            user_prompt, system_prompt, BPMNModificationResponse,
+            user_prompt,
+            system_prompt,
+            BPMNModificationResponse,
             post_processor=_normalize_bpmn_mods,
             elements=elements,
         )
@@ -768,15 +812,18 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         pending = {
             (mod["target"].get("nodeName") or "").strip().lower(): mod
             for mod in mod_list
-            if isinstance(mod, dict) and mod.get("action") in ("add_task", "add_gateway", "add_event")
-            and isinstance(mod.get("target"), dict) and (mod["target"].get("nodeName") or "").strip()
+            if isinstance(mod, dict)
+            and mod.get("action") in ("add_task", "add_gateway", "add_event")
+            and isinstance(mod.get("target"), dict)
+            and (mod["target"].get("nodeName") or "").strip()
             and not (mod.get("changes") or {}).get("owner")
         }
         if not pending:
             return
         edges = [
             ((mod.get("changes") or {}).get("source"), (mod.get("changes") or {}).get("target"))
-            for mod in mod_list if isinstance(mod, dict) and mod.get("action") == "add_flow"
+            for mod in mod_list
+            if isinstance(mod, dict) and mod.get("action") == "add_flow"
         ]
         added: dict[str, str | None] = {}  # new node name -> lane id, or None when not in a lane
         unknown = object()
@@ -807,7 +854,8 @@ class BPMNDiagramHandler(BaseDiagramHandler):
 
         every_pool_has_lanes = all(
             any(elements[lane].get("owner") == eid for lane in lanes)
-            for eid, el in elements.items() if isinstance(el, dict) and el.get("type") == "BPMNPool"
+            for eid, el in elements.items()
+            if isinstance(el, dict) and el.get("type") == "BPMNPool"
         )
         for name, mod in pending.items():
             lane = added.get(name, lanes[0] if every_pool_has_lanes else None)
@@ -816,7 +864,9 @@ class BPMNDiagramHandler(BaseDiagramHandler):
 
     @staticmethod
     def _sanitize_modification_refs(
-        mod_list: list[dict[str, Any]], elements: dict[str, Any], agent_diagram_refs: dict[str, str],
+        mod_list: list[dict[str, Any]],
+        elements: dict[str, Any],
+        agent_diagram_refs: dict[str, str],
     ) -> None:
         """Clear agentDiagramRef / reflectionReviewerLaneId values the editor could not resolve.
 
@@ -828,8 +878,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         """
         valid_refs = set(agent_diagram_refs or {})
         lanes = {
-            eid: el for eid, el in (elements or {}).items()
-            if isinstance(el, dict) and el.get("type") == "BPMNSwimlane"
+            eid: el for eid, el in (elements or {}).items() if isinstance(el, dict) and el.get("type") == "BPMNSwimlane"
         }
         new_lanes: dict[str, str] = {}
         for mod in mod_list:
@@ -847,10 +896,17 @@ class BPMNDiagramHandler(BaseDiagramHandler):
                 changes["agentDiagramRef"] = None
             reviewer = changes.get("reflectionReviewerLaneId")
             if reviewer:
-                lane_id = reviewer if reviewer in lanes else next(
-                    (eid for eid, el in lanes.items()
-                     if (el.get("name") or "").strip().lower() == reviewer.strip().lower()),
-                    None,
+                lane_id = (
+                    reviewer
+                    if reviewer in lanes
+                    else next(
+                        (
+                            eid
+                            for eid, el in lanes.items()
+                            if (el.get("name") or "").strip().lower() == reviewer.strip().lower()
+                        ),
+                        None,
+                    )
                 )
                 changes["reflectionReviewerLaneId"] = lane_id or new_lanes.get(reviewer.strip().lower())
 
@@ -861,12 +917,20 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     # v1 has no append-one-node BPMN path on the WME side: a single-element
     # request becomes a one-task starter process (no LLM call).
     def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        **kwargs,
     ) -> str:
         return self.extract_name_from_request(user_request, "Task")
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self._starter_process(prepared)
 
@@ -950,13 +1014,18 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         "complex": "Complex Gateway",
     }
     _TASK_TYPE_LABELS = {
-        "user": "User Task", "service": "Service Task",
-        "send": "Send Task", "receive": "Receive Task",
-        "manual": "Manual Task", "business-rule": "Business Rule Task",
+        "user": "User Task",
+        "service": "Service Task",
+        "send": "Send Task",
+        "receive": "Receive Task",
+        "manual": "Manual Task",
+        "business-rule": "Business Rule Task",
         "script": "Script Task",
     }
     _EVENT_KIND_LABELS = {
-        "start": "Start Event", "end": "End Event", "intermediate": "Intermediate Event",
+        "start": "Start Event",
+        "end": "End Event",
+        "intermediate": "Intermediate Event",
     }
     _APOLLON_TYPE_LABELS = {
         "BPMNStartEvent": "Start Event",
@@ -993,7 +1062,8 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             if isinstance(el, dict) and (el.get("name") or "").lower() == lower:
                 return el
         unnamed_matches = [
-            el for el in elements.values()
+            el
+            for el in elements.values()
             if isinstance(el, dict)
             and not (el.get("name") or "").strip()
             and BPMNDiagramHandler._bpmn_el_type_label(el).lower() == lower
@@ -1007,7 +1077,11 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     def _build_mod_target_name(
-        self, action: str, target: dict, mod: dict = None, elements: dict[str, Any] | None = None,
+        self,
+        action: str,
+        target: dict,
+        mod: dict = None,
+        elements: dict[str, Any] | None = None,
     ) -> str:
         """Extend base name resolution for BPMN-specific operations.
 
@@ -1049,7 +1123,9 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     _REF_TARGET_ACTIONS = frozenset({"remove_element", "modify_node"})
     _REF_ENDPOINT_ACTIONS = frozenset({"add_flow", "remove_flow"})
     _REF_ADD_ACTIONS = {
-        "add_task": "BPMNTask", "add_gateway": "BPMNGateway", "add_event": "BPMNEvent",
+        "add_task": "BPMNTask",
+        "add_gateway": "BPMNGateway",
+        "add_event": "BPMNEvent",
         "add_data_object": "BPMNDataObject",
     }
     _REF_RENAME_ACTIONS = frozenset({"modify_node"})

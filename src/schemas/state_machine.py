@@ -57,6 +57,7 @@ class TransitionSpec(BaseModel):
 
 class SingleStateSpec(BaseModel):
     """Schema for a single state element."""
+
     stateName: str = Field(
         min_length=1,
         max_length=30,
@@ -88,6 +89,7 @@ class StateCodeBlockSpec(BaseModel):
 
 class SystemStateMachineSpec(BaseModel):
     """Schema for a complete state machine system."""
+
     systemName: str = Field(
         default="",
         description="Descriptive name for the state machine.",
@@ -100,10 +102,13 @@ class SystemStateMachineSpec(BaseModel):
         default_factory=list,
         description="Transitions connecting the states.",
     )
-    codeBlocks: list[StateCodeBlockSpec] = Field(default_factory=list, description="Python code blocks for state bodies.")
+    codeBlocks: list[StateCodeBlockSpec] = Field(
+        default_factory=list, description="Python code blocks for state bodies."
+    )
 
 
 # -- Modification schemas --
+
 
 class StateMachineModificationTarget(BaseModel):
     stateName: str | None = Field(
@@ -160,8 +165,10 @@ class StateMachineModificationChanges(BaseModel):
 
 class StateMachineModification(BaseModel):
     action: Literal[
-        "add_state", "modify_state",
-        "add_transition", "modify_transition",
+        "add_state",
+        "modify_state",
+        "add_transition",
+        "modify_transition",
         "add_code_block",
         "remove_element",
     ] = Field(

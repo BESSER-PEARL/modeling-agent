@@ -12,7 +12,6 @@ at a time), so a composition whose target end has an upper bound above 1
 while its source end has one of at most 1 names its ends the wrong way round.
 """
 
-
 WHOLE_PART_TYPES = frozenset({"composition", "aggregation"})
 
 
@@ -26,7 +25,7 @@ def whole_part_kind(rel_type: object) -> str | None:
         return None
     key = rel_type.strip().lower()
     if key.startswith("class"):
-        key = key[len("class"):]
+        key = key[len("class") :]
     return key if key in WHOLE_PART_TYPES else None
 
 

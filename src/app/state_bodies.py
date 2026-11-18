@@ -90,7 +90,9 @@ def _text_reply(llm: Any, prompt: str) -> str:
     """One free-text call on the text LLM *llm*, on the user's key when one
     is active (the token cap and temperature mirror ``gpt_text``'s own)."""
     return LLMProvider(llm).complete(
-        prompt, temperature=LLM_TEXT_TEMPERATURE, max_tokens=LLM_MAX_TOKENS_TEXT,
+        prompt,
+        temperature=LLM_TEXT_TEMPERATURE,
+        max_tokens=LLM_MAX_TOKENS_TEXT,
     )
 
 
@@ -105,7 +107,7 @@ def _conversation_memory(session: Session, request: AssistantRequest):
     conversation keeps what the server recorded and ignores them.
     """
     key = memory_session_key(session, request)
-    summarizer = getattr(ctx, 'gpt_text', None)
+    summarizer = getattr(ctx, "gpt_text", None)
     summarize_fn = functools.partial(_text_reply, summarizer) if summarizer else None
     mem = get_memory(key, summarizer=summarize_fn)
     if request.recent_history:
@@ -113,7 +115,8 @@ def _conversation_memory(session: Session, request: AssistantRequest):
         if seeded:
             logger.info(
                 "[Memory:%s] Rebuilt the conversation from the client's recent history (%d turn(s))",
-                key, seeded,
+                key,
+                seeded,
             )
     return mem
 
@@ -121,6 +124,7 @@ def _conversation_memory(session: Session, request: AssistantRequest):
 # ------------------------------------------------------------------
 # Common preamble helper
 # ------------------------------------------------------------------
+
 
 def _ensure_unified_classification(session: Session) -> bool:
     """Priority-0 transition hook: populates the per-message classifier cache.
@@ -215,7 +219,8 @@ def _common_preamble(session: Session) -> AssistantRequest | None:
     if request.message and getattr(request, "action", None) != Action.FRONTEND_EVENT:
         try:
             _uc = get_or_classify(
-                session, request,
+                session,
+                request,
                 _get_llm_provider() if _get_llm_provider else None,
             )
             if getattr(_uc, "needs_clarification", False):
@@ -254,25 +259,25 @@ _QUICK_RESPONSES = {
     "what_can_you_do": (
         "Here's everything I can help you with:\n\n"
         "**Create diagrams:**\n"
-        "- **Class Diagrams** — *\"Create an e-commerce system with customers, orders, and products\"*\n"
-        "- **State Machines** — *\"Create an order processing workflow\"*\n"
-        "- **Object Diagrams** — *\"Create instances of my classes\"*\n"
-        "- **GUI / Web UI** — *\"Design a dashboard for my Product class\"*\n"
-        "- **Agent Diagrams** — *\"Create a pizza-ordering chatbot agent\"*\n"
-        "- **Quantum Circuits** — *\"Create Grover's search algorithm\"*\n"
-        "- **BPMN Diagrams** — *\"Model an order fulfillment process\"*\n"
-        "- **User Profiles** — *\"Create a target user profile for elderly users with sight issues\"*\n"
-        "- **Component Diagrams** — *\"Create a component diagram for a RAG agent swarm\"*\n"
-        "- **Deployment Diagrams** — *\"Create a deployment diagram for agent services\"*\n\n"
+        '- **Class Diagrams** — *"Create an e-commerce system with customers, orders, and products"*\n'
+        '- **State Machines** — *"Create an order processing workflow"*\n'
+        '- **Object Diagrams** — *"Create instances of my classes"*\n'
+        '- **GUI / Web UI** — *"Design a dashboard for my Product class"*\n'
+        '- **Agent Diagrams** — *"Create a pizza-ordering chatbot agent"*\n'
+        '- **Quantum Circuits** — *"Create Grover\'s search algorithm"*\n'
+        '- **BPMN Diagrams** — *"Model an order fulfillment process"*\n'
+        '- **User Profiles** — *"Create a target user profile for elderly users with sight issues"*\n'
+        '- **Component Diagrams** — *"Create a component diagram for a RAG agent swarm"*\n'
+        '- **Deployment Diagrams** — *"Create a deployment diagram for agent services"*\n\n'
         "**Modify diagrams:**\n"
-        "- *\"Add email attribute to User\"*, *\"Rename Order to Purchase\"*, *\"Add a transition from Idle to Active\"*\n\n"
+        '- *"Add email attribute to User"*, *"Rename Order to Purchase"*, *"Add a transition from Idle to Active"*\n\n'
         "**Generate code:**\n"
-        "- *\"Generate Django\"*, *\"Generate React\"*, *\"Generate SQLAlchemy\"*, *\"Generate a web app\"*\n"
-        "- Any other kind of app from your model: *\"Generate a mobile app\"*, "
-        "*\"a Windows desktop app\"*, *\"a Python CLI\"*, a game…\n\n"
+        '- *"Generate Django"*, *"Generate React"*, *"Generate SQLAlchemy"*, *"Generate a web app"*\n'
+        '- Any other kind of app from your model: *"Generate a mobile app"*, '
+        '*"a Windows desktop app"*, *"a Python CLI"*, a game…\n\n'
         "**Other:**\n"
         "- *\"Describe my diagram\"* — I'll analyze what you've built\n"
-        "- *\"What is an association class?\"* — I can explain UML concepts\n"
+        '- *"What is an association class?"* — I can explain UML concepts\n'
         "- Attach a **PlantUML file** or **diagram image** and I'll convert it\n"
         "- Attach a **screenshot or mockup** of a page and I'll build it as a GUI\n"
         "- I reply in the language you write in\n\n"
@@ -281,17 +286,17 @@ _QUICK_RESPONSES = {
     "help": (
         "**Quick Start Guide:**\n\n"
         "1. **Describe your system** in plain language — I'll create the diagram\n"
-        "   *Example: \"Create a library system with books, authors, and members\"*\n\n"
+        '   *Example: "Create a library system with books, authors, and members"*\n\n'
         "2. **Refine it** by asking for changes\n"
-        "   *Example: \"Add a phone attribute to Member\"* or *\"Add inheritance between DigitalBook and Book\"*\n\n"
+        '   *Example: "Add a phone attribute to Member"* or *"Add inheritance between DigitalBook and Book"*\n\n'
         "3. **Generate code** when you're ready\n"
-        "   *Example: \"Generate a web app\"*, *\"Generate a mobile app\"* or *\"Generate a desktop app\"*\n\n"
+        '   *Example: "Generate a web app"*, *"Generate a mobile app"* or *"Generate a desktop app"*\n\n'
         "**Tips:**\n"
         "- Be specific about what you want — more detail = better results\n"
         "- I support 10 diagram types: Class, State Machine, Object, GUI, Agent, "
         "Quantum Circuit, BPMN, User Profile, Component, and Deployment\n"
         "- You can switch between diagram types anytime\n"
-        "- Ask *\"What can you do?\"* for a full list of capabilities"
+        '- Ask *"What can you do?"* for a full list of capabilities'
     ),
     "how_to_run": (
         "**Running the app you generated:**\n\n"
@@ -313,6 +318,7 @@ _QUICK_RESPONSES = {
     ),
 }
 
+
 def _check_quick_response(message: str) -> str | None:
     """Check if the message matches a quick-response pattern. Returns the response or None."""
     key = guards.quick_response_key(message)
@@ -322,6 +328,7 @@ def _check_quick_response(message: str) -> str | None:
 # ------------------------------------------------------------------
 # Global fallback
 # ------------------------------------------------------------------
+
 
 def _fallback_llm_reply(session: Session, user_message: str) -> None:
     """LLM answer for an unclassifiable message. Shared by the global fallback
@@ -363,10 +370,10 @@ GREETING_MESSAGE = (
     "Hi! I'm your BESSER modeling assistant. Describe your domain in plain "
     "words and I'll build the model with you, then refine it as you go.\n\n"
     "Try something like:\n"
-    "- *\"a library with books, members and loans\"*\n"
-    "- *\"add a due date to Loan\"*\n"
-    "- *\"a state machine for an order's lifecycle\"*\n"
-    "- *\"a pizza-ordering chatbot\"*\n\n"
+    '- *"a library with books, members and loans"*\n'
+    '- *"add a due date to Loan"*\n'
+    '- *"a state machine for an order\'s lifecycle"*\n'
+    '- *"a pizza-ordering chatbot"*\n\n'
     "I can also describe or review a model, design a quantum circuit, import a "
     "PlantUML / diagram image, or build a GUI from a screenshot or mockup. When "
     "you ask for it, I generate code too (SQL, Django, FastAPI, SQLAlchemy…) or "
@@ -458,12 +465,15 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
     # popping the replace/keep prompt.
     _uc = session.get(UNIFIED_CLASSIFICATION)
     _reconciled_intent, default_mode = guards.reconcile_intent(
-        intent_name, default_mode, getattr(_uc, "intent", None),
+        intent_name,
+        default_mode,
+        getattr(_uc, "intent", None),
     )
     if _reconciled_intent != intent_name:
         logger.info(
             "[Modeling] Reconciling state default '%s' -> unified intent '%s'",
-            intent_name, _reconciled_intent,
+            intent_name,
+            _reconciled_intent,
         )
         intent_name = _reconciled_intent
 
@@ -503,8 +513,8 @@ def create_complete_system_body(session: Session):
     """Generate a complete system with multiple elements and relationships."""
     _modeling_state_body(
         session,
-        intent_name='create_complete_system_intent',
-        default_mode='complete_system',
+        intent_name="create_complete_system_intent",
+        default_mode="complete_system",
         empty_msg="What system would you like me to design? For example: 'Create a library management system'",
     )
 
@@ -513,8 +523,8 @@ def modify_modeling_body(session: Session):
     """Apply modifications to an existing UML model."""
     _modeling_state_body(
         session,
-        intent_name='modify_model_intent',
-        default_mode='modify_model',
+        intent_name="modify_model_intent",
+        default_mode="modify_model",
         empty_msg="What changes would you like me to make to the model?",
     )
 
@@ -523,13 +533,14 @@ def modify_modeling_body(session: Session):
 # Modeling help
 # ------------------------------------------------------------------
 
+
 def modeling_help_body(session: Session):
     """Offer guidance or clarifying questions when the user needs modeling help."""
     request = _common_preamble(session)
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'modeling_help_intent')
+    session.set(LAST_MATCHED_INTENT, "modeling_help_intent")
 
     if not request.message:
         reply_message(
@@ -545,7 +556,7 @@ def modeling_help_body(session: Session):
         reply_message(session, quick)
         return
 
-    diagram_type = determine_target_diagram_type(request, last_intent='modeling_help_intent')
+    diagram_type = determine_target_diagram_type(request, last_intent="modeling_help_intent")
     diagram_info = get_diagram_type_info(diagram_type)
 
     # Build context-aware help prompt depending on the diagram type
@@ -574,6 +585,7 @@ def modeling_help_body(session: Session):
 # ------------------------------------------------------------------
 # Code generation
 # ------------------------------------------------------------------
+
 
 def _build_full_project_summary(request: AssistantRequest) -> str:
     """Build a detailed summary of all *non-trivial* diagrams in the project.
@@ -613,17 +625,13 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
         active_info = get_diagram_type_info(active_dt)
         if is_diagram_nontrivial(active_model, active_dt):
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
-                + detailed_model_summary(active_model, active_dt)
+                f"### Active diagram: {active_info['name']}\n" + detailed_model_summary(active_model, active_dt)
             )
             described_types.add(active_dt)
         else:
             # Empty active diagram — still mention it so the LLM doesn't
             # silently ignore the tab the user is looking at.
-            sections.append(
-                f"### Active diagram: {active_info['name']}\n"
-                f"(This diagram is empty.)"
-            )
+            sections.append(f"### Active diagram: {active_info['name']}\n(This diagram is empty.)")
         summarised.add(active_dt)
 
     # 2. All other diagrams from project snapshot — filter out trivial ones.
@@ -636,13 +644,9 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
                 dt_info = get_diagram_type_info(dt)
                 if isinstance(payload, list):
                     # Multi-tab: summarise each tab that has *non-trivial* content
-                    tabs_with_model = [
-                        d for d in payload
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict)
-                    ]
+                    tabs_with_model = [d for d in payload if isinstance(d, dict) and isinstance(d.get("model"), dict)]
                     nontrivial_tabs = [
-                        (i, tab) for i, tab in enumerate(tabs_with_model)
-                        if is_diagram_nontrivial(tab["model"], dt)
+                        (i, tab) for i, tab in enumerate(tabs_with_model) if is_diagram_nontrivial(tab["model"], dt)
                     ]
                     if not nontrivial_tabs:
                         if tabs_with_model:
@@ -690,9 +694,7 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
         sections.append(
             "_Note: the following diagram types exist in the project but are "
             "empty or contain only default seed content, so they were not "
-            "described above: "
-            + ", ".join(skipped_list)
-            + "._"
+            "described above: " + ", ".join(skipped_list) + "._"
         )
 
     return "\n\n".join(sections)
@@ -731,14 +733,14 @@ def describe_model_body(session: Session):
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'describe_model_intent')
+    session.set(LAST_MATCHED_INTENT, "describe_model_intent")
 
     if not request.message:
         reply_message(
             session,
             "What would you like to know about your project? "
-            "Try asking things like *\"how many classes do I have?\"*, "
-            "*\"describe my diagram\"*, or *\"what diagrams are in my project?\"*.",
+            'Try asking things like *"how many classes do I have?"*, '
+            '*"describe my diagram"*, or *"what diagrams are in my project?"*.',
         )
         return
 
@@ -748,19 +750,14 @@ def describe_model_body(session: Session):
     if not full_summary:
         reply_message(
             session,
-            "I don\u2019t see any diagrams in your project yet. "
-            "Create a diagram first, then ask me about it!",
+            "I don\u2019t see any diagrams in your project yet. Create a diagram first, then ask me about it!",
         )
         return
 
     # Recent turns so follow-up questions with referents ("it", "the first
     # one", "those") resolve to the element the user actually means.
     history_block = _recent_conversation_block(session, request)
-    history_section = (
-        describe_prompts.history_section(history_block)
-        if history_block
-        else ""
-    )
+    history_section = describe_prompts.history_section(history_block) if history_block else ""
     # Whole, ahead of the history: its readers cut a turn to 300 characters.
     linked_repo = request.context.github_repo or {}
     if linked_repo.get("recap"):
@@ -779,11 +776,7 @@ def describe_model_body(session: Session):
             diagrams = snapshot.get("diagrams")
             if isinstance(diagrams, dict) and "UserDiagram" in diagrams:
                 include_user_guide = True
-    user_guide_block = (
-        describe_prompts.user_guide_block(format_user_metamodel_guide())
-        if include_user_guide
-        else ""
-    )
+    user_guide_block = describe_prompts.user_guide_block(format_user_metamodel_guide()) if include_user_guide else ""
 
     qa_prompt = describe_prompts.qa_prompt(full_summary, user_guide_block, history_section, request.message)
 
@@ -802,6 +795,7 @@ def describe_model_body(session: Session):
 # ------------------------------------------------------------------
 # Code generation (continued)
 # ------------------------------------------------------------------
+
 
 def generation_body(session: Session):
     """Handle assistant-driven code generation orchestration."""
@@ -883,13 +877,14 @@ def generation_body(session: Session):
 # UML RAG
 # ------------------------------------------------------------------
 
+
 def uml_rag_body(session: Session):
     """Answer UML specification questions using RAG."""
     request = _common_preamble(session)
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'uml_spec_intent')
+    session.set(LAST_MATCHED_INTENT, "uml_spec_intent")
 
     user_message = request.message or get_user_message(session)
 
@@ -932,6 +927,7 @@ def _uml_llm_reply(session: Session, prompt: str, *, note: str = "") -> None:
 # Transition wiring
 # ------------------------------------------------------------------
 
+
 def decline_body(session: Session):
     """The user declined / opted out (decline_intent) — acknowledge and build
     nothing. Detection is the unified classifier's (it handles novel phrasings
@@ -947,7 +943,7 @@ def decline_body(session: Session):
     if pending_dialogs.is_open(session, pending_dialogs.GENERATOR):
         generation_body(session)
         return
-    session.set(LAST_MATCHED_INTENT, 'decline_intent')
+    session.set(LAST_MATCHED_INTENT, "decline_intent")
     reply_message(session, _DECLINE_ACK)
 
 
@@ -958,7 +954,7 @@ def out_of_scope_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'out_of_scope_intent')
+    session.set(LAST_MATCHED_INTENT, "out_of_scope_intent")
     # In an editor the assistant can't model yet (e.g. the NN editor) the
     # request is in scope for BESSER, just not for the assistant: say so.
     _raw_context = (request.raw_payload or {}).get("context")
@@ -973,7 +969,7 @@ def meta_question_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'meta_question_intent')
+    session.set(LAST_MATCHED_INTENT, "meta_question_intent")
     # A direct "do you …?" capability question deserves an explicit yes before
     # the pitch (presentation only — routing stays with the classifier).
     _prefix = "Yes. " if re.search(r"\bdo\s+you\b", request.message or "", re.IGNORECASE) else ""
@@ -1004,29 +1000,23 @@ def add_unified_transitions(state, intents_map, fallback_state, generation_state
     #    Normally a pure side-effect condition. Oversized input self-transitions
     #    into the preamble's explicit rejection. One LLM call per valid message,
     #    regardless of how many transitions we have.
-    state.when_event(ReceiveJSONEvent()) \
-        .with_condition(_ensure_unified_classification) \
-        .go_to(state)
+    state.when_event(ReceiveJSONEvent()).with_condition(_ensure_unified_classification).go_to(state)
 
     # 1. Intent-matched JSON transitions (highest priority for user messages)
     for intent, dest_state in intents_map.items():
-        state.when_event(ReceiveJSONEvent()) \
-            .with_condition(json_intent_matches, {'intent_name': intent.name}) \
-            .go_to(dest_state)
+        state.when_event(ReceiveJSONEvent()).with_condition(json_intent_matches, {"intent_name": intent.name}).go_to(
+            dest_state
+        )
 
     # 2. Keyword-based generation route (frontend events, pending config, etc.)
-    state.when_event(ReceiveJSONEvent()) \
-        .with_condition(route_to_generation) \
-        .go_to(generation_state)
+    state.when_event(ReceiveJSONEvent()).with_condition(route_to_generation).go_to(generation_state)
 
     # 3. Text event transitions (backward compatibility)
     for intent, dest_state in intents_map.items():
         state.when_intent_matched(intent).go_to(dest_state)
 
     # 4. Fallback transitions
-    state.when_event(ReceiveJSONEvent()) \
-        .with_condition(json_no_intent_matched) \
-        .go_to(fallback_state)
+    state.when_event(ReceiveJSONEvent()).with_condition(json_no_intent_matched).go_to(fallback_state)
     state.when_no_intent_matched().go_to(fallback_state)
 
 
@@ -1040,45 +1030,48 @@ def register_all(*, agent, states, intents):
     """
     # -- Assign bodies --
     agent.set_global_fallback_body(global_fallback_body)
-    states['greetings'].set_body(greetings_body)
-    states['create_complete_system'].set_body(create_complete_system_body)
-    states['modify_model'].set_body(modify_modeling_body)
-    states['modeling_help'].set_body(modeling_help_body)
-    states['describe_model'].set_body(describe_model_body)
-    states['generation'].set_body(generation_body)
-    states['uml_rag'].set_body(uml_rag_body)
-    states['decline'].set_body(decline_body)
-    states['out_of_scope'].set_body(out_of_scope_body)
-    states['meta_question'].set_body(meta_question_body)
+    states["greetings"].set_body(greetings_body)
+    states["create_complete_system"].set_body(create_complete_system_body)
+    states["modify_model"].set_body(modify_modeling_body)
+    states["modeling_help"].set_body(modeling_help_body)
+    states["describe_model"].set_body(describe_model_body)
+    states["generation"].set_body(generation_body)
+    states["uml_rag"].set_body(uml_rag_body)
+    states["decline"].set_body(decline_body)
+    states["out_of_scope"].set_body(out_of_scope_body)
+    states["meta_question"].set_body(meta_question_body)
 
     # -- Wire transitions --
     intent_map = {
-        intents['create_complete_system']: states['create_complete_system'],
-        intents['modify_model']: states['modify_model'],
-        intents['modeling_help']: states['modeling_help'],
-        intents['describe_model']: states['describe_model'],
-        intents['uml_spec']: states['uml_rag'],
-        intents['generation']: states['generation'],
-        intents['hello']: states['greetings'],
-        intents['decline']: states['decline'],
-        intents['out_of_scope']: states['out_of_scope'],
-        intents['meta_question']: states['meta_question'],
+        intents["create_complete_system"]: states["create_complete_system"],
+        intents["modify_model"]: states["modify_model"],
+        intents["modeling_help"]: states["modeling_help"],
+        intents["describe_model"]: states["describe_model"],
+        intents["uml_spec"]: states["uml_rag"],
+        intents["generation"]: states["generation"],
+        intents["hello"]: states["greetings"],
+        intents["decline"]: states["decline"],
+        intents["out_of_scope"]: states["out_of_scope"],
+        intents["meta_question"]: states["meta_question"],
     }
 
-    generation_st = states['generation']
+    generation_st = states["generation"]
 
     for state_name, fallback_name in [
-        ('greetings', 'modeling_help'),
-        ('create_complete_system', 'create_complete_system'),
-        ('modify_model', 'modify_model'),
-        ('modeling_help', 'modeling_help'),
-        ('describe_model', 'describe_model'),
-        ('uml_rag', 'greetings'),
-        ('generation', 'generation'),
-        ('decline', 'greetings'),
-        ('out_of_scope', 'greetings'),
-        ('meta_question', 'greetings'),
+        ("greetings", "modeling_help"),
+        ("create_complete_system", "create_complete_system"),
+        ("modify_model", "modify_model"),
+        ("modeling_help", "modeling_help"),
+        ("describe_model", "describe_model"),
+        ("uml_rag", "greetings"),
+        ("generation", "generation"),
+        ("decline", "greetings"),
+        ("out_of_scope", "greetings"),
+        ("meta_question", "greetings"),
     ]:
         add_unified_transitions(
-            states[state_name], intent_map, states[fallback_name], generation_st,
+            states[state_name],
+            intent_map,
+            states[fallback_name],
+            generation_st,
         )

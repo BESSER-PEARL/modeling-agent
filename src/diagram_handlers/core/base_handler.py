@@ -64,6 +64,7 @@ _MAX_QUOTED_NAME = 50
 # Lightweight schema validation helpers
 # ---------------------------------------------------------------------------
 
+
 def _check_type(value: Any, expected: type, path: str) -> str | None:
     """Return an error string if *value* is not an instance of *expected*."""
     if not isinstance(value, expected):
@@ -199,7 +200,10 @@ class BaseDiagramHandler(ABC):
     _LLM_FAILURE_CODE: str | None = None
 
     def generate_complete_system(
-        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate a complete diagram (template method around ``_build_system``)."""
         tag = self.get_diagram_type()
@@ -219,24 +223,40 @@ class BaseDiagramHandler(ABC):
             return self._system_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
     def _prepare_system(
-        self, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     @abstractmethod
     def _build_system(
-        self, user_request: str, existing_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        *,
+        prepared: Any = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """LLM → repair → layout → reply envelope for a complete diagram."""
 
     def _system_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self._error_response(self._SYSTEM_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
 
     def _system_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self.generate_fallback_system()
 
@@ -245,7 +265,10 @@ class BaseDiagramHandler(ABC):
         """Starter diagram returned when complete-system generation crashes."""
 
     def generate_single_element(
-        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate one element (template method around ``_build_single_element``)."""
         tag = self.get_diagram_type()
@@ -264,24 +287,40 @@ class BaseDiagramHandler(ABC):
             return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
     def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     @abstractmethod
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        *,
+        prepared: Any = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """LLM → repair → layout → reply envelope for one element."""
 
     def _single_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self._error_response(self._SINGLE_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
 
     def _single_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        existing_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self.generate_fallback_element(user_request)
 
@@ -368,70 +407,71 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
 
     _ACTION_LABELS = {
-        'modify_class': 'Updated',
-        'add_attribute': 'Added attribute to',
-        'modify_attribute': 'Updated attribute in',
-        'remove_attribute': 'Removed attribute from',
-        'add_method': 'Added method to',
-        'modify_method': 'Updated method in',
-        'remove_method': 'Removed method from',
-        'add_relationship': 'Added relationship to',
-        'modify_relationship': 'Updated relationship in',
-        'remove_relationship': 'Removed relationship from',
-        'remove_element': 'Removed',
-        'add_class': 'Added',
-        'rename': 'Renamed',
-        'modify_state': 'Updated',
-        'add_state': 'Added',
-        'remove_state': 'Removed',
-        'add_transition': 'Added transition',
-        'modify_transition': 'Updated transition',
-        'remove_transition': 'Removed transition',
-        'add_code_block': 'Added code block',
-        'modify_intent': 'Updated',
-        'add_intent': 'Added',
-        'add_rag_element': 'Added knowledge base',
-        'add_state_body': 'Added reply to',
-        'add_intent_training_phrase': 'Added training phrase to',
-        'modify_object': 'Updated',
-        'add_object': 'Added',
-        'modify_attribute_value': 'Updated',
-        'add_link': 'Added link',
-        'add_ocl_constraint': 'Added OCL constraint on',
-        'add_task': 'Added',
-        'add_gateway': 'Added',
-        'add_event': 'Added',
-        'add_flow': 'Added flow',
-        'modify_node': 'Updated',
-        'remove_flow': 'Removed flow',
+        "modify_class": "Updated",
+        "add_attribute": "Added attribute to",
+        "modify_attribute": "Updated attribute in",
+        "remove_attribute": "Removed attribute from",
+        "add_method": "Added method to",
+        "modify_method": "Updated method in",
+        "remove_method": "Removed method from",
+        "add_relationship": "Added relationship to",
+        "modify_relationship": "Updated relationship in",
+        "remove_relationship": "Removed relationship from",
+        "remove_element": "Removed",
+        "add_class": "Added",
+        "rename": "Renamed",
+        "modify_state": "Updated",
+        "add_state": "Added",
+        "remove_state": "Removed",
+        "add_transition": "Added transition",
+        "modify_transition": "Updated transition",
+        "remove_transition": "Removed transition",
+        "add_code_block": "Added code block",
+        "modify_intent": "Updated",
+        "add_intent": "Added",
+        "add_rag_element": "Added knowledge base",
+        "add_state_body": "Added reply to",
+        "add_intent_training_phrase": "Added training phrase to",
+        "modify_object": "Updated",
+        "add_object": "Added",
+        "modify_attribute_value": "Updated",
+        "add_link": "Added link",
+        "add_ocl_constraint": "Added OCL constraint on",
+        "add_task": "Added",
+        "add_gateway": "Added",
+        "add_event": "Added",
+        "add_flow": "Added flow",
+        "modify_node": "Updated",
+        "remove_flow": "Removed flow",
     }
 
     # Actions on a member (attribute / method) of an element: verb, member kind
     # and preposition, so the reply names both ("Updated attribute **aliases**
     # in **Brand**."). ``remove_element`` on a member is resolved from the target.
     _MEMBER_ACTIONS = {
-        'add_attribute': ('Added', 'attribute', 'to'),
-        'modify_attribute': ('Updated', 'attribute', 'in'),
-        'remove_attribute': ('Removed', 'attribute', 'from'),
-        'add_method': ('Added', 'method', 'to'),
-        'modify_method': ('Updated', 'method', 'in'),
-        'remove_method': ('Removed', 'method', 'from'),
-        'modify_attribute_value': ('Updated', 'attribute', 'on'),  # User Profile
+        "add_attribute": ("Added", "attribute", "to"),
+        "modify_attribute": ("Updated", "attribute", "in"),
+        "remove_attribute": ("Removed", "attribute", "from"),
+        "add_method": ("Added", "method", "to"),
+        "modify_method": ("Updated", "method", "in"),
+        "remove_method": ("Removed", "method", "from"),
+        "modify_attribute_value": ("Updated", "attribute", "on"),  # User Profile
     }
     # Target keys naming the element that owns the member, first match wins. A
     # User Profile target can also carry the class of its profile box, so its
     # profile name comes first.
-    _MEMBER_OWNER_KEYS = ('profileName', 'className', 'objectName')
+    _MEMBER_OWNER_KEYS = ("profileName", "className", "objectName")
 
     @staticmethod
     def _sanitize_target_name(name: str) -> str:
         """Strip JSON artifacts the LLM may leak into names."""
         import re
+
         if not isinstance(name, str):
-            return 'element'
+            return "element"
         # Remove JSON punctuation like },. or { and stray quotes
-        cleaned = re.sub(r"[{}\[\],;'\"]+", '', name).strip()
-        return cleaned or 'element'
+        cleaned = re.sub(r"[{}\[\],;'\"]+", "", name).strip()
+        return cleaned or "element"
 
     @classmethod
     def _friendly_mod_message(cls, action: str, target_name: str) -> str:
@@ -441,7 +481,7 @@ class BaseDiagramHandler(ABC):
         if label:
             return f"{label} **{target_name}**."
         # Fallback: humanize the action string
-        human = action.replace('_', ' ').capitalize()
+        human = action.replace("_", " ").capitalize()
         return f"{human} **{target_name}**."
 
     @staticmethod
@@ -474,38 +514,42 @@ class BaseDiagramHandler(ABC):
 
     @classmethod
     def _describe_member_change(
-        cls, action: str, target: dict, mod: dict | None = None, known: frozenset[str] | None = None,
+        cls,
+        action: str,
+        target: dict,
+        mod: dict | None = None,
+        known: frozenset[str] | None = None,
     ) -> str | None:
         """The reply for a change to an attribute or method, naming the member
         and its owner (``"Updated attribute **aliases** in **Brand**."``), or
         ``None`` when *action* is not a member change or has no owner."""
         owner = next((target.get(k) for k in cls._MEMBER_OWNER_KEYS if target.get(k)), None)
-        changes = (mod or {}).get('changes') if isinstance(mod, dict) else None
+        changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
         changes = changes if isinstance(changes, dict) else {}
-        if action == 'remove_element':
-            kind = 'attribute' if target.get('attributeName') else 'method' if target.get('methodName') else None
+        if action == "remove_element":
+            kind = "attribute" if target.get("attributeName") else "method" if target.get("methodName") else None
             if kind is None:
                 return None
-            verb, prep = 'Removed', 'from'
+            verb, prep = "Removed", "from"
         elif action in cls._MEMBER_ACTIONS:
             verb, kind, prep = cls._MEMBER_ACTIONS[action]
         else:
             return None
-        target_member = cls._member_name(target.get(f'{kind}Name'), known)
-        named = cls._member_name(changes.get('name'), known)
+        target_member = cls._member_name(target.get(f"{kind}Name"), known)
+        named = cls._member_name(changes.get("name"), known)
         new_name = None
         # An add names its new member in changes.name; target.<kind>Name names
         # an existing one and is null for an add.
-        if action.startswith('add_'):
+        if action.startswith("add_"):
             member = named or target_member
-        elif not target.get(f'{kind}Name') and named and known and named.lower() in known:
+        elif not target.get(f"{kind}Name") and named and known and named.lower() in known:
             # No target name: the editor finds the member by changes.name.
             member = named
         else:
             member = target_member
             # A rename quotes the name the editor sets, even one that is not an identifier.
-            raw = changes.get('name')
-            if isinstance(raw, str) and raw.strip() and '\n' not in raw and len(raw) <= _MAX_QUOTED_NAME:
+            raw = changes.get("name")
+            if isinstance(raw, str) and raw.strip() and "\n" not in raw and len(raw) <= _MAX_QUOTED_NAME:
                 new_name = cls._sanitize_target_name(raw)
         if not owner:
             return None
@@ -514,33 +558,39 @@ class BaseDiagramHandler(ABC):
             # Never fall back to the owner's name: "Removed **Person**." reads
             # as the class being removed.
             return f"{verb} {'an' if kind == 'attribute' else 'a'} {kind} {prep} **{owner}**."
-        if action.startswith('modify_') and new_name and new_name != member:
+        if action.startswith("modify_") and new_name and new_name != member:
             return f"Renamed {kind} **{member}** to **{new_name}** in **{owner}**."
         return f"{verb} {kind} **{member}** {prep} **{owner}**."
 
     def _describe_modification(
-        self, action: str, target: dict, mod: dict | None = None, elements: dict[str, Any] | None = None,
+        self,
+        action: str,
+        target: dict,
+        mod: dict | None = None,
+        elements: dict[str, Any] | None = None,
     ) -> str:
         """The reply sentence for one modification."""
         member_change = self._describe_member_change(action, target, mod, self._known_member_names(elements))
         if member_change:
             return member_change
         name = self._build_mod_target_name(action, target, mod, elements=elements)
-        changes = (mod or {}).get('changes') if isinstance(mod, dict) else None
-        new_name = changes.get('name') if isinstance(changes, dict) else None
+        changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
+        new_name = changes.get("name") if isinstance(changes, dict) else None
         if (
             action in self._RENAMING_ACTIONS
-            and isinstance(new_name, str) and new_name.strip()
+            and isinstance(new_name, str)
+            and new_name.strip()
             and new_name.strip() != self._sanitize_target_name(name)
         ):
-            return (
-                f"Renamed **{self._sanitize_target_name(name)}** to "
-                f"**{self._sanitize_target_name(new_name)}**."
-            )
+            return f"Renamed **{self._sanitize_target_name(name)}** to **{self._sanitize_target_name(new_name)}**."
         return self._friendly_mod_message(action, name)
 
     def _build_mod_target_name(
-        self, action: str, target: dict, mod: dict = None, elements: dict[str, Any] | None = None,
+        self,
+        action: str,
+        target: dict,
+        mod: dict = None,
+        elements: dict[str, Any] | None = None,
     ) -> str:
         """Name the element a modification targets, for the reply message.
 
@@ -555,33 +605,35 @@ class BaseDiagramHandler(ABC):
         singleton shared by every session).
         """
         class_name = (
-            target.get('className') or target.get('stateName')
-            or target.get('objectName') or target.get('nodeName')
-            or target.get('elementName')  # Component / Deployment diagram
+            target.get("className")
+            or target.get("stateName")
+            or target.get("objectName")
+            or target.get("nodeName")
+            or target.get("elementName")  # Component / Deployment diagram
         )
         # Resolve elementId → name via the request's element map when elementName is absent
-        if not class_name and target.get('elementId'):
-            eid = target['elementId']
+        if not class_name and target.get("elementId"):
+            eid = target["elementId"]
             el = (elements or {}).get(eid)
-            class_name = (el.get('name') if isinstance(el, dict) else None) or eid
+            class_name = (el.get("name") if isinstance(el, dict) else None) or eid
 
-        attr_name = self._member_name(target.get('attributeName'))
-        method_name = self._member_name(target.get('methodName'))
-        rel_source = target.get('sourceClass')
-        rel_target = target.get('targetClass')
+        attr_name = self._member_name(target.get("attributeName"))
+        method_name = self._member_name(target.get("methodName"))
+        rel_source = target.get("sourceClass")
+        rel_target = target.get("targetClass")
 
         # Relationship target
         if rel_source and rel_target:
             return f"{rel_source} → {rel_target}"
-        src_obj, tgt_obj = target.get('sourceObject'), target.get('targetObject')
+        src_obj, tgt_obj = target.get("sourceObject"), target.get("targetObject")
         if src_obj and tgt_obj:
             return f"{src_obj} → {tgt_obj}"
 
         # Transition endpoints (agent: *StateName; state machine: sourceState/targetState)
-        src_state = target.get('sourceStateName') or target.get('sourceState')
-        tgt_state = target.get('targetStateName') or target.get('targetState')
+        src_state = target.get("sourceStateName") or target.get("sourceState")
+        tgt_state = target.get("targetStateName") or target.get("targetState")
         if src_state and tgt_state:
-            if action == 'remove_element':
+            if action == "remove_element":
                 return f"transition {src_state} → {tgt_state}"
             return f"{src_state} → {tgt_state}"
         if src_state or tgt_state:
@@ -589,24 +641,32 @@ class BaseDiagramHandler(ABC):
 
         # Agent intent / RAG names, then a generic changes.name fallback, before
         # giving up on the literal 'element'.
-        intent_name = target.get('intentName')
-        rag_name = target.get('name')
-        changes = (mod or {}).get('changes') if isinstance(mod, dict) else None
-        changes_name = changes.get('name') if isinstance(changes, dict) else None
+        intent_name = target.get("intentName")
+        rag_name = target.get("name")
+        changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
+        changes_name = changes.get("name") if isinstance(changes, dict) else None
 
-        return (class_name or attr_name or method_name or intent_name
-                or rag_name or changes_name or 'element')
+        return class_name or attr_name or method_name or intent_name or rag_name or changes_name or "element"
 
     # Element edits whose changes.name is a rename of the element itself.
-    _RENAMING_ACTIONS = frozenset({
-        'modify_class', 'modify_state', 'modify_node', 'modify_object', 'modify_intent',
-        'modify_element',
-    })
+    _RENAMING_ACTIONS = frozenset(
+        {
+            "modify_class",
+            "modify_state",
+            "modify_node",
+            "modify_object",
+            "modify_intent",
+            "modify_element",
+        }
+    )
 
     def _describe_mod(self, mod: dict, elements: dict[str, Any] | None = None) -> str:
         """One friendly line for a single modification."""
         return self._describe_modification(
-            mod.get('action', 'modification'), mod.get('target', {}) or {}, mod, elements=elements,
+            mod.get("action", "modification"),
+            mod.get("target", {}) or {},
+            mod,
+            elements=elements,
         )
 
     def _friendly_batch_message(self, mods: list, elements: dict[str, Any] | None = None) -> str:
@@ -617,22 +677,27 @@ class BaseDiagramHandler(ABC):
         return f"Applied {len(parts)} changes:\n" + "\n".join(f"- {p}" for p in parts)
 
     def _default_modification_message(
-        self, spec: dict[str, Any], elements: dict[str, Any] | None = None,
+        self,
+        spec: dict[str, Any],
+        elements: dict[str, Any] | None = None,
     ) -> str:
         """Friendly summary built from the ops actually in *spec* ('' if none)."""
-        if isinstance(spec.get('modifications'), list):
-            return self._friendly_batch_message(spec['modifications'], elements=elements)
-        mod = spec.get('modification')
+        if isinstance(spec.get("modifications"), list):
+            return self._friendly_batch_message(spec["modifications"], elements=elements)
+        mod = spec.get("modification")
         if isinstance(mod, dict):
             return self._describe_mod(mod, elements=elements)
-        return ''
+        return ""
 
     #: Reply when the LLM call of ``generate_modification`` fails, and its ``errorCode``.
     _MODIFY_FAILURE_MESSAGE: str = "I couldn't process that modification. Please try again or rephrase your request."
     _MODIFY_FAILURE_CODE: str | None = None
 
     def generate_modification(
-        self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] | None = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Modify the current diagram (template method around ``_build_modification``)."""
         tag = self.get_diagram_type()
@@ -652,13 +717,21 @@ class BaseDiagramHandler(ABC):
             return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
 
     def _prepare_modification(
-        self, user_request: str, current_model: dict[str, Any] | None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] | None,
+        **kwargs,
     ) -> Any:
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] | None, *, prepared: Any = None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] | None,
+        *,
+        prepared: Any = None,
+        **kwargs,
     ) -> dict[str, Any]:
         """LLM → validate → ``modify_model`` envelope. The default is a
         placeholder for diagram types without modification support."""
@@ -667,19 +740,27 @@ class BaseDiagramHandler(ABC):
             "modification": {
                 "action": "modify_element",
                 "target": {"elementName": "unknown"},
-                "changes": {"name": "modified"}
+                "changes": {"name": "modified"},
             },
             "diagramType": self.get_diagram_type(),
-            "message": "Modification not implemented for this diagram type."
+            "message": "Modification not implemented for this diagram type.",
         }
 
     def _modification_failure_reply(
-        self, exc: Exception, user_request: str, current_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        current_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self._error_response(self._MODIFY_FAILURE_MESSAGE, code=self._MODIFY_FAILURE_CODE)
 
     def _modification_crash_reply(
-        self, exc: Exception, user_request: str, current_model: dict[str, Any] | None, **kwargs,
+        self,
+        exc: Exception,
+        user_request: str,
+        current_model: dict[str, Any] | None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self.generate_fallback_modification(user_request)
 
@@ -687,8 +768,7 @@ class BaseDiagramHandler(ABC):
         """Reply when ``_build_modification`` crashes; needed only while the
         handler keeps the default ``_modification_crash_reply``."""
         raise NotImplementedError(
-            f"{type(self).__name__} implements neither generate_fallback_modification "
-            "nor _modification_crash_reply"
+            f"{type(self).__name__} implements neither generate_fallback_modification nor _modification_crash_reply"
         )
 
     # ------------------------------------------------------------------
@@ -733,15 +813,17 @@ class BaseDiagramHandler(ABC):
         # Modifications are small, schema-constrained, latency-sensitive
         # outputs → the SMALL generation tier (see model_config).
         parsed = self.predict_structured(
-            user_prompt, response_schema, system_prompt=system_prompt,
+            user_prompt,
+            response_schema,
+            system_prompt=system_prompt,
             model=MODEL_GENERATION_SMALL,
         )
 
         # Element-not-found short-circuit (used by BPMN and compatible schemas).
         # When the LLM signals the target element doesn't exist, surface its
         # explanation as a plain text reply rather than attempting an empty update.
-        if not getattr(parsed, 'elementFound', True):
-            return assistant_message(getattr(parsed, 'message', 'The requested element was not found.'))
+        if not getattr(parsed, "elementFound", True):
+            return assistant_message(getattr(parsed, "message", "The requested element was not found."))
 
         mod_list = parsed.model_dump()["modifications"]
 
@@ -751,11 +833,13 @@ class BaseDiagramHandler(ABC):
 
         if len(mod_list) == 1:
             modification_spec: dict[str, Any] = {
-                "action": Action.MODIFY_MODEL, "modification": mod_list[0],
+                "action": Action.MODIFY_MODEL,
+                "modification": mod_list[0],
             }
         else:
             modification_spec = {
-                "action": Action.MODIFY_MODEL, "modifications": mod_list,
+                "action": Action.MODIFY_MODEL,
+                "modifications": mod_list,
             }
 
         # Handler-specific spec-level transformation (e.g. refactoring expansion)
@@ -766,24 +850,21 @@ class BaseDiagramHandler(ABC):
 
         self.validate_modification_spec(modification_spec)
 
-        modification_spec.setdefault('action', Action.MODIFY_MODEL)
-        modification_spec.setdefault('diagramType', self.get_diagram_type())
+        modification_spec.setdefault("action", Action.MODIFY_MODEL)
+        modification_spec.setdefault("diagramType", self.get_diagram_type())
 
-        if 'message' not in modification_spec:
+        if "message" not in modification_spec:
             message = self._default_modification_message(modification_spec, elements=elements)
             if message:
-                modification_spec['message'] = message
+                modification_spec["message"] = message
 
         # Surface partial-validation skips so the user knows something was
         # dropped (otherwise a 4-of-5 batch silently looks like a 4-of-4).
-        skipped = modification_spec.get('_skipped_modifications')
+        skipped = modification_spec.get("_skipped_modifications")
         if skipped:
-            existing = modification_spec.get('message') or ''
-            note = (
-                f"{SKIPPED_PARTS_NOTE} {len(skipped)} part(s) I couldn't "
-                f"parse — the rest were applied."
-            )
-            modification_spec['message'] = (existing + note).strip()
+            existing = modification_spec.get("message") or ""
+            note = f"{SKIPPED_PARTS_NOTE} {len(skipped)} part(s) I couldn't parse — the rest were applied."
+            modification_spec["message"] = (existing + note).strip()
 
         return modification_spec
 
@@ -936,8 +1017,7 @@ class BaseDiagramHandler(ABC):
         if "modification" in result and not self._ref_exists(result["modification"], elements):
             logger.info(f"[{tag}] Dropped modification with unresolved element ref")
             return assistant_message(
-                "I couldn't find that element in the current diagram. "
-                "Please check the name and try again.",
+                "I couldn't find that element in the current diagram. Please check the name and try again.",
             )
         return result
 
@@ -946,39 +1026,53 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
 
     def apply_single_layout(
-        self, spec: dict[str, Any], existing_model: dict[str, Any] | None = None,
+        self,
+        spec: dict[str, Any],
+        existing_model: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Apply the deterministic layout engine to a single-element spec."""
-        return apply_layout(spec, self.get_diagram_type(), mode="single",
-                            existing_model=existing_model)
+        return apply_layout(spec, self.get_diagram_type(), mode="single", existing_model=existing_model)
 
     def apply_system_layout(
-        self, system_spec: dict[str, Any], existing_model: dict[str, Any] | None = None,
+        self,
+        system_spec: dict[str, Any],
+        existing_model: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Apply the deterministic layout engine to a complete-system spec."""
-        return apply_layout(system_spec, self.get_diagram_type(), mode="system",
-                            existing_model=existing_model)
+        return apply_layout(system_spec, self.get_diagram_type(), mode="system", existing_model=existing_model)
 
     # ------------------------------------------------------------------
     # LLM call with retry
     # ------------------------------------------------------------------
 
     def _predict_raw(
-        self, prompt: str, model: str | None = None, *, max_tokens: int | None = None,
+        self,
+        prompt: str,
+        model: str | None = None,
+        *,
+        max_tokens: int | None = None,
         images: Sequence[str] = (),
     ) -> str:
         """Single free-text LLM call honoring a per-call model override
         (see ``model_config``) on the user's key when one is active.
         ``images`` (data URLs) go with the prompt."""
         return self.llm_provider.complete(
-            prompt, model=model, temperature=LLM_TEMPERATURE, max_tokens=max_tokens,
+            prompt,
+            model=model,
+            temperature=LLM_TEMPERATURE,
+            max_tokens=max_tokens,
             images=images,
         )
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
-        self, prompt: str, max_retries: int = 1, *, model: str | None = None,
-        max_tokens: int | None = None, images: Sequence[str] = (),
+        self,
+        prompt: str,
+        max_retries: int = 1,
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        images: Sequence[str] = (),
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -1006,7 +1100,7 @@ class BaseDiagramHandler(ABC):
         for attempt in range(total_attempts):
             # Jittered exponential backoff before retries (0s, ~2-3s, ~4-5s, …)
             if attempt > 0:
-                base_delay = 2 ** attempt
+                base_delay = 2**attempt
                 jitter = random.uniform(0, 1)
                 backoff = base_delay + jitter
                 logger.info(
@@ -1025,7 +1119,10 @@ class BaseDiagramHandler(ABC):
                     f"prompt_len={len(effective_prompt)})"
                 )
                 response = self._predict_raw(
-                    effective_prompt, model=model, max_tokens=max_tokens, images=images,
+                    effective_prompt,
+                    model=model,
+                    max_tokens=max_tokens,
+                    images=images,
                 )
 
                 if response and response.strip():
@@ -1033,8 +1130,7 @@ class BaseDiagramHandler(ABC):
                 last_error = LLMPredictionError("LLM returned empty response")
                 last_error_type = "llm_failure"
                 logger.warning(
-                    f"[{self.get_diagram_type()}] Empty LLM response "
-                    f"(attempt {attempt + 1}/{total_attempts})"
+                    f"[{self.get_diagram_type()}] Empty LLM response (attempt {attempt + 1}/{total_attempts})"
                 )
             except LLMPredictionError:
                 raise
@@ -1042,8 +1138,7 @@ class BaseDiagramHandler(ABC):
                 last_error = LLMPredictionError(f"JSON parse error: {exc}")
                 last_error_type = "parse_error"
                 logger.warning(
-                    f"[{self.get_diagram_type()}] JSON parse error "
-                    f"(attempt {attempt + 1}/{total_attempts}): {exc}"
+                    f"[{self.get_diagram_type()}] JSON parse error (attempt {attempt + 1}/{total_attempts}): {exc}"
                 )
             except Exception as exc:
                 exc_name = type(exc).__name__
@@ -1058,8 +1153,7 @@ class BaseDiagramHandler(ABC):
                 last_error = LLMPredictionError(str(exc))
                 last_error_type = "llm_failure"
                 logger.warning(
-                    f"[{self.get_diagram_type()}] LLM call failed "
-                    f"(attempt {attempt + 1}/{total_attempts}): {exc}"
+                    f"[{self.get_diagram_type()}] LLM call failed (attempt {attempt + 1}/{total_attempts}): {exc}"
                 )
         raise last_error or LLMPredictionError("LLM prediction failed after all retries")
 
@@ -1070,11 +1164,17 @@ class BaseDiagramHandler(ABC):
     # Schema names that produce small outputs (single element or modification).
     # These get a lower max_completion_tokens to speed up the API call.
     _SMALL_OUTPUT_SCHEMAS = {
-        "SingleClassSpec", "SingleObjectSpec", "SingleStateSpec",
-        "SingleGUIElementSpec", "SingleQuantumGateSpec", "AgentSingleElementSpec",
+        "SingleClassSpec",
+        "SingleObjectSpec",
+        "SingleStateSpec",
+        "SingleGUIElementSpec",
+        "SingleQuantumGateSpec",
+        "AgentSingleElementSpec",
         "ObjectModificationResponse",
-        "StateMachineModificationResponse", "GUIModificationSpec",
-        "QuantumModificationSpec", "AgentModificationResponse",
+        "StateMachineModificationResponse",
+        "GUIModificationSpec",
+        "QuantumModificationSpec",
+        "AgentModificationResponse",
         "BPMNModificationResponse",
         "UserProfileModificationResponse",
         "ComponentModificationResponse",
@@ -1134,11 +1234,14 @@ class BaseDiagramHandler(ABC):
         # ``.parse()``: JSON on the same provider (BYOK-routed).
         if not provider.supports_structured_outputs():
             logger.info(
-                f"[{self.get_diagram_type()}] Structured outputs unavailable, "
-                "falling back to predict_with_retry"
+                f"[{self.get_diagram_type()}] Structured outputs unavailable, falling back to predict_with_retry"
             )
             return self._structured_fallback(
-                prompt, response_schema, system_prompt, max_retries, model=model,
+                prompt,
+                response_schema,
+                system_prompt,
+                max_retries,
+                model=model,
                 images=images,
             )
         effective_model = provider.structured_model(model)
@@ -1154,7 +1257,7 @@ class BaseDiagramHandler(ABC):
 
         for attempt in range(total_attempts):
             if attempt > 0:
-                backoff = 2 ** attempt + random.uniform(0, 1)
+                backoff = 2**attempt + random.uniform(0, 1)
                 logger.info(
                     f"[{self.get_diagram_type()}] Structured retry in {backoff:.1f}s "
                     f"(attempt {attempt + 1}/{total_attempts})"
@@ -1195,17 +1298,15 @@ class BaseDiagramHandler(ABC):
                 for i, msg in enumerate(messages):
                     role = msg.get("role", "?")
                     content = content_text(msg.get("content", ""))
-                    logger.debug(
-                        f"📝 [{self.get_diagram_type()}] Prompt msg[{i}] role={role} "
-                        f"len={len(content)} chars"
-                    )
-                    _log_content(
-                        f"📝 [{self.get_diagram_type()}] Prompt msg[{i}] content:\n{content}"
-                    )
+                    logger.debug(f"📝 [{self.get_diagram_type()}] Prompt msg[{i}] role={role} len={len(content)} chars")
+                    _log_content(f"📝 [{self.get_diagram_type()}] Prompt msg[{i}] content:\n{content}")
                 try:
                     parsed = provider.parse(
-                        messages, response_schema, temperature=temperature,
-                        max_tokens=max_tokens, model=model,
+                        messages,
+                        response_schema,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        model=model,
                     )
                 except OutputTruncated as exc:
                     if truncated or attempt + 1 >= total_attempts:
@@ -1219,10 +1320,7 @@ class BaseDiagramHandler(ABC):
 
                 # Response content is DEBUG-only (LOG_PROMPTS=1 restores INFO)
                 # — it contains the user's generated model data.
-                _log_content(
-                    f"📤 [{self.get_diagram_type()}] Parsed response: "
-                    f"{parsed.model_dump_json()[:3000]}"
-                )
+                _log_content(f"📤 [{self.get_diagram_type()}] Parsed response: {parsed.model_dump_json()[:3000]}")
 
                 logger.info(
                     f"✅ [{self.get_diagram_type()}] Structured output success "
@@ -1235,12 +1333,16 @@ class BaseDiagramHandler(ABC):
             except Exception as exc:
                 # Non-retryable errors: bail immediately instead of wasting retries
                 exc_name = type(exc).__name__
-                if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
+                if (
+                    "BadRequestError" in exc_name
+                    or "AuthenticationError" in exc_name
+                    or "RateLimitError" in exc_name
+                    or "429" in str(exc)
+                ):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
                 logger.warning(
-                    f"[{self.get_diagram_type()}] Structured parse attempt "
-                    f"{attempt + 1}/{total_attempts} failed: {exc}"
+                    f"[{self.get_diagram_type()}] Structured parse attempt {attempt + 1}/{total_attempts} failed: {exc}"
                 )
 
         raise last_error or LLMPredictionError("Structured prediction failed after all retries")
@@ -1268,13 +1370,13 @@ class BaseDiagramHandler(ABC):
 
         full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
         full_prompt += schema_desc
-        full_prompt += (
-            "\n\nIMPORTANT: Return ONLY valid JSON matching this schema. "
-            "No markdown, no explanation."
-        )
+        full_prompt += "\n\nIMPORTANT: Return ONLY valid JSON matching this schema. No markdown, no explanation."
 
         response = self.predict_with_retry(
-            full_prompt, max_retries=max_retries, model=model, images=images,
+            full_prompt,
+            max_retries=max_retries,
+            model=model,
+            images=images,
         )
         json_text = self.clean_json_response(response)
 
@@ -1282,8 +1384,7 @@ class BaseDiagramHandler(ABC):
             parsed = validate_llm_json(response_schema, json_text)
         except Exception as exc:
             raise LLMPredictionError(
-                f"Failed to validate LLM response against "
-                f"{response_schema.__name__}: {exc}"
+                f"Failed to validate LLM response against {response_schema.__name__}: {exc}"
             ) from exc
 
         return parsed
@@ -1355,7 +1456,10 @@ class BaseDiagramHandler(ABC):
         logger.info(f"🧠 [{self.get_diagram_type()}] Two-pass structured: reasoning pass")
         try:
             reasoning = self.predict_with_retry(
-                reasoning_prompt, max_retries=1, model=reasoning_model, images=images,
+                reasoning_prompt,
+                max_retries=1,
+                model=reasoning_model,
+                images=images,
             )
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
@@ -1363,8 +1467,7 @@ class BaseDiagramHandler(ABC):
             if non_recoverable_cause(exc) is not None:
                 raise  # the single-pass call would fail the same way
             logger.warning(
-                f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
-                "falling back to single-pass structured"
+                f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), falling back to single-pass structured"
             )
             return self.predict_structured(
                 f"User Request: {user_request}",
@@ -1421,16 +1524,16 @@ class BaseDiagramHandler(ABC):
         """Clean JSON response from LLM — strip markdown fences, leading prose, etc."""
         text = response.strip()
         # Remove markdown code fences
-        if text.startswith('```json'):
+        if text.startswith("```json"):
             text = text[7:]
-        elif text.startswith('```'):
+        elif text.startswith("```"):
             text = text[3:]
-        if text.endswith('```'):
+        if text.endswith("```"):
             text = text[:-3]
         text = text.strip()
         # Skip any leading prose to find the JSON object/array
         for i, ch in enumerate(text):
-            if ch in ('{', '['):
+            if ch in ("{", "["):
                 return text[i:].strip()
         # No JSON opener found — return text as-is and let the caller handle it
         return text
@@ -1443,7 +1546,9 @@ class BaseDiagramHandler(ABC):
         """Parse JSON with error handling"""
         try:
             result = loads_tolerant(json_text)
-            logger.debug(f"[BaseHandler] JSON parsed successfully, keys: {list(result.keys()) if isinstance(result, dict) else type(result).__name__}")
+            logger.debug(
+                f"[BaseHandler] JSON parsed successfully, keys: {list(result.keys()) if isinstance(result, dict) else type(result).__name__}"
+            )
             return result
         except json.JSONDecodeError as e:
             logger.error(f"❌ [BaseHandler] JSON parse failed: {e}. Text (first 300 chars): {json_text[:300]!r}")
@@ -1492,34 +1597,30 @@ class BaseDiagramHandler(ABC):
         (there's nothing to keep).
         """
         # Batch path: "modifications" is a list of inner objects
-        if 'modifications' in spec and isinstance(spec['modifications'], list):
+        if "modifications" in spec and isinstance(spec["modifications"], list):
             kept: list[dict[str, Any]] = []
             skipped: list[dict[str, Any]] = []
-            for i, inner in enumerate(spec['modifications']):
+            for i, inner in enumerate(spec["modifications"]):
                 inner_errors = validate_spec(
-                    inner, MODIFICATION_INNER_REQUIRED,
+                    inner,
+                    MODIFICATION_INNER_REQUIRED,
                     label=f"modifications[{i}]",
                 )
                 if inner_errors:
                     reason = "; ".join(inner_errors)
                     skipped.append({"index": i, "reason": reason})
-                    logger.warning(
-                        f"[{self.get_diagram_type()}] Skipping invalid "
-                        f"modifications[{i}]: {reason}"
-                    )
+                    logger.warning(f"[{self.get_diagram_type()}] Skipping invalid modifications[{i}]: {reason}")
                 else:
                     kept.append(inner)
 
             if not kept:
                 # All entries invalid — keep historical behaviour.
                 joined = " | ".join(s["reason"] for s in skipped)
-                raise ValueError(
-                    f"All {len(skipped)} modification entries were invalid: {joined}"
-                )
+                raise ValueError(f"All {len(skipped)} modification entries were invalid: {joined}")
 
-            spec['modifications'] = kept
+            spec["modifications"] = kept
             if skipped:
-                spec['_skipped_modifications'] = skipped
+                spec["_skipped_modifications"] = skipped
             return spec
 
         # Single path: "modification" is a dict
@@ -1538,10 +1639,10 @@ class BaseDiagramHandler(ABC):
         """Extract a name from user request"""
         words = request.split()
         for i, word in enumerate(words):
-            if word.lower() in ['create', 'add', 'make', 'new', 'generate']:
+            if word.lower() in ["create", "add", "make", "new", "generate"]:
                 if i + 1 < len(words):
                     next_word = words[i + 1]
-                    if next_word.lower() not in ['a', 'an', 'the', 'class', 'object', 'state', 'agent']:
+                    if next_word.lower() not in ["a", "an", "the", "class", "object", "state", "agent"]:
                         if i + 2 < len(words):
                             return words[i + 2].capitalize()
                         return next_word.capitalize()
@@ -1580,32 +1681,32 @@ class BaseDiagramHandler(ABC):
         logger.info(f"[{self.get_diagram_type()}] Two-pass: starting reasoning pass")
         try:
             reasoning = self.predict_with_retry(
-                reasoning_prompt, max_retries=1, model=reasoning_model,
+                reasoning_prompt,
+                max_retries=1,
+                model=reasoning_model,
             )
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
             if non_recoverable_cause(exc) is not None:
                 raise  # the single-pass call would fail the same way
-            logger.warning(
-                f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
-                "falling back to single-pass"
-            )
+            logger.warning(f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), falling back to single-pass")
             return self.predict_with_retry(
                 f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
+                model=model,
+                max_tokens=max_tokens,
             )
 
         if not reasoning or not reasoning.strip():
             logger.warning(f"[{self.get_diagram_type()}] Reasoning pass returned empty, falling back")
             return self.predict_with_retry(
                 f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
+                model=model,
+                max_tokens=max_tokens,
             )
 
         logger.info(
-            f"[{self.get_diagram_type()}] Two-pass: reasoning complete "
-            f"({len(reasoning)} chars), starting JSON pass"
+            f"[{self.get_diagram_type()}] Two-pass: reasoning complete ({len(reasoning)} chars), starting JSON pass"
         )
 
         # Pass 2: Structured JSON generation using the reasoning as context
@@ -1651,10 +1752,7 @@ class BaseDiagramHandler(ABC):
         )
 
         try:
-            logger.info(
-                f"[{self.get_diagram_type()}] Self-correcting: "
-                f"{len(validation_errors)} error(s) to fix"
-            )
+            logger.info(f"[{self.get_diagram_type()}] Self-correcting: {len(validation_errors)} error(s) to fix")
             # Mechanical fix-up → cheapest tier (see model_config).
             corrected = self._predict_raw(correction_prompt, model=MODEL_CLASSIFIER)
 
@@ -1707,19 +1805,24 @@ class BaseDiagramHandler(ABC):
         # Try self-correction
         if system_prompt and user_request:
             corrected_json = self.self_correct(
-                raw_response, errors, system_prompt, user_request,
+                raw_response,
+                errors,
+                system_prompt,
+                user_request,
             )
             if corrected_json:
                 corrected_spec = self.parse_json_safely(corrected_json)
                 if corrected_spec is not None:
                     retry_errors = validate_spec(
-                        corrected_spec, required_keys, optional_keys, label=label,
+                        corrected_spec,
+                        required_keys,
+                        optional_keys,
+                        label=label,
                     )
                     if not retry_errors:
                         return corrected_spec
                     logger.warning(
-                        f"[{self.get_diagram_type()}] Self-corrected response still has errors: "
-                        f"{retry_errors}"
+                        f"[{self.get_diagram_type()}] Self-corrected response still has errors: {retry_errors}"
                     )
 
         joined = "; ".join(errors)
@@ -1748,6 +1851,7 @@ class BaseDiagramHandler(ABC):
                 cleaned = self.clean_json_response(response)
                 # Verify it actually parses
                 import json as _json
+
                 _json.loads(cleaned)
                 logger.info(f"[{self.get_diagram_type()}] JSON repair succeeded")
                 return cleaned
@@ -1811,23 +1915,23 @@ class BaseDiagramHandler(ABC):
         """
         extraction_prompt = (
             f"From this request, extract ONLY the {element_label} names the user wants. "
-            "Return a JSON array of strings. Example: [\"User\", \"Product\", \"Order\"]\n\n"
+            'Return a JSON array of strings. Example: ["User", "Product", "Order"]\n\n'
             f"Request: {user_request}\n\n"
             "Return ONLY the JSON array, no explanations."
         )
         try:
             # Name extraction is a trivial task → cheapest tier (see model_config).
             response = self.predict_with_retry(
-                extraction_prompt, max_retries=1, model=MODEL_CLASSIFIER,
+                extraction_prompt,
+                max_retries=1,
+                model=MODEL_CLASSIFIER,
             )
             cleaned = self.clean_json_response(response)
             names = json.loads(cleaned)
             if isinstance(names, list) and len(names) > 0:
                 return [str(n) for n in names if isinstance(n, str) and n.strip()]
         except Exception as exc:
-            logger.warning(
-                f"[{self.get_diagram_type()}] Could not extract {element_label} names: {exc}"
-            )
+            logger.warning(f"[{self.get_diagram_type()}] Could not extract {element_label} names: {exc}")
         return []
 
     def _generate_degraded_system(
@@ -1882,17 +1986,12 @@ class BaseDiagramHandler(ABC):
                     elements.append(spec)
                     logger.info(f"[{diagram_type}] Degraded fallback: generated {name}")
             except Exception as exc:
-                logger.warning(
-                    f"[{diagram_type}] Degraded fallback: failed to generate {name}: {exc}"
-                )
+                logger.warning(f"[{diagram_type}] Degraded fallback: failed to generate {name}: {exc}")
 
         if not elements:
             return None
 
-        logger.info(
-            f"[{diagram_type}] Degraded fallback: produced "
-            f"{len(elements)}/{len(names)} elements"
-        )
+        logger.info(f"[{diagram_type}] Degraded fallback: produced {len(elements)}/{len(names)} elements")
         return {
             "elements": elements,
             "names": [n for n in names[:10] if n.strip()],

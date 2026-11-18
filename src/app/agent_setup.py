@@ -104,7 +104,7 @@ def init_llm(agent: Agent) -> tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
         name=MODEL_CLASSIFIER,
         parameters={
             **sampling_params(MODEL_CLASSIFIER, LLM_TEMPERATURE),
-            'max_completion_tokens': LLM_MAX_TOKENS_LARGE,
+            "max_completion_tokens": LLM_MAX_TOKENS_LARGE,
         },
         num_previous_messages=CONVERSATION_HISTORY_DEPTH,
     )
@@ -127,10 +127,10 @@ def init_llm(agent: Agent) -> tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
     # correct the model name back to the real API model so OpenAI calls work.
     gpt_text = LLMOpenAI(
         agent=agent,
-        name=f'{MODEL_CLASSIFIER}-text',
+        name=f"{MODEL_CLASSIFIER}-text",
         parameters={
             **sampling_params(MODEL_CLASSIFIER, LLM_TEXT_TEMPERATURE),
-            'max_completion_tokens': LLM_MAX_TOKENS_TEXT,
+            "max_completion_tokens": LLM_MAX_TOKENS_TEXT,
         },
         num_previous_messages=20,
     )
@@ -144,6 +144,7 @@ def init_llm(agent: Agent) -> tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
     # The shared provider (the intent classifier, file conversion).
     try:
         from llm import get_provider
+
         get_provider(gpt, model_name=MODEL_CLASSIFIER)
         logger.info("LLM provider abstraction initialized")
     except Exception as exc:
@@ -165,6 +166,7 @@ def init_rag(agent: Agent):
     from langchain_chroma import Chroma
     from langchain_openai import OpenAIEmbeddings
     from langchain_text_splitters import RecursiveCharacterTextSplitter
+
     try:
         from chromadb.config import Settings as ChromaSettings
     except Exception:
@@ -176,14 +178,14 @@ def init_rag(agent: Agent):
         chroma_kwargs: dict[str, Any] = {
             # Embedding model pinned explicitly — a silent langchain/OpenAI
             # default change would invalidate the persisted vector store.
-            'embedding_function': OpenAIEmbeddings(
+            "embedding_function": OpenAIEmbeddings(
                 openai_api_key=agent.get_property(nlp.OPENAI_API_KEY),
                 model=MODEL_EMBEDDINGS,
             ),
-            'persist_directory': UML_VECTOR_STORE_DIR,
+            "persist_directory": UML_VECTOR_STORE_DIR,
         }
         if ChromaSettings is not None:
-            chroma_kwargs['client_settings'] = ChromaSettings(anonymized_telemetry=False)
+            chroma_kwargs["client_settings"] = ChromaSettings(anonymized_telemetry=False)
 
         vector_store: Chroma = Chroma(**chroma_kwargs)
         splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
@@ -262,7 +264,7 @@ def init_stt(agent: Agent) -> OpenAISpeech2Text:
     language = AgentSettings().stt_language
     stt = OpenAISpeech2Text(
         agent=agent,
-        model_name='whisper-1',
+        model_name="whisper-1",
         language=language,
     )
     logger.info(
@@ -294,4 +296,4 @@ def init_intent_classifier_config() -> SimpleIntentClassifierConfiguration:
     training sentences (the Simple classifier trains on them at startup).
     The tensorflow extra is part of the pinned BAF install.
     """
-    return SimpleIntentClassifierConfiguration(framework='tensorflow')
+    return SimpleIntentClassifierConfiguration(framework="tensorflow")

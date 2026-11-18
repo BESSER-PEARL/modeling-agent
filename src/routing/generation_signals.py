@@ -65,26 +65,62 @@ GENERATOR_KEYWORDS: dict[str, list[str]] = {
     "rest_api": ["rest api", "rest_api", "generate rest api"],
     "rdf": ["rdf", "rdf generator", "rdf vocabulary", "generate rdf"],
     "export": [
-        "export project", "export the project", "export my project",
-        "export to json", "export into json", "export as json", "export json",
-        "export to buml", "export into buml", "export as buml", "export buml",
-        "export model", "export the model", "export my model",
-        "download project", "download the project", "download my project",
-        "save as json", "save as buml", "save project",
-        "save the project", "save my project", "save project to json",
-        "save the project to json", "save the project as json",
-        "export diagram", "export the diagram",
+        "export project",
+        "export the project",
+        "export my project",
+        "export to json",
+        "export into json",
+        "export as json",
+        "export json",
+        "export to buml",
+        "export into buml",
+        "export as buml",
+        "export buml",
+        "export model",
+        "export the model",
+        "export my model",
+        "download project",
+        "download the project",
+        "download my project",
+        "save as json",
+        "save as buml",
+        "save project",
+        "save the project",
+        "save my project",
+        "save project to json",
+        "save the project to json",
+        "save the project as json",
+        "export diagram",
+        "export the diagram",
     ],
     "deploy": [
-        "deploy to render", "deploy on render", "deploy app", "deploy the app",
-        "deploy application", "deploy the application", "deploy my app",
-        "deploy to cloud", "deploy project", "deploy the project",
-        "deploy my project", "render deploy", "publish app", "publish the app",
-        "publish to render", "publish my app",
-        "deploy this model", "deploy the model", "deploy my model",
-        "deploy it", "deploy this", "go ahead and deploy",
-        "push this to prod", "push to prod", "push it to prod",
-        "ship it to production", "ship this to production",
+        "deploy to render",
+        "deploy on render",
+        "deploy app",
+        "deploy the app",
+        "deploy application",
+        "deploy the application",
+        "deploy my app",
+        "deploy to cloud",
+        "deploy project",
+        "deploy the project",
+        "deploy my project",
+        "render deploy",
+        "publish app",
+        "publish the app",
+        "publish to render",
+        "publish my app",
+        "deploy this model",
+        "deploy the model",
+        "deploy my model",
+        "deploy it",
+        "deploy this",
+        "go ahead and deploy",
+        "push this to prod",
+        "push to prod",
+        "push it to prod",
+        "ship it to production",
+        "ship this to production",
     ],
 }
 
@@ -92,11 +128,15 @@ GENERATOR_KEYWORDS: dict[str, list[str]] = {
 # Regex fallback patterns for natural phrasing that keyword lists may miss.
 # These are tried only when no exact keyword matches.
 _FUZZY_PATTERNS: list[tuple[str, re.Pattern]] = [
-    ("export", re.compile(
-        r"\b(?:export|download|save)\b.*\b(?:json|buml|project|model|diagram)\b", re.I)),
-    ("deploy", re.compile(
-        r"\b(?:deploy|publish|push|ship)\b.*\b(?:render|cloud|app|application|"
-        r"project|model|prod|production|live)\b", re.I)),
+    ("export", re.compile(r"\b(?:export|download|save)\b.*\b(?:json|buml|project|model|diagram)\b", re.I)),
+    (
+        "deploy",
+        re.compile(
+            r"\b(?:deploy|publish|push|ship)\b.*\b(?:render|cloud|app|application|"
+            r"project|model|prod|production|live)\b",
+            re.I,
+        ),
+    ),
 ]
 
 
@@ -119,7 +159,7 @@ def detect_generator_type(message: str) -> str | None:
         for keyword in keywords:
             if keyword in _BOUNDARY_KEYWORDS:
                 # Word-boundary match to avoid substring collisions
-                if re.search(r'\b' + re.escape(keyword) + r'\b', lower):
+                if re.search(r"\b" + re.escape(keyword) + r"\b", lower):
                     return generator_type
             else:
                 if keyword in lower:
@@ -263,11 +303,7 @@ def recent_smart_gen_for_project(session: Session, window_seconds: float) -> boo
     if not _smart_gen_project_has_app(session, project_id):
         return False
     ts = session.get(LAST_SMART_GEN_AT)
-    return (
-        isinstance(ts, (int, float))
-        and not isinstance(ts, bool)
-        and (time.time() - ts) <= window_seconds
-    )
+    return isinstance(ts, (int, float)) and not isinstance(ts, bool) and (time.time() - ts) <= window_seconds
 
 
 # --- Continue-from-GitHub guard ------------------------------------------
@@ -308,7 +344,8 @@ _GITHUB_CONTINUE_VERB_RE = re.compile(
 # (plus a continuation verb) a slash pair in ordinary prose
 # ("src/handlers", "1/2") must never fire.
 _GITHUB_REPO_WORD_RE = re.compile(
-    r"\b(?:repos?|repository|repositories|github)\b", re.IGNORECASE,
+    r"\b(?:repos?|repository|repositories|github)\b",
+    re.IGNORECASE,
 )
 # Bare {owner}/{repo}: same owner/repo shapes as the URL form; the
 # lookarounds keep it from matching inside a longer path or URL.

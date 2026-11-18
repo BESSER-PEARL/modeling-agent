@@ -34,10 +34,10 @@ If you feel brave enough to contribute directly code to the repository, you are 
 
 ### Local checks (pre-commit)
 
-CI runs ruff, the import layers (`lint-imports`), the type-check ratchet and the unit tests on every pull
-request. To run the fast ones before each commit, install the [pre-commit](https://pre-commit.com) hooks in
-`.pre-commit-config.yaml` (ruff with `--fix`, end-of-file and trailing-whitespace fixers, `check-yaml`, and
-`lint-imports`):
+CI runs ruff (`ruff check` and `ruff format --check`), the import layers (`lint-imports`), the type-check ratchet
+and the unit tests on every pull request. To run the fast ones before each commit, install the
+[pre-commit](https://pre-commit.com) hooks in `.pre-commit-config.yaml` (ruff with `--fix`, `ruff format`,
+end-of-file and trailing-whitespace fixers, `check-yaml`, and `lint-imports`):
 
 ```bash
 pip install -r requirements-dev.txt && pip install -e .   # lint-imports runs in this environment

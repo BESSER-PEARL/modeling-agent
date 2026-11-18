@@ -46,50 +46,127 @@ from typing import Any
 
 #: Structural / text / media tags safe to keep verbatim, plus inline-SVG icon
 #: tags and plain (NON data-bound) table tags.
-SAFE_TAGS = frozenset({
-    # layout / structure
-    "div", "section", "header", "footer", "nav", "main", "article", "aside",
-    # headings
-    "h1", "h2", "h3", "h4", "h5", "h6",
-    # text / inline
-    "p", "span", "a", "ul", "ol", "li", "img", "button", "label",
-    "strong", "em", "b", "i", "small", "br", "hr", "blockquote",
-    "figure", "figcaption",
-    # form controls (static mockup fields — GrapesJS renders them editable)
-    "form", "fieldset", "legend", "input", "textarea", "select", "option",
-    "optgroup",
-    # inline svg (icons)
-    "svg", "path", "g", "circle", "rect", "line", "polyline", "polygon", "text",
-    # plain, non data-bound tables
-    "table", "thead", "tbody", "tr", "td", "th",
-})
+SAFE_TAGS = frozenset(
+    {
+        # layout / structure
+        "div",
+        "section",
+        "header",
+        "footer",
+        "nav",
+        "main",
+        "article",
+        "aside",
+        # headings
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        # text / inline
+        "p",
+        "span",
+        "a",
+        "ul",
+        "ol",
+        "li",
+        "img",
+        "button",
+        "label",
+        "strong",
+        "em",
+        "b",
+        "i",
+        "small",
+        "br",
+        "hr",
+        "blockquote",
+        "figure",
+        "figcaption",
+        # form controls (static mockup fields — GrapesJS renders them editable)
+        "form",
+        "fieldset",
+        "legend",
+        "input",
+        "textarea",
+        "select",
+        "option",
+        "optgroup",
+        # inline svg (icons)
+        "svg",
+        "path",
+        "g",
+        "circle",
+        "rect",
+        "line",
+        "polyline",
+        "polygon",
+        "text",
+        # plain, non data-bound tables
+        "table",
+        "thead",
+        "tbody",
+        "tr",
+        "td",
+        "th",
+    }
+)
 
 #: Tags that never have children — treated as self-closing so the parser's
 #: lack of HTML void-element knowledge doesn't leave them "open".
-VOID_TAGS = frozenset({
-    "img", "br", "hr", "input",
-    "path", "circle", "rect", "line", "polyline", "polygon",
-})
+VOID_TAGS = frozenset(
+    {
+        "img",
+        "br",
+        "hr",
+        "input",
+        "path",
+        "circle",
+        "rect",
+        "line",
+        "polyline",
+        "polygon",
+    }
+)
 
 #: Content of these tags is dropped entirely (not flattened).
 DROP_TAGS = frozenset({"script", "style"})
 
 #: Attributes that would let LLM markup spoof a real data-bound widget, or that
 #: the frontend uses to assign a GrapesJS component type. Always dropped.
-_WIDGET_ATTR_BLOCKLIST = frozenset({
-    "data-gjs-type", "data-source", "series", "columns", "data-widget-slot",
-})
+_WIDGET_ATTR_BLOCKLIST = frozenset(
+    {
+        "data-gjs-type",
+        "data-source",
+        "series",
+        "columns",
+        "data-widget-slot",
+    }
+)
 
 #: Raw action wiring the BESSER GUI processor reads off a button. Markup never
 #: sets these directly: the handler writes them from the friendly
 #: ``data-page`` / ``data-method`` vocabulary once it has resolved real page
 #: and method ids, so a guessed id can't produce a half-wired button.
-_ACTION_ATTR_BLOCKLIST = frozenset({
-    "action-type", "data-action-type", "target-screen", "data-target-screen",
-    "method-class", "data-method-class", "data-method-name", "method-name",
-    "instance-source", "data-instance-source", "entity-class", "data-entity-class",
-    "instance-method", "data-instance-method",
-})
+_ACTION_ATTR_BLOCKLIST = frozenset(
+    {
+        "action-type",
+        "data-action-type",
+        "target-screen",
+        "data-target-screen",
+        "method-class",
+        "data-method-class",
+        "data-method-name",
+        "method-name",
+        "instance-source",
+        "data-instance-source",
+        "entity-class",
+        "data-entity-class",
+        "instance-method",
+        "data-instance-method",
+    }
+)
 
 #: html.parser lowercases attribute names; restore the few camelCase SVG
 #: attributes that are case-sensitive so icons still render correctly.
@@ -107,6 +184,7 @@ _WIDGET_COMMENT_RE = re.compile(r"^\s*WIDGET:\s*(.+?)\s*$")
 # ---------------------------------------------------------------------------
 # Small pure helpers
 # ---------------------------------------------------------------------------
+
 
 def _is_safe_url(value: str) -> bool:
     """A ``href``/``src`` value survives only if it is a data: URI or #anchor.
@@ -179,6 +257,7 @@ def _widget_slot_node(slot_id: str) -> dict[str, Any]:
 # Tree builder
 # ---------------------------------------------------------------------------
 
+
 class _Frame:
     """A single open element while parsing.
 
@@ -190,8 +269,7 @@ class _Frame:
 
     __slots__ = ("tag", "node", "children")
 
-    def __init__(self, tag: str | None, node: dict[str, Any] | None,
-                 children: list[dict[str, Any]]):
+    def __init__(self, tag: str | None, node: dict[str, Any] | None, children: list[dict[str, Any]]):
         self.tag = tag
         self.node = node
         self.children = children
@@ -353,6 +431,7 @@ class _ComponentTreeBuilder(HTMLParser):
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def html_to_components(html: str) -> list[dict[str, Any]]:
     """Convert LLM-authored HTML into a GrapesJS component-definition tree.
 
@@ -370,13 +449,41 @@ def html_to_components(html: str) -> list[dict[str, Any]]:
 
 # Tags BESSER's GUI processor turns into one plain Text, dropping every child
 # element (its TEXT_TAGS); only p and headings are block-level.
-TEXT_FLATTENED_TAGS = frozenset({
-    "p", "span", "label", "strong", "em", "small",
-    "h1", "h2", "h3", "h4", "h5", "h6",
-    "strike", "u", "s", "del", "ins", "mark",
-    "code", "kbd", "samp", "var", "sub", "sup",
-    "abbr", "cite", "q", "dfn", "time", "b", "i",
-})
+TEXT_FLATTENED_TAGS = frozenset(
+    {
+        "p",
+        "span",
+        "label",
+        "strong",
+        "em",
+        "small",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "strike",
+        "u",
+        "s",
+        "del",
+        "ins",
+        "mark",
+        "code",
+        "kbd",
+        "samp",
+        "var",
+        "sub",
+        "sup",
+        "abbr",
+        "cite",
+        "q",
+        "dfn",
+        "time",
+        "b",
+        "i",
+    }
+)
 _BLOCK_TEXT_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6"})
 
 
@@ -410,10 +517,7 @@ def lift_actions_from_text(nodes: list[Any]) -> list[Any]:
         ):
             continue
         parts: list[Any] = [node["content"]] if isinstance(node.get("content"), str) else []
-        parts += [
-            c.get("content", "") if isinstance(c, dict) and c.get("type") == "textnode" else c
-            for c in children
-        ]
+        parts += [c.get("content", "") if isinstance(c, dict) and c.get("type") == "textnode" else c for c in children]
         runs: list[Any] = []
         for i, part in enumerate(parts):
             if not isinstance(part, str):
@@ -446,8 +550,7 @@ _FORM_CONTROL_TAGS = frozenset({"input", "select", "textarea"})
 
 def _holds_control(items: Any) -> bool:
     return any(
-        isinstance(n, dict)
-        and (n.get("tagName") in _FORM_CONTROL_TAGS or _holds_control(n.get("components")))
+        isinstance(n, dict) and (n.get("tagName") in _FORM_CONTROL_TAGS or _holds_control(n.get("components")))
         for n in (items if isinstance(items, list) else [])
     )
 
@@ -474,18 +577,16 @@ def lift_controls_from_labels(nodes: list[Any]) -> list[Any]:
             continue
         children = node.get("components")
         lift_controls_from_labels(children)
-        if (
-            node.get("tagName") != "label"
-            or node.get("type") not in (None, "text")
-            or not _holds_control(children)
-        ):
+        if node.get("tagName") != "label" or node.get("type") not in (None, "text") or not _holds_control(children):
             continue
         controls = [
-            c for c in children
+            c
+            for c in children
             if isinstance(c, dict) and (c.get("tagName") in _FORM_CONTROL_TAGS or _holds_control(c.get("components")))
         ]
         text = " ".join(
-            t for t in [node.get("content") if isinstance(node.get("content"), str) else ""]
+            t
+            for t in [node.get("content") if isinstance(node.get("content"), str) else ""]
             + [_text_of(c) for c in children if c not in controls]
             if t and t.strip()
         ).strip()
@@ -546,6 +647,7 @@ def replace_widget_slot(
     *widget_node* are left untouched (a fresh deepcopy of the widget is spliced
     in at each matching slot).
     """
+
     def _transform(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for node in items:

@@ -7,10 +7,22 @@ from typing import Literal, get_args
 from pydantic import BaseModel, Field
 
 ReplyType = Literal[
-    "text", "llm", "llm_chat", "rag", "db_reply", "code",
+    "text",
+    "llm",
+    "llm_chat",
+    "rag",
+    "db_reply",
+    "code",
     "web_crawl_llm",
-    "ws_markdown", "ws_html", "ws_speech", "ws_options",
-    "ws_location", "ws_file", "ws_image", "ws_dataframe", "ws_plotly",
+    "ws_markdown",
+    "ws_html",
+    "ws_speech",
+    "ws_options",
+    "ws_location",
+    "ws_file",
+    "ws_image",
+    "ws_dataframe",
+    "ws_plotly",
     "gui_reply",
 ]
 """Every action type a state body can have (single source of truth for the
@@ -283,6 +295,7 @@ class AgentRagSpec(BaseModel):
 
 class AgentSingleElementSpec(BaseModel):
     """Schema for a single agent diagram element (state, intent, or initial node)."""
+
     type: Literal["state", "intent", "initial"] = Field(
         default="state",
         description="Element kind: state, intent, or initial.",
@@ -330,7 +343,9 @@ class AgentTransitionSpec(BaseModel):
         description="Name of the target state this transition leads to.",
     )
     condition: Literal[
-        "when_intent_matched", "when_no_intent_matched", "auto",
+        "when_intent_matched",
+        "when_no_intent_matched",
+        "auto",
     ] = Field(
         default="when_intent_matched",
         description="Transition trigger: when_intent_matched, when_no_intent_matched, or auto.",
@@ -355,6 +370,7 @@ class AgentTransitionSpec(BaseModel):
 
 class AgentInitialNodeSpec(BaseModel):
     """Schema for the initial node in an agent diagram."""
+
     description: str | None = Field(
         default=None,
         description="Optional note or label for the initial entry-point node.",
@@ -363,6 +379,7 @@ class AgentInitialNodeSpec(BaseModel):
 
 class SystemAgentSpec(BaseModel):
     """Schema for a complete agent diagram system."""
+
     systemName: str = Field(
         default="",
         description="Display name for the agent system.",
@@ -416,6 +433,7 @@ class SystemAgentSpec(BaseModel):
 
 # -- Modification schemas --
 
+
 class AgentModificationTarget(BaseModel):
     stateName: str | None = Field(
         default=None,
@@ -428,8 +446,7 @@ class AgentModificationTarget(BaseModel):
     sourceStateName: str | None = Field(
         default=None,
         description=(
-            "Source state name for add_transition and remove_transition "
-            "(use 'initial' for the entry-point node)."
+            "Source state name for add_transition and remove_transition (use 'initial' for the entry-point node)."
         ),
     )
     targetStateName: str | None = Field(
@@ -466,10 +483,7 @@ class AgentModificationChanges(AgentReplyFields):
     )
     intentName: str | None = Field(
         default=None,
-        description=(
-            "Intent name for a transition condition (add_transition with condition "
-            "'when_intent_matched')."
-        ),
+        description=("Intent name for a transition condition (add_transition with condition 'when_intent_matched')."),
     )
     condition: Literal["when_intent_matched", "when_no_intent_matched", "auto"] | None = Field(
         default=None,
@@ -525,11 +539,20 @@ class AgentModificationChanges(AgentReplyFields):
 
 class AgentModification(BaseModel):
     action: Literal[
-        "add_state", "modify_state",
-        "add_intent", "modify_intent",
-        "add_transition", "remove_transition",
-        "add_state_body", "add_intent_training_phrase",
-        "add_rag_element", "add_llm", "add_tool", "add_skill", "add_workspace", "add_gui",
+        "add_state",
+        "modify_state",
+        "add_intent",
+        "modify_intent",
+        "add_transition",
+        "remove_transition",
+        "add_state_body",
+        "add_intent_training_phrase",
+        "add_rag_element",
+        "add_llm",
+        "add_tool",
+        "add_skill",
+        "add_workspace",
+        "add_gui",
         "remove_element",
     ] = Field(
         description="Action to perform.",

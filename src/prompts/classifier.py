@@ -1,6 +1,5 @@
 """The unified classifier's system prompt: the single routing rulebook (see routing/unified_classifier.py)."""
 
-
 SYSTEM_PROMPT = (
     "You are an intent classifier. Classify the user's message into "
     "one of the listed intents and, when relevant, populate the "

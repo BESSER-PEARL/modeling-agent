@@ -74,10 +74,14 @@ _DUP_END_ERROR_RE = re.compile(
 
 # Editor relationship types that create association ends (mirror of the
 # backend converter's handling in class_diagram_processor.py).
-_ASSOCIATION_END_REL_TYPES = frozenset({
-    "ClassBidirectional", "ClassUnidirectional",
-    "ClassComposition", "ClassAggregation",
-})
+_ASSOCIATION_END_REL_TYPES = frozenset(
+    {
+        "ClassBidirectional",
+        "ClassUnidirectional",
+        "ClassComposition",
+        "ClassAggregation",
+    }
+)
 _INHERITANCE_REL_TYPES = frozenset({"ClassInheritance"})
 
 # Editor element types that can own association ends.
@@ -107,11 +111,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return class_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_single_element(
+        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs
+    ) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create a class specification for: {user_request}"
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate a single class element with structured outputs and deterministic positioning."""
 
@@ -213,8 +224,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # the guard below, which would otherwise read the reference as a
         # hallucinated type and coerce it to String — losing the closed
         # value set.
-        self._declare_referenced_enumerations(
-            system_spec, raw_request or user_request)
+        self._declare_referenced_enumerations(system_spec, raw_request or user_request)
 
         # Guard: never ship an attribute whose TYPE names another class.
         # The deterministic code generators only handle primitive + enum
@@ -297,8 +307,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # Guard: no surrogate id attribute. The generators give every class
         # its own primary key, and the spec cannot mark an identifier.
         self._strip_surrogate_ids(
-            system_spec.get("classes"), raw_request or user_request,
-            self._member_references(system_spec))
+            system_spec.get("classes"), raw_request or user_request, self._member_references(system_spec)
+        )
 
         # Guard: BUML rejects decorated type tokens the LLM sometimes
         # emits ('str?', 'int?'). Normalize them: on an attribute the '?'
@@ -331,8 +341,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             cls.pop("position", None)
         self.apply_system_layout(system_spec, existing_model)
 
-        message = self._build_system_message(
-            system_spec, relaxations, renamed=renamed_ends)
+        message = self._build_system_message(system_spec, relaxations, renamed=renamed_ends)
 
         # The matching frontend converter persists constraints as OCL
         # boxes/links and associationClass attachments as ClassLinkRel.
@@ -353,7 +362,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if provider_error is not None:
             raise provider_error from None
         return self._incremental_system_fallback(
-            user_request, existing_model, raw_request=kwargs.get("raw_request"), failure=exc,
+            user_request,
+            existing_model,
+            raw_request=kwargs.get("raw_request"),
+            failure=exc,
         )
 
     def _single_crash_reply(self, exc, user_request, existing_model, **kwargs) -> dict[str, Any]:
@@ -437,39 +449,42 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     attrs = []
                     owner["attributes"] = attrs
                 attr_name = self._to_camel_case(enum_name)
-                already = any(
-                    isinstance(a, dict) and a.get("type") == enum_name
-                    for a in attrs
-                )
+                already = any(isinstance(a, dict) and a.get("type") == enum_name for a in attrs)
                 if not already:
-                    attrs.append({
-                        "name": attr_name,
-                        "type": enum_name,
-                        "visibility": "public",
-                        "isDerived": False,
-                        "defaultValue": None,
-                        "isOptional": False,
-                        "isExternalId": False,
-                    })
+                    attrs.append(
+                        {
+                            "name": attr_name,
+                            "type": enum_name,
+                            "visibility": "public",
+                            "isDerived": False,
+                            "defaultValue": None,
+                            "isOptional": False,
+                            "isExternalId": False,
+                        }
+                    )
                 rewritten += 1
                 logger.info(
-                    "[ClassDiagram] Rewrote relationship-to-enum %s<->%s into "
-                    "attribute %s.%s : %s",
-                    source, target, other_name, attr_name, enum_name,
+                    "[ClassDiagram] Rewrote relationship-to-enum %s<->%s into attribute %s.%s : %s",
+                    source,
+                    target,
+                    other_name,
+                    attr_name,
+                    enum_name,
                 )
             else:
                 dropped += 1
                 logger.info(
-                    "[ClassDiagram] Dropped relationship-to-enum %s<->%s "
-                    "(no non-enum class to attach an attribute to)",
-                    source, target,
+                    "[ClassDiagram] Dropped relationship-to-enum %s<->%s (no non-enum class to attach an attribute to)",
+                    source,
+                    target,
                 )
 
         if rewritten or dropped:
             system_spec["relationships"] = kept
             logger.info(
                 "[ClassDiagram] Enum-relationship guard: rewrote %d, dropped %d",
-                rewritten, dropped,
+                rewritten,
+                dropped,
             )
 
     def _fix_inverted_inheritance(self, system_spec: dict[str, Any]) -> None:
@@ -490,12 +505,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         A single inverted link with no shared end is left alone -- there is no
         evidence to act on.
         """
-        rels = [r for r in system_spec.get("relationships", [])
-                if isinstance(r, dict) and r.get("type") == "Inheritance"]
+        rels = [
+            r for r in system_spec.get("relationships", []) if isinstance(r, dict) and r.get("type") == "Inheritance"
+        ]
         if len(rels) < 2:
             return
-        names = {c.get("className") for c in system_spec.get("classes", [])
-                 if isinstance(c, dict)}
+        names = {c.get("className") for c in system_spec.get("classes", []) if isinstance(c, dict)}
 
         by_source: dict[str, list] = {}
         for rel in rels:
@@ -515,7 +530,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.info(
                 "[ClassDiagram] Flipped %d inverted inheritance link(s) "
                 "(one class declared as the subclass of several): %s",
-                len(flipped), ", ".join(flipped)[:200],
+                len(flipped),
+                ", ".join(flipped)[:200],
             )
 
     def _fix_reversed_compositions(self, system_spec: dict[str, Any]) -> None:
@@ -540,9 +556,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         if swapped:
             logger.info(
-                "[ClassDiagram] Swapped %d composition(s) stated whole -> part "
-                "(the whole is the target end): now %s",
-                len(swapped), ", ".join(swapped)[:200],
+                "[ClassDiagram] Swapped %d composition(s) stated whole -> part (the whole is the target end): now %s",
+                len(swapped),
+                ", ".join(swapped)[:200],
             )
 
     def _fix_reversed_composition_mods(self, spec: dict[str, Any]) -> None:
@@ -578,15 +594,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
             src_mult = src_mult or "1"  # the editor's default for the source end
             if not is_reversed_composition(src_mult, tgt_mult):
                 continue
-            target["sourceClass"], target["targetClass"] = (
-                target.get("targetClass"), target.get("sourceClass"))
+            target["sourceClass"], target["targetClass"] = (target.get("targetClass"), target.get("sourceClass"))
             changes["sourceMultiplicity"], changes["targetMultiplicity"] = tgt_mult, src_mult
             for key in ("name", "roleName"):
                 changes.pop(key, None)
             target.pop("relationshipName", None)
             logger.info(
-                "[ClassDiagram] Swapped a new composition stated whole -> part: "
-                "now %s -> %s", target["sourceClass"], target["targetClass"],
+                "[ClassDiagram] Swapped a new composition stated whole -> part: now %s -> %s",
+                target["sourceClass"],
+                target["targetClass"],
             )
 
     def _fix_misplaced_abstract(self, system_spec: dict[str, Any]) -> None:
@@ -605,12 +621,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         Runs after the direction guard, which must settle who is the subclass.
         """
         classes = {
-            c.get("className"): c
-            for c in system_spec.get("classes", [])
-            if isinstance(c, dict) and c.get("className")
+            c.get("className"): c for c in system_spec.get("classes", []) if isinstance(c, dict) and c.get("className")
         }
-        inh = [r for r in system_spec.get("relationships", [])
-               if isinstance(r, dict) and r.get("type") == "Inheritance"]
+        inh = [
+            r for r in system_spec.get("relationships", []) if isinstance(r, dict) and r.get("type") == "Inheritance"
+        ]
         if not inh or not classes:
             return
 
@@ -627,7 +642,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.info(
                 "[ClassDiagram] Cleared isAbstract from %d leaf class(es) "
                 "(a subclass with nothing beneath it cannot be abstract): %s",
-                len(cleared), ", ".join(sorted(set(cleared)))[:200],
+                len(cleared),
+                ", ".join(sorted(set(cleared)))[:200],
             )
 
     def _strip_shadowed_attributes(self, system_spec: dict[str, Any]) -> None:
@@ -638,9 +654,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         cycle cannot loop. Purely deterministic — no LLM round-trip.
         """
         classes = {
-            c.get("className"): c
-            for c in system_spec.get("classes", [])
-            if isinstance(c, dict) and c.get("className")
+            c.get("className"): c for c in system_spec.get("classes", []) if isinstance(c, dict) and c.get("className")
         }
         parent_of: dict[str, str] = {}
         for rel in system_spec.get("relationships", []):
@@ -658,11 +672,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # (matters for chains where an ancestor is itself stripped, and for
         # degenerate LLM-emitted inheritance cycles).
         original_attrs = {
-            name: {
-                a.get("name")
-                for a in cls.get("attributes", [])
-                if isinstance(a, dict) and a.get("name")
-            }
+            name: {a.get("name") for a in cls.get("attributes", []) if isinstance(a, dict) and a.get("name")}
             for name, cls in classes.items()
         }
 
@@ -681,15 +691,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if not inherited:
                 continue
             attributes = cls.get("attributes", [])
-            kept = [
-                a for a in attributes
-                if not (isinstance(a, dict) and a.get("name") in inherited)
-            ]
+            kept = [a for a in attributes if not (isinstance(a, dict) and a.get("name") in inherited)]
             if len(kept) != len(attributes):
                 logger.info(
-                    "[ClassDiagram] Stripped %d shadowed attribute(s) from "
-                    "'%s' — already defined in an ancestor",
-                    len(attributes) - len(kept), name,
+                    "[ClassDiagram] Stripped %d shadowed attribute(s) from '%s' — already defined in an ancestor",
+                    len(attributes) - len(kept),
+                    name,
                 )
                 cls["attributes"] = kept
 
@@ -698,7 +705,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
     _ID_REQUEST_RE = re.compile(r"\b(?:ids?|identifiers?)(?![A-Za-z0-9])", re.IGNORECASE)
 
     def _strip_surrogate_ids(
-        self, classes: Any, request_text: str | None, references: str = "",
+        self,
+        classes: Any,
+        request_text: str | None,
+        references: str = "",
     ) -> None:
         """Remove the attribute named ``id`` from every class in *classes*.
 
@@ -722,17 +732,22 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if not isinstance(attributes, list):
                 continue
             kept = [
-                a for a in attributes
-                if not (isinstance(a, dict) and str(a.get("name") or "").lower() == "id"
-                        and not self._is_referenced(a.get("name"), references))
+                a
+                for a in attributes
+                if not (
+                    isinstance(a, dict)
+                    and str(a.get("name") or "").lower() == "id"
+                    and not self._is_referenced(a.get("name"), references)
+                )
             ]
             if len(kept) != len(attributes):
                 cls["attributes"] = kept
                 stripped.append(str(cls.get("className")))
         if stripped:
             logger.info(
-                "[ClassDiagram] Stripped the surrogate id attribute from %d "
-                "class(es): %s", len(stripped), ", ".join(stripped)[:200],
+                "[ClassDiagram] Stripped the surrogate id attribute from %d class(es): %s",
+                len(stripped),
+                ", ".join(stripped)[:200],
             )
 
     @staticmethod
@@ -776,11 +791,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         rename_map: dict[str, str] = {}
 
         def _needs_fix(value: Any) -> bool:
-            return (
-                isinstance(value, str)
-                and value.strip() != ""
-                and _VALID_IDENTIFIER_RE.match(value.strip()) is None
-            )
+            return isinstance(value, str) and value.strip() != "" and _VALID_IDENTIFIER_RE.match(value.strip()) is None
 
         if isinstance(classes, list):
             for cls in classes:
@@ -885,8 +896,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if name.lower() in self._PRIMITIVE_ATTR_TYPES or name in known:
                 return name
             coerced += 1
-            logger.info("[ClassDiagram] Unresolvable member type %r -> %r",
-                        name, fallback)
+            logger.info("[ClassDiagram] Unresolvable member type %r -> %r", name, fallback)
             return fallback
 
         for cls in system_spec.get("classes", []):
@@ -904,20 +914,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     continue
                 # 'any' for a return: non-committal and a valid primitive, the
                 # same landing spot 'void' already gets downstream.
-                method["returnType"] = _resolvable(
-                    _clean(method.get("returnType")), "any")
+                method["returnType"] = _resolvable(_clean(method.get("returnType")), "any")
                 for param in method.get("parameters", []):
                     if isinstance(param, dict):
                         param["type"] = _resolvable(_clean(param.get("type")), "str")
         if fixed:
             logger.info(
-                "[ClassDiagram] Sanitized %d decorated type token(s) "
-                "('type?' → 'type')", fixed,
+                "[ClassDiagram] Sanitized %d decorated type token(s) ('type?' → 'type')",
+                fixed,
             )
         if coerced:
             logger.info(
                 "[ClassDiagram] Coerced %d unresolvable method member type(s); "
-                "an unknown token would have failed the whole conversion", coerced,
+                "an unknown token would have failed the whole conversion",
+                coerced,
             )
 
     def _dedupe_relationship_names(self, system_spec: dict[str, Any]) -> None:
@@ -968,13 +978,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
             renamed += 1
             logger.info(
                 "[ClassDiagram] Renamed duplicate relationship '%s' -> '%s'",
-                base, unique,
+                base,
+                unique,
             )
 
         if renamed:
-            logger.info(
-                "[ClassDiagram] Deduped %d duplicate relationship name(s)", renamed
-            )
+            logger.info("[ClassDiagram] Deduped %d duplicate relationship name(s)", renamed)
 
     # ------------------------------------------------------------------
     # Association-end uniqueness at CREATION time (spec-level guard)
@@ -1090,8 +1099,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     rel["sourceRole"] = source_ident
             if label != rel.get("name"):
                 logger.info(
-                    "[ClassDiagram] Split relationship label %r into name=%r "
-                    "sourceRole=%r", label, rel.get("name"), rel.get("sourceRole"),
+                    "[ClassDiagram] Split relationship label %r into name=%r sourceRole=%r",
+                    label,
+                    rel.get("name"),
+                    rel.get("sourceRole"),
                 )
 
     @classmethod
@@ -1175,11 +1186,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
             # "the link class IS a Booking" is a different claim, wrong in
             # other ways, and not this guard's business.
             redundant = (
-                str(rel.get("type") or "Association")
-                in ("Association", "Composition", "Aggregation")
+                str(rel.get("type") or "Association") in ("Association", "Composition", "Aggregation")
                 and not rel.get("associationClass")
-                and ((source in attached and target in attached[source])
-                     or (target in attached and source in attached[target]))
+                and (
+                    (source in attached and target in attached[source])
+                    or (target in attached and source in attached[target])
+                )
             )
             (dropped if redundant else kept).append(rel)
 
@@ -1250,12 +1262,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
             names = [
                 rel["name"].strip()
                 for rel in group
-                if isinstance(rel.get("name"), str) and rel["name"].strip()
+                if isinstance(rel.get("name"), str)
+                and rel["name"].strip()
                 and not self._is_default_end_name(rel["name"], rel["target"])
             ]
-            all_distinctly_named = (
-                len(names) == len(group) and len(set(names)) == len(group)
-            )
+            all_distinctly_named = len(names) == len(group) and len(set(names)) == len(group)
             # All distinctly named => genuinely different roles, keep them —
             # unless the group is a RECIPROCAL pair whose ends mirror each
             # other. A plain Association is already navigable both ways, so
@@ -1272,7 +1283,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     "[ClassDiagram] Kept %d parallel %s-%s associations (%s) — "
                     "distinct role names, so they are treated as different "
                     "relationships, not one stated twice",
-                    len(group), *sorted(pair), ", ".join(names),
+                    len(group),
+                    *sorted(pair),
+                    ", ".join(names),
                 )
                 continue
 
@@ -1297,18 +1310,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if names:
                     survivor["name"] = names[0]
             logger.info(
-                "[ClassDiagram] Merged %d duplicate %s-%s associations into one "
-                "(%s %s -- %s %s)",
-                len(group), keep_src, keep_tgt,
-                keep_src, survivor["sourceMultiplicity"],
-                survivor["targetMultiplicity"], keep_tgt,
+                "[ClassDiagram] Merged %d duplicate %s-%s associations into one (%s %s -- %s %s)",
+                len(group),
+                keep_src,
+                keep_tgt,
+                keep_src,
+                survivor["sourceMultiplicity"],
+                survivor["targetMultiplicity"],
+                keep_tgt,
             )
 
         if doomed:
             dead = set(doomed)
             system_spec["relationships"] = [
-                rel for rel in relationships
-                if not (isinstance(rel, dict) and id(rel) in dead)
+                rel for rel in relationships if not (isinstance(rel, dict) and id(rel) in dead)
             ]
 
     @staticmethod
@@ -1317,8 +1332,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         line = {name}
         frontier = {name}
         while frontier:
-            frontier = {parent for child, parent in edges
-                        if child in frontier and parent not in line}
+            frontier = {parent for child, parent in edges if child in frontier and parent not in line}
             line |= frontier
         return line
 
@@ -1327,6 +1341,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """Seeds plus everything reachable following the directed edges BOTH
         ways (ancestors ∪ descendants — never siblings), matching the
         duplicate-end repair's inheritance-closure semantics."""
+
         def _reach(forward: bool) -> set:
             reached = set(seeds)
             frontier = set(seeds)
@@ -1387,8 +1402,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return (
                 isinstance(rel, dict)
                 and self._spec_rel_type(rel) not in self._SPEC_NON_END_REL_TYPES
-                and isinstance(rel.get("source"), str) and rel.get("source")
-                and isinstance(rel.get("target"), str) and rel.get("target")
+                and isinstance(rel.get("source"), str)
+                and rel.get("source")
+                and isinstance(rel.get("target"), str)
+                and rel.get("target")
             )
 
         # Inheritance closure: an end counts against every class in the chain.
@@ -1407,21 +1424,23 @@ class ClassDiagramHandler(BaseDiagramHandler):
             for rel in relationships:
                 if not _is_end_creating(rel):
                     continue
-                for side, owner in (("target", rel["source"]),
-                                    ("source", rel["target"])):
+                for side, owner in (("target", rel["source"]), ("source", rel["target"])):
                     explicit = self._spec_role(rel, side)
-                    entries.append({
-                        "rel": rel, "owner": owner, "side": side,
-                        "explicit": bool(explicit),
-                        "name": explicit or rel[side].lower(),
-                    })
+                    entries.append(
+                        {
+                            "rel": rel,
+                            "owner": owner,
+                            "side": side,
+                            "explicit": bool(explicit),
+                            "name": explicit or rel[side].lower(),
+                        }
+                    )
             return entries
 
         taken_labels = {
             rel["name"].strip().lower()
             for rel in relationships
-            if isinstance(rel, dict) and isinstance(rel.get("name"), str)
-            and rel["name"].strip()
+            if isinstance(rel, dict) and isinstance(rel.get("name"), str) and rel["name"].strip()
         }
 
         references = self._member_references(system_spec)
@@ -1455,16 +1474,17 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 # meant: neither the attribute nor the end is touched.
                 attr = None if self._is_referenced(end_name, references) else own_attrs.get(end_name)
                 if attr is not None and (
-                        self._is_reference_to_end(attr, group)
-                        or self._is_text_copy_of_ends(
-                            attr, group, self._ancestors(inheritance_edges, cls_name),
-                            class_by_name)):
+                    self._is_reference_to_end(attr, group)
+                    or self._is_text_copy_of_ends(
+                        attr, group, self._ancestors(inheritance_edges, cls_name), class_by_name
+                    )
+                ):
                     class_by_name[cls_name]["attributes"].remove(attr)
                     attr = None
                     logger.info(
-                        "[ClassDiagram] Dropped attribute %s.%s: the association "
-                        "end of that name already holds it",
-                        cls_name, end_name,
+                        "[ClassDiagram] Dropped attribute %s.%s: the association end of that name already holds it",
+                        cls_name,
+                        end_name,
                     )
                 if len(group) < 2 and attr is None:
                     continue
@@ -1484,10 +1504,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     field = "name" if side == "target" else "sourceRole"
                     base = self._spec_role(rel, side) or rel[side].lower()
                     counter = 1
-                    while (
-                        f"{base}_{counter}" in taken_ends
-                        or (side == "target"
-                            and f"{base}_{counter}".lower() in taken_labels)
+                    while f"{base}_{counter}" in taken_ends or (
+                        side == "target" and f"{base}_{counter}".lower() in taken_labels
                     ):
                         counter += 1
                     unique = f"{base}_{counter}"
@@ -1495,14 +1513,24 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     taken_ends.add(unique)
                     if side == "target":
                         taken_labels.add(unique.lower())
-                    renamed.append({
-                        "owner": e["owner"], "other": rel[side], "new": unique,
-                        "old": end_name, "holder": cls_name, "attribute": attr is not None,
-                    })
+                    renamed.append(
+                        {
+                            "owner": e["owner"],
+                            "other": rel[side],
+                            "new": unique,
+                            "old": end_name,
+                            "holder": cls_name,
+                            "attribute": attr is not None,
+                        }
+                    )
                     logger.info(
                         "[ClassDiagram] Named the %s end of the %s-%s "
                         "association '%s' so '%s' has a single '%s' member",
-                        side, rel["source"], rel["target"], unique, cls_name,
+                        side,
+                        rel["source"],
+                        rel["target"],
+                        unique,
+                        cls_name,
                         end_name,
                     )
 
@@ -1520,24 +1548,24 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """True when *attr* is an integer and every end of its name is to-one:
         the attribute then stores the id of the object the end points to. Beside
         a to-many end an integer of that name is a count and is kept."""
-        return (
-            str(attr.get("type") or "").strip().lower() in cls._INTEGER_ATTR_TYPES
-            and all(
-                cls._parse_multiplicity(e["rel"].get(f"{e['side']}Multiplicity"))[1] <= 1
-                for e in ends
-            )
+        return str(attr.get("type") or "").strip().lower() in cls._INTEGER_ATTR_TYPES and all(
+            cls._parse_multiplicity(e["rel"].get(f"{e['side']}Multiplicity"))[1] <= 1 for e in ends
         )
 
     _TEXT_ATTR_TYPES = frozenset({"str", "string"})
 
     @classmethod
     def _is_text_copy_of_ends(
-        cls, attr: dict[str, Any], ends: list[dict[str, Any]], owners: set,
+        cls,
+        attr: dict[str, Any],
+        ends: list[dict[str, Any]],
+        owners: set,
         class_by_name: dict[str, dict[str, Any]],
     ) -> bool:
         """True when *attr* is text and every end of its name is a to-many end
         of *owners* (the class and its ancestors) to a class with a text
         attribute: the attribute writes out the values the link holds."""
+
         def _is_text(a: Any) -> bool:
             return isinstance(a, dict) and str(a.get("type") or "").strip().lower() in cls._TEXT_ATTR_TYPES
 
@@ -1549,11 +1577,29 @@ class ClassDiagramHandler(BaseDiagramHandler):
         )
 
     # Attribute types the deterministic generators accept without an association.
-    _PRIMITIVE_ATTR_TYPES = frozenset({
-        "string", "str", "int", "integer", "long", "short", "bool", "boolean",
-        "float", "double", "decimal", "number", "char", "byte",
-        "date", "datetime", "time", "timedelta", "any",
-    })
+    _PRIMITIVE_ATTR_TYPES = frozenset(
+        {
+            "string",
+            "str",
+            "int",
+            "integer",
+            "long",
+            "short",
+            "bool",
+            "boolean",
+            "float",
+            "double",
+            "decimal",
+            "number",
+            "char",
+            "byte",
+            "date",
+            "datetime",
+            "time",
+            "timedelta",
+            "any",
+        }
+    )
 
     # Types the frontend already canonicalises before anything reaches BUML
     # (``typeNormalization.ts`` TYPE_ALIASES). The agent did not, so a
@@ -1579,7 +1625,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
     }
 
     def _declare_referenced_enumerations(
-        self, system_spec: dict[str, Any], request_text: str,
+        self,
+        system_spec: dict[str, Any],
+        request_text: str,
     ) -> None:
         """Declare an enumeration an attribute references but nobody created.
 
@@ -1612,8 +1660,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return
 
         declared = {
-            cls["className"] for cls in classes
-            if isinstance(cls, dict) and isinstance(cls.get("className"), str)
+            cls["className"] for cls in classes if isinstance(cls, dict) and isinstance(cls.get("className"), str)
         }
         candidates: dict[str, list[str]] = {}
         for cls in classes:
@@ -1626,23 +1673,24 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if not isinstance(type_name, str) or not type_name.strip():
                     continue
                 type_name = type_name.strip()
-                if (type_name.lower() in self._PRIMITIVE_ATTR_TYPES
-                        or type_name in declared
-                        # A type that is not already a valid identifier would
-                        # become an invalid CLASS name here, and
-                        # _sanitize_identifier_names has already run. Leave it
-                        # to the coercion below, as today.
-                        or _VALID_IDENTIFIER_RE.match(type_name) is None
-                        # Same population the coercion below calls hallucinated:
-                        # a PascalCase type naming nothing in the spec. No name
-                        # pattern beyond that — "DayOfWeek" is as much an
-                        # enumeration as "OrderStatus", and the recovery call is
-                        # what decides, answering "no fixed set" for a genuine
-                        # hallucination.
-                        or not type_name[:1].isupper()):
+                if (
+                    type_name.lower() in self._PRIMITIVE_ATTR_TYPES
+                    or type_name in declared
+                    # A type that is not already a valid identifier would
+                    # become an invalid CLASS name here, and
+                    # _sanitize_identifier_names has already run. Leave it
+                    # to the coercion below, as today.
+                    or _VALID_IDENTIFIER_RE.match(type_name) is None
+                    # Same population the coercion below calls hallucinated:
+                    # a PascalCase type naming nothing in the spec. No name
+                    # pattern beyond that — "DayOfWeek" is as much an
+                    # enumeration as "OrderStatus", and the recovery call is
+                    # what decides, answering "no fixed set" for a genuine
+                    # hallucination.
+                    or not type_name[:1].isupper()
+                ):
                     continue
-                candidates.setdefault(type_name, []).append(
-                    f"{cls.get('className')}.{attr.get('name')}")
+                candidates.setdefault(type_name, []).append(f"{cls.get('className')}.{attr.get('name')}")
         if not candidates:
             return
 
@@ -1662,7 +1710,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.warning(
                 "[ClassDiagram] Enumeration recovery failed (%s); leaving %d "
                 "undeclared type(s) to the class-typed-attribute guard",
-                exc, len(candidates),
+                exc,
+                len(candidates),
             )
             return
 
@@ -1687,33 +1736,49 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 # One value is not a choice, and none means the specification
                 # closed nothing. Either way leave it to the existing guard.
                 continue
-            classes.append({
-                "className": type_name,
-                "attributes": [
-                    {"name": literal, "type": None, "visibility": "public",
-                     "isDerived": False, "defaultValue": None,
-                     "isOptional": False, "isExternalId": False}
-                    for literal in literals
-                ],
-                "methods": [],
-                "isAbstract": False,
-                "isEnumeration": True,
-            })
+            classes.append(
+                {
+                    "className": type_name,
+                    "attributes": [
+                        {
+                            "name": literal,
+                            "type": None,
+                            "visibility": "public",
+                            "isDerived": False,
+                            "defaultValue": None,
+                            "isOptional": False,
+                            "isExternalId": False,
+                        }
+                        for literal in literals
+                    ],
+                    "methods": [],
+                    "isAbstract": False,
+                    "isEnumeration": True,
+                }
+            )
             declared.add(type_name)
             added += 1
             logger.info(
                 "[ClassDiagram] Declared enumeration %s(%s) referenced by %s",
-                type_name, ", ".join(literals), ", ".join(candidates[type_name]),
+                type_name,
+                ", ".join(literals),
+                ", ".join(candidates[type_name]),
             )
         if added:
             logger.info(
                 "[ClassDiagram] Undeclared-enumeration guard: %d of %d recovered",
-                added, len(candidates),
+                added,
+                len(candidates),
             )
 
     def _reaches_through_role(
-        self, relationships: list[Any], owner: str, target: str, role: str,
-        *, exact: bool = False,
+        self,
+        relationships: list[Any],
+        owner: str,
+        target: str,
+        role: str,
+        *,
+        exact: bool = False,
     ) -> bool:
         """True when *owner* already has an association end to *target* that
         states the link *role* names.
@@ -1727,8 +1792,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         wanted = (role or "").strip().lower()
         plain = not exact and (not wanted or self._is_default_end_name(wanted, target))
         for rel in relationships:
-            if (not isinstance(rel, dict)
-                    or self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES):
+            if not isinstance(rel, dict) or self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES:
                 continue
             for near, far in (("source", "target"), ("target", "source")):
                 if rel.get(near) != owner or rel.get(far) != target:
@@ -1739,8 +1803,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return False
 
     def _link_attribute_to_class(
-        self, relationships: list[Any], owner: str, attr: dict[str, Any], target: str,
-        *, many: bool = False, in_use: bool = False,
+        self,
+        relationships: list[Any],
+        owner: str,
+        attr: dict[str, Any],
+        target: str,
+        *,
+        many: bool = False,
+        in_use: bool = False,
     ) -> bool:
         """Add the Association ``owner -> target`` that *attr* stands for,
         unless the two classes are already linked for that role.
@@ -1752,24 +1822,30 @@ class ClassDiagramHandler(BaseDiagramHandler):
         role = attr.get("name") or self._to_camel_case(target)
         if self._reaches_through_role(relationships, owner, target, role, exact=in_use):
             logger.info(
-                "[ClassDiagram] Dropped attribute %s.%s: %s is already linked "
-                "to %s for that role", owner, attr.get("name"), owner, target,
+                "[ClassDiagram] Dropped attribute %s.%s: %s is already linked to %s for that role",
+                owner,
+                attr.get("name"),
+                owner,
+                target,
             )
             return False
-        relationships.append({
-            "type": "Association",
-            "source": owner,
-            "target": target,
-            "sourceMultiplicity": "0..*",
-            "targetMultiplicity": (
-                "0..*" if many else "0..1" if attr.get("isOptional") else "1"),
-            "name": role,
-            "sourceRole": None,
-            "associationClass": None,
-        })
+        relationships.append(
+            {
+                "type": "Association",
+                "source": owner,
+                "target": target,
+                "sourceMultiplicity": "0..*",
+                "targetMultiplicity": ("0..*" if many else "0..1" if attr.get("isOptional") else "1"),
+                "name": role,
+                "sourceRole": None,
+                "associationClass": None,
+            }
+        )
         logger.info(
             "[ClassDiagram] Rewrote attribute %s.%s into an Association to %s",
-            owner, attr.get("name"), target,
+            owner,
+            attr.get("name"),
+            target,
         )
         return True
 
@@ -1858,8 +1934,13 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     # class-typed attribute -> association owner -> target;
                     # the attribute is dropped either way
                     if self._link_attribute_to_class(
-                            relationships, owner, a, element, many=bool(collection),
-                            in_use=self._is_referenced(a.get("name"), references)):
+                        relationships,
+                        owner,
+                        a,
+                        element,
+                        many=bool(collection),
+                        in_use=self._is_referenced(a.get("name"), references),
+                    ):
                         converted += 1
                 else:
                     # PascalCase but not a known class/enum/primitive -> a
@@ -1867,16 +1948,19 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     a["type"] = "String"
                     coerced += 1
                     logger.info(
-                        "[ClassDiagram] Coerced unknown attribute type %s.%s : %s "
-                        "-> String", owner, a.get("name"), tt,
+                        "[ClassDiagram] Coerced unknown attribute type %s.%s : %s -> String",
+                        owner,
+                        a.get("name"),
+                        tt,
                     )
                     kept.append(a)
             cls["attributes"] = kept
 
         if converted or coerced:
             logger.info(
-                "[ClassDiagram] Class-typed-attribute guard: %d -> association, "
-                "%d -> String", converted, coerced,
+                "[ClassDiagram] Class-typed-attribute guard: %d -> association, %d -> String",
+                converted,
+                coerced,
             )
 
     # 'customerId', 'customer_id', 'customerID': a name ending in an id marker.
@@ -1887,10 +1971,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def _member_references(system_spec: dict[str, Any]) -> str:
         """The text of the model's own rules and method bodies. A member named
         there is in use: no guard removes or renames it."""
-        parts: list[Any] = [
-            c.get("expression") for c in system_spec.get("constraints") or []
-            if isinstance(c, dict)
-        ]
+        parts: list[Any] = [c.get("expression") for c in system_spec.get("constraints") or [] if isinstance(c, dict)]
         for cls in system_spec.get("classes") or []:
             if isinstance(cls, dict):
                 parts += [m.get("code") for m in cls.get("methods") or [] if isinstance(m, dict)]
@@ -1898,20 +1979,22 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     @staticmethod
     def _is_referenced(name: Any, references: str) -> bool:
-        return isinstance(name, str) and bool(name) and re.search(
-            rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", references) is not None
+        return (
+            isinstance(name, str)
+            and bool(name)
+            and re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", references) is not None
+        )
 
     @staticmethod
     def _request_member_names(request_text: Any) -> frozenset[str]:
         """The identifiers written in the request, case and underscores ignored
         (``customerId`` and ``customer_id`` both give ``customerid``)."""
-        return frozenset(
-            token.replace("_", "").lower()
-            for token in re.findall(r"\w+", str(request_text or ""))
-        )
+        return frozenset(token.replace("_", "").lower() for token in re.findall(r"\w+", str(request_text or "")))
 
     def _rewrite_foreign_key_attributes(
-        self, system_spec: dict[str, Any], request_text: str | None = None,
+        self,
+        system_spec: dict[str, Any],
+        request_text: str | None = None,
     ) -> None:
         """Remove an id attribute that restates a link the model already has.
 
@@ -1945,14 +2028,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
         class_by_key = {
             _key(cls["className"]): cls["className"]
             for cls in classes
-            if isinstance(cls, dict) and isinstance(cls.get("className"), str)
-            and cls["className"] and not cls.get("isEnumeration")
+            if isinstance(cls, dict)
+            and isinstance(cls.get("className"), str)
+            and cls["className"]
+            and not cls.get("isEnumeration")
         }
         inheritance_edges = [
             (rel.get("source"), rel.get("target"))
             for rel in relationships
-            if isinstance(rel, dict)
-            and self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES
+            if isinstance(rel, dict) and self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES
         ]
         references = self._member_references(system_spec)
         named = self._request_member_names(request_text)
@@ -1963,19 +2047,22 @@ class ClassDiagramHandler(BaseDiagramHandler):
             line = self._ancestors(inheritance_edges, owner)
             ends = []
             for rel in relationships:
-                if (not isinstance(rel, dict)
-                        or self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES):
+                if not isinstance(rel, dict) or self._spec_rel_type(rel) in self._SPEC_NON_END_REL_TYPES:
                     continue
                 source, target = rel.get("source"), rel.get("target")
                 if not isinstance(source, str) or not isinstance(target, str):
                     continue
                 if rel.get("associationClass") in line:
                     ends += [(far, _key(far), (1, 1)) for far in (source, target)]
-                for near, far, side in ((source, target, "target"),
-                                        (target, source, "source")):
+                for near, far, side in ((source, target, "target"), (target, source, "source")):
                     if near in line:
-                        ends.append((far, _key(self._spec_role(rel, side) or far),
-                                     self._parse_multiplicity(rel.get(f"{side}Multiplicity"))))
+                        ends.append(
+                            (
+                                far,
+                                _key(self._spec_role(rel, side) or far),
+                                self._parse_multiplicity(rel.get(f"{side}Multiplicity")),
+                            )
+                        )
             return ends
 
         removed = 0
@@ -1992,16 +2079,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
             for a in attrs:
                 name = a.get("name") if isinstance(a, dict) else None
                 match = self._FK_ATTR_NAME_RE.match(name) if isinstance(name, str) else None
-                if (match is None or a.get("isExternalId")
-                        or str(a.get("type") or "").strip().lower() not in self._FK_ATTR_TYPES
-                        or _key(name) in named
-                        or self._is_referenced(name, references)
-                        or class_by_key.get(_key(match.group(1))) in hierarchy):
+                if (
+                    match is None
+                    or a.get("isExternalId")
+                    or str(a.get("type") or "").strip().lower() not in self._FK_ATTR_TYPES
+                    or _key(name) in named
+                    or self._is_referenced(name, references)
+                    or class_by_key.get(_key(match.group(1))) in hierarchy
+                ):
                     kept.append(a)
                     continue
                 key = _key(match.group(1))
-                same = ([e for e in ends if e[1] == key]
-                        or [e for e in ends if _key(e[0]) == key])
+                same = [e for e in ends if e[1] == key] or [e for e in ends if _key(e[0]) == key]
                 lower, upper = same[0][2] if len(same) == 1 else (0, 0)
                 if len(same) != 1 or upper > 1 or (lower == 0) != bool(a.get("isOptional")):
                     kept.append(a)
@@ -2010,7 +2099,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 logger.info(
                     "[ClassDiagram] Dropped foreign-key attribute %s.%s: the "
                     "association to %s already holds that reference",
-                    owner, name, same[0][0],
+                    owner,
+                    name,
+                    same[0][0],
                 )
             cls["attributes"] = kept
 
@@ -2073,10 +2164,16 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if low >= self._SPEC_UNBOUNDED:
                         low = 0  # a bare "*" parses as (star, star); it means 0..*
                     if low >= 1:
-                        ends.append({
-                            "rel": rel, "side": side, "needer": needer,
-                            "needed": needed, "min": low, "max": up,
-                        })
+                        ends.append(
+                            {
+                                "rel": rel,
+                                "side": side,
+                                "needer": needer,
+                                "needed": needed,
+                                "min": low,
+                                "max": up,
+                            }
+                        )
             return ends
 
         def _find_cycle(ends: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -2091,7 +2188,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     on_path = [start] + [e["needed"] for e in path]
                     for end in needs.get(node, ()):
                         if end["needed"] in on_path:
-                            return path[on_path.index(end["needed"]):] + [end]
+                            return path[on_path.index(end["needed"]) :] + [end]
                         if end["needed"] not in seen:
                             seen.add(end["needed"])
                             stack.append((end["needed"], path + [end]))
@@ -2115,9 +2212,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
             cycle = _find_cycle(_mandatory_ends())
             if not cycle:
                 break
-            victim = min(cycle, key=lambda e: (
-                e["max"] <= 1, e["side"] != "target", order[id(e["rel"])],
-            ))
+            victim = min(
+                cycle,
+                key=lambda e: (
+                    e["max"] <= 1,
+                    e["side"] != "target",
+                    order[id(e["rel"])],
+                ),
+            )
             rel, side = victim["rel"], victim["side"]
             before = rel.get(f"{side}Multiplicity")
             rel[f"{side}Multiplicity"] = self._format_multiplicity(0, victim["max"])
@@ -2130,21 +2232,25 @@ class ClassDiagramHandler(BaseDiagramHandler):
             taken_names.add(name)
             constraint = {
                 "context": victim["needer"],
-                "expression": (
-                    f"context {victim['needer']} inv {name}: "
-                    f"self.{end_name}->size() >= {victim['min']}"
-                ),
+                "expression": (f"context {victim['needer']} inv {name}: self.{end_name}->size() >= {victim['min']}"),
                 "name": name,
             }
             constraints.append(constraint)
-            relaxations.append({
-                "constraint": constraint, "context": victim["needer"],
-                "end": end_name, "min": victim["min"],
-            })
+            relaxations.append(
+                {
+                    "constraint": constraint,
+                    "context": victim["needer"],
+                    "end": end_name,
+                    "min": victim["min"],
+                }
+            )
             logger.info(
                 "[ClassDiagram] Relaxed the %s end of %s-%s from %s to %s to break "
                 "the mandatory creation cycle %s; kept the rule as OCL invariant '%s'",
-                side, rel["source"], rel["target"], before,
+                side,
+                rel["source"],
+                rel["target"],
+                before,
                 rel[f"{side}Multiplicity"],
                 " -> ".join([cycle[0]["needer"]] + [e["needed"] for e in cycle]),
                 name,
@@ -2166,9 +2272,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not isinstance(constraints, list) or not constraints:
             return
         class_names = {
-            c.get("className")
-            for c in system_spec.get("classes", [])
-            if isinstance(c, dict) and c.get("className")
+            c.get("className") for c in system_spec.get("classes", []) if isinstance(c, dict) and c.get("className")
         }
         kept: list[dict[str, Any]] = []
         for con in constraints:
@@ -2250,9 +2354,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if after != before:
                     changes[key] = after
                     renamed += 1
-            for list_key, type_key in (("attributes", "type"),
-                                       ("methods", "returnType"),
-                                       ("parameters", "type")):
+            for list_key, type_key in (("attributes", "type"), ("methods", "returnType"), ("parameters", "type")):
                 for entry in changes.get(list_key) or []:
                     if not isinstance(entry, dict):
                         continue
@@ -2264,12 +2366,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         if renamed:
             logger.info(
-                "[ClassDiagram] Canonicalised %d aliased type(s) on the "
-                "modification path", renamed,
+                "[ClassDiagram] Canonicalised %d aliased type(s) on the modification path",
+                renamed,
             )
 
     def _rewrite_enum_relationship_mods(
-        self, spec: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        spec: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
     ) -> None:
         """Rewrite add_relationship mods that point at an enumeration.
 
@@ -2324,27 +2428,32 @@ class ClassDiagramHandler(BaseDiagramHandler):
             other_name = tgt if src_is_enum else src
             changed = True
             if other_name and other_name not in enum_names:
-                new_mods.append({
-                    "action": "add_attribute",
-                    "target": {
-                        "className": other_name,
-                        "attributeName": self._to_camel_case(enum_name),
-                    },
-                    "changes": {
-                        "name": self._to_camel_case(enum_name),
-                        "type": enum_name,
-                    },
-                })
+                new_mods.append(
+                    {
+                        "action": "add_attribute",
+                        "target": {
+                            "className": other_name,
+                            "attributeName": self._to_camel_case(enum_name),
+                        },
+                        "changes": {
+                            "name": self._to_camel_case(enum_name),
+                            "type": enum_name,
+                        },
+                    }
+                )
                 logger.info(
-                    "[ClassDiagram] Rewrote add_relationship %s<->%s into "
-                    "add_attribute %s.%s : %s",
-                    src, tgt, other_name, self._to_camel_case(enum_name), enum_name,
+                    "[ClassDiagram] Rewrote add_relationship %s<->%s into add_attribute %s.%s : %s",
+                    src,
+                    tgt,
+                    other_name,
+                    self._to_camel_case(enum_name),
+                    enum_name,
                 )
             else:
                 logger.info(
-                    "[ClassDiagram] Dropped add_relationship %s<->%s "
-                    "(enum endpoint with no non-enum class)",
-                    src, tgt,
+                    "[ClassDiagram] Dropped add_relationship %s<->%s (enum endpoint with no non-enum class)",
+                    src,
+                    tgt,
                 )
 
         if not changed:
@@ -2443,7 +2552,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # Try to extract class names from the request via the LLM first.
         extraction_prompt = (
             "From this request, extract ONLY the class/entity names the user wants. "
-            "Return a JSON array of strings. Example: [\"User\", \"Product\", \"Order\"]\n\n"
+            'Return a JSON array of strings. Example: ["User", "Product", "Order"]\n\n'
             f"Request: {user_request}\n\n"
             "Return ONLY the JSON array, no explanations."
         )
@@ -2453,6 +2562,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             response = self.predict_with_retry(extraction_prompt, max_retries=1)
             cleaned = self.clean_json_response(response)
             import json as _json
+
             parsed_names = _json.loads(cleaned)
             if isinstance(parsed_names, list) and parsed_names:
                 class_names = parsed_names
@@ -2500,13 +2610,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 logger.info(f"[ClassDiagram] Incremental: generated class {name}")
             except Exception as exc:
                 logger.warning(f"[ClassDiagram] Incremental: failed to generate {name}: {exc}")
-                classes.append({
-                    "className": name,
-                    "attributes": [
-                        {"name": "name", "type": "String", "visibility": "public"},
-                    ],
-                    "methods": [],
-                })
+                classes.append(
+                    {
+                        "className": name,
+                        "attributes": [
+                            {"name": "name", "type": "String", "visibility": "public"},
+                        ],
+                        "methods": [],
+                    }
+                )
 
         if not classes:
             return self.generate_fallback_system()
@@ -2521,7 +2633,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(
-            system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure),
+            system_spec,
+            self.get_diagram_type(),
+            self._partial_system_message(classes, failure),
         )
 
     @staticmethod
@@ -2545,10 +2659,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         fallback_spec = {
             "className": class_name,
-            "attributes": [
-                {"name": "name", "type": "String", "visibility": "private"}
-            ],
-            "methods": []
+            "attributes": [{"name": "name", "type": "String", "visibility": "private"}],
+            "methods": [],
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -2567,13 +2679,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "classes": [
                 {
                     "className": "Entity",
-                    "attributes": [
-                        {"name": "name", "type": "String", "visibility": "public"}
-                    ],
-                    "methods": []
+                    "attributes": [{"name": "name", "type": "String", "visibility": "public"}],
+                    "methods": [],
                 }
             ],
-            "relationships": []
+            "relationships": [],
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -2606,7 +2716,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return "".join(parts)
 
     def _build_system_message(
-        self, spec: dict[str, Any], relaxations: Sequence[dict[str, Any]] = (),
+        self,
+        spec: dict[str, Any],
+        relaxations: Sequence[dict[str, Any]] = (),
         renamed: Sequence[dict[str, Any]] = (),
     ) -> str:
         """Build a descriptive message for a complete class diagram spec.
@@ -2631,8 +2743,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         msg += "."
         for r in renamed[:3]:
             member = "an attribute" if r["attribute"] else "another link"
-            msg += (f" {r['owner']}'s link to {r['other']} is now called **{r['new']}**, "
-                    f"because {r['holder']} already has {member} named **{r['old']}**.")
+            msg += (
+                f" {r['owner']}'s link to {r['other']} is now called **{r['new']}**, "
+                f"because {r['holder']} already has {member} named **{r['old']}**."
+            )
         if len(renamed) > 3:
             msg += f" {len(renamed) - 3} more association end(s) were renamed the same way."
         # The editor draws every constraint as an OCL box on its class.
@@ -2658,10 +2772,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     # Actions that reference something that must ALREADY exist (removals /
     # in-place edits). Additions are never validated here.
-    _MUST_EXIST_ACTIONS = frozenset({
-        "remove_element", "modify_class",
-        "modify_attribute", "modify_method", "modify_relationship",
-    })
+    _MUST_EXIST_ACTIONS = frozenset(
+        {
+            "remove_element",
+            "modify_class",
+            "modify_attribute",
+            "modify_method",
+            "modify_relationship",
+        }
+    )
 
     @staticmethod
     def _clean_member_name(raw: str | None) -> str:
@@ -2681,14 +2800,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
         name = (raw or "").strip()
         if name and name[0] in "+-#~":
             name = name[1:].strip()
-        if "(" in name:                       # method: everything before the params
+        if "(" in name:  # method: everything before the params
             name = name.split("(", 1)[0].strip()
-        elif ":" in name:                     # attribute: drop the type suffix
+        elif ":" in name:  # attribute: drop the type suffix
             name = name.split(":", 1)[0].strip()
         return name
 
     def _build_model_index(
-        self, current_model: dict[str, Any] | None,
+        self,
+        current_model: dict[str, Any] | None,
     ) -> tuple[set, set, set]:
         """Return ``(class_names, attr_names, method_names)`` (all lowercased)
         present in *current_model*, for validating modification targets.
@@ -2746,7 +2866,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return frozenset(attr_names | method_names)
 
     def _phantom_note_for_mod(
-        self, mod: dict[str, Any], class_names: set, attr_names: set, method_names: set,
+        self,
+        mod: dict[str, Any],
+        class_names: set,
+        attr_names: set,
+        method_names: set,
     ) -> str | None:
         """Return a plain-language "couldn't find" note when *mod* removes or
         edits a target that doesn't exist in the model, else ``None`` (keep it).
@@ -2800,10 +2924,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             missing = [c for c in (src, tgt) if c and c.lower() not in class_names]
             if missing:
                 if src and tgt:
-                    return (
-                        f"I couldn't find a connection between **{src}** and "
-                        f"**{tgt}** to {verb}."
-                    )
+                    return f"I couldn't find a connection between **{src}** and **{tgt}** to {verb}."
                 return f"I couldn't find **{missing[0]}** to {verb} a connection for."
             return None
         # 4) Class target (remove a class, rename a class, …).
@@ -2855,13 +2976,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if isinstance(value, str) and value.strip().lower() in renames:
                         target[key] = renames[value.strip().lower()]
             changes = mod.get("changes")
-            if (mod.get("action") == "modify_class" and isinstance(target, dict)
-                    and isinstance(changes, dict) and isinstance(changes.get("name"), str)
-                    and changes["name"].strip() and isinstance(target.get("className"), str)):
+            if (
+                mod.get("action") == "modify_class"
+                and isinstance(target, dict)
+                and isinstance(changes, dict)
+                and isinstance(changes.get("name"), str)
+                and changes["name"].strip()
+                and isinstance(target.get("className"), str)
+            ):
                 renames[target["className"].strip().lower()] = changes["name"].strip()
 
     def _drop_phantom_target_ops(
-        self, spec: dict[str, Any], current_model: dict[str, Any] | None,
+        self,
+        spec: dict[str, Any],
+        current_model: dict[str, Any] | None,
     ) -> list[str]:
         """Drop removal/modify ops whose named target is absent from the model.
 
@@ -2889,8 +3017,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # A class renamed in this batch may be referenced by its new name.
         for mod in mods:
             changes = mod.get("changes") if isinstance(mod, dict) else None
-            if mod.get("action") == "modify_class" and isinstance(changes, dict) \
-                    and isinstance(changes.get("name"), str) and changes["name"].strip():
+            if (
+                mod.get("action") == "modify_class"
+                and isinstance(changes, dict)
+                and isinstance(changes.get("name"), str)
+                and changes["name"].strip()
+            ):
                 class_names = class_names | {changes["name"].strip().lower()}
 
         kept: list[Any] = []
@@ -2898,16 +3030,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         for mod in mods:
             note = (
                 self._phantom_note_for_mod(mod, class_names, attr_names, method_names)
-                if isinstance(mod, dict) else None
+                if isinstance(mod, dict)
+                else None
             )
             if note is None:
                 kept.append(mod)
             else:
                 notes.append(note)
-                logger.info(
-                    f"[ClassDiagram] Dropped phantom-target op "
-                    f"({mod.get('action')}): {note}"
-                )
+                logger.info(f"[ClassDiagram] Dropped phantom-target op ({mod.get('action')}): {note}")
 
         if not notes:
             return []
@@ -2922,7 +3052,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             # The message was built from the pre-drop list; describe only what remains.
             previous = spec.get("message") or ""
             marker = SKIPPED_PARTS_NOTE
-            skip_note = previous[previous.find(marker):] if marker in previous else ""
+            skip_note = previous[previous.find(marker) :] if marker in previous else ""
             spec["message"] = self._default_modification_message(spec, elements=elements) + skip_note
         return notes
 
@@ -2944,19 +3074,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         whole repair can be handled deterministically without an LLM call).
         """
         text = user_request or ""
-        dup_errors = [
-            (m.group("cls"), m.group("end"))
-            for m in _DUP_END_ERROR_RE.finditer(text)
-        ]
+        dup_errors = [(m.group("cls"), m.group("end")) for m in _DUP_END_ERROR_RE.finditer(text)]
         if not dup_errors:
             return [], False
-        bullet_lines = [
-            line.strip() for line in text.splitlines()
-            if line.strip().startswith("- ")
-        ]
-        other_bullets = [
-            line for line in bullet_lines if not _DUP_END_ERROR_RE.search(line)
-        ]
+        bullet_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("- ")]
+        other_bullets = [line for line in bullet_lines if not _DUP_END_ERROR_RE.search(line)]
         return dup_errors, not other_bullets
 
     @staticmethod
@@ -3020,7 +3142,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return _reach(set(seed_ids), True) | _reach(set(seed_ids), False)
 
     def _collect_owned_ends(
-        self, model: dict[str, Any], owner_ids: set, name_by_id: dict[str, str],
+        self,
+        model: dict[str, Any],
+        owner_ids: set,
+        name_by_id: dict[str, str],
     ) -> list[dict[str, Any]]:
         """Association ends OWNED by the given class ids, in document order.
 
@@ -3041,19 +3166,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
             src_name = name_by_id.get(src_el, "")
             tgt_name = name_by_id.get(tgt_el, "")
             if src_el in owner_ids:
-                ends.append({
-                    "rel_id": rel_id, "side": "target",
-                    "name": self._effective_end_name(target, name_by_id),
-                    "source_class": src_name, "target_class": tgt_name,
-                    "rel_name": rel.get("name") or "",
-                })
+                ends.append(
+                    {
+                        "rel_id": rel_id,
+                        "side": "target",
+                        "name": self._effective_end_name(target, name_by_id),
+                        "source_class": src_name,
+                        "target_class": tgt_name,
+                        "rel_name": rel.get("name") or "",
+                    }
+                )
             if tgt_el in owner_ids:
-                ends.append({
-                    "rel_id": rel_id, "side": "source",
-                    "name": self._effective_end_name(source, name_by_id),
-                    "source_class": src_name, "target_class": tgt_name,
-                    "rel_name": rel.get("name") or "",
-                })
+                ends.append(
+                    {
+                        "rel_id": rel_id,
+                        "side": "source",
+                        "name": self._effective_end_name(source, name_by_id),
+                        "source_class": src_name,
+                        "target_class": tgt_name,
+                        "rel_name": rel.get("name") or "",
+                    }
+                )
         return ends
 
     def _build_duplicate_end_fixes(
@@ -3098,9 +3231,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return mods, rename_notes, unfixable_notes, dup_pairs
 
         ids_by_name = self._class_ids_by_name(current_model)
-        name_by_id: dict[str, str] = {
-            eid: name for name, eids in ids_by_name.items() for eid in eids
-        }
+        name_by_id: dict[str, str] = {eid: name for name, eids in ids_by_name.items() for eid in eids}
 
         for cls_name, end_name in dup_errors:
             seed_ids = ids_by_name.get(cls_name, set())
@@ -3125,7 +3256,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             # earlier in this batch (never introduce a fresh collision).
             taken = {e["name"] for e in ends}
             taken.update(
-                m["changes"]["roleName"] for m in mods
+                m["changes"]["roleName"]
+                for m in mods
                 if isinstance(m.get("changes"), dict) and m["changes"].get("roleName")
             )
 
@@ -3143,19 +3275,25 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     counter += 1
                 new_name = f"{end_name}_{counter}"
                 taken.add(new_name)
-                mods.append({
-                    "action": "modify_relationship",
-                    "target": {
-                        "relationshipId": entry["rel_id"],
-                        "sourceClass": entry["source_class"],
-                        "targetClass": entry["target_class"],
-                    },
-                    "changes": {"roleName": new_name},
-                })
-                dup_pairs.add(frozenset({
-                    (entry["source_class"] or "").lower(),
-                    (entry["target_class"] or "").lower(),
-                }))
+                mods.append(
+                    {
+                        "action": "modify_relationship",
+                        "target": {
+                            "relationshipId": entry["rel_id"],
+                            "sourceClass": entry["source_class"],
+                            "targetClass": entry["target_class"],
+                        },
+                        "changes": {"roleName": new_name},
+                    }
+                )
+                dup_pairs.add(
+                    frozenset(
+                        {
+                            (entry["source_class"] or "").lower(),
+                            (entry["target_class"] or "").lower(),
+                        }
+                    )
+                )
                 pair_label = (
                     f"{entry['source_class']}–{entry['target_class']}"
                     if entry["source_class"] and entry["target_class"]
@@ -3187,13 +3325,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
     ) -> dict[str, Any]:
         """Fully deterministic repair path for duplicate-end-only requests."""
         mods, rename_notes, unfixable_notes, _pairs = self._build_duplicate_end_fixes(
-            current_model, dup_errors,
+            current_model,
+            dup_errors,
         )
         if not mods:
             return assistant_message(
-                " ".join(
-                        ["I couldn't apply this fix automatically."] + unfixable_notes
-                    ).strip(),
+                " ".join(["I couldn't apply this fix automatically."] + unfixable_notes).strip(),
             )
         spec: dict[str, Any] = {
             "action": Action.MODIFY_MODEL,
@@ -3205,8 +3342,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         else:
             spec["modifications"] = mods
         logger.info(
-            "[ClassDiagram] Deterministic duplicate-end repair: %d rename(s), "
-            "%d unfixable", len(mods), len(unfixable_notes),
+            "[ClassDiagram] Deterministic duplicate-end repair: %d rename(s), %d unfixable",
+            len(mods),
+            len(unfixable_notes),
         )
         return spec
 
@@ -3226,7 +3364,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not isinstance(spec, dict) or spec.get("action") != Action.MODIFY_MODEL:
             return spec
         mods, rename_notes, unfixable_notes, dup_pairs = self._build_duplicate_end_fixes(
-            current_model, dup_errors,
+            current_model,
+            dup_errors,
         )
         if not mods and not unfixable_notes:
             return spec
@@ -3244,16 +3383,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if mod.get("action") != "modify_relationship":
                 return False
             target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
-            pair = frozenset({
-                (target.get("sourceClass") or "").lower(),
-                (target.get("targetClass") or "").lower(),
-            })
+            pair = frozenset(
+                {
+                    (target.get("sourceClass") or "").lower(),
+                    (target.get("targetClass") or "").lower(),
+                }
+            )
             return pair in dup_pairs
 
-        kept_mods = [
-            m for m in existing
-            if isinstance(m, dict) and not _touches_dup_pair(m)
-        ]
+        kept_mods = [m for m in existing if isinstance(m, dict) and not _touches_dup_pair(m)]
         spec["modifications"] = kept_mods + mods
         if len(spec["modifications"]) == 1:
             spec["modification"] = spec.pop("modifications")[0]
@@ -3297,17 +3435,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not isinstance(mods, list):
             single = spec.get("modification")
             mods = [single] if isinstance(single, dict) else []
-        adds = [
-            m for m in mods
-            if isinstance(m, dict) and m.get("action") == "add_relationship"
-        ]
+        adds = [m for m in mods if isinstance(m, dict) and m.get("action") == "add_relationship"]
         if not adds or not isinstance(current_model, dict):
             return
 
         ids_by_name = self._class_ids_by_name(current_model)
-        name_by_id = {
-            eid: name for name, eids in ids_by_name.items() for eid in eids
-        }
+        name_by_id = {eid: name for name, eids in ids_by_name.items() for eid in eids}
 
         def _model_ends(cls_name: str) -> list[dict[str, Any]]:
             seeds = ids_by_name.get(cls_name, set())
@@ -3320,10 +3453,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         appended: list[dict[str, Any]] = []
 
         def _taken(cls_name: str) -> set:
-            return (
-                {e["name"] for e in _model_ends(cls_name)}
-                | pending.get(cls_name, set())
-            )
+            return {e["name"] for e in _model_ends(cls_name)} | pending.get(cls_name, set())
 
         for mod in adds:
             target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
@@ -3337,8 +3467,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 continue
 
             label = ""
-            for key_source, key in ((changes, "name"), (changes, "roleName"),
-                                    (target, "relationshipName")):
+            for key_source, key in ((changes, "name"), (changes, "roleName"), (target, "relationshipName")):
                 value = key_source.get(key)
                 if isinstance(value, str) and value.strip():
                     label = value.strip()
@@ -3350,12 +3479,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 roleName mod can clear the collision."""
                 if end_name in pending.get(cls_name, set()):
                     return False  # batch-added fixed ends have no rename lever
-                colliding_ends = [
-                    e for e in _model_ends(cls_name) if e["name"] == end_name
-                ]
-                return bool(colliding_ends) and all(
-                    e["side"] == "target" for e in colliding_ends
-                )
+                colliding_ends = [e for e in _model_ends(cls_name) if e["name"] == end_name]
+                return bool(colliding_ends) and all(e["side"] == "target" for e in colliding_ends)
 
             # Fixed (source-derived) end placement: flip a plain Association
             # when the flipped orientation is clean — or when only the
@@ -3365,11 +3490,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 orig_fixed_collides = src.lower() in _taken(tgt)
                 flip_fixed_collides = tgt.lower() in _taken(src)
                 should_flip = orig_fixed_collides and (
-                    not flip_fixed_collides
-                    or (
-                        not _repairable(tgt, src.lower())
-                        and _repairable(src, tgt.lower())
-                    )
+                    not flip_fixed_collides or (not _repairable(tgt, src.lower()) and _repairable(src, tgt.lower()))
                 )
                 if should_flip:
                     target["sourceClass"], target["targetClass"] = tgt, src
@@ -3380,22 +3501,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if not isinstance(mod.get("changes"), dict):
                         mod["changes"] = changes
                     changes["sourceMultiplicity"], changes["targetMultiplicity"] = (
-                        tgt_mult, src_mult,
+                        tgt_mult,
+                        src_mult,
                     )
                     src, tgt = tgt, src
                     logger.info(
-                        "[ClassDiagram] Reoriented new %s–%s association to "
-                        "avoid a duplicate association end", tgt, src,
+                        "[ClassDiagram] Reoriented new %s–%s association to avoid a duplicate association end",
+                        tgt,
+                        src,
                     )
 
             # Fixed end still colliding: rename the EXISTING colliding end
             # when it sits on a renameable (target) endpoint.
             fixed_end = src.lower()
             if src != tgt and fixed_end in _taken(tgt):
-                colliding = [
-                    e for e in _model_ends(tgt)
-                    if e["name"] == fixed_end and e["side"] == "target"
-                ]
+                colliding = [e for e in _model_ends(tgt) if e["name"] == fixed_end and e["side"] == "target"]
                 if colliding:
                     existing = colliding[0]
                     taken = _taken(tgt) | {fixed_end}
@@ -3403,26 +3523,33 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     while f"{fixed_end}_{counter}" in taken:
                         counter += 1
                     new_role = f"{fixed_end}_{counter}"
-                    appended.append({
-                        "action": "modify_relationship",
-                        "target": {
-                            "relationshipId": existing["rel_id"],
-                            "sourceClass": existing["source_class"],
-                            "targetClass": existing["target_class"],
-                        },
-                        "changes": {"roleName": new_role},
-                    })
+                    appended.append(
+                        {
+                            "action": "modify_relationship",
+                            "target": {
+                                "relationshipId": existing["rel_id"],
+                                "sourceClass": existing["source_class"],
+                                "targetClass": existing["target_class"],
+                            },
+                            "changes": {"roleName": new_role},
+                        }
+                    )
                     pending.setdefault(tgt, set()).add(new_role)
                     logger.info(
-                        "[ClassDiagram] Renamed existing '%s' end on '%s' to "
-                        "'%s' to make room for the new association",
-                        fixed_end, tgt, new_role,
+                        "[ClassDiagram] Renamed existing '%s' end on '%s' to '%s' to make room for the new association",
+                        fixed_end,
+                        tgt,
+                        new_role,
                     )
                 else:
                     logger.warning(
                         "[ClassDiagram] New %s–%s association leaves '%s' with "
                         "a duplicate '%s' end (not renameable) — left for "
-                        "downstream repair", src, tgt, tgt, fixed_end,
+                        "downstream repair",
+                        src,
+                        tgt,
+                        tgt,
+                        fixed_end,
                     )
 
             # Nameable side on the SOURCE class.
@@ -3438,8 +3565,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     mod["changes"] = changes
                 changes["name"] = nameable_end
                 logger.info(
-                    "[ClassDiagram] Named the new %s–%s association '%s' to "
-                    "keep '%s' end names unique", src, tgt, nameable_end, src,
+                    "[ClassDiagram] Named the new %s–%s association '%s' to keep '%s' end names unique",
+                    src,
+                    tgt,
+                    nameable_end,
+                    src,
                 )
             pending.setdefault(src, set()).add(nameable_end)
             pending.setdefault(tgt, set()).add(fixed_end)
@@ -3471,9 +3601,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
 
         # Build context from current model using centralized helper
-        context_block = ''
+        context_block = ""
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'ClassDiagram')
+            summary = detailed_model_summary(current_model, "ClassDiagram")
             if summary:
                 context_block = f"\n\n{summary}"
 
@@ -3487,7 +3617,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return _dup_errors, system_prompt, user_prompt
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate modifications for existing class diagram elements."""
         _dup_errors, system_prompt, user_prompt = prepared
@@ -3498,10 +3633,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             A relationship edit with real changes (multiplicity, role, type,
             a new label) is kept."""
             before = len(mod_list)
-            mod_list = [
-                m for m in mod_list
-                if not self._is_rename_echo_relationship_mod(m, mod_list)
-            ]
+            mod_list = [m for m in mod_list if not self._is_rename_echo_relationship_mod(m, mod_list)]
             if len(mod_list) < before:
                 logger.info(
                     f"[ClassDiagram] Stripped {before - len(mod_list)} "
@@ -3524,11 +3656,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 # them here, "remove the relationship between Order and Customer"
                 # fell through and promoted "Order" to className, deleting the
                 # whole Order class.
-                if any(target.get(k) for k in ("className", "classId",
-                                                "relationshipId", "relationshipName",
-                                                "sourceClass", "targetClass",
-                                                "attributeId", "attributeName",
-                                                "methodId", "methodName")):
+                if any(
+                    target.get(k)
+                    for k in (
+                        "className",
+                        "classId",
+                        "relationshipId",
+                        "relationshipName",
+                        "sourceClass",
+                        "targetClass",
+                        "attributeId",
+                        "attributeName",
+                        "methodId",
+                        "methodName",
+                    )
+                ):
                     continue
                 # Try to find a class name in any target or changes string field
                 changes = mod.get("changes") or {}
@@ -3537,8 +3679,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         if isinstance(value, str) and value.strip():
                             target["className"] = value.strip()
                             logger.info(
-                                f"[ClassDiagram] Normalized remove_element target: "
-                                f"promoted '{value}' to className"
+                                f"[ClassDiagram] Normalized remove_element target: promoted '{value}' to className"
                             )
                             break
                     if target.get("className"):
@@ -3560,15 +3701,16 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     # Only dedupe class-level removals (no attribute/method/relationship)
                     is_class_only = (
                         cn
-                        and not target.get("attributeName") and not target.get("attributeId")
-                        and not target.get("methodName") and not target.get("methodId")
-                        and not target.get("relationshipName") and not target.get("relationshipId")
+                        and not target.get("attributeName")
+                        and not target.get("attributeId")
+                        and not target.get("methodName")
+                        and not target.get("methodId")
+                        and not target.get("relationshipName")
+                        and not target.get("relationshipId")
                     )
                     if is_class_only:
                         if cn in seen_class_removes:
-                            logger.info(
-                                f"[ClassDiagram] Dropped duplicate remove_element for class '{cn}'"
-                            )
+                            logger.info(f"[ClassDiagram] Dropped duplicate remove_element for class '{cn}'")
                             continue
                         seen_class_removes.add(cn)
                 deduped.append(mod)
@@ -3601,7 +3743,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         modification_spec: dict[str, Any] = {}
         for attempt in (1, 2):
             modification_spec = self._execute_modification(
-                user_prompt, system_prompt, ClassModificationResponse,
+                user_prompt,
+                system_prompt,
+                ClassModificationResponse,
                 post_processor=_strip_spurious_relationship_mods,
                 spec_processor=_expand_refactoring,
                 elements=current_model.get("elements") if isinstance(current_model, dict) else None,
@@ -3616,10 +3760,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             # priority field applied the add half and quietly discarded
             # the remove with zero feedback.
             not_found_notes = self._drop_phantom_target_ops(modification_spec, current_model)
-            remaining = (
-                modification_spec.get("modification")
-                or modification_spec.get("modifications")
-            )
+            remaining = modification_spec.get("modification") or modification_spec.get("modifications")
             if remaining or not not_found_notes:
                 # A retry that came back with nothing at all keeps the
                 # first attempt's diagnosis instead of shipping an empty
@@ -3638,10 +3779,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # If every op was a phantom-target removal/edit, nothing remains to
         # apply — surface the not-found note(s) as a plain message rather
         # than shipping an empty modification.
-        if not_found_notes and not (
-            modification_spec.get("modification")
-            or modification_spec.get("modifications")
-        ):
+        if not_found_notes and not (modification_spec.get("modification") or modification_spec.get("modifications")):
             return assistant_message(" ".join(not_found_notes))
 
         # Replace the generic/default message with a clean, descriptive one
@@ -3654,23 +3792,24 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not_found_notes:
             existing = modification_spec.get("message") or ""
             joined = " ".join(not_found_notes)
-            modification_spec["message"] = (
-                f"{existing}\n\n{joined}".strip() if existing else joined
-            )
+            modification_spec["message"] = f"{existing}\n\n{joined}".strip() if existing else joined
 
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
         if _dup_errors:
             modification_spec = self._apply_duplicate_end_post_guard(
-                modification_spec, _dup_errors, current_model,
+                modification_spec,
+                _dup_errors,
+                current_model,
             )
 
         # Prevention: a NEW add_relationship must not introduce a
         # duplicate association end (same derivation as the creation
         # guard; reuses the repair helpers for the current model's ends).
         self._ensure_unique_ends_for_added_relationships(
-            modification_spec, current_model,
+            modification_spec,
+            current_model,
         )
 
         logger.info(
@@ -3689,7 +3828,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "I couldn't apply that modification automatically. Could you rephrase your request? "
             "For example: *'Add a phone attribute to User'* or *'Create a relationship between "
             "Order and Product'*.",
-            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
+            code=ErrorCode.GENERATION_ERROR.value,
+            retryable=False,
         )
 
     # ------------------------------------------------------------------
@@ -3709,7 +3849,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return any(marker in low for marker in cls._PLACEHOLDER_MARKERS)
 
     def _apply_clean_modification_message(
-        self, spec: dict[str, Any], user_request: str,
+        self,
+        spec: dict[str, Any],
+        user_request: str,
     ) -> None:
         """Set a clean, descriptive success message for add_class / association-class.
 
@@ -3729,10 +3871,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         else:
             return
 
-        add_class_mods = [
-            m for m in mods
-            if isinstance(m, dict) and m.get("action") == "add_class"
-        ]
+        add_class_mods = [m for m in mods if isinstance(m, dict) and m.get("action") == "add_class"]
         if not add_class_mods:
             return
 
@@ -3748,8 +3887,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         wants_assoc = any(
             kw in user_request.lower()
-            for kw in ("association class", "associationclass", "link class",
-                       "linking class", "junction class", "join class")
+            for kw in (
+                "association class",
+                "associationclass",
+                "link class",
+                "linking class",
+                "junction class",
+                "join class",
+            )
         )
 
         # Association/linking-class request: name the two endpoints if we can
@@ -3775,7 +3920,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # Plain add_class — describe what was created using the real name(s).
         if len(new_names) == 1:
             name = new_names[0]
-            changes = (add_class_mods[0].get("changes") or {})
+            changes = add_class_mods[0].get("changes") or {}
             attrs = changes.get("attributes") or []
             attr_names = [a.get("name") for a in attrs if isinstance(a, dict) and a.get("name")][:5]
             msg = f"Added the **{name}** class"
@@ -3790,14 +3935,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 msg += f" (applied {len(mods)} changes total)."
             spec["message"] = msg
         else:
-            spec["message"] = (
-                "Added classes: "
-                + ", ".join(f"**{n}**" for n in new_names) + "."
-            )
+            spec["message"] = "Added classes: " + ", ".join(f"**{n}**" for n in new_names) + "."
 
     @staticmethod
     def _endpoints_for_link_class(
-        link_name: str, mods: list[dict[str, Any]],
+        link_name: str,
+        mods: list[dict[str, Any]],
     ) -> list[str]:
         """Return the existing class names a linking class connects to.
 
@@ -3824,10 +3967,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
     # Refactoring Action Expansion
     # ------------------------------------------------------------------
 
-    _REFACTORING_ACTIONS = frozenset({
-        "extract_class", "split_class", "merge_classes",
-        "promote_attribute", "add_enum",
-    })
+    _REFACTORING_ACTIONS = frozenset(
+        {
+            "extract_class",
+            "split_class",
+            "merge_classes",
+            "promote_attribute",
+            "add_enum",
+        }
+    )
 
     def _is_refactoring_action(self, spec: dict[str, Any]) -> bool:
         """Return True if the modification spec contains a refactoring action."""
@@ -3840,7 +3988,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return False
 
     def _prepare_modification_spec(
-        self, spec: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        spec: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Expand refactoring actions into primitives, then guard against
         any relationship whose endpoint is an enumeration."""
@@ -3858,7 +4008,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return spec
 
     def _expand_refactoring_actions(
-        self, spec: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        spec: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Expand high-level refactoring actions into batches of primitive modifications.
 
@@ -3882,9 +4034,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # Pairs the LLM links itself in the same batch: an expansion must not
         # add a second association between them.
         linked = {
-            frozenset(((m.get("target") or {}).get("sourceClass"),
-                       (m.get("target") or {}).get("targetClass")))
-            for m in raw_mods if m.get("action") == "add_relationship"
+            frozenset(((m.get("target") or {}).get("sourceClass"), (m.get("target") or {}).get("targetClass")))
+            for m in raw_mods
+            if m.get("action") == "add_relationship"
         }
         # Classes a merge created earlier in this batch, with their member
         # names (the editor's add_class skips a name that already exists).
@@ -3928,7 +4080,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     @staticmethod
     def _refactor_relationship(
-        source: str, target: str, changes: dict[str, Any], default_type: str,
+        source: str,
+        target: str,
+        changes: dict[str, Any],
+        default_type: str,
     ) -> dict[str, Any]:
         """The link a refactor adds from the source class to the class it created.
 
@@ -3959,7 +4114,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         }
 
     def _expand_extract_class(
-        self, mod: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        mod: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
         linked: frozenset = frozenset(),
     ) -> tuple:
         """Expand extract_class (or one part of a split_class) into primitive modifications.
@@ -3980,35 +4137,35 @@ class ClassDiagramHandler(BaseDiagramHandler):
             names = [n.strip() for n in target["attributeName"].split(",") if n.strip()]
         if not (source_class and new_class and names):
             return self._incomplete_refactor(
-                mod.get("action", "extract_class"),
-                "the source class, the new class name and the attributes to move")
+                mod.get("action", "extract_class"), "the source class, the new class name and the attributes to move"
+            )
 
         current = {a["name"]: a for a in self._class_members(source_class, current_model)[0]}
         moved = [current.get(n) or {"name": n, "type": "str", "visibility": "public"} for n in names]
 
-        primitives: list[dict[str, Any]] = [{
-            "action": "add_class",
-            "target": {"className": new_class},
-            "changes": {"className": new_class, "attributes": moved, "methods": []},
-        }]
+        primitives: list[dict[str, Any]] = [
+            {
+                "action": "add_class",
+                "target": {"className": new_class},
+                "changes": {"className": new_class, "attributes": moved, "methods": []},
+            }
+        ]
         primitives += [
-            {"action": "remove_element",
-             "target": {"className": source_class, "attributeName": n}}
-            for n in names if n in current
+            {"action": "remove_element", "target": {"className": source_class, "attributeName": n}}
+            for n in names
+            if n in current
         ]
         if frozenset((source_class, new_class)) not in linked:
-            primitives.append(self._refactor_relationship(
-                source_class, new_class, changes, "Composition"))
+            primitives.append(self._refactor_relationship(source_class, new_class, changes, "Composition"))
 
         verb = "Split" if mod.get("action") == "split_class" else "Extracted"
-        msg = (
-            f"{verb} **{new_class}** out of **{source_class}** with "
-            f"attributes: {', '.join(f'`{n}`' for n in names)}."
-        )
+        msg = f"{verb} **{new_class}** out of **{source_class}** with attributes: {', '.join(f'`{n}`' for n in names)}."
         return primitives, msg
 
     def _expand_merge_classes(
-        self, mod: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        mod: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
         created: dict[str, set] | None = None,
     ) -> tuple:
         """Expand merge_classes into primitive modifications.
@@ -4024,7 +4181,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         survivor = changes.get("name") or changes.get("className")
         if not (absorbed and survivor) or absorbed == survivor:
             return self._incomplete_refactor(
-                "merge_classes", "the class to merge and a different class to merge it into")
+                "merge_classes", "the class to merge and a different class to merge it into"
+            )
         created = {} if created is None else created
 
         attrs, methods, absorbed_id = self._class_members(absorbed, current_model)
@@ -4034,21 +4192,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if survivor_id is None and survivor not in created:
             # New class: the editor's add_class carries the members in one op.
             created[survivor] = {x["name"].lower() for x in attrs + methods}
-            primitives.append({
-                "action": "add_class",
-                "target": {"className": survivor},
-                "changes": {"className": survivor, "attributes": attrs, "methods": methods},
-            })
+            primitives.append(
+                {
+                    "action": "add_class",
+                    "target": {"className": survivor},
+                    "changes": {"className": survivor, "attributes": attrs, "methods": methods},
+                }
+            )
         else:
             # Existing class: add_class would be skipped, so extend it in place.
-            have = created.setdefault(survivor, set()) | {
-                x["name"].lower() for x in survivor_attrs + survivor_methods}
+            have = created.setdefault(survivor, set()) | {x["name"].lower() for x in survivor_attrs + survivor_methods}
             for action, members in (("add_attribute", attrs), ("add_method", methods)):
                 for member in members:
                     if member["name"].lower() not in have:
                         have.add(member["name"].lower())
-                        primitives.append({"action": action, "target": {"className": survivor},
-                                           "changes": member})
+                        primitives.append({"action": action, "target": {"className": survivor}, "changes": member})
             created[survivor] |= have
 
         primitives += self._redirected_relationships(absorbed_id, survivor_id, survivor, current_model)
@@ -4058,7 +4216,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return primitives, msg
 
     def _redirected_relationships(
-        self, absorbed_id: str | None, survivor_id: str | None, survivor: str,
+        self,
+        absorbed_id: str | None,
+        survivor_id: str | None,
+        survivor: str,
         current_model: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         """add_relationship ops re-creating the absorbed class's links on the survivor.
@@ -4079,27 +4240,28 @@ class ClassDiagramHandler(BaseDiagramHandler):
             tgt = (rel.get("target") or {}).get("element")
             if absorbed_id not in (src, tgt) or {src, tgt} == {absorbed_id, survivor_id}:
                 continue
-            names = [
-                survivor if end == absorbed_id else (elements.get(end) or {}).get("name")
-                for end in (src, tgt)
-            ]
+            names = [survivor if end == absorbed_id else (elements.get(end) or {}).get("name") for end in (src, tgt)]
             if not all(names):
                 continue
-            out.append({
-                "action": "add_relationship",
-                "target": {"sourceClass": names[0], "targetClass": names[1]},
-                "changes": {
-                    # Editor type ("ClassComposition") -> assistant type ("Composition").
-                    "relationshipType": re.sub(r"^Class", "", rel.get("type") or "") or "Association",
-                    "sourceMultiplicity": (rel.get("source") or {}).get("multiplicity") or "1",
-                    "targetMultiplicity": (rel.get("target") or {}).get("multiplicity") or "1",
-                    "name": rel.get("name") or (rel.get("target") or {}).get("role") or "",
-                },
-            })
+            out.append(
+                {
+                    "action": "add_relationship",
+                    "target": {"sourceClass": names[0], "targetClass": names[1]},
+                    "changes": {
+                        # Editor type ("ClassComposition") -> assistant type ("Composition").
+                        "relationshipType": re.sub(r"^Class", "", rel.get("type") or "") or "Association",
+                        "sourceMultiplicity": (rel.get("source") or {}).get("multiplicity") or "1",
+                        "targetMultiplicity": (rel.get("target") or {}).get("multiplicity") or "1",
+                        "name": rel.get("name") or (rel.get("target") or {}).get("role") or "",
+                    },
+                }
+            )
         return out
 
     def _expand_promote_attribute(
-        self, mod: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        mod: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
         linked: frozenset = frozenset(),
     ) -> tuple:
         """Expand promote_attribute into primitive modifications.
@@ -4116,29 +4278,30 @@ class ClassDiagramHandler(BaseDiagramHandler):
         source_class = target.get("className")
         attribute = target.get("attributeName")
         if not (source_class and attribute):
-            return self._incomplete_refactor(
-                "promote_attribute", "the class and the attribute to promote")
+            return self._incomplete_refactor("promote_attribute", "the class and the attribute to promote")
         new_class = changes.get("className") or changes.get("name") or attribute[:1].upper() + attribute[1:]
 
         current = {a["name"]: a for a in self._class_members(source_class, current_model)[0]}
         new_attrs = [
-            {k: v for k, v in a.items() if v is not None}
-            for a in changes.get("attributes") or [] if a.get("name")
+            {k: v for k, v in a.items() if v is not None} for a in changes.get("attributes") or [] if a.get("name")
         ] or [current.get(attribute) or {"name": attribute, "type": "str", "visibility": "public"}]
 
-        primitives: list[dict[str, Any]] = [{
-            "action": "add_class",
-            "target": {"className": new_class},
-            "changes": {"className": new_class, "attributes": new_attrs, "methods": []},
-        }]
+        primitives: list[dict[str, Any]] = [
+            {
+                "action": "add_class",
+                "target": {"className": new_class},
+                "changes": {"className": new_class, "attributes": new_attrs, "methods": []},
+            }
+        ]
         if attribute in current:
-            primitives.append({
-                "action": "remove_element",
-                "target": {"className": source_class, "attributeName": attribute},
-            })
+            primitives.append(
+                {
+                    "action": "remove_element",
+                    "target": {"className": source_class, "attributeName": attribute},
+                }
+            )
         if frozenset((source_class, new_class)) not in linked:
-            primitives.append(self._refactor_relationship(
-                source_class, new_class, changes, "Composition"))
+            primitives.append(self._refactor_relationship(source_class, new_class, changes, "Composition"))
 
         msg = (
             f"Promoted `{attribute}` from **{source_class}** into a new "
@@ -4147,7 +4310,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return primitives, msg
 
     def _expand_add_enum(
-        self, mod: dict[str, Any], current_model: dict[str, Any] | None = None,
+        self,
+        mod: dict[str, Any],
+        current_model: dict[str, Any] | None = None,
     ) -> tuple:
         """Expand add_enum into primitive modifications.
 
@@ -4163,23 +4328,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return self._incomplete_refactor("add_enum", "the enumeration name and its values")
 
         # Literals stay untyped: typing them by the enum name rendered "Low: Status".
-        primitives: list[dict[str, Any]] = [{
-            "action": "add_class",
-            "target": {"className": enum_name},
-            "changes": {
-                "className": enum_name,
-                "isEnumeration": True,
-                "attributes": [{"name": v, "visibility": "public"} for v in values],
-                "methods": [],
-            },
-        }]
+        primitives: list[dict[str, Any]] = [
+            {
+                "action": "add_class",
+                "target": {"className": enum_name},
+                "changes": {
+                    "className": enum_name,
+                    "isEnumeration": True,
+                    "attributes": [{"name": v, "visibility": "public"} for v in values],
+                    "methods": [],
+                },
+            }
+        ]
         msg = f"Created enumeration **{enum_name}** with values: {', '.join(f'`{v}`' for v in values)}"
         if target.get("className") and target.get("attributeName"):
-            primitives.append({
-                "action": "modify_attribute",
-                "target": {"className": target["className"], "attributeName": target["attributeName"]},
-                "changes": {"type": enum_name},
-            })
+            primitives.append(
+                {
+                    "action": "modify_attribute",
+                    "target": {"className": target["className"], "attributeName": target["attributeName"]},
+                    "changes": {"type": enum_name},
+                }
+            )
             msg += f" (used by **{target['className']}**.`{target['attributeName']}`)"
         return primitives, msg + "."
 
@@ -4190,7 +4359,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
     _VISIBILITY_SYMBOLS = {"+": "public", "-": "private", "#": "protected", "~": "package"}
 
     def _class_members(
-        self, class_name: str, current_model: dict[str, Any] | None,
+        self,
+        class_name: str,
+        current_model: dict[str, Any] | None,
     ) -> tuple:
         """Return ``(attributes, methods, class_id)`` of *class_name* in *current_model*.
 
@@ -4204,9 +4375,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not isinstance(elements, dict):
             return [], [], None
         class_id = next(
-            (eid for eid, el in elements.items()
-             if isinstance(el, dict) and el.get("name") == class_name
-             and el.get("type") in _CLASS_ELEMENT_TYPES),
+            (
+                eid
+                for eid, el in elements.items()
+                if isinstance(el, dict) and el.get("name") == class_name and el.get("type") in _CLASS_ELEMENT_TYPES
+            ),
             None,
         )
         if class_id is None:
@@ -4215,11 +4388,19 @@ class ClassDiagramHandler(BaseDiagramHandler):
         attrs: list[dict[str, Any]] = []
         methods: list[dict[str, Any]] = []
         cls = elements[class_id]
-        members = [(el, el.get("type") == "ClassMethod") for el in elements.values()
-                   if isinstance(el, dict) and el.get("owner") == class_id
-                   and el.get("type") in ("ClassAttribute", "ClassMethod")]
-        members += [(m, key == "methods") for key in ("attributes", "methods")
-                    for m in cls.get(key) or [] if isinstance(m, dict)]
+        members = [
+            (el, el.get("type") == "ClassMethod")
+            for el in elements.values()
+            if isinstance(el, dict)
+            and el.get("owner") == class_id
+            and el.get("type") in ("ClassAttribute", "ClassMethod")
+        ]
+        members += [
+            (m, key == "methods")
+            for key in ("attributes", "methods")
+            for m in cls.get(key) or []
+            if isinstance(m, dict)
+        ]
         for el, is_method in members:
             raw = (el.get("name") or "").strip()
             name = self._clean_member_name(raw)
@@ -4234,13 +4415,17 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 params = re.search(r"\(([^)]*)\)", raw)
                 spec["parameters"] = el.get("parameters") or [
                     {"name": p.split(":")[0].strip(), "type": p.split(":", 1)[1].strip()}
-                    if ":" in p else {"name": p.strip()}
-                    for p in (params.group(1).split(",") if params else []) if p.strip()
+                    if ":" in p
+                    else {"name": p.strip()}
+                    for p in (params.group(1).split(",") if params else [])
+                    if p.strip()
                 ]
                 returns = raw.rsplit("):", 1)
                 spec["returnType"] = (
                     (returns[1].strip() if len(returns) == 2 else None)
-                    or el.get("returnType") or el.get("attributeType") or "any"
+                    or el.get("returnType")
+                    or el.get("attributeType")
+                    or "any"
                 )
                 for key in ("code", "implementationType"):
                     if el.get(key):
@@ -4248,8 +4433,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 methods.append(spec)
             else:
                 inline_type = el.get("type") if el.get("type") != "ClassAttribute" else None
-                spec["type"] = el.get("attributeType") or inline_type or (
-                    raw.split(":", 1)[1].strip() if ":" in raw else "str")
+                spec["type"] = (
+                    el.get("attributeType") or inline_type or (raw.split(":", 1)[1].strip() if ":" in raw else "str")
+                )
                 for key in ("isOptional", "isDerived", "defaultValue"):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
@@ -4300,12 +4486,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             tgt_name = class_names.get(tgt_id, "")
             rel_type = rel.get("type", "Association")
             if src_name and tgt_name:
-                deps.setdefault(src_name, []).append(
-                    f"{rel_type} -> {tgt_name}"
-                )
-                deps.setdefault(tgt_name, []).append(
-                    f"{rel_type} <- {src_name}"
-                )
+                deps.setdefault(src_name, []).append(f"{rel_type} -> {tgt_name}")
+                deps.setdefault(tgt_name, []).append(f"{rel_type} <- {src_name}")
 
         # Format as context block
         lines = ["Relationship dependencies (only relevant when REMOVING a class — renames cascade automatically):"]

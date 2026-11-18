@@ -34,25 +34,31 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
         relationships = model_data.get("relationships")
         if agent_elements or isinstance(relationships, dict):
             counted = [
-                el for el in agent_elements.values()
-                if isinstance(el, dict) and el.get("type") in _AGENT_COUNTED_TYPES
+                el for el in agent_elements.values() if isinstance(el, dict) and el.get("type") in _AGENT_COUNTED_TYPES
             ]
             rel_count = len(relationships) if isinstance(relationships, dict) else 0
-            return (
-                f"{diagram_type}: {len(counted)} element(s), "
-                f"{rel_count} relationship(s)."
-            )
+            return f"{diagram_type}: {len(counted)} element(s), {rel_count} relationship(s)."
 
-    if diagram_type in {"ClassDiagram", "ObjectDiagram", "StateMachineDiagram", "BPMN", "ComponentDiagram", "DeploymentDiagram"}:
+    if diagram_type in {
+        "ClassDiagram",
+        "ObjectDiagram",
+        "StateMachineDiagram",
+        "BPMN",
+        "ComponentDiagram",
+        "DeploymentDiagram",
+    }:
         elements = model_data.get("elements")
         relationships = model_data.get("relationships")
         if isinstance(elements, dict) and isinstance(relationships, dict):
             if diagram_type == "ClassDiagram":
                 # Count actual classes (not attributes/methods) for a clearer summary
                 class_names = [
-                    el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") in CLASS_ELEMENT_TYPES
-                    and isinstance(el.get("name"), str) and el["name"].strip()
+                    el.get("name")
+                    for el in elements.values()
+                    if isinstance(el, dict)
+                    and el.get("type") in CLASS_ELEMENT_TYPES
+                    and isinstance(el.get("name"), str)
+                    and el["name"].strip()
                 ]
                 class_count = len(class_names)
                 if class_count > 0:
@@ -68,9 +74,12 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
                 # pseudostate and per-state StateBody/StateFallbackBody/
                 # StateCodeBlock sub-elements.
                 state_names = [
-                    el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") == "State"
-                    and isinstance(el.get("name"), str) and el["name"].strip()
+                    el.get("name")
+                    for el in elements.values()
+                    if isinstance(el, dict)
+                    and el.get("type") == "State"
+                    and isinstance(el.get("name"), str)
+                    and el["name"].strip()
                 ]
                 state_count = len(state_names)
                 if state_count > 0:
@@ -84,19 +93,19 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
             elif diagram_type == "ObjectDiagram":
                 # Count actual objects only — exclude attribute sub-elements.
                 object_names = [
-                    el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES
-                    and isinstance(el.get("name"), str) and el["name"].strip()
+                    el.get("name")
+                    for el in elements.values()
+                    if isinstance(el, dict)
+                    and el.get("type") in OBJECT_ELEMENT_TYPES
+                    and isinstance(el.get("name"), str)
+                    and el["name"].strip()
                 ]
                 object_count = len(object_names)
                 if object_count > 0:
                     preview = ", ".join(object_names[:6])
                     extra = f" (+{object_count - 6} more)" if object_count > 6 else ""
                     return f"{diagram_type}: {object_count} object(s): {preview}{extra}."
-            return (
-                f"{diagram_type}: {len(elements)} element(s), "
-                f"{len(relationships)} relationship(s)."
-            )
+            return f"{diagram_type}: {len(elements)} element(s), {len(relationships)} relationship(s)."
 
     if diagram_type == "UserDiagram":
         elements = model_data.get("elements")
@@ -166,7 +175,10 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
         if not isinstance(name, str) or not name.strip():
             continue
         class_data[eid] = {
-            "name": name.strip(), "kind": el.get("type"), "attrs": [], "methods": [],
+            "name": name.strip(),
+            "kind": el.get("type"),
+            "attrs": [],
+            "methods": [],
         }
 
     # Attach attributes and methods
@@ -217,8 +229,7 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
         lines.append(
             f"Enumerations ({len(enum_items)}): "
             + "; ".join(
-                f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
-                for _, cd in enum_items
+                f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"] for _, cd in enum_items
             )
         )
 
@@ -226,9 +237,12 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
     _GEN_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
     _REL_LABEL = {
-        "ClassComposition": "composition", "ClassAggregation": "aggregation",
-        "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
-        "ClassDependency": "dependency", "ClassAssociation": "association",
+        "ClassComposition": "composition",
+        "ClassAggregation": "aggregation",
+        "ClassBidirectional": "association",
+        "ClassUnidirectional": "directed association",
+        "ClassDependency": "dependency",
+        "ClassAssociation": "association",
     }
     gens: list[str] = []
     assocs: list[str] = []
@@ -253,12 +267,14 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a
                     # bare "Brand -> BrandURL (composition)" was read as Brand
                     # owning BrandURL whatever the drawing showed.
-                    label = (f"{label}: {tgt_name} is the whole, {src_name} its part, "
-                             f"diamond at {tgt_name}")
+                    label = f"{label}: {tgt_name} is the whole, {src_name} its part, diamond at {tgt_name}"
                 # One multiplicity per END, each tagged with its class: the old
                 # "[1..0..*]" read as a single range.
-                ends = [f"{n} {m}" for n, m in ((src_name, source.get("multiplicity", "")),
-                                                (tgt_name, target.get("multiplicity", ""))) if m]
+                ends = [
+                    f"{n} {m}"
+                    for n, m in ((src_name, source.get("multiplicity", "")), (tgt_name, target.get("multiplicity", "")))
+                    if m
+                ]
                 mult = f" [{', '.join(ends)}]" if ends else ""
                 rel_name = rel.get("name", "")
                 name_str = f' "{rel_name}"' if rel_name else ""
@@ -313,7 +329,9 @@ def _summarize_state_machine(model: dict[str, Any], *, max_items: int = 20) -> l
                 continue
             element_names[eid] = name.strip()
             state_data[eid] = {
-                "name": name.strip(), "bodies": [], "fallbacks": [],
+                "name": name.strip(),
+                "bodies": [],
+                "fallbacks": [],
                 "entry": el.get("entryAction", "") or "",
                 "exit": el.get("exitAction", "") or "",
                 "do": el.get("doActivity", "") or "",
@@ -550,7 +568,7 @@ def _endpoint_id(endpoint: Any) -> str:
 
 
 def _join_names(names: list[str], limit: int = 10) -> str:
-    text = ', '.join(names[:limit])
+    text = ", ".join(names[:limit])
     if len(names) > limit:
         text += f" …+{len(names) - limit} more"
     return text
@@ -572,7 +590,7 @@ def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> l
         return []
 
     lines: list[str] = []
-    state_data: dict[str, dict[str, Any]] = {}   # id -> {name, replies}
+    state_data: dict[str, dict[str, Any]] = {}  # id -> {name, replies}
     intent_data: dict[str, dict[str, Any]] = {}  # id -> {name, phrases}
 
     for eid, el in elements.items():
@@ -687,6 +705,7 @@ def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> l
 
     return lines
 
+
 def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
     """Summarize BPMN pools, lanes, nodes, and flows for safe LLM modifications.
 
@@ -722,10 +741,7 @@ def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
         multiplicity = el.get("multiplicity", 1)
         agentic = str(el.get("isAgentic") is True).lower()
         display = f" {name}" if name else ""
-        lines.append(
-            f"Lane: [{eid}]{display} "
-            f"(role={role}, agentic={agentic}, multiplicity={multiplicity})"
-        )
+        lines.append(f"Lane: [{eid}]{display} (role={role}, agentic={agentic}, multiplicity={multiplicity})")
 
     # Normal BPMN flow nodes. Pools and lanes were already reported above.
     for eid, el in elements.items():
@@ -733,10 +749,7 @@ def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
             continue
 
         el_type = el.get("type", "")
-        if (
-            not el_type.startswith("BPMN")
-            or el_type in ("BPMNFlow", "BPMNPool", "BPMNSwimlane")
-        ):
+        if not el_type.startswith("BPMN") or el_type in ("BPMNFlow", "BPMNPool", "BPMNSwimlane"):
             continue
 
         name = el.get("name") or ""
@@ -783,12 +796,8 @@ def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
             target_id = target.get("element", "")
             source_name = names.get(source_id, "")
             target_name = names.get(target_id, "")
-            source_display = (
-                f"[{source_id}] {source_name}" if source_name else f"[{source_id}]"
-            )
-            target_display = (
-                f"[{target_id}] {target_name}" if target_name else f"[{target_id}]"
-            )
+            source_display = f"[{source_id}] {source_name}" if source_name else f"[{source_id}]"
+            target_display = f"[{target_id}] {target_name}" if target_name else f"[{target_id}]"
             label = rel.get("name", "")
             suffix = f" [{label}]" if label else ""
             lines.append(f"Flow: {source_display} -> {target_display}{suffix}")
@@ -800,88 +809,191 @@ def _summarize_bpmn(model: dict[str, Any], *, max_items: int = 25) -> list[str]:
 
     return lines
 
+
 # Mapping of Quirk-style gate symbols to human-readable names.
 _QUIRK_SYMBOL_MAP: dict[str, str] = {
     # Half Turns
-    "H": "H (Hadamard)", "X": "X (Pauli-X/NOT)", "Y": "Y (Pauli-Y)", "Z": "Z (Pauli-Z)",
+    "H": "H (Hadamard)",
+    "X": "X (Pauli-X/NOT)",
+    "Y": "Y (Pauli-Y)",
+    "Z": "Z (Pauli-Z)",
     "Swap": "SWAP",
     # Quarter Turns
-    "S": "S (π/2 phase)", "Z^-½": "S† (−π/2 phase)",
-    "V": "V (√X)", "X^-½": "V† (−√X)",
-    "Y^½": "√Y", "Y^-½": "√Y†",
+    "S": "S (π/2 phase)",
+    "Z^-½": "S† (−π/2 phase)",
+    "V": "V (√X)",
+    "X^-½": "V† (−√X)",
+    "Y^½": "√Y",
+    "Y^-½": "√Y†",
     # Eighth Turns
-    "Z^¼": "T (π/4 phase)", "Z^-¼": "T† (−π/4 phase)",
-    "X^¼": "√√X", "X^-¼": "√√X†",
-    "Y^¼": "√√Y", "Y^-¼": "√√Y†",
+    "Z^¼": "T (π/4 phase)",
+    "Z^-¼": "T† (−π/4 phase)",
+    "X^¼": "√√X",
+    "X^-¼": "√√X†",
+    "Y^¼": "√√Y",
+    "Y^-¼": "√√Y†",
     # Spinning (time-dependent)
-    "Z^t": "Z^t (spinning)", "Z^-t": "Z^-t (spinning)",
-    "Y^t": "Y^t (spinning)", "Y^-t": "Y^-t (spinning)",
-    "X^t": "X^t (spinning)", "X^-t": "X^-t (spinning)",
+    "Z^t": "Z^t (spinning)",
+    "Z^-t": "Z^-t (spinning)",
+    "Y^t": "Y^t (spinning)",
+    "Y^-t": "Y^-t (spinning)",
+    "X^t": "X^t (spinning)",
+    "X^-t": "X^-t (spinning)",
     # Parametrized Rotations
-    "Exp(-iXt)": "Exp(-iXt)", "Exp(-iYt)": "Exp(-iYt)", "Exp(-iZt)": "Exp(-iZt)",
+    "Exp(-iXt)": "Exp(-iXt)",
+    "Exp(-iYt)": "Exp(-iYt)",
+    "Exp(-iZt)": "Exp(-iZt)",
     # Frequency
-    "QFT": "QFT", "QFT†": "QFT†",
-    "Grad": "Phase Gradient", "Grad†": "Phase Gradient†",
-    "Grad⁻¹": "Phase Gradient⁻¹", "Grad⁻¹†": "Phase Gradient⁻¹†",
+    "QFT": "QFT",
+    "QFT†": "QFT†",
+    "Grad": "Phase Gradient",
+    "Grad†": "Phase Gradient†",
+    "Grad⁻¹": "Phase Gradient⁻¹",
+    "Grad⁻¹†": "Phase Gradient⁻¹†",
     # Arithmetic
-    "+=1": "INC (+1)", "-=1": "DEC (−1)",
-    "+=A": "ADD (+A)", "-=A": "SUB (−A)", "*=A": "MUL (×A)",
-    "+AB": "ADD_AB", "-AB": "SUB_AB", "×A⁻¹": "MUL_INV",
+    "+=1": "INC (+1)",
+    "-=1": "DEC (−1)",
+    "+=A": "ADD (+A)",
+    "-=A": "SUB (−A)",
+    "*=A": "MUL (×A)",
+    "+AB": "ADD_AB",
+    "-AB": "SUB_AB",
+    "×A⁻¹": "MUL_INV",
     # Modular Arithmetic
-    "+A mod R": "MOD_ADD", "-A mod R": "MOD_SUB",
-    "*A mod R": "MOD_MUL", "/A mod R": "MOD_INV_MUL",
-    "+1 mod R": "MOD_INC", "-1 mod R": "MOD_DEC",
-    "*B mod R": "MOD_MUL_B", "*B A⁻¹ mod R": "MOD_MUL_B_INV",
+    "+A mod R": "MOD_ADD",
+    "-A mod R": "MOD_SUB",
+    "*A mod R": "MOD_MUL",
+    "/A mod R": "MOD_INV_MUL",
+    "+1 mod R": "MOD_INC",
+    "-1 mod R": "MOD_DEC",
+    "*B mod R": "MOD_MUL_B",
+    "*B A⁻¹ mod R": "MOD_MUL_B_INV",
     # Compare / Logic
-    "A < B": "COMPARE (<)", "A > B": "GREATER_THAN",
-    "A ≤ B": "LESS_EQUAL", "A ≥ B": "GREATER_EQUAL",
-    "A = B": "EQUAL (=)", "A ≠ B": "NOT_EQUAL (≠)",
-    "Input < A": "CMP_A_LT", "Input > A": "CMP_A_GT", "Input = A": "CMP_A_EQ",
-    "Count 1s": "COUNT_1S", "Cycle": "CYCLE_BITS", "⊕": "XOR",
+    "A < B": "COMPARE (<)",
+    "A > B": "GREATER_THAN",
+    "A ≤ B": "LESS_EQUAL",
+    "A ≥ B": "GREATER_EQUAL",
+    "A = B": "EQUAL (=)",
+    "A ≠ B": "NOT_EQUAL (≠)",
+    "Input < A": "CMP_A_LT",
+    "Input > A": "CMP_A_GT",
+    "Input = A": "CMP_A_EQ",
+    "Count 1s": "COUNT_1S",
+    "Cycle": "CYCLE_BITS",
+    "⊕": "XOR",
     # Order
-    "Reverse": "REVERSE_BITS", "<<": "ROTATE_LEFT", ">>": "ROTATE_RIGHT",
+    "Reverse": "REVERSE_BITS",
+    "<<": "ROTATE_LEFT",
+    ">>": "ROTATE_RIGHT",
     # Scalar
-    "i": "PHASE_I", "-i": "PHASE_MINUS_I",
-    "√i": "PHASE_√I", "√-i": "PHASE_√−I",
+    "i": "PHASE_I",
+    "-i": "PHASE_MINUS_I",
+    "√i": "PHASE_√I",
+    "√-i": "PHASE_√−I",
     # Probes / Displays
-    "Measure": "MEASURE", "Measure X": "MEASURE_X", "Measure Y": "MEASURE_Y",
-    "Chance": "PROB", "Amps": "AMP", "Bloch": "BLOCH", "Density": "DENSITY",
+    "Measure": "MEASURE",
+    "Measure X": "MEASURE_X",
+    "Measure Y": "MEASURE_Y",
+    "Chance": "PROB",
+    "Amps": "AMP",
+    "Bloch": "BLOCH",
+    "Density": "DENSITY",
     # Control dots (Unicode bullet = frontend, asterisk = legacy handler)
-    "\u2022": "● (control)", "\u25E6": "◦ (anti-control)", "*": "● (control)",
+    "\u2022": "● (control)",
+    "\u25e6": "◦ (anti-control)",
+    "*": "● (control)",
     # Legacy symbol compat (old handler used ASCII fractions)
-    "Z^1/2": "S (π/2 phase)", "Z^-1/2": "S† (−π/2 phase)",
-    "Z^1/4": "T (π/4 phase)", "Z^-1/4": "T† (−π/4 phase)",
+    "Z^1/2": "S (π/2 phase)",
+    "Z^-1/2": "S† (−π/2 phase)",
+    "Z^1/4": "T (π/4 phase)",
+    "Z^-1/4": "T† (−π/4 phase)",
     "QFT_dag": "QFT†",
 }
 
 # Short symbol map for compact gate counting
 _QUIRK_SHORT_MAP: dict[str, str] = {
-    "H": "H", "X": "X", "Y": "Y", "Z": "Z", "Swap": "SWAP",
-    "S": "S", "Z^-½": "S†", "V": "V", "X^-½": "V†",
-    "Y^½": "√Y", "Y^-½": "√Y†",
-    "Z^¼": "T", "Z^-¼": "T†",
-    "X^¼": "√√X", "X^-¼": "√√X†", "Y^¼": "√√Y", "Y^-¼": "√√Y†",
-    "Z^t": "Z^t", "Z^-t": "Z^-t", "Y^t": "Y^t", "Y^-t": "Y^-t",
-    "X^t": "X^t", "X^-t": "X^-t",
-    "Exp(-iXt)": "e^-iXt", "Exp(-iYt)": "e^-iYt", "Exp(-iZt)": "e^-iZt",
-    "QFT": "QFT", "QFT†": "QFT†",
-    "Grad": "Grad", "Grad†": "Grad†", "Grad⁻¹": "Grad⁻¹", "Grad⁻¹†": "Grad⁻¹†",
-    "+=1": "INC", "-=1": "DEC", "+=A": "ADD", "-=A": "SUB", "*=A": "MUL",
-    "+AB": "ADD_AB", "-AB": "SUB_AB", "×A⁻¹": "MUL_INV",
-    "+A mod R": "MOD+", "-A mod R": "MOD-", "*A mod R": "MOD*", "/A mod R": "MOD/",
-    "+1 mod R": "MOD_INC", "-1 mod R": "MOD_DEC",
-    "*B mod R": "MOD*B", "*B A⁻¹ mod R": "MOD*B⁻¹",
-    "A < B": "<", "A > B": ">", "A ≤ B": "≤", "A ≥ B": "≥",
-    "A = B": "=", "A ≠ B": "≠",
-    "Input < A": "CMP<A", "Input > A": "CMP>A", "Input = A": "CMP=A",
-    "Count 1s": "#1s", "Cycle": "Cycle", "⊕": "XOR",
-    "Reverse": "Rev", "<<": "ROL", ">>": "ROR",
-    "i": "φ_i", "-i": "φ_-i", "√i": "φ_√i", "√-i": "φ_√-i",
-    "Measure": "MEASURE", "Measure X": "MEAS_X", "Measure Y": "MEAS_Y",
-    "Chance": "PROB", "Amps": "AMP", "Bloch": "BLOCH", "Density": "DENSITY",
-    "\u2022": "●", "\u25E6": "◦", "*": "●",
+    "H": "H",
+    "X": "X",
+    "Y": "Y",
+    "Z": "Z",
+    "Swap": "SWAP",
+    "S": "S",
+    "Z^-½": "S†",
+    "V": "V",
+    "X^-½": "V†",
+    "Y^½": "√Y",
+    "Y^-½": "√Y†",
+    "Z^¼": "T",
+    "Z^-¼": "T†",
+    "X^¼": "√√X",
+    "X^-¼": "√√X†",
+    "Y^¼": "√√Y",
+    "Y^-¼": "√√Y†",
+    "Z^t": "Z^t",
+    "Z^-t": "Z^-t",
+    "Y^t": "Y^t",
+    "Y^-t": "Y^-t",
+    "X^t": "X^t",
+    "X^-t": "X^-t",
+    "Exp(-iXt)": "e^-iXt",
+    "Exp(-iYt)": "e^-iYt",
+    "Exp(-iZt)": "e^-iZt",
+    "QFT": "QFT",
+    "QFT†": "QFT†",
+    "Grad": "Grad",
+    "Grad†": "Grad†",
+    "Grad⁻¹": "Grad⁻¹",
+    "Grad⁻¹†": "Grad⁻¹†",
+    "+=1": "INC",
+    "-=1": "DEC",
+    "+=A": "ADD",
+    "-=A": "SUB",
+    "*=A": "MUL",
+    "+AB": "ADD_AB",
+    "-AB": "SUB_AB",
+    "×A⁻¹": "MUL_INV",
+    "+A mod R": "MOD+",
+    "-A mod R": "MOD-",
+    "*A mod R": "MOD*",
+    "/A mod R": "MOD/",
+    "+1 mod R": "MOD_INC",
+    "-1 mod R": "MOD_DEC",
+    "*B mod R": "MOD*B",
+    "*B A⁻¹ mod R": "MOD*B⁻¹",
+    "A < B": "<",
+    "A > B": ">",
+    "A ≤ B": "≤",
+    "A ≥ B": "≥",
+    "A = B": "=",
+    "A ≠ B": "≠",
+    "Input < A": "CMP<A",
+    "Input > A": "CMP>A",
+    "Input = A": "CMP=A",
+    "Count 1s": "#1s",
+    "Cycle": "Cycle",
+    "⊕": "XOR",
+    "Reverse": "Rev",
+    "<<": "ROL",
+    ">>": "ROR",
+    "i": "φ_i",
+    "-i": "φ_-i",
+    "√i": "φ_√i",
+    "√-i": "φ_√-i",
+    "Measure": "MEASURE",
+    "Measure X": "MEAS_X",
+    "Measure Y": "MEAS_Y",
+    "Chance": "PROB",
+    "Amps": "AMP",
+    "Bloch": "BLOCH",
+    "Density": "DENSITY",
+    "\u2022": "●",
+    "\u25e6": "◦",
+    "*": "●",
     # Legacy compat
-    "Z^1/2": "S", "Z^-1/2": "S†", "Z^1/4": "T", "Z^-1/4": "T†",
+    "Z^1/2": "S",
+    "Z^-1/2": "S†",
+    "Z^1/4": "T",
+    "Z^-1/4": "T†",
     "QFT_dag": "QFT†",
 }
 
@@ -1228,7 +1340,10 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
             return False
         for el in elements.values():
             if isinstance(el, dict) and el.get("type") in {
-                "AgentState", "AgentIntent", "AgentStateBody", "AgentIntentBody",
+                "AgentState",
+                "AgentIntent",
+                "AgentStateBody",
+                "AgentIntentBody",
             }:
                 return True
         return False

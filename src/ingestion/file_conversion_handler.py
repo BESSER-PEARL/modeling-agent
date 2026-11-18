@@ -71,6 +71,7 @@ CONVERTIBLE_DIAGRAM_TYPES = {
 GUI_MOCKUP_ACTION = "gui_mockup"
 _GUI_DIAGRAM_TYPE = "GUINoCodeDiagram"
 
+
 def detect_file_type(filename: str, content_text: str | None = None) -> str:
     """Detect file type from extension and/or content.
 
@@ -179,8 +180,10 @@ def image_mime_type(filename: str) -> str:
 
 # ── LLM conversion prompts ────────────────────────────────────────────────────
 
+
 def _build_image_prompt(
-    target_diagram_type: str | None = None, detect_mockup: bool = False,
+    target_diagram_type: str | None = None,
+    detect_mockup: bool = False,
 ) -> str:
     """Build Vision API prompt for image-based conversion.
 
@@ -193,6 +196,7 @@ def _build_image_prompt(
 
 
 # ── Conversion logic ──────────────────────────────────────────────────────────
+
 
 def convert_file_to_diagram_spec(
     file_content_b64: str,
@@ -243,7 +247,10 @@ def convert_file_to_diagram_spec(
         return _convert_knowledge_graph(content_text, filename, llm_predict)
     elif file_type == "image":
         return _convert_image(
-            file_content_b64, filename, llm_vision_predict, target_diagram_type,
+            file_content_b64,
+            filename,
+            llm_vision_predict,
+            target_diagram_type,
         )
     elif file_type == "pdf":
         return _convert_pdf(raw_bytes, filename, llm_predict, llm_vision_predict)
@@ -262,7 +269,9 @@ def convert_file_to_diagram_spec(
 
 
 def _convert_plantuml(
-    content: str, filename: str, llm_predict: callable,
+    content: str,
+    filename: str,
+    llm_predict: callable,
 ) -> dict[str, Any]:
     """Convert PlantUML text to the best-fit diagram spec via LLM."""
     diagram_type = detect_plantuml_diagram_type(content)
@@ -272,7 +281,9 @@ def _convert_plantuml(
 
 
 def _convert_knowledge_graph(
-    content: str, filename: str, llm_predict: callable,
+    content: str,
+    filename: str,
+    llm_predict: callable,
 ) -> dict[str, Any]:
     """Convert a Knowledge Graph file to the best-fit diagram spec via LLM.
 
@@ -287,7 +298,9 @@ def _convert_knowledge_graph(
 
 
 def _convert_generic_text(
-    content: str, filename: str, llm_predict: callable,
+    content: str,
+    filename: str,
+    llm_predict: callable,
 ) -> dict[str, Any]:
     """Attempt to convert any text file to the best-fit diagram via LLM."""
     if len(content) > 30_000:
@@ -298,7 +311,9 @@ def _convert_generic_text(
 
 
 def _convert_xmi(
-    content: str, filename: str, llm_predict: callable,
+    content: str,
+    filename: str,
+    llm_predict: callable,
 ) -> dict[str, Any]:
     """Convert an XMI/UML interchange file to the best-fit diagram spec via LLM."""
     if len(content) > 30_000:
@@ -410,8 +425,7 @@ def _convert_pdf(
 
     if not images_b64:
         return _error_response(
-            f"Could not extract content from the PDF '{filename}'. "
-            "The file may be empty or in an unsupported format."
+            f"Could not extract content from the PDF '{filename}'. The file may be empty or in an unsupported format."
         )
 
     try:
@@ -482,14 +496,15 @@ def _convert_image(
         except Exception as e:
             logger.error(f"[FileConversion] Vision API call failed: {e}")
             return _vision_user_key_reply(e) or _error_response(
-                "Failed to process the image. Please make sure the image contains "
-                "a clear UML diagram or UI mockup."
+                "Failed to process the image. Please make sure the image contains a clear UML diagram or UI mockup."
             )
         if raw_text:
             break
         logger.warning(
             "[FileConversion] Vision returned null content (attempt %d/3, model=%s) for %s",
-            attempt + 1, _vision_model(), filename,
+            attempt + 1,
+            _vision_model(),
+            filename,
         )
 
     # A refusal (or a content-filter stop) is NOT the same as an empty reply:
@@ -498,7 +513,9 @@ def _convert_image(
     if refusal is not None:
         logger.warning(
             "[FileConversion] Vision declined the image (model=%s, category=%s) for %s",
-            _vision_model(), refusal.category, filename,
+            _vision_model(),
+            refusal.category,
+            filename,
         )
         return _error_response(
             "The AI model declined to read this image. This can happen with photos "
@@ -508,7 +525,11 @@ def _convert_image(
         )
 
     return _parse_llm_response(
-        raw_text, filename, "image", expected_type=target_diagram_type, allow_mockup=True,
+        raw_text,
+        filename,
+        "image",
+        expected_type=target_diagram_type,
+        allow_mockup=True,
     )
 
 
@@ -549,9 +570,7 @@ def _parse_llm_response(
     # response) — guard BEFORE .strip() so an intermittent empty reply becomes a
     # clean, retryable message instead of an AttributeError crash.
     if not isinstance(raw_response, str) or not raw_response.strip():
-        logger.error(
-            f"[FileConversion] Empty/None LLM response for {source_label} ({filename})"
-        )
+        logger.error(f"[FileConversion] Empty/None LLM response for {source_label} ({filename})")
         return _error_response(
             f"I couldn't read the {source_label} — the AI model returned no content. "
             "Please try again, or describe the page you want instead."
@@ -615,7 +634,11 @@ def _resolve_diagram_type(spec: dict[str, Any], expected_type: str | None) -> st
     if "nodes" in spec and isinstance(spec["nodes"], list) and len(spec.get("nodes", [])) > 0:
         first = spec["nodes"][0] if spec["nodes"] else {}
         if isinstance(first, dict) and first.get("type") in (
-            "startEvent", "endEvent", "intermediateEvent", "task", "gateway",
+            "startEvent",
+            "endEvent",
+            "intermediateEvent",
+            "task",
+            "gateway",
         ):
             return "BPMN"
 
@@ -642,8 +665,11 @@ def _resolve_diagram_type(spec: dict[str, Any], expected_type: str | None) -> st
 
 # ── Per-type validators ───────────────────────────────────────────────────────
 
+
 def _validate_class_diagram_spec(
-    spec: dict[str, Any], filename: str, source_label: str,
+    spec: dict[str, Any],
+    filename: str,
+    source_label: str,
 ) -> dict[str, Any]:
     """Validate and build a ClassDiagram inject_complete_system response."""
     classes = spec.get("classes", [])
@@ -664,11 +690,13 @@ def _validate_class_diagram_spec(
         class_name = cls.get("className")
         if not isinstance(class_name, str) or not class_name.strip():
             continue
-        validated_classes.append({
-            "className": class_name.strip(),
-            "attributes": cls.get("attributes", []) if isinstance(cls.get("attributes"), list) else [],
-            "methods": cls.get("methods", []) if isinstance(cls.get("methods"), list) else [],
-        })
+        validated_classes.append(
+            {
+                "className": class_name.strip(),
+                "attributes": cls.get("attributes", []) if isinstance(cls.get("attributes"), list) else [],
+                "methods": cls.get("methods", []) if isinstance(cls.get("methods"), list) else [],
+            }
+        )
 
     if not validated_classes:
         return _error_response(f"No valid classes found in the {source_label} file.")
@@ -683,15 +711,11 @@ def _validate_class_diagram_spec(
         if source in class_names and target in class_names:
             # The whole of a composition is its target end (BESSER-PEARL/BESSER#746).
             if orient_composition_spec(rel):
-                logger.info(
-                    f"[FileConversion] Swapped composition {source}->{target}: "
-                    f"the whole is the target end"
-                )
+                logger.info(f"[FileConversion] Swapped composition {source}->{target}: the whole is the target end")
             validated_rels.append(rel)
         else:
             logger.warning(
-                f"[FileConversion] Dropping relationship {source}->{target}: "
-                f"class not found in extracted classes"
+                f"[FileConversion] Dropping relationship {source}->{target}: class not found in extracted classes"
             )
 
     system_spec = {"classes": validated_classes, "relationships": validated_rels}
@@ -703,12 +727,14 @@ def _validate_class_diagram_spec(
         filename=filename,
         source_label=source_label,
         summary=f"{len(validated_classes)} class(es), {attr_count} attribute(s), "
-                f"and {len(validated_rels)} relationship(s)",
+        f"and {len(validated_rels)} relationship(s)",
     )
 
 
 def _validate_state_machine_spec(
-    spec: dict[str, Any], filename: str, source_label: str,
+    spec: dict[str, Any],
+    filename: str,
+    source_label: str,
 ) -> dict[str, Any]:
     """Validate and build a StateMachineDiagram inject_complete_system response."""
     states = spec.get("states", [])
@@ -729,13 +755,17 @@ def _validate_state_machine_spec(
         state_name = state.get("stateName")
         if not isinstance(state_name, str) or not state_name.strip():
             continue
-        validated_states.append({
-            "stateName": state_name.strip(),
-            "stateType": state.get("stateType", "regular") if isinstance(state.get("stateType"), str) else "regular",
-            "entryAction": state.get("entryAction", "") if isinstance(state.get("entryAction"), str) else "",
-            "exitAction": state.get("exitAction", "") if isinstance(state.get("exitAction"), str) else "",
-            "doActivity": state.get("doActivity", "") if isinstance(state.get("doActivity"), str) else "",
-        })
+        validated_states.append(
+            {
+                "stateName": state_name.strip(),
+                "stateType": state.get("stateType", "regular")
+                if isinstance(state.get("stateType"), str)
+                else "regular",
+                "entryAction": state.get("entryAction", "") if isinstance(state.get("entryAction"), str) else "",
+                "exitAction": state.get("exitAction", "") if isinstance(state.get("exitAction"), str) else "",
+                "doActivity": state.get("doActivity", "") if isinstance(state.get("doActivity"), str) else "",
+            }
+        )
 
     if not validated_states:
         return _error_response(f"No valid states found in the {source_label} file.")
@@ -754,8 +784,7 @@ def _validate_state_machine_spec(
             validated_trans.append(trans)
         else:
             logger.warning(
-                f"[FileConversion] Dropping transition {source}->{target}: "
-                f"state not found in extracted states"
+                f"[FileConversion] Dropping transition {source}->{target}: state not found in extracted states"
             )
 
     system_spec = {"states": validated_states, "transitions": validated_trans}
@@ -770,7 +799,9 @@ def _validate_state_machine_spec(
 
 
 def _validate_object_diagram_spec(
-    spec: dict[str, Any], filename: str, source_label: str,
+    spec: dict[str, Any],
+    filename: str,
+    source_label: str,
 ) -> dict[str, Any]:
     """Validate and build an ObjectDiagram inject_complete_system response."""
     objects = spec.get("objects", [])
@@ -791,11 +822,13 @@ def _validate_object_diagram_spec(
         obj_name = obj.get("objectName")
         if not isinstance(obj_name, str) or not obj_name.strip():
             continue
-        validated_objects.append({
-            "objectName": obj_name.strip(),
-            "className": obj.get("className", "") if isinstance(obj.get("className"), str) else "",
-            "attributes": obj.get("attributes", []) if isinstance(obj.get("attributes"), list) else [],
-        })
+        validated_objects.append(
+            {
+                "objectName": obj_name.strip(),
+                "className": obj.get("className", "") if isinstance(obj.get("className"), str) else "",
+                "attributes": obj.get("attributes", []) if isinstance(obj.get("attributes"), list) else [],
+            }
+        )
 
     if not validated_objects:
         return _error_response(f"No valid objects found in the {source_label} file.")
@@ -822,7 +855,9 @@ def _validate_object_diagram_spec(
 
 
 def _validate_agent_diagram_spec(
-    spec: dict[str, Any], filename: str, source_label: str,
+    spec: dict[str, Any],
+    filename: str,
+    source_label: str,
 ) -> dict[str, Any]:
     """Validate and build an AgentDiagram inject_complete_system response."""
     intents = spec.get("intents", [])
@@ -849,11 +884,14 @@ def _validate_agent_diagram_spec(
         name = intent.get("intentName")
         if not isinstance(name, str) or not name.strip():
             continue
-        validated_intents.append({
-            "intentName": name.strip(),
-            "trainingPhrases": intent.get("trainingPhrases", [])
-                if isinstance(intent.get("trainingPhrases"), list) else [],
-        })
+        validated_intents.append(
+            {
+                "intentName": name.strip(),
+                "trainingPhrases": intent.get("trainingPhrases", [])
+                if isinstance(intent.get("trainingPhrases"), list)
+                else [],
+            }
+        )
 
     validated_states = []
     for state in states:
@@ -862,11 +900,13 @@ def _validate_agent_diagram_spec(
         name = state.get("stateName")
         if not isinstance(name, str) or not name.strip():
             continue
-        validated_states.append({
-            "stateName": name.strip(),
-            "type": state.get("type", "state") if isinstance(state.get("type"), str) else "state",
-            "replies": state.get("replies", []) if isinstance(state.get("replies"), list) else [],
-        })
+        validated_states.append(
+            {
+                "stateName": name.strip(),
+                "type": state.get("type", "state") if isinstance(state.get("type"), str) else "state",
+                "replies": state.get("replies", []) if isinstance(state.get("replies"), list) else [],
+            }
+        )
 
     system_spec = {
         "intents": validated_intents,
@@ -892,7 +932,9 @@ def _validate_agent_diagram_spec(
 
 
 def _validate_bpmn_spec(
-    spec: dict[str, Any], filename: str, source_label: str,
+    spec: dict[str, Any],
+    filename: str,
+    source_label: str,
 ) -> dict[str, Any]:
     """Validate and build a BPMN inject_complete_system response."""
     nodes = spec.get("nodes", [])
@@ -920,15 +962,17 @@ def _validate_bpmn_spec(
         node_type = node.get("type")
         if node_type not in valid_node_types:
             continue
-        validated_nodes.append({
-            "id": node_id.strip(),
-            "name": node.get("name", "") if isinstance(node.get("name"), str) else "",
-            "type": node_type,
-            "taskType": node.get("taskType") if isinstance(node.get("taskType"), str) else None,
-            "gatewayType": node.get("gatewayType") if isinstance(node.get("gatewayType"), str) else None,
-            "poolId": node.get("poolId") if isinstance(node.get("poolId"), str) else None,
-            "laneId": node.get("laneId") if isinstance(node.get("laneId"), str) else None,
-        })
+        validated_nodes.append(
+            {
+                "id": node_id.strip(),
+                "name": node.get("name", "") if isinstance(node.get("name"), str) else "",
+                "type": node_type,
+                "taskType": node.get("taskType") if isinstance(node.get("taskType"), str) else None,
+                "gatewayType": node.get("gatewayType") if isinstance(node.get("gatewayType"), str) else None,
+                "poolId": node.get("poolId") if isinstance(node.get("poolId"), str) else None,
+                "laneId": node.get("laneId") if isinstance(node.get("laneId"), str) else None,
+            }
+        )
 
     if not validated_nodes:
         return _error_response(f"No valid process steps found in the {source_label} file.")
@@ -941,17 +985,25 @@ def _validate_bpmn_spec(
         if not isinstance(pool_id, str) or not pool_id.strip():
             continue
         lanes = pool.get("lanes", [])
-        validated_lanes = [
-            {"id": lane["id"].strip(), "name": lane.get("name", "") if isinstance(lane.get("name"), str) else ""}
-            for lane in lanes
-            if isinstance(lanes, list) and isinstance(lane, dict)
-            and isinstance(lane.get("id"), str) and lane.get("id").strip()
-        ] if isinstance(lanes, list) else []
-        validated_pools.append({
-            "id": pool_id.strip(),
-            "name": pool.get("name", "") if isinstance(pool.get("name"), str) else "",
-            "lanes": validated_lanes,
-        })
+        validated_lanes = (
+            [
+                {"id": lane["id"].strip(), "name": lane.get("name", "") if isinstance(lane.get("name"), str) else ""}
+                for lane in lanes
+                if isinstance(lanes, list)
+                and isinstance(lane, dict)
+                and isinstance(lane.get("id"), str)
+                and lane.get("id").strip()
+            ]
+            if isinstance(lanes, list)
+            else []
+        )
+        validated_pools.append(
+            {
+                "id": pool_id.strip(),
+                "name": pool.get("name", "") if isinstance(pool.get("name"), str) else "",
+                "lanes": validated_lanes,
+            }
+        )
 
     node_ids = {n["id"] for n in validated_nodes}
     validated_flows = []
@@ -961,36 +1013,44 @@ def _validate_bpmn_spec(
         source = flow.get("source", "")
         target = flow.get("target", "")
         if source in node_ids and target in node_ids:
-            validated_flows.append({
-                "source": source,
-                "target": target,
-                "name": flow.get("name", "") if isinstance(flow.get("name"), str) else "",
-            })
-        else:
-            logger.warning(
-                f"[FileConversion] Dropping flow {source}->{target}: node not found in extracted nodes"
+            validated_flows.append(
+                {
+                    "source": source,
+                    "target": target,
+                    "name": flow.get("name", "") if isinstance(flow.get("name"), str) else "",
+                }
             )
+        else:
+            logger.warning(f"[FileConversion] Dropping flow {source}->{target}: node not found in extracted nodes")
 
     # Reuse the BPMN handler's own repair pass (start/end insertion, orphaned-node
     # reconnection, dangling pool/lane ref cleanup) so file-converted specs get the
     # same guarantees as agent-generated ones.
     from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+
     data_objects = spec.get("dataObjects")
     data_associations = spec.get("dataAssociations")
-    system_spec = BPMNDiagramHandler(None)._validate_and_refine({
-        "nodes": validated_nodes, "flows": validated_flows, "pools": validated_pools,
-        "dataObjects": [
-            {"id": str(o["id"]), "name": str(o.get("name") or "")}
-            for o in (data_objects if isinstance(data_objects, list) else [])
-            if isinstance(o, dict) and o.get("id")
-        ],
-        "dataAssociations": [
-            {"dataObject": a.get("dataObject"), "node": a.get("node"),
-             "direction": "output" if a.get("direction") == "output" else "input"}
-            for a in (data_associations if isinstance(data_associations, list) else [])
-            if isinstance(a, dict)
-        ],
-    })
+    system_spec = BPMNDiagramHandler(None)._validate_and_refine(
+        {
+            "nodes": validated_nodes,
+            "flows": validated_flows,
+            "pools": validated_pools,
+            "dataObjects": [
+                {"id": str(o["id"]), "name": str(o.get("name") or "")}
+                for o in (data_objects if isinstance(data_objects, list) else [])
+                if isinstance(o, dict) and o.get("id")
+            ],
+            "dataAssociations": [
+                {
+                    "dataObject": a.get("dataObject"),
+                    "node": a.get("node"),
+                    "direction": "output" if a.get("direction") == "output" else "input",
+                }
+                for a in (data_associations if isinstance(data_associations, list) else [])
+                if isinstance(a, dict)
+            ],
+        }
+    )
 
     task_count = sum(1 for n in system_spec["nodes"] if n["type"] == "task")
     gateway_count = sum(1 for n in system_spec["nodes"] if n["type"] == "gateway")
@@ -1001,12 +1061,12 @@ def _validate_bpmn_spec(
         system_spec=system_spec,
         filename=filename,
         source_label=source_label,
-        summary=f"{task_count} task(s), {gateway_count} gateway(s), and "
-                f"{len(system_spec['flows'])} flow(s){pool_note}",
+        summary=f"{task_count} task(s), {gateway_count} gateway(s), and {len(system_spec['flows'])} flow(s){pool_note}",
     )
 
 
 # ── Response helpers ──────────────────────────────────────────────────────────
+
 
 def _success_response(
     diagram_type: str,

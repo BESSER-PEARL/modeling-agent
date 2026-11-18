@@ -82,10 +82,13 @@ def _build(data: dict) -> ModelCatalog:
     for host, table in (data.get("route_prices") or {}).items():
         if host.startswith("_") or not isinstance(table, dict):
             continue
-        catalog.route_prices.setdefault(host.lower(), {}).update({
-            model.lower(): _rates(rate, f"route_prices.{host}")
-            for model, rate in table.items() if not model.startswith("_")
-        })
+        catalog.route_prices.setdefault(host.lower(), {}).update(
+            {
+                model.lower(): _rates(rate, f"route_prices.{host}")
+                for model, rate in table.items()
+                if not model.startswith("_")
+            }
+        )
     return catalog
 
 

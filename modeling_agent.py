@@ -44,7 +44,7 @@ logger.setLevel(logging.INFO)
 logger.propagate = False
 # Configure root logger so our src/ modules' info/debug output appears.
 if not logging.root.handlers:
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 else:
     logging.root.setLevel(logging.INFO)
 
@@ -149,8 +149,7 @@ out_of_scope_intent = agent.new_intent(
 )
 meta_question_intent = agent.new_intent(
     name="meta_question_intent",
-    description="User asks about the assistant itself — what it can do or why "
-    "to use it over a general chatbot.",
+    description="User asks about the assistant itself — what it can do or why to use it over a general chatbot.",
     training_sentences=[
         "what can you do",
         "do you also generate websites",
@@ -339,6 +338,7 @@ def _start_cleanup_timer():
 
     t = threading.Thread(target=_cleanup_loop, daemon=True, name="session-reaper")
     t.start()
+
 
 _start_cleanup_timer()
 

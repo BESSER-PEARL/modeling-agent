@@ -167,6 +167,7 @@ _GENERATOR_PROMPTS: dict[str, str] = {
 # Helpers
 # ------------------------------------------------------------------
 
+
 def _has_diagram(available_diagrams: list[str] | None, diagram_type: str) -> bool:
     """Check whether a specific diagram type exists in the workspace."""
     if not available_diagrams:
@@ -186,13 +187,15 @@ def _build_actions(candidates: list[tuple], limit: int = 4) -> list[dict[str, st
 # Public API
 # ------------------------------------------------------------------
 
+
 def get_artifact_label(detected_generator: str | None) -> str:
     """Return the friendly artifact label for a generator type (e.g. 'sql' → 'database')."""
     return GENERATOR_ARTIFACT_LABELS.get(detected_generator, "application") if detected_generator else "application"
 
 
 def get_post_spec_suggestions(
-    detected_generator: str | None, label: str | None = None,
+    detected_generator: str | None,
+    label: str | None = None,
 ) -> list[dict[str, str]]:
     """Artifact-aware buttons for a generation the USER asked for.
 
@@ -206,7 +209,11 @@ def get_post_spec_suggestions(
     ("native mobile app"); the prompt stays the generic one.
     """
     label = label or get_artifact_label(detected_generator)
-    prompt = _GENERATOR_PROMPTS.get(detected_generator, "generate the application") if detected_generator else "generate the application"
+    prompt = (
+        _GENERATOR_PROMPTS.get(detected_generator, "generate the application")
+        if detected_generator
+        else "generate the application"
+    )
     return [
         {"label": f"Generate {label}", "prompt": prompt},
         {"label": _EXPLAIN_SPECS[0], "prompt": _EXPLAIN_SPECS[1]},
@@ -246,8 +253,7 @@ def get_suggested_actions(
             class diagram; ``"widget"`` or unknown keeps modeling follow-ups only.
     """
     actions = _modeling_suggestions(diagram_type, operation_mode, available_diagrams, model_summary, generator_type)
-    if (client_mode == _AGENTIC_CLIENT_MODE and diagram_type == "ClassDiagram"
-            and operation_mode == "complete_system"):
+    if client_mode == _AGENTIC_CLIENT_MODE and diagram_type == "ClassDiagram" and operation_mode == "complete_system":
         return _build_actions([_GENERATE_CODE] + [(a["label"], a["prompt"]) for a in actions])
     return actions
 
@@ -266,13 +272,17 @@ def _modeling_suggestions(
     # --- Post-generation suggestions ---
     if operation_mode == "generation" or generator_type:
         return _suggestions_after_generation(
-            generator_type, available_diagrams,
+            generator_type,
+            available_diagrams,
         )
 
     # --- Context-aware suggestions using model content ---
     if model_summary:
         context_suggestions = _context_aware_suggestions(
-            diagram_type, operation_mode, model_summary, available_diagrams,
+            diagram_type,
+            operation_mode,
+            model_summary,
+            available_diagrams,
         )
         if context_suggestions:
             return context_suggestions
@@ -283,15 +293,18 @@ def _modeling_suggestions(
         return handler(operation_mode, available_diagrams)
 
     # Fallback: generic next-step suggestions
-    return _build_actions([
-        ("Describe my diagram", "describe my diagram"),
-        ("Make another change", ""),
-    ])
+    return _build_actions(
+        [
+            ("Describe my diagram", "describe my diagram"),
+            ("Make another change", ""),
+        ]
+    )
 
 
 # ------------------------------------------------------------------
 # Diagram-specific suggestion builders
 # ------------------------------------------------------------------
+
 
 def _suggestions_for_class_diagram(
     operation_mode: str,
@@ -348,6 +361,7 @@ def _suggestions_for_bpmn(
 ) -> list[dict[str, str]]:
     return _build_actions(_BPMN_SUGGESTIONS)
 
+
 def _suggestions_for_component(
     operation_mode: str,
     available_diagrams: list[str] | None,
@@ -387,6 +401,7 @@ _DIAGRAM_SUGGESTION_HANDLERS = {
 # Post-generation suggestions
 # ------------------------------------------------------------------
 
+
 def _suggestions_after_generation(
     generator_type: str | None,
     available_diagrams: list[str] | None,
@@ -421,6 +436,7 @@ def _suggestions_after_generation(
 # Formatting helper for text messages
 # ------------------------------------------------------------------
 
+
 def _context_aware_suggestions(
     diagram_type: str,
     operation_mode: str,
@@ -447,21 +463,15 @@ def _context_aware_suggestions(
         candidates.append(_EXPLAIN_SPECS)
         candidates.append(_REVIEW_MODEL)
         if relationship_count == 0 and element_count > 1:
-            candidates.append(
-                ("Add relationships", "add relationships between my classes")
-            )
+            candidates.append(("Add relationships", "add relationships between my classes"))
         elif element_names and operation_mode == "complete_system":
             first_class = element_names[0]
-            candidates.append(
-                (f"Add attributes to {first_class}", f"add more attributes to {first_class}")
-            )
+            candidates.append((f"Add attributes to {first_class}", f"add more attributes to {first_class}"))
 
     elif diagram_type == "StateMachineDiagram":
         if element_names:
             first_state = element_names[0]
-            candidates.append(
-                (f"Add transitions from {first_state}", f"add a transition from {first_state}")
-            )
+            candidates.append((f"Add transitions from {first_state}", f"add a transition from {first_state}"))
         candidates.append(("Describe my state machine", "describe my state machine"))
 
     if not candidates:

@@ -44,11 +44,11 @@ AGENT_PHRASE_ROW = 18
 INITIAL_NODE_SIZE = 45
 
 # Spacing & margins
-H_GAP = 100         # horizontal gap between elements
-V_GAP = 80          # vertical gap between elements
+H_GAP = 100  # horizontal gap between elements
+V_GAP = 80  # vertical gap between elements
 REL_EXTRA_GAP = 60  # additional gap between classes connected by a relationship
-MARGIN = 40         # minimum margin from any existing occupied rect
-GRID_SNAP = 20      # snap coordinates to multiples of this value
+MARGIN = 40  # minimum margin from any existing occupied rect
+GRID_SNAP = 20  # snap coordinates to multiples of this value
 
 
 def _dynamic_canvas_bounds(num_elements: int) -> tuple:
@@ -72,15 +72,15 @@ def _dynamic_canvas_bounds(num_elements: int) -> tuple:
     )
 
 
-
-
 # ---------------------------------------------------------------------------
 # Geometry helpers
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class Rect:
     """Axis-aligned bounding rectangle."""
+
     x: int
     y: int
     width: int
@@ -95,12 +95,10 @@ class Rect:
         return self.y + self.height
 
     def expanded(self, margin: int) -> Rect:
-        return Rect(self.x - margin, self.y - margin,
-                     self.width + 2 * margin, self.height + 2 * margin)
+        return Rect(self.x - margin, self.y - margin, self.width + 2 * margin, self.height + 2 * margin)
 
     def overlaps(self, other: Rect) -> bool:
-        return not (self.right <= other.x or other.right <= self.x or
-                    self.bottom <= other.y or other.bottom <= self.y)
+        return not (self.right <= other.x or other.right <= self.x or self.bottom <= other.y or other.bottom <= self.y)
 
 
 def _snap(value: int) -> int:
@@ -111,17 +109,19 @@ def _snap(value: int) -> int:
 @dataclass
 class LayoutItem:
     """An element waiting to be positioned."""
-    key: str                          # logical name / id used for edge references
+
+    key: str  # logical name / id used for edge references
     width: int
     height: int
-    group: str = ""                   # optional grouping hint (e.g. "parent", "child")
-    order_hint: int = 0               # optional ordering priority (lower = placed first)
+    group: str = ""  # optional grouping hint (e.g. "parent", "child")
+    order_hint: int = 0  # optional ordering priority (lower = placed first)
     position: tuple[int, int] | None = None  # assigned by layout engine
 
 
 # ---------------------------------------------------------------------------
 # Size estimators
 # ---------------------------------------------------------------------------
+
 
 def estimate_class_size(spec: dict[str, Any]) -> tuple[int, int]:
     """Return (width, height) for a class element spec."""
@@ -204,8 +204,10 @@ _PRIMARY_ELEMENT_TYPES: dict[str, set[str]] = {
 }
 
 _CHILD_ELEMENT_TYPES: set[str] = {
-    "ClassAttribute", "ClassMethod",
-    "AgentStateBody", "AgentStateFallbackBody",
+    "ClassAttribute",
+    "ClassMethod",
+    "AgentStateBody",
+    "AgentStateFallbackBody",
 }
 
 
@@ -252,6 +254,7 @@ def extract_occupied_rects(
 # Core placement algorithm
 # ---------------------------------------------------------------------------
 
+
 def _find_free_position(
     width: int,
     height: int,
@@ -267,7 +270,10 @@ def _find_free_position(
     canvas_bounds: optional (min_x, max_x, min_y, max_y) for dynamic sizing.
     """
     c_min_x, c_max_x, c_min_y, c_max_y = canvas_bounds or (
-        CANVAS_MIN_X, CANVAS_MAX_X, CANVAS_MIN_Y, CANVAS_MAX_Y,
+        CANVAS_MIN_X,
+        CANVAS_MAX_X,
+        CANVAS_MIN_Y,
+        CANVAS_MAX_Y,
     )
     step_x = width + H_GAP
     step_y = height + V_GAP
@@ -308,6 +314,7 @@ def _collides(rect: Rect, occupied: list[Rect]) -> bool:
 # Grid helpers for relationship-aware layout
 # ---------------------------------------------------------------------------
 
+
 def _nearest_free_grid_cell(
     grid: dict[tuple[int, int], str],
     preferred_row: int,
@@ -343,15 +350,10 @@ def _nearest_free_grid_cell(
     return (preferred_row, preferred_col)
 
 
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # Edge direction computation (shared by all diagram types)
 # ---------------------------------------------------------------------------
+
 
 def _compute_edge_directions(
     edges: list[dict[str, Any]],

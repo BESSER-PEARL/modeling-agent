@@ -1,5 +1,12 @@
-# Lint rules CI enforces (ruff check src patches modeling_agent.py scripts).
+# Lint rules CI enforces (ruff check src patches modeling_agent.py scripts) and
+# the formatter (ruff format src scripts modeling_agent.py; patches/ is vendored
+# over BAF and stays as upstream wrote it).
 target-version = "py311"
+# The width the code was already written to; the formatter keeps it.
+line-length = 120
+
+[format]
+exclude = ["patches/*"]
 
 [lint]
 select = [

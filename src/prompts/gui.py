@@ -18,7 +18,7 @@ SVG_THUMB_HINT = (
 # How a table bound to a class names its columns; shared by the design and
 # the modification prompt.
 TABLE_COLUMNS_RULE = (
-    "On a table bound to a class, \"columns\" are the exact attribute names of that "
+    'On a table bound to a class, "columns" are the exact attribute names of that '
     "class (or the name of a related class) to show, in display order — only those "
     "columns appear, so list every one the screen needs and leave out the technical id."
 )
@@ -31,14 +31,16 @@ def interactions_block(has_classes: bool) -> str:
         "using ONLY methods listed in the class diagram; place them next to that class's "
         "table (the method runs on the selected row). Every method is also added under "
         "its class's table automatically, so only place one where it adds value."
-        if has_classes else ""
+        if has_classes
+        else ""
     )
     form_rule = (
         "- A form that creates a record: <form data-class='ClassName'> with one input "
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
         "the exact attribute name, with a <label>. Search, login and contact forms get "
         "no data-class.\n"
-        if has_classes else ""
+        if has_classes
+        else ""
     )
     return (
         "INTERACTIONS — every link and button must DO something in the generated app:\n"
@@ -70,7 +72,7 @@ def mockup_block(image_count: int) -> str:
         "- Copy every visible text exactly: headings, paragraphs, labels, buttons, menu "
         "items, table cells, footer lines. Keep bold and italic words. Never rewrite, "
         "shorten or translate the copy.\n"
-        "- Match the look in your \"css\": colours as hex values read from the image, "
+        '- Match the look in your "css": colours as hex values read from the image, '
         "font sizes and weights, letter-spacing, uppercase labels, spacing, border radius, "
         "borders and shadows. Serif text gets font-family 'Fraunces', Georgia, serif; sans "
         "text 'Inter', sans-serif. Emit a \"theme\" with the mockup's own colours.\n"
@@ -134,7 +136,9 @@ Rules:
 6. Return JSON only.{class_block}"""
 
 
-def complete_system_prompt(domain: str, exemplars_block: str, interactions_block: str, class_block: str, mockup_block: str) -> str:
+def complete_system_prompt(
+    domain: str, exemplars_block: str, interactions_block: str, class_block: str, mockup_block: str
+) -> str:
     return f"""You are a senior product designer AUTHORING a themed, production-realistic web app for the **{domain}** domain.
 
 You do NOT pick sections from a fixed widget menu. You AUTHOR the markup for each section using a shared design system, and you BIND real data widgets where the app shows data.
@@ -236,7 +240,7 @@ STATIC_COPY_RULES = (
     "'invoice items').\n"
     "- Never invent record values, counts, dates, times or 'last updated' stamps, and "
     "never show sample figures as if they were live. Whatever shows data is a DATA "
-    "section (table, chart, metric_card); its \"rows\" and \"sampleData\" are editor "
+    'section (table, chart, metric_card); its "rows" and "sampleData" are editor '
     "previews and stay.\n"
     "- Never promise behaviour ('refreshes every minute', 'sends a reminder the day "
     "before'): describe only what the user sees and can do on the page."

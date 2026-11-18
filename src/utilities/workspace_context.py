@@ -49,7 +49,9 @@ def build_workspace_context_block(
         diagrams = snapshot.get("diagrams")
         if isinstance(diagrams, dict):
             cross_ref = _build_cross_diagram_reference(
-                target_diagram_type, diagrams, request.context,
+                target_diagram_type,
+                diagrams,
+                request.context,
             )
             if cross_ref:
                 lines.append(cross_ref)

@@ -3,6 +3,7 @@
 Consolidates error classification, recovery hints, and response building
 that was previously split between base_handler.py and execution.py.
 """
+
 import logging
 from enum import Enum
 from typing import Any
@@ -12,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 class LLMPredictionError(Exception):
     """Raised when the LLM fails to produce a usable response after retries."""
+
     pass
 
 
@@ -23,15 +25,15 @@ class ModelRefusal(LLMPredictionError):
     """
 
     def __init__(
-        self, provider: str, category: str | None = None, detail: str | None = None,
+        self,
+        provider: str,
+        category: str | None = None,
+        detail: str | None = None,
     ) -> None:
         self.provider = provider
         self.category = category
         self.detail = detail
-        super().__init__(
-            f"{provider} model declined the request "
-            f"(category={category or 'unspecified'})"
-        )
+        super().__init__(f"{provider} model declined the request (category={category or 'unspecified'})")
 
     def user_message(self) -> str:
         """Polite, user-facing explanation (no raw model output)."""
@@ -86,8 +88,7 @@ class EngineNotInstalled(EngineError):
     status = "not-installed"
 
     def user_message(self) -> str:
-        return (f"The assistant is set to use {self.label}, but it was not found on this "
-                f"computer. {self.hint}").strip()
+        return (f"The assistant is set to use {self.label}, but it was not found on this computer. {self.hint}").strip()
 
 
 class EngineNotSignedIn(EngineError):
@@ -105,8 +106,10 @@ class EngineRateLimited(EngineError):
     status = "rate-limited"
 
     def user_message(self) -> str:
-        return (f"{self.label} reached a usage or rate limit of your account. Wait a while "
-                "and send your message again, or choose another assistant engine in Settings.")
+        return (
+            f"{self.label} reached a usage or rate limit of your account. Wait a while "
+            "and send your message again, or choose another assistant engine in Settings."
+        )
 
 
 class EngineTimeout(EngineError):
@@ -145,7 +148,9 @@ def raise_if_anthropic_refusal(message: Any) -> None:
         return
     details = _field(message, "stop_details")
     raise ModelRefusal(
-        "anthropic", _field(details, "category"), _field(details, "explanation"),
+        "anthropic",
+        _field(details, "category"),
+        _field(details, "explanation"),
     )
 
 
@@ -161,11 +166,18 @@ def raise_if_openai_refusal(choice: Any) -> None:
 
 # Provider errors that a retry or a degraded re-generation cannot fix: the
 # same request fails again, so they must reach the user instead.
-_NON_RECOVERABLE_ERRORS = frozenset({
-    "RateLimitError", "AuthenticationError", "PermissionDeniedError",
-    "BadRequestError", "LengthFinishReasonError",
-    "EngineNotInstalled", "EngineNotSignedIn", "EngineRateLimited",
-})
+_NON_RECOVERABLE_ERRORS = frozenset(
+    {
+        "RateLimitError",
+        "AuthenticationError",
+        "PermissionDeniedError",
+        "BadRequestError",
+        "LengthFinishReasonError",
+        "EngineNotInstalled",
+        "EngineNotSignedIn",
+        "EngineRateLimited",
+    }
+)
 
 
 def non_recoverable_cause(error: BaseException | None) -> BaseException | None:
@@ -184,7 +196,8 @@ def is_key_rejection(error: BaseException | None) -> bool:
     """Whether *error*'s cause/context chain holds a provider refusing the
     credentials (HTTP 401 or 403)."""
     return type(non_recoverable_cause(error)).__name__ in {
-        "AuthenticationError", "PermissionDeniedError",
+        "AuthenticationError",
+        "PermissionDeniedError",
     }
 
 
@@ -205,6 +218,7 @@ EXHAUSTED_KEY_MESSAGE = (
 
 class ErrorCode(str, Enum):
     """Error taxonomy for the modeling agent."""
+
     GENERATION_ERROR = "generation_error"
     PARSE_ERROR = "parse_error"
     LLM_FAILURE = "llm_failure"

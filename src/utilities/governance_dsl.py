@@ -23,16 +23,20 @@ def _data(node: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _is_agentic_gateway(node: dict[str, Any] | None, role: str) -> bool:
-    return (node or {}).get("type") == "bpmnGateway" and _data(node).get("isAgentic") is True \
+    return (
+        (node or {}).get("type") == "bpmnGateway"
+        and _data(node).get("isAgentic") is True
         and _data(node).get("gatewayRole") == role
+    )
 
 
 def _sequence_flows(graph: dict[str, Any]) -> list[dict[str, Any]]:
     return [e for e in graph.get("edges") or [] if e.get("type") == _SEQUENCE_FLOW]
 
 
-def _upstream_diverging_id(element_id: str, flows: list[dict[str, Any]], nodes: dict[str, dict[str, Any]],
-                           visited: set) -> str | None:
+def _upstream_diverging_id(
+    element_id: str, flows: list[dict[str, Any]], nodes: dict[str, dict[str, Any]], visited: set
+) -> str | None:
     frontier = [element_id]
     depth = 0
     while depth < _MAX_COLLAB_WALK_DEPTH and frontier:
@@ -66,10 +70,7 @@ def _sanitize_id(raw: str | None, fallback: str) -> str:
     if not base:
         return fallback
     # JS replaces per UTF-16 code unit: an astral character becomes two '_'.
-    s = "".join(
-        ch if re.match(r"[a-zA-Z0-9_/-]", ch) else "_" * (len(ch.encode("utf-16-le")) // 2)
-        for ch in base
-    )
+    s = "".join(ch if re.match(r"[a-zA-Z0-9_/-]", ch) else "_" * (len(ch.encode("utf-16-le")) // 2) for ch in base)
     return s if re.match(r"[a-zA-Z_]", s) else "_" + s
 
 
@@ -188,15 +189,20 @@ def graph_from_v3_model(model: dict[str, Any] | None) -> dict[str, Any]:
         if not isinstance(el, dict):
             continue
         el_type = str(el.get("type") or "")
-        nodes.append({
-            "id": element_id,
-            "type": "bpmn" + el_type[4:] if el_type.startswith("BPMN") else el_type,
-            "parentId": el.get("owner"),
-            "data": el,
-        })
+        nodes.append(
+            {
+                "id": element_id,
+                "type": "bpmn" + el_type[4:] if el_type.startswith("BPMN") else el_type,
+                "parentId": el.get("owner"),
+                "data": el,
+            }
+        )
     edges = [
-        {"source": (rel.get("source") or {}).get("element"), "target": (rel.get("target") or {}).get("element"),
-         "type": _SEQUENCE_FLOW if rel.get("flowType", "sequence") == "sequence" else rel.get("flowType")}
+        {
+            "source": (rel.get("source") or {}).get("element"),
+            "target": (rel.get("target") or {}).get("element"),
+            "type": _SEQUENCE_FLOW if rel.get("flowType", "sequence") == "sequence" else rel.get("flowType"),
+        }
         for rel in (model.get("relationships") or {}).values()
         if isinstance(rel, dict) and rel.get("type") == "BPMNFlow"
     ]
@@ -215,11 +221,22 @@ def graph_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     for pool in spec.get("pools") or []:
         for lane in pool.get("lanes") or []:
             agentic = lane.get("isAgentic") is True
-            nodes.append({"id": lane.get("id"), "type": "bpmnSwimlane", "parentId": None, "data": {
-                "name": lane.get("name") or "", "isAgentic": agentic,
-                **({"role": lane.get("role"), "trustScore": clamp_trust_score(lane.get("trustScore"))}
-                   if agentic else {}),
-            }})
+            nodes.append(
+                {
+                    "id": lane.get("id"),
+                    "type": "bpmnSwimlane",
+                    "parentId": None,
+                    "data": {
+                        "name": lane.get("name") or "",
+                        "isAgentic": agentic,
+                        **(
+                            {"role": lane.get("role"), "trustScore": clamp_trust_score(lane.get("trustScore"))}
+                            if agentic
+                            else {}
+                        ),
+                    },
+                }
+            )
             pool_of[lane.get("id")] = pool.get("id")
     for node in spec.get("nodes") or []:
         kind = str(node.get("type") or "")
@@ -228,15 +245,28 @@ def graph_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
             data["isAgentic"] = True
             data["trustScore"] = clamp_trust_score(node.get("trustScore"))
             if kind == "gateway":
-                data["gatewayRole"] = node.get("gatewayRole") if isinstance(node.get("gatewayRole"), str) else "diverging"
+                data["gatewayRole"] = (
+                    node.get("gatewayRole") if isinstance(node.get("gatewayRole"), str) else "diverging"
+                )
         lane_id = node.get("laneId")
-        nodes.append({"id": node.get("id"), "type": "bpmn" + kind[:1].upper() + kind[1:],
-                      "parentId": lane_id if lane_id in pool_of else None, "data": data})
+        nodes.append(
+            {
+                "id": node.get("id"),
+                "type": "bpmn" + kind[:1].upper() + kind[1:],
+                "parentId": lane_id if lane_id in pool_of else None,
+                "data": data,
+            }
+        )
         pool_of[node.get("id")] = node.get("poolId") or pool_of.get(lane_id)
     edges = []
     for flow in spec.get("flows") or []:
         s_pool, t_pool = pool_of.get(flow.get("source")), pool_of.get(flow.get("target"))
         cross = s_pool is not None and t_pool is not None and s_pool != t_pool
-        edges.append({"source": flow.get("source"), "target": flow.get("target"),
-                      "type": "BPMNMessageFlow" if cross else _SEQUENCE_FLOW})
+        edges.append(
+            {
+                "source": flow.get("source"),
+                "target": flow.get("target"),
+                "type": "BPMNMessageFlow" if cross else _SEQUENCE_FLOW,
+            }
+        )
     return {"nodes": nodes, "edges": edges}

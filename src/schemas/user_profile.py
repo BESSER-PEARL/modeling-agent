@@ -18,9 +18,7 @@ UserProfileOperator = Literal["<", "<=", "==", ">=", ">"]
 
 
 class UserProfileAttributeSpec(BaseModel):
-    name: str = Field(
-        description="Attribute name matching the metamodel class definition (e.g. 'age')."
-    )
+    name: str = Field(description="Attribute name matching the metamodel class definition (e.g. 'age').")
     operator: UserProfileOperator = Field(
         default="==",
         description=(
@@ -29,9 +27,7 @@ class UserProfileAttributeSpec(BaseModel):
             "'exactly Spanish' -> '=='. Default to '=='."
         ),
     )
-    value: str = Field(
-        description="Concrete criterion value (e.g. '18', 'Spanish', 'B2')."
-    )
+    value: str = Field(description="Concrete criterion value (e.g. '18', 'Spanish', 'B2').")
     attributeId: str | None = Field(
         default=None,
         description="Element id of this attribute in the metamodel (populated server-side).",
@@ -163,9 +159,7 @@ class UserProfileModification(BaseModel):
         "add_link",
         "remove_element",
     ] = Field(description="Action to perform.")
-    target: UserProfileModificationTarget = Field(
-        description="Identifies the element to modify."
-    )
+    target: UserProfileModificationTarget = Field(description="Identifies the element to modify.")
     changes: UserProfileModificationChanges | None = Field(
         default=None,
         description="Changes to apply. Not needed for remove_element.",

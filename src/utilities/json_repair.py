@@ -45,10 +45,10 @@ def repair_invalid_escapes(text: str) -> str:
         elif ch == "\\":
             nxt = text[i + 1] if i + 1 < n else ""
             if nxt in _VALID_ESCAPES and nxt:
-                out.append(text[i:i + 2])
+                out.append(text[i : i + 2])
                 i += 2
-            elif nxt == "u" and len(text) >= i + 6 and all(c in _HEX for c in text[i + 2:i + 6]):
-                out.append(text[i:i + 6])
+            elif nxt == "u" and len(text) >= i + 6 and all(c in _HEX for c in text[i + 2 : i + 6]):
+                out.append(text[i : i + 6])
                 i += 6
             else:
                 out.append("\\\\")
@@ -106,8 +106,7 @@ def _coerce(value: Any, annotation: Any, key: str | None) -> Any:
             decoded = loads_tolerant(value)
         except ValueError:
             decoded = None
-        if (list in shapes and isinstance(decoded, dict) and len(decoded) == 1
-                and isinstance(decoded.get(key), list)):
+        if list in shapes and isinstance(decoded, dict) and len(decoded) == 1 and isinstance(decoded.get(key), list):
             decoded = decoded[key]
         if any(isinstance(decoded, shape) for shape in shapes):
             value = decoded

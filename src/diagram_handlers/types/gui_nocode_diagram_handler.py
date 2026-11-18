@@ -59,8 +59,16 @@ GUI_COMPLETE_SYSTEM_MAX_TOKENS = 16384
 
 # Chart colour palette (deterministic cycling)
 _CHART_COLORS = [
-    "#3498db", "#e74c3c", "#2ecc71", "#f39c12", "#9b59b6",
-    "#1abc9c", "#e67e22", "#34495e", "#16a085", "#d35400",
+    "#3498db",
+    "#e74c3c",
+    "#2ecc71",
+    "#f39c12",
+    "#9b59b6",
+    "#1abc9c",
+    "#e67e22",
+    "#34495e",
+    "#16a085",
+    "#d35400",
 ]
 
 # Pie / radial-bar palette — matches the drag-and-drop editor defaults
@@ -198,7 +206,8 @@ def _parse_llm_css(css: Any) -> list[dict[str, Any]]:
     if over_cap:
         logger.warning(
             "[GUINoCode] LLM stylesheet cut at %d rules: the last %d rule(s) are not applied",
-            _MAX_LLM_CSS_RULES, over_cap,
+            _MAX_LLM_CSS_RULES,
+            over_cap,
         )
     return rules
 
@@ -211,9 +220,7 @@ def _default_wrapper_component(tokens: dict[str, Any] | None = None) -> dict[str
         "type": "wrapper",
         "style": {
             "background-color": palette.get("background", "#f8fafc"),
-            "font-family": (tokens or {}).get(
-                "font", "'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif"
-            ),
+            "font-family": (tokens or {}).get("font", "'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif"),
             "color": palette.get("text", "#1e293b"),
             "min-height": "100vh",
         },
@@ -301,13 +308,27 @@ def _ensure_page_wrapper(page: dict[str, Any]) -> dict[str, Any]:
 # Common CSS color names → hex, so requests like "make it red" map to a
 # concrete value. Anything already looking like a CSS color is passed through.
 _NAMED_COLORS = {
-    "red": "#e74c3c", "blue": "#2563eb", "green": "#2ecc71",
-    "yellow": "#f1c40f", "orange": "#e67e22", "purple": "#9b59b6",
-    "pink": "#ff69b4", "teal": "#1abc9c", "cyan": "#00bcd4",
-    "black": "#111827", "white": "#ffffff", "gray": "#6b7280",
-    "grey": "#6b7280", "navy": "#1e3a5f", "indigo": "#4f46e5",
-    "violet": "#8b5cf6", "brown": "#92400e", "gold": "#d4af37",
-    "silver": "#c0c0c0", "maroon": "#800000", "lime": "#84cc16",
+    "red": "#e74c3c",
+    "blue": "#2563eb",
+    "green": "#2ecc71",
+    "yellow": "#f1c40f",
+    "orange": "#e67e22",
+    "purple": "#9b59b6",
+    "pink": "#ff69b4",
+    "teal": "#1abc9c",
+    "cyan": "#00bcd4",
+    "black": "#111827",
+    "white": "#ffffff",
+    "gray": "#6b7280",
+    "grey": "#6b7280",
+    "navy": "#1e3a5f",
+    "indigo": "#4f46e5",
+    "violet": "#8b5cf6",
+    "brown": "#92400e",
+    "gold": "#d4af37",
+    "silver": "#c0c0c0",
+    "maroon": "#800000",
+    "lime": "#84cc16",
     "magenta": "#d946ef",
 }
 
@@ -352,6 +373,7 @@ def _iter_section_components(wrapper: dict[str, Any]):
 
 def _section_label(comp: dict[str, Any]) -> str:
     """Human label for a section: its first heading text, else its type class."""
+
     def _first_heading(node: dict[str, Any]) -> str | None:
         for child in node.get("components", []) if isinstance(node.get("components"), list) else []:
             if not isinstance(child, dict):
@@ -638,9 +660,16 @@ def _form_component(
 
 # Input type per attribute type; anything else is a text input.
 _INPUT_TYPES = {
-    "int": "number", "integer": "number", "float": "number", "double": "number",
-    "decimal": "number", "date": "date", "datetime": "datetime-local", "time": "time",
-    "bool": "checkbox", "boolean": "checkbox",
+    "int": "number",
+    "integer": "number",
+    "float": "number",
+    "double": "number",
+    "decimal": "number",
+    "date": "date",
+    "datetime": "datetime-local",
+    "time": "time",
+    "bool": "checkbox",
+    "boolean": "checkbox",
 }
 
 
@@ -650,11 +679,7 @@ def _is_server_owned(attr: dict[str, Any]) -> bool:
     if attr.get("isId"):
         return False
     name = str(attr.get("name", ""))
-    return (
-        name == "id"
-        or name.lower().replace("_", "") in {"createdat", "updatedat"}
-        or bool(attr.get("isDerived"))
-    )
+    return name == "id" or name.lower().replace("_", "") in {"createdat", "updatedat"} or bool(attr.get("isDerived"))
 
 
 def _is_required(attr: dict[str, Any]) -> bool:
@@ -677,7 +702,9 @@ def _all_attributes(cls: dict[str, Any], classes: list[dict[str, Any]]) -> list[
 
 
 def _create_form_attributes(
-    cls: dict[str, Any], fields: list[str], classes: list[dict[str, Any]],
+    cls: dict[str, Any],
+    fields: list[str],
+    classes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """The attributes a create form of *cls* asks for: those *fields* name,
     then every other one a new record needs (all of them if *fields* name none
@@ -722,6 +749,7 @@ def _labelled_input(attr: dict[str, Any], form_key: str, input_style: dict[str, 
 # ---------------------------------------------------------------------------
 # Data-bound component builders (charts, tables, dashboards)
 # ---------------------------------------------------------------------------
+
 
 def _resolve_class_binding(
     section_spec: dict[str, Any],
@@ -939,8 +967,7 @@ def _convert_table_rows_to_chart_data(
         if chart_type == "radar-chart":
             converted.append({"subject": str(label), "value": value, "fullMark": 100})
         elif chart_type == "pie-chart":
-            converted.append({"name": str(label), "value": value,
-                              "color": _PIE_COLORS[idx % len(_PIE_COLORS)]})
+            converted.append({"name": str(label), "value": value, "color": _PIE_COLORS[idx % len(_PIE_COLORS)]})
         else:
             converted.append({"name": str(label), "value": value})
     return converted if converted else None
@@ -975,9 +1002,13 @@ def _extract_sample_data(
             if "subject" in item and "value" in item:
                 cleaned.append({**item, "value": _coerce_numeric(item.get("value"))})
             elif "name" in item and "value" in item:
-                cleaned.append({"subject": item["name"],
-                                "value": _coerce_numeric(item.get("value")),
-                                "fullMark": item.get("fullMark", 100)})
+                cleaned.append(
+                    {
+                        "subject": item["name"],
+                        "value": _coerce_numeric(item.get("value")),
+                        "fullMark": item.get("fullMark", 100),
+                    }
+                )
         elif chart_type == "pie-chart":
             if "name" in item and "value" in item:
                 cleaned.append({**item, "value": _coerce_numeric(item.get("value"))})
@@ -1074,7 +1105,10 @@ def _build_series(
             per_attr_data = None
             if table_rows:
                 per_attr_data = _convert_table_rows_to_chart_data(
-                    table_rows, chart_type, cls, value_attr_name=num_attr["name"],
+                    table_rows,
+                    chart_type,
+                    cls,
+                    value_attr_name=num_attr["name"],
                 )
             s = {
                 "name": _human_label(num_attr["name"]),
@@ -1088,12 +1122,14 @@ def _build_series(
             series_list.append(s)
 
     if not series_list:
-        series_list = [{
-            "name": "Series 1",
-            "data-source": cls["id"],
-            "color": _CHART_COLORS[0],
-            "data": fallback_data,
-        }]
+        series_list = [
+            {
+                "name": "Series 1",
+                "data-source": cls["id"],
+                "color": _CHART_COLORS[0],
+                "data": fallback_data,
+            }
+        ]
 
     return json.dumps(series_list)
 
@@ -1152,17 +1188,25 @@ def _chart_component(
         # No class binding — use LLM sample data or generic fallback
         llm_data = _extract_sample_data(section_spec, chart_type, None)
         if chart_type == "pie-chart":
-            chart_attrs["series"] = json.dumps([{
-                "name": "Series 1",
-                "color": _PIE_COLORS[0],
-                "data": llm_data or _dummy_pie_data(),
-            }])
+            chart_attrs["series"] = json.dumps(
+                [
+                    {
+                        "name": "Series 1",
+                        "color": _PIE_COLORS[0],
+                        "data": llm_data or _dummy_pie_data(),
+                    }
+                ]
+            )
         else:
-            chart_attrs["series"] = json.dumps([{
-                "name": "Series 1",
-                "color": _CHART_COLORS[0],
-                "data": llm_data or _dummy_chart_data(chart_type),
-            }])
+            chart_attrs["series"] = json.dumps(
+                [
+                    {
+                        "name": "Series 1",
+                        "color": _CHART_COLORS[0],
+                        "data": llm_data or _dummy_chart_data(chart_type),
+                    }
+                ]
+            )
 
     # Chart-type specific defaults
     if chart_type == "bar-chart":
@@ -1195,9 +1239,7 @@ def _chart_component(
     }
 
 
-def _coerce_table_rows(
-    src: dict[str, Any], columns: list[str], sample: list[Any]
-) -> tuple[list[str], list[list[str]]]:
+def _coerce_table_rows(src: dict[str, Any], columns: list[str], sample: list[Any]) -> tuple[list[str], list[list[str]]]:
     """Best-effort REAL rows for a standalone (class-less) data table.
 
     Priority: explicit ``rows`` (each a ``{cells:[...]}`` aligned to columns) →
@@ -1206,7 +1248,7 @@ def _coerce_table_rows(
     that a class-less table stops rendering as one blank cell.
     """
     rows: list[list[str]] = []
-    for r in (src.get("rows") or []):
+    for r in src.get("rows") or []:
         cells = r.get("cells") if isinstance(r, dict) else (r if isinstance(r, list) else None)
         if isinstance(cells, list):
             vals = [_clean_text(str(c)) for c in cells if c is not None]
@@ -1216,7 +1258,7 @@ def _coerce_table_rows(
         return columns, rows
 
     sv: list[list[str]] = []
-    for d in (sample or []):
+    for d in sample or []:
         if isinstance(d, dict) and _clean_text(str(d.get("name", ""))):
             val = d.get("value")
             sv.append([_clean_text(str(d.get("name"))), "" if val is None else _clean_text(str(val))])
@@ -1239,7 +1281,7 @@ def _html_data_table_node(columns: list[str], rows: list[list[str]]) -> dict[str
     cols = [str(c) for c in (columns or []) if _clean_text(str(c))] or ["Item", "Value"]
     head = "".join(f"<th>{_html_escape(str(c))}</th>" for c in cols)
     body = ""
-    for r in (rows or []):
+    for r in rows or []:
         cells = [str(x) for x in r][: len(cols)]
         cells += [""] * (len(cols) - len(cells))
         body += "<tr>" + "".join(f"<td>{_html_escape(c)}</td>" for c in cells) + "</tr>"
@@ -1266,7 +1308,9 @@ def _display_attribute(cls: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _table_columns(
-    cls: dict[str, Any], designed: list[Any], classes: list[dict[str, Any]],
+    cls: dict[str, Any],
+    designed: list[Any],
+    classes: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """The columns of a table bound to *cls*.
 
@@ -1303,9 +1347,7 @@ def _table_columns(
     unknown: list[str] = []
     for name in designed:
         attr = next((a for a in attrs if _names_match(a["name"], name)), None)
-        end = None if attr else next(
-            (e for e in ends if _names_match(e.get("targetClassName"), name)), None
-        )
+        end = None if attr else next((e for e in ends if _names_match(e.get("targetClassName"), name)), None)
         column = field(attr) if attr else lookup(end) if end else None
         if column is None:
             unknown.append(str(name))
@@ -1315,13 +1357,16 @@ def _table_columns(
         if unknown:
             logger.info(
                 "[GUINoCode] table of %s: designed column(s) %s name no attribute, left out",
-                cls["name"], unknown,
+                cls["name"],
+                unknown,
             )
         return columns
     if designed:
         logger.info(
             "[GUINoCode] table of %s: %d of %d designed columns name an attribute, showing all",
-            cls["name"], len(designed) - len(unknown), len(designed),
+            cls["name"],
+            len(designed) - len(unknown),
+            len(designed),
         )
     shown_attrs = [a for a in attrs if a.get("isId") or a.get("name") != "id"] or attrs
     return [field(a) for a in shown_attrs] + [lookup(e) for e in ends]
@@ -1450,20 +1495,23 @@ def _dashboard_component(
 # Card wrapper — wraps bare data components (table, chart) inside a styled card
 # ---------------------------------------------------------------------------
 
+
 def _card_wrap(title: str, inner: dict[str, Any]) -> dict[str, Any]:
     """Wrap a bare data component (table, chart) inside a styled card with a title."""
     components: list[dict[str, Any]] = []
     if title:
-        components.append({
-            "tagName": "h2",
-            "content": title,
-            "style": {
-                "margin": "0 0 16px 0",
-                "font-size": "1.25rem",
-                "font-weight": "700",
-                "color": "#0f172a",
-            },
-        })
+        components.append(
+            {
+                "tagName": "h2",
+                "content": title,
+                "style": {
+                    "margin": "0 0 16px 0",
+                    "font-size": "1.25rem",
+                    "font-weight": "700",
+                    "color": "#0f172a",
+                },
+            }
+        )
     components.append(inner)
     return {
         "tagName": "section",
@@ -1485,8 +1533,16 @@ def _card_wrap(title: str, inner: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _AGGREGATIONS = {
-    "count": "count", "sum": "sum", "total": "sum", "avg": "avg", "average": "avg",
-    "mean": "avg", "min": "min", "minimum": "min", "max": "max", "maximum": "max",
+    "count": "count",
+    "sum": "sum",
+    "total": "sum",
+    "avg": "avg",
+    "average": "avg",
+    "mean": "avg",
+    "min": "min",
+    "minimum": "min",
+    "max": "max",
+    "maximum": "max",
 }
 
 
@@ -1496,7 +1552,9 @@ def _aggregation(value: Any) -> str | None:
 
 
 def _metric_binding(
-    cls: dict[str, Any], value_field: Any, aggregation: Any,
+    cls: dict[str, Any],
+    value_field: Any,
+    aggregation: Any,
 ) -> tuple:
     """``(data attribute or None, aggregation)`` of a metric card on *cls*.
 
@@ -1515,13 +1573,34 @@ def _metric_binding(
 
 # Spellings of a comparison -> the operator the generated app's filter reads.
 _FILTER_OPERATORS = {
-    "==": "==", "=": "==", "eq": "==", "equals": "==", "is": "==",
-    "!=": "!=", "<>": "!=", "ne": "!=", "neq": "!=", "not": "!=",
-    ">": ">", "gt": ">", ">=": ">=", "gte": ">=", "ge": ">=",
-    "<": "<", "lt": "<", "<=": "<=", "lte": "<=", "le": "<=",
+    "==": "==",
+    "=": "==",
+    "eq": "==",
+    "equals": "==",
+    "is": "==",
+    "!=": "!=",
+    "<>": "!=",
+    "ne": "!=",
+    "neq": "!=",
+    "not": "!=",
+    ">": ">",
+    "gt": ">",
+    ">=": ">=",
+    "gte": ">=",
+    "ge": ">=",
+    "<": "<",
+    "lt": "<",
+    "<=": "<=",
+    "lte": "<=",
+    "le": "<=",
 }
 _FILTER_TRUTH = {
-    "true": "true", "yes": "true", "1": "true", "false": "false", "no": "false", "0": "false",
+    "true": "true",
+    "yes": "true",
+    "1": "true",
+    "false": "false",
+    "no": "false",
+    "0": "false",
 }
 _ISO_DATE_START_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A number with a "." decimal point and no grouping: "1,5" or "1.000,50" is refused.
@@ -1558,6 +1637,7 @@ def _filter_value(attr: dict[str, Any], raw: Any, equality: bool) -> str | None:
         return None
     attr_type = str(attr.get("type", "")).lower()
     if attr.get("enumLiterals"):
+
         def key(name: str) -> str:
             return re.sub(r"[^a-z0-9]", "", name.lower())
 
@@ -1584,7 +1664,9 @@ def _filter_value(attr: dict[str, Any], raw: Any, equality: bool) -> str | None:
 
 
 def _filter_expression(
-    cls: dict[str, Any], spec: dict[str, Any], classes: list[dict[str, Any]],
+    cls: dict[str, Any],
+    spec: dict[str, Any],
+    classes: list[dict[str, Any]],
 ) -> str | None:
     """The filter BESSER reads off a widget (``status == active``), or
     ``None`` when *spec* is not a condition the class model can evaluate:
@@ -1647,7 +1729,9 @@ def _metric_card_component(
     if cls:
         card_attrs["data-source"] = cls["id"]
         data_attr, aggregation = _metric_binding(
-            cls, section_spec.get("valueField"), section_spec.get("aggregation"),
+            cls,
+            section_spec.get("valueField"),
+            section_spec.get("aggregation"),
         )
         if data_attr:
             card_attrs["data-field"] = data_attr["id"]
@@ -1671,6 +1755,7 @@ def _metric_card_component(
 # ---------------------------------------------------------------------------
 # Stats grid — multiple metric cards in a responsive grid
 # ---------------------------------------------------------------------------
+
 
 def _stats_grid_component(
     section_spec: dict[str, Any],
@@ -1735,14 +1820,16 @@ def _stats_grid_component(
                 if data_attr:
                     card_attrs["data-field"] = data_attr["id"]
 
-        cards.append({
-            "type": "metric-card",
-            "attributes": card_attrs,
-            "style": {
-                "width": "100%",
-                "min-height": "140px",
-            },
-        })
+        cards.append(
+            {
+                "type": "metric-card",
+                "attributes": card_attrs,
+                "style": {
+                    "width": "100%",
+                    "min-height": "140px",
+                },
+            }
+        )
 
     if not cards:
         cards = [
@@ -1762,19 +1849,23 @@ def _stats_grid_component(
             "margin": "12px 24px",
         },
         "components": [
-            *([
-                {
-                    "tagName": "h2",
-                    "content": title,
-                    "style": {
-                        "grid-column": "1 / -1",
-                        "font-size": "1.25rem",
-                        "font-weight": "700",
-                        "color": "#0f172a",
-                        "margin": "0 0 4px 0",
-                    },
-                }
-            ] if title else []),
+            *(
+                [
+                    {
+                        "tagName": "h2",
+                        "content": title,
+                        "style": {
+                            "grid-column": "1 / -1",
+                            "font-size": "1.25rem",
+                            "font-weight": "700",
+                            "color": "#0f172a",
+                            "margin": "0 0 4px 0",
+                        },
+                    }
+                ]
+                if title
+                else []
+            ),
             *cards,
         ],
     }
@@ -1811,22 +1902,25 @@ def _stat_placeholder(label: str, cls: dict[str, Any] | None = None) -> dict[str
 # Footer component
 # ---------------------------------------------------------------------------
 
+
 def _footer_component(title: str, body: str, items: list[str]) -> dict[str, Any]:
     """Build a page footer with project name and optional link labels."""
     link_components = []
     for item in items:
         if isinstance(item, str) and item.strip():
-            link_components.append({
-                "tagName": "a",
-                "attributes": {"href": "#"},
-                "content": item.strip(),
-                "style": {
-                    "color": "#94a3b8",
-                    "text-decoration": "none",
-                    "font-size": "0.85rem",
-                    "transition": "color 0.2s",
-                },
-            })
+            link_components.append(
+                {
+                    "tagName": "a",
+                    "attributes": {"href": "#"},
+                    "content": item.strip(),
+                    "style": {
+                        "color": "#94a3b8",
+                        "text-decoration": "none",
+                        "font-size": "0.85rem",
+                        "transition": "color 0.2s",
+                    },
+                }
+            )
 
     return {
         "tagName": "footer",
@@ -1862,13 +1956,17 @@ def _footer_component(title: str, body: str, items: list[str]) -> dict[str, Any]
                     },
                 ],
             },
-            *([
-                {
-                    "tagName": "div",
-                    "style": {"display": "flex", "gap": "20px"},
-                    "components": link_components,
-                }
-            ] if link_components else []),
+            *(
+                [
+                    {
+                        "tagName": "div",
+                        "style": {"display": "flex", "gap": "20px"},
+                        "components": link_components,
+                    }
+                ]
+                if link_components
+                else []
+            ),
         ],
     }
 
@@ -1876,6 +1974,7 @@ def _footer_component(title: str, body: str, items: list[str]) -> dict[str, Any]
 # ---------------------------------------------------------------------------
 # Two-column layout
 # ---------------------------------------------------------------------------
+
 
 def _two_column_component(
     section_spec: dict[str, Any],
@@ -1886,8 +1985,12 @@ def _two_column_component(
     left_spec = section_spec.get("left") if isinstance(section_spec.get("left"), dict) else {}
     right_spec = section_spec.get("right") if isinstance(section_spec.get("right"), dict) else {}
 
-    left_child = _build_section_component(left_spec, class_metadata) if left_spec else _content_component("Left", "Content")
-    right_child = _build_section_component(right_spec, class_metadata) if right_spec else _content_component("Right", "Content")
+    left_child = (
+        _build_section_component(left_spec, class_metadata) if left_spec else _content_component("Left", "Content")
+    )
+    right_child = (
+        _build_section_component(right_spec, class_metadata) if right_spec else _content_component("Right", "Content")
+    )
 
     # Remove outer margins from children since the grid handles spacing
     for child in (left_child, right_child):
@@ -1896,17 +1999,19 @@ def _two_column_component(
 
     components: list[dict[str, Any]] = []
     if title:
-        components.append({
-            "tagName": "h2",
-            "content": title,
-            "style": {
-                "grid-column": "1 / -1",
-                "font-size": "1.35rem",
-                "font-weight": "700",
-                "color": "#0f172a",
-                "margin": "0 0 8px 0",
-            },
-        })
+        components.append(
+            {
+                "tagName": "h2",
+                "content": title,
+                "style": {
+                    "grid-column": "1 / -1",
+                    "font-size": "1.35rem",
+                    "font-weight": "700",
+                    "color": "#0f172a",
+                    "margin": "0 0 8px 0",
+                },
+            }
+        )
     components.extend([left_child, right_child])
 
     return {
@@ -1925,6 +2030,7 @@ def _two_column_component(
 # ---------------------------------------------------------------------------
 # Action button component (method execution)
 # ---------------------------------------------------------------------------
+
 
 def _action_button_component(
     method: dict[str, Any],
@@ -1994,6 +2100,7 @@ def _method_buttons_row(cls: dict[str, Any], table_id: str = "") -> dict[str, An
 # Navigation sidebar
 # ---------------------------------------------------------------------------
 
+
 def _nav_header_component(
     page_names: list[str],
     active_page: str = "",
@@ -2019,24 +2126,26 @@ def _nav_header_component(
     nav_links: list[dict[str, Any]] = []
     for name, route in zip(page_names, _page_routes(page_names)):
         is_active = name.lower() == active_page.lower()
-        nav_links.append({
-            "type": "link",
-            "attributes": {
-                "href": route,
-                "data-navigate-to": route.strip("/"),
-            },
-            "style": {
-                "color": primary if is_active else palette.get("muted", "#64748b"),
-                "text-decoration": "none",
-                "font-weight": "600" if is_active else "500",
-                "font-size": "0.9rem",
-                "padding": "8px 16px",
-                "border-radius": t.get("radius", "8px"),
-                "background-color": active_bg if is_active else "transparent",
-                "transition": "all 0.2s",
-            },
-            "components": [{"type": "textnode", "content": name}],
-        })
+        nav_links.append(
+            {
+                "type": "link",
+                "attributes": {
+                    "href": route,
+                    "data-navigate-to": route.strip("/"),
+                },
+                "style": {
+                    "color": primary if is_active else palette.get("muted", "#64748b"),
+                    "text-decoration": "none",
+                    "font-weight": "600" if is_active else "500",
+                    "font-size": "0.9rem",
+                    "padding": "8px 16px",
+                    "border-radius": t.get("radius", "8px"),
+                    "background-color": active_bg if is_active else "transparent",
+                    "transition": "all 0.2s",
+                },
+                "components": [{"type": "textnode", "content": name}],
+            }
+        )
 
     return {
         "tagName": "nav",
@@ -2084,26 +2193,28 @@ def _nav_sidebar_component(class_metadata: list[dict[str, Any]], active_index: i
     for idx, cls in enumerate(class_metadata):
         page_name = cls["name"].lower().replace(" ", "-")
         is_active = idx == active_index
-        nav_links.append({
-            "tagName": "a",
-            "content": cls["name"],
-            "attributes": {
-                "href": f"/{page_name}",
-                "data-navigate-to": page_name,
-                "class": "nav-link" + (" active" if is_active else ""),
-            },
-            "style": {
-                "display": "block",
-                "padding": "10px 20px",
-                "color": "#e2e8f0" if not is_active else "#ffffff",
-                "text-decoration": "none",
-                "font-weight": "600" if is_active else "400",
-                "font-size": "0.9rem",
-                "border-left": "3px solid " + ("#38bdf8" if is_active else "transparent"),
-                "background-color": "rgba(255,255,255,0.1)" if is_active else "transparent",
-                "transition": "all 0.2s",
-            },
-        })
+        nav_links.append(
+            {
+                "tagName": "a",
+                "content": cls["name"],
+                "attributes": {
+                    "href": f"/{page_name}",
+                    "data-navigate-to": page_name,
+                    "class": "nav-link" + (" active" if is_active else ""),
+                },
+                "style": {
+                    "display": "block",
+                    "padding": "10px 20px",
+                    "color": "#e2e8f0" if not is_active else "#ffffff",
+                    "text-decoration": "none",
+                    "font-weight": "600" if is_active else "400",
+                    "font-size": "0.9rem",
+                    "border-left": "3px solid " + ("#38bdf8" if is_active else "transparent"),
+                    "background-color": "rgba(255,255,255,0.1)" if is_active else "transparent",
+                    "transition": "all 0.2s",
+                },
+            }
+        )
 
     return {
         "tagName": "nav",
@@ -2139,6 +2250,7 @@ def _nav_sidebar_component(class_metadata: list[dict[str, Any]], active_index: i
 # ---------------------------------------------------------------------------
 # Full class page builder  (mirrors frontend autoGenerateGUIFromClassDiagram)
 # ---------------------------------------------------------------------------
+
 
 def _build_class_page(
     cls: dict[str, Any],
@@ -2233,7 +2345,9 @@ def _build_class_page(
     }
 
 
-def _legacy_section_component(section_spec: dict[str, Any], class_metadata: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _legacy_section_component(
+    section_spec: dict[str, Any], class_metadata: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     section_type = _clean_text(section_spec.get("type"), fallback="content").lower()
     title = _clean_text(section_spec.get("title"), fallback="New Section")
     body = _clean_text(section_spec.get("body"), fallback="Section content")
@@ -2249,11 +2363,14 @@ def _legacy_section_component(section_spec: dict[str, Any], class_metadata: list
         # Only a form naming its class creates records: a contact or search
         # form in a one-class app must not post to that class.
         form_cls = (
-            _resolve_class_binding(section_spec, class_metadata)
-            if _clean_text(section_spec.get("className")) else None
+            _resolve_class_binding(section_spec, class_metadata) if _clean_text(section_spec.get("className")) else None
         )
         return _form_component(
-            title, [str(field) for field in fields], cta_label, form_cls, class_metadata,
+            title,
+            [str(field) for field in fields],
+            cta_label,
+            form_cls,
+            class_metadata,
         )
     if section_type in {"footer"}:
         return _footer_component(title, body, [str(i) for i in items])
@@ -2405,23 +2522,22 @@ def _normalize_html_section(
     return section
 
 
-def _ds_card_section(
-    title: str, widget_node: dict[str, Any], heading: bool = True
-) -> dict[str, Any]:
+def _ds_card_section(title: str, widget_node: dict[str, Any], heading: bool = True) -> dict[str, Any]:
     """Wrap a bare widget in a themed ``.ds-section > .ds-card``, with a heading unless *heading* is False."""
     card_children: list[dict[str, Any]] = [widget_node]
     if heading:
-        card_children.insert(0, {
-            "tagName": "h3",
-            "attributes": {"class": "ds-heading"},
-            "content": _clean_text(title, fallback="Section"),
-        })
+        card_children.insert(
+            0,
+            {
+                "tagName": "h3",
+                "attributes": {"class": "ds-heading"},
+                "content": _clean_text(title, fallback="Section"),
+            },
+        )
     return {
         "tagName": "section",
         "attributes": {"class": "ds-section"},
-        "components": [
-            {"tagName": "div", "attributes": {"class": "ds-card"}, "components": card_children}
-        ],
+        "components": [{"tagName": "div", "attributes": {"class": "ds-card"}, "components": card_children}],
     }
 
 
@@ -2475,7 +2591,10 @@ def _node_text(node: Any) -> str:
 
 
 def _widget_fallback_title(
-    kind: str, cls: dict[str, Any] | None, value_field: str, aggregation: Any = None,
+    kind: str,
+    cls: dict[str, Any] | None,
+    value_field: str,
+    aggregation: Any = None,
 ) -> str:
     """A specific widget title from the bound class when the LLM gave none."""
     if not cls:
@@ -2514,8 +2633,10 @@ def _build_bind_widget(
         or _clean_text(section_spec.get("title"))
         or _clean_text(section_spec.get("_chromeHeading"))
         or _widget_fallback_title(
-            kind, _resolve_class_binding({"className": class_name}, class_metadata)
-            if class_name else None, value_field, bind.get("aggregation"),
+            kind,
+            _resolve_class_binding({"className": class_name}, class_metadata) if class_name else None,
+            value_field,
+            bind.get("aggregation"),
         )
     )
 
@@ -2538,9 +2659,7 @@ def _build_bind_widget(
     if kind == "metric_card":
         return _metric_card_component(widget_spec, class_metadata)
     if kind == "form":
-        form_cls = (
-            _resolve_class_binding({"className": class_name}, class_metadata) if class_name else None
-        )
+        form_cls = _resolve_class_binding({"className": class_name}, class_metadata) if class_name else None
         if form_cls and not _clean_text(section_spec.get("ctaLabel")):
             cta = f"Add {form_cls['name'].lower()}"
         return _form_component(title or "Form", columns, cta, form_cls, class_metadata)
@@ -2580,9 +2699,7 @@ def _build_bound_section(
         if not placed:
             # Chrome without a marker: keep the authored skin AND append the
             # widget in a card so its data still renders (nothing lost).
-            nodes = list(nodes) + [
-                {"tagName": "div", "attributes": {"class": "ds-card"}, "components": [widget_node]}
-            ]
+            nodes = list(nodes) + [{"tagName": "div", "attributes": {"class": "ds-card"}, "components": [widget_node]}]
         section = _normalize_html_section(nodes, title=title)
         if section is not None:
             return section
@@ -2624,17 +2741,13 @@ def _build_section_component(
             try:
                 return _legacy_section_component(fallback_spec, class_metadata)
             except Exception:
-                return _content_component(
-                    _clean_text(section_spec.get("title"), fallback="Section"), ""
-                )
+                return _content_component(_clean_text(section_spec.get("title"), fallback="Section"), "")
 
     # -- (2) HTML section: LLM-authored themed markup -----------------------
     if _clean_text(html):
         try:
             nodes, _ = splice_widget(html_to_components(html))  # no widget to place
-            section = _normalize_html_section(
-                nodes, title=_clean_text(section_spec.get("title"), fallback="Section")
-            )
+            section = _normalize_html_section(nodes, title=_clean_text(section_spec.get("title"), fallback="Section"))
             if section is not None:
                 return section
         except Exception:
@@ -2677,6 +2790,7 @@ def _build_section_component(
 #                  ``data-instance-source`` = the page's table for that class.
 # Every bound table whose class has methods is followed by the missing method
 # buttons, like a Basic CRUD page.
+
 
 def _page_route(name: Any) -> str:
     """The route BESSER derives from a page name: ``/`` and the name in lower
@@ -2749,8 +2863,7 @@ def _words(text: Any) -> list[str]:
 def _contains_phrase(words: list[str], phrase: list[str]) -> bool:
     n = len(phrase)
     return n > 0 and any(
-        all(_names_match(words[i + j], phrase[j]) for j in range(n))
-        for i in range(len(words) - n + 1)
+        all(_names_match(words[i + j], phrase[j]) for j in range(n)) for i in range(len(words) - n + 1)
     )
 
 
@@ -2809,10 +2922,7 @@ def _find_method(
 ) -> tuple | None:
     """``(class, method)`` whose method name matches *ref*, if unique."""
     key = _words(ref)
-    hits = [
-        (cls, m) for cls in classes for m in cls.get("methods", [])
-        if key and _words(m.get("name")) == key
-    ]
+    hits = [(cls, m) for cls in classes for m in cls.get("methods", []) if key and _words(m.get("name")) == key]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -2836,24 +2946,28 @@ def _make_method_button(node: dict[str, Any], cls: dict[str, Any], method: dict[
     """
     label = _node_text(node) or method["name"]
     attrs = node.setdefault("attributes", {})
-    attrs.update({
-        "type": "button",
-        "data-button-label": label,
-        "data-action-type": "run-method",
-        "data-method-class": cls["id"],
-        "data-method": method["id"],
-        "data-instance-source": table_id,
-        "instance-method": "true" if method.get("isInstanceMethod") else "false",
-    })
-    node.update({
-        "type": "action-button",
-        "button-label": label,
-        "action-type": "run-method",
-        "method-class": cls["id"],
-        "method": method["id"],
-        "instance-source": table_id,
-        "confirmation-required": False,
-    })
+    attrs.update(
+        {
+            "type": "button",
+            "data-button-label": label,
+            "data-action-type": "run-method",
+            "data-method-class": cls["id"],
+            "data-method": method["id"],
+            "data-instance-source": table_id,
+            "instance-method": "true" if method.get("isInstanceMethod") else "false",
+        }
+    )
+    node.update(
+        {
+            "type": "action-button",
+            "button-label": label,
+            "action-type": "run-method",
+            "method-class": cls["id"],
+            "method": method["id"],
+            "instance-source": table_id,
+            "confirmation-required": False,
+        }
+    )
     # An explicit style keeps the editor's action-button default look off it.
     node.setdefault("style", {})
 
@@ -2862,27 +2976,36 @@ def _make_navigate_button(node: dict[str, Any], page: dict[str, str]) -> None:
     """Turn an authored button into a navigate action-button, in place."""
     label = _node_text(node) or page["name"]
     attrs = node.setdefault("attributes", {})
-    attrs.update({
-        "type": "button",
-        "data-button-label": label,
-        "data-action-type": "navigate",
-        "data-target-screen": page["id"],
-    })
-    node.update({
-        "type": "action-button",
-        "button-label": label,
-        "action-type": "navigate",
-        "target-screen": f"page:{page['id']}",
-    })
+    attrs.update(
+        {
+            "type": "button",
+            "data-button-label": label,
+            "data-action-type": "navigate",
+            "data-target-screen": page["id"],
+        }
+    )
+    node.update(
+        {
+            "type": "action-button",
+            "button-label": label,
+            "action-type": "navigate",
+            "target-screen": f"page:{page['id']}",
+        }
+    )
     node.setdefault("style", {})
 
 
 # Label verbs of a record button, and words that may stand in for the class
 # ("Delete selected" next to the page's only table).
 _CRUD_VERBS = {
-    "add": "create", "new": "create", "create": "create",
-    "edit": "update", "update": "update", "modify": "update",
-    "delete": "delete", "remove": "delete",
+    "add": "create",
+    "new": "create",
+    "create": "create",
+    "edit": "update",
+    "update": "update",
+    "modify": "update",
+    "delete": "delete",
+    "remove": "delete",
 }
 _CRUD_FILLER = {"new", "selected", "record", "item", "entry", "row", "this", "the", "a", "an"}
 # "Add to cart" / "Remove from list" link records; they do not create or delete one.
@@ -2912,9 +3035,7 @@ def _crud_intent(
             phrase = _words(candidate["name"])
             if len(phrase) > best and _contains_phrase(words, phrase):
                 cls, best = candidate, len(phrase)
-    if cls is None and len(page_classes) == 1 and all(
-        w in _CRUD_VERBS or w in _CRUD_FILLER for w in words
-    ):
+    if cls is None and len(page_classes) == 1 and all(w in _CRUD_VERBS or w in _CRUD_FILLER for w in words):
         cls = page_classes[0]
     return (action, cls) if cls else None
 
@@ -2929,18 +3050,22 @@ def _make_crud_button(node: dict[str, Any], action: str, cls: dict[str, Any], ta
     """
     label = _node_text(node) or f"{action.title()} {cls['name']}"
     attrs = node.setdefault("attributes", {})
-    attrs.update({
-        "type": "button",
-        "data-button-label": label,
-        "data-action-type": action,
-        "data-entity-class": cls["id"],
-    })
-    node.update({
-        "type": "action-button",
-        "button-label": label,
-        "action-type": action,
-        "entity-class": cls["id"],
-    })
+    attrs.update(
+        {
+            "type": "button",
+            "data-button-label": label,
+            "data-action-type": action,
+            "data-entity-class": cls["id"],
+        }
+    )
+    node.update(
+        {
+            "type": "action-button",
+            "button-label": label,
+            "action-type": action,
+            "entity-class": cls["id"],
+        }
+    )
     if table_id:
         attrs["data-instance-source"] = table_id
         node["instance-source"] = table_id
@@ -3025,10 +3150,7 @@ def _bind_form(form: dict[str, Any], classes: list[dict[str, Any]]) -> None:
     else:
         cls = None
         for scope in (lambda c: c.get("attributes", []), lambda c: _all_attributes(c, classes)):
-            matches = [
-                c for c in classes
-                if all(_control_attribute(names, scope(c)) for _, names in controls)
-            ]
+            matches = [c for c in classes if all(_control_attribute(names, scope(c)) for _, names in controls)]
             if matches:
                 cls = matches[0] if len(matches) == 1 else None
                 break
@@ -3261,9 +3383,7 @@ def _wire_model_actions(
         wrapper["components"], _ = splice_widget(wrapper["components"])
         lift_actions_from_text(wrapper["components"])
         lift_controls_from_labels(wrapper["components"])
-        _wire_page_actions(
-            wrapper["components"], entry, page_index, class_pages, class_metadata
-        )
+        _wire_page_actions(wrapper["components"], entry, page_index, class_pages, class_metadata)
 
 
 def _is_link(node: Any) -> bool:
@@ -3283,9 +3403,7 @@ def _point_link(link: dict[str, Any], page: dict[str, str], relabel: bool = True
         if isinstance(node.get("content"), str) and node["content"].strip():
             node["content"] = page["name"]
             return True
-        return any(
-            isinstance(c, dict) and _first_text(c) for c in node.get("components") or []
-        )
+        return any(isinstance(c, dict) and _first_text(c) for c in node.get("components") or [])
 
     if not _first_text(link):
         link["content"] = page["name"]
@@ -3296,10 +3414,7 @@ def _single_link(node: Any) -> dict[str, Any] | None:
     while isinstance(node, dict):
         if _is_link(node):
             return node
-        kids = [
-            k for k in node.get("components") or []
-            if isinstance(k, dict) and k.get("type") != "textnode"
-        ]
+        kids = [k for k in node.get("components") or [] if isinstance(k, dict) and k.get("type") != "textnode"]
         if len(kids) != 1:
             return None
         node = kids[0]
@@ -3342,7 +3457,8 @@ def _page_list_entries(nav: dict[str, Any], routes: dict[str, dict[str, str]]) -
     """
     entries = _nav_entries(nav, routes)
     named = {
-        href for _, _, link in entries
+        href
+        for _, _, link in entries
         for href in [link["attributes"]["href"]]
         if _node_text(link).lower() == routes[href]["name"].lower()
     }
@@ -3396,11 +3512,12 @@ def _add_new_pages_to_navs(
 
     sibling = next(
         (
-            (node, entry) for wrapper, entry in zip(wrappers, page_index)
+            (node, entry)
+            for wrapper, entry in zip(wrappers, page_index)
             if entry["id"] not in new_ids
             for node in wrapper["components"]
-            if isinstance(node, dict) and "assistant-nav-header"
-            in str((node.get("attributes") or {}).get("class", "")).split()
+            if isinstance(node, dict)
+            and "assistant-nav-header" in str((node.get("attributes") or {}).get("class", "")).split()
         ),
         None,
     )
@@ -3418,7 +3535,9 @@ def _add_new_pages_to_navs(
 
 
 def _drop_nav_entries(
-    model: dict[str, Any], before: list[tuple[dict[str, Any], str]], gone: dict[str, Any],
+    model: dict[str, Any],
+    before: list[tuple[dict[str, Any], str]],
+    gone: dict[str, Any],
 ) -> None:
     """Remove the entries of the deleted page *gone* from every nav that lists
     pages; *before* is the route table of the model before the deletion."""
@@ -3445,8 +3564,7 @@ def _retarget_links(
     the new name."""
     after = {id(page): route for page, route in _route_table(model)}
     moved = {
-        route: page for page, route in before
-        if id(page) in after and (after[id(page)] != route or page is renamed)
+        route: page for page, route in before if id(page) in after and (after[id(page)] != route or page is renamed)
     }
 
     def _walk(node: Any) -> None:
@@ -3455,8 +3573,11 @@ def _retarget_links(
         attrs = node.get("attributes")
         if isinstance(attrs, dict) and attrs.get("href") in moved:
             page = moved[attrs["href"]]
-            _point_link(node, {"name": _clean_text(page.get("name")), "route": after[id(page)]},
-                        relabel=page is renamed and _node_text(node) == old_name)
+            _point_link(
+                node,
+                {"name": _clean_text(page.get("name")), "route": after[id(page)]},
+                relabel=page is renamed and _node_text(node) == old_name,
+            )
             return
         for child in node.get("components") or []:
             _walk(child)
@@ -3533,7 +3654,7 @@ def _extract_balanced_objects(text: str, start: int) -> list[str]:
             if depth > 0:
                 depth -= 1
                 if depth == 0 and obj_start != -1:
-                    objects.append(text[obj_start:i + 1])
+                    objects.append(text[obj_start : i + 1])
                     obj_start = -1
         elif ch == "]" and depth == 0:
             break
@@ -3610,9 +3731,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     ) -> dict[str, Any]:
         page_name = (page_entry or {}).get("name") or _sanitize_page_name(spec.get("name"), fallback="Page")
         page_index = page_index or _build_page_index(all_page_names or [page_name])
-        page_entry = page_entry or next(
-            (p for p in page_index if p["name"] == page_name), None
-        ) or _build_page_index([page_name])[0]
+        page_entry = (
+            page_entry
+            or next((p for p in page_index if p["name"] == page_name), None)
+            or _build_page_index([page_name])[0]
+        )
         raw_sections = spec.get("sections") if isinstance(spec.get("sections"), list) else []
         sections = [item for item in raw_sections if isinstance(item, dict)]
 
@@ -3630,13 +3753,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 )
             )
 
-        page_components.extend(
-            _build_section_component(section, class_metadata)
-            for section in sections
-        )
-        _wire_page_actions(
-            page_components, page_entry, page_index, class_pages or {}, class_metadata
-        )
+        page_components.extend(_build_section_component(section, class_metadata) for section in sections)
+        _wire_page_actions(page_components, page_entry, page_index, class_pages or {}, class_metadata)
 
         # Separate full-width components (hero, footer, nav) from card sections.
         # Card sections are wrapped in a <main> container with max-width for
@@ -3646,8 +3764,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         final_components: list[dict[str, Any]] = []
         main_children: list[dict[str, Any]] = []
         _FULL_WIDTH_CLASSES = {
-            "assistant-hero", "assistant-footer", "assistant-nav-header",
-            "ds-hero", "ds-footer", "ds-nav",
+            "assistant-hero",
+            "assistant-footer",
+            "assistant-nav-header",
+            "ds-hero",
+            "ds-footer",
+            "ds-nav",
         }
 
         def _is_full_width(comp: dict[str, Any]) -> bool:
@@ -3679,7 +3801,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             "frames": [{"component": wrapper}],
         }
 
-    def _append_section(self, model: dict[str, Any], page_name: str, section_component: dict[str, Any]) -> dict[str, Any]:
+    def _append_section(
+        self, model: dict[str, Any], page_name: str, section_component: dict[str, Any]
+    ) -> dict[str, Any]:
         pages = model.get("pages") if isinstance(model.get("pages"), list) else []
         if not pages:
             pages = _default_gui_model()["pages"]
@@ -3743,7 +3867,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         return self.get_system_prompt(class_info=class_info)
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
         prompt = prepared
@@ -3787,8 +3916,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         class_block = ""
         if class_metadata:
             class_block = (
-                "\n\n" + format_class_metadata_for_prompt(class_metadata)
-                + "\n\n" + gui_prompts.STATIC_COPY_RULES
+                "\n\n" + format_class_metadata_for_prompt(class_metadata) + "\n\n" + gui_prompts.STATIC_COPY_RULES
             )
         # Screenshots / mockups to reproduce, as data URLs (#643).
         images = kwargs.get("images") or ()
@@ -3800,14 +3928,16 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # top-level "domain" field in its output.
         domain = pick_domain(user_request)
         exemplars = block_exemplars(domain)
-        exemplars_block = "\n\n".join(
-            f"<!-- {name} -->\n{markup}" for name, markup in exemplars.items()
-        )
+        exemplars_block = "\n\n".join(f"<!-- {name} -->\n{markup}" for name, markup in exemplars.items())
 
         interactions_block = gui_prompts.interactions_block(bool(class_metadata))
 
         return domain, gui_prompts.complete_system_prompt(
-            domain, exemplars_block, interactions_block, class_block, mockup_block,
+            domain,
+            exemplars_block,
+            interactions_block,
+            class_block,
+            mockup_block,
         )
 
     def _build_system(
@@ -3851,36 +3981,28 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         left_out: list[str] = []
         for page in spec.get("pages", []):
             sections = [
-                sc for sc in page.get("sections", [])
+                sc
+                for sc in page.get("sections", [])
                 if isinstance(sc, dict)
                 and (
                     _clean_text(sc.get("html"))
-                    or (
-                        isinstance(sc.get("bind"), dict)
-                        and _clean_text((sc.get("bind") or {}).get("kind"))
-                    )
+                    or (isinstance(sc.get("bind"), dict) and _clean_text((sc.get("bind") or {}).get("kind")))
                 )
             ]
-            page["sections"] = [
-                sc for sc in sections if not _has_unusable_filter(sc.get("bind"), class_metadata)
-            ]
+            page["sections"] = [sc for sc in sections if not _has_unusable_filter(sc.get("bind"), class_metadata)]
             dropped = [sc for sc in sections if sc not in page["sections"]]
             if dropped:
-                left_out += [
-                    _clean_text(sc["bind"].get("title"), fallback="untitled") for sc in dropped
-                ]
+                left_out += [_clean_text(sc["bind"].get("title"), fallback="untitled") for sc in dropped]
                 logger.warning(
                     "[GUINoCode] %d metric card(s) left out of page %r: filter not on the class diagram",
-                    len(dropped), page.get("name"),
+                    len(dropped),
+                    page.get("name"),
                 )
 
         pages_spec = spec.get("pages") if isinstance(spec.get("pages"), list) else []
         project_name = spec.get("projectName", "App")
         pages_spec = [p for p in pages_spec if isinstance(p, dict)]
-        all_page_names = [
-            _sanitize_page_name(p.get("name"), fallback=f"Page{i}")
-            for i, p in enumerate(pages_spec, 1)
-        ]
+        all_page_names = [_sanitize_page_name(p.get("name"), fallback=f"Page{i}") for i, p in enumerate(pages_spec, 1)]
         page_index = _build_page_index(all_page_names)
         class_pages = _class_host_pages(pages_spec, page_index, class_metadata)
 
@@ -3909,9 +4031,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             llm_rules = _parse_llm_css(spec.get("css"))
             if llm_rules:
                 styles = styles + llm_rules
-                logger.info(
-                    "[GUINoCode] LLM stylesheet accepted (%d rules)", len(llm_rules)
-                )
+                logger.info("[GUINoCode] LLM stylesheet accepted (%d rules)", len(llm_rules))
         except Exception:
             logger.warning("[GUINoCode] LLM stylesheet parse failed", exc_info=True)
 
@@ -3962,8 +4082,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
     def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> dict[str, Any]:
         return self._error_response(
-            "Something went wrong while assembling that GUI — your current "
-            "screens are untouched. Please try again."
+            "Something went wrong while assembling that GUI — your current screens are untouched. Please try again."
         )
 
     def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> Any:
@@ -3976,8 +4095,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         class_block = ""
         if class_metadata:
             class_block = (
-                "\n\n" + format_class_metadata_for_prompt(class_metadata)
-                + "\n\n" + gui_prompts.STATIC_COPY_RULES
+                "\n\n" + format_class_metadata_for_prompt(class_metadata) + "\n\n" + gui_prompts.STATIC_COPY_RULES
             )
 
         model = _normalize_gui_model(current_model)
@@ -4011,7 +4129,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         return model, page_names, raw_request, prompt
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
         model, _, raw_request, prompt = prepared
@@ -4019,7 +4142,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # Modification → SMALL generation tier (latency-sensitive); the
         # batch schema rides the LARGE token budget for authored HTML.
         parsed = self.predict_structured(
-            user_prompt, GUIModificationBatchSpec, system_prompt=prompt,
+            user_prompt,
+            GUIModificationBatchSpec,
+            system_prompt=prompt,
             model=MODEL_GENERATION_SMALL,
         )
         operations = parsed.model_dump().get("operations") or []
@@ -4035,19 +4160,21 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 if isinstance(page, dict) and _clean_text(page.get("name"))
             ]
             model, message = self._apply_modification_spec(
-                model, op, page_names, class_metadata,
+                model,
+                op,
+                page_names,
+                class_metadata,
             )
             messages.append(message)
         if not messages:
             raise ValueError("empty modification batch")
-        combined = (
-            messages[0] if len(messages) == 1
-            else "\n".join(f"- {m}" for m in messages)
-        )
+        combined = messages[0] if len(messages) == 1 else "\n".join(f"- {m}" for m in messages)
         self._wire_model_safely(model, class_metadata)
         return model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, combined)
 
-    def _modification_failure_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> dict[str, Any]:
+    def _modification_failure_reply(
+        self, exc, user_request, current_model, *, prepared=None, **kwargs
+    ) -> dict[str, Any]:
         model, page_names = prepared[0], prepared[1]
         if isinstance(exc, ModelRefusal):
             logger.warning("[GUINoCode] generate_modification declined: %s", exc)
@@ -4085,7 +4212,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
     @staticmethod
     def _wire_model_safely(
-        model: dict[str, Any], class_metadata: list[dict[str, Any]] | None,
+        model: dict[str, Any],
+        class_metadata: list[dict[str, Any]] | None,
     ) -> None:
         """Wire links and buttons like generation does; never fails the edit."""
         try:
@@ -4119,7 +4247,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # section rename.
         m = re.search(
             r"rename\s+(?:the\s+)?(?:page\s+)?['\"]?(.+?)['\"]?\s+to\s+['\"]?(.+?)['\"]?$",
-            text, re.IGNORECASE,
+            text,
+            re.IGNORECASE,
         )
         if m:
             raw_old = _clean_text(m.group(1))
@@ -4137,7 +4266,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if matched_page is None:
                 # Fall back to a suffix match only when it is UNAMBIGUOUS.
                 suffix_matches = [
-                    page for page in model.get("pages", [])
+                    page
+                    for page in model.get("pages", [])
                     if isinstance(page, dict)
                     and _clean_text(page.get("name"))
                     and _clean_text(page.get("name")).lower().endswith(_old)
@@ -4148,9 +4278,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 old_name = _clean_text(matched_page.get("name"))
                 before = _route_table(model)
                 matched_page["name"] = new_name
-                matched_page["route_path"] = (
-                    f"/{re.sub(r'[^a-z0-9-]+', '-', new_name.lower()).strip('-') or 'page'}"
-                )
+                matched_page["route_path"] = f"/{re.sub(r'[^a-z0-9-]+', '-', new_name.lower()).strip('-') or 'page'}"
                 _retarget_links(model, before, matched_page, old_name)
                 return model, f"Renamed the **{old_name}** page to **{new_name}**."
             # Otherwise it may be a section rename — try that.
@@ -4230,7 +4358,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         return False
 
     def _recolor_section(
-        self, model: dict[str, Any], page_names: list[str], query: str, color: str,
+        self,
+        model: dict[str, Any],
+        page_names: list[str],
+        query: str,
+        color: str,
     ) -> bool:
         changed = False
         for page in model.get("pages", []):
@@ -4262,7 +4394,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             style["background-color"] = color
 
     def _reorder_section(
-        self, model: dict[str, Any], page_names: list[str], query: str, position: str,
+        self,
+        model: dict[str, Any],
+        page_names: list[str],
+        query: str,
+        position: str,
     ) -> bool:
         for page in model.get("pages", []):
             if not isinstance(page, dict):
@@ -4326,9 +4462,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 if isinstance(page, dict) and _clean_text(page.get("name")).lower() == page_name.lower():
                     old_name, before = _clean_text(page.get("name")), _route_table(model)
                     page["name"] = new_page_name
-                    page["route_path"] = (
-                        f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}"
-                    )
+                    page["route_path"] = f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}"
                     _retarget_links(model, before, page, old_name)
                     renamed = True
                     break
@@ -4336,10 +4470,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 return model, f"Renamed the **{page_name}** page to **{new_page_name}**."
             # Don't claim success when no page matched (a real source of
             # "it said it renamed but nothing changed" reports).
-            return model, (
-                f"I couldn't find a page named **{page_name}** to rename. "
-                "Your GUI is unchanged."
-            )
+            return model, (f"I couldn't find a page named **{page_name}** to rename. Your GUI is unchanged.")
 
         if operation == "add_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
@@ -4351,7 +4482,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             model.setdefault("pages", []).append(new_page)
             section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if section_spec:
-                model = self._append_section(model, new_page_name, _build_section_component(section_spec, class_metadata))
+                model = self._append_section(
+                    model, new_page_name, _build_section_component(section_spec, class_metadata)
+                )
             return model, f"Added a new page named **{new_page_name}**."
 
         if operation == "remove_page":
@@ -4377,8 +4510,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if query and new_title and self._rename_section(model, query, new_title):
                 return model, f"Renamed the **{query}** section to **{new_title}**."
             return model, (
-                f"I couldn't find a section matching **{query or 'that'}** to rename. "
-                "Your GUI is unchanged."
+                f"I couldn't find a section matching **{query or 'that'}** to rename. Your GUI is unchanged."
             )
 
         if operation == "recolor_section":
@@ -4387,8 +4519,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if query and color and self._recolor_section(model, page_names, query, color):
                 return model, f"Changed the **{query}** section color."
             return model, (
-                f"I couldn't find a section matching **{query or 'that'}** to recolor. "
-                "Your GUI is unchanged."
+                f"I couldn't find a section matching **{query or 'that'}** to recolor. Your GUI is unchanged."
             )
 
         if operation == "recolor_page":
@@ -4404,10 +4535,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             position = "top" if position in ("top", "up", "first", "start") else "bottom"
             if query and self._reorder_section(model, page_names, query, position):
                 return model, f"Moved the **{query}** section to the **{position}** of the page."
-            return model, (
-                f"I couldn't find a section matching **{query or 'that'}** to move. "
-                "Your GUI is unchanged."
-            )
+            return model, (f"I couldn't find a section matching **{query or 'that'}** to move. Your GUI is unchanged.")
 
         if operation == "edit_section":
             query = _clean_text(spec.get("sectionTitle"))
@@ -4422,10 +4550,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                         if _match_section(comp, query):
                             parent[idx] = replacement
                             return model, f"Updated the **{query}** section."
-            return model, (
-                f"I couldn't find a section matching **{query or 'that'}** to edit. "
-                "Your GUI is unchanged."
-            )
+            return model, (f"I couldn't find a section matching **{query or 'that'}** to edit. Your GUI is unchanged.")
 
         if operation == "remove_section":
             query = _clean_text(spec.get("sectionTitle"))
@@ -4433,8 +4558,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if removed:
                 return model, f"Removed the **{query}** section."
             return model, (
-                f"I couldn't find a section matching **{query or 'that'}** to remove. "
-                "Your GUI is unchanged."
+                f"I couldn't find a section matching **{query or 'that'}** to remove. Your GUI is unchanged."
             )
 
         # Default: append_section

@@ -50,10 +50,10 @@ F = TypeVar("F", bound=Callable[..., Any])
 # ---------------------------------------------------------------------------
 # Backoff schedule — bounded so a live chat never stalls for long.
 # ---------------------------------------------------------------------------
-MAX_ATTEMPTS = 4            # 1 initial try + up to 3 retries
-BASE_DELAY_SECONDS = 0.6    # first retry wait
-MAX_DELAY_SECONDS = 6.0     # per-attempt delay cap
-JITTER_SECONDS = 0.3        # +/- random jitter to avoid a synchronized thundering herd
+MAX_ATTEMPTS = 4  # 1 initial try + up to 3 retries
+BASE_DELAY_SECONDS = 0.6  # first retry wait
+MAX_DELAY_SECONDS = 6.0  # per-attempt delay cap
+JITTER_SECONDS = 0.3  # +/- random jitter to avoid a synchronized thundering herd
 # Worst case added latency: 0.6 + 1.2 + 2.4 (+ up to 0.9 jitter) ≈ 5s.
 
 
@@ -74,6 +74,7 @@ def _sdk_exception_types() -> tuple[type[BaseException], ...]:
     exc_types = []
     try:
         import openai
+
         exc_types += [
             openai.RateLimitError,
             openai.APITimeoutError,
@@ -84,6 +85,7 @@ def _sdk_exception_types() -> tuple[type[BaseException], ...]:
         pass
     try:
         import anthropic
+
         exc_types += [
             anthropic.RateLimitError,
             anthropic.APITimeoutError,
@@ -101,12 +103,14 @@ def _sdk_exception_types() -> tuple[type[BaseException], ...]:
 # :func:`_is_transient` would otherwise retry a depleted key — and under
 # concurrency, every in-flight request parking a worker on a backoff that can
 # never succeed is what wedged the box.
-_PERMANENT_ERROR_CODES = frozenset({
-    "insufficient_quota",
-    "invalid_api_key",
-    "account_deactivated",
-    "billing_hard_limit_reached",
-})
+_PERMANENT_ERROR_CODES = frozenset(
+    {
+        "insufficient_quota",
+        "invalid_api_key",
+        "account_deactivated",
+        "billing_hard_limit_reached",
+    }
+)
 
 
 def _permanent_error_code(exc: BaseException) -> str | None:
@@ -190,7 +194,9 @@ def with_retry(func: F, *, label: str = "llm_call") -> F:
                     # backoff budget and, under load, wedges the service.
                     logger.error(
                         "%s: permanent LLM error '%s' — failing fast (no retry): %s",
-                        label, permanent, exc,
+                        label,
+                        permanent,
+                        exc,
                     )
                     raise
                 if attempt >= MAX_ATTEMPTS or not _is_transient(exc):
@@ -199,7 +205,12 @@ def with_retry(func: F, *, label: str = "llm_call") -> F:
                 delay += random.uniform(0, JITTER_SECONDS)
                 logger.warning(
                     "%s: transient %s on attempt %d/%d (%s) — retrying in %.2fs",
-                    label, type(exc).__name__, attempt, MAX_ATTEMPTS, exc, delay,
+                    label,
+                    type(exc).__name__,
+                    attempt,
+                    MAX_ATTEMPTS,
+                    exc,
+                    delay,
                 )
                 time.sleep(delay)
 

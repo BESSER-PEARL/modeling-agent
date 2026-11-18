@@ -104,6 +104,7 @@ from .sugiyama import (
 # Convenience dispatcher
 # ---------------------------------------------------------------------------
 
+
 def apply_layout(
     spec: dict[str, Any],
     diagram_type: str,

@@ -226,10 +226,7 @@ class UnifiedClassification(BaseModel):
     )
     generator_type: _DETERMINISTIC_GENERATOR_TYPES | None = Field(
         default=None,
-        description=(
-            "REQUIRED when generation_route='deterministic'. Name of the "
-            "BESSER built-in generator to run."
-        ),
+        description=("REQUIRED when generation_route='deterministic'. Name of the BESSER built-in generator to run."),
     )
     refined_instructions: str | None = Field(
         default=None,
@@ -336,7 +333,9 @@ class UnifiedClassification(BaseModel):
         ),
     )
 
-    model_disposition: Literal["extend_existing", "replace_existing", "new_tab", "reuse_for_generation", "new_from_scratch"] | None = Field(
+    model_disposition: (
+        Literal["extend_existing", "replace_existing", "new_tab", "reuse_for_generation", "new_from_scratch"] | None
+    ) = Field(
         default=None,
         description=(
             "How the request relates to the EXISTING workspace model — judge "
@@ -399,7 +398,9 @@ class UnifiedClassification(BaseModel):
             "request. None when no question is pending."
         ),
     )
-    pending_flow_answer: Literal["replace", "keep", "new_tab", "auto", "llm", "confirm", "cancel", "other_answer"] | None = Field(
+    pending_flow_answer: (
+        Literal["replace", "keep", "new_tab", "auto", "llm", "confirm", "cancel", "other_answer"] | None
+    ) = Field(
         default=None,
         description=(
             "When pending_flow_action='answer': the VALID ANSWER the message "
@@ -420,8 +421,6 @@ class UnifiedClassification(BaseModel):
 # ---------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------
-
-
 
 
 def classify_message(
@@ -462,10 +461,17 @@ def classify_message(
     try:
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": _build_user_block(
-                request, history, recent_smart_gen, pending_flow,
-                remembered_target, conversation_language,
-            )},
+            {
+                "role": "user",
+                "content": _build_user_block(
+                    request,
+                    history,
+                    recent_smart_gen,
+                    pending_flow,
+                    remembered_target,
+                    conversation_language,
+                ),
+            },
         ]
         # Reasoning models (gpt-5* / o-series) burn hidden reasoning tokens
         # from the SAME completion budget. With only 800 tokens the visible
@@ -474,6 +480,7 @@ def classify_message(
         # budget for fast non-reasoning models like gpt-4o-mini.
         from llm import byok
         from llm.model_config import supports_custom_temperature
+
         classifier_model = getattr(llm_provider, "model_name", "") or ""
         cfg = get_current()
         if cfg is not None:
@@ -493,7 +500,9 @@ def classify_message(
         follow_up_kind = (remembered_target or {}).get("kind") if recent_smart_gen else None
         ctx = getattr(request, "context", None)
         return _post_validate(
-            result, message, follow_up_target_kind=follow_up_kind,
+            result,
+            message,
+            follow_up_target_kind=follow_up_kind,
             has_class_model=ctx is None or bool(_extract_class_names(ctx)),
             linked_repo_has_app=(getattr(ctx, "github_repo", None) or {}).get("has_code") is True,
         )
@@ -530,8 +539,7 @@ def _pending_flow_context(session: Any) -> dict | None:
                 return {
                     "kind": "destructive_confirm",
                     "question": (
-                        "This modification would delete most or all of the "
-                        "existing model — do you want to proceed?"
+                        "This modification would delete most or all of the existing model — do you want to proceed?"
                     ),
                     # 'confirm' maps to proceeding; 'replace' tolerated as a
                     # synonym by the handler.
@@ -547,17 +555,13 @@ def _pending_flow_context(session: Any) -> dict | None:
                     + ", or cancel?"
                 ),
                 "valid_answers": (
-                    ["replace", "keep", "new_tab", "cancel"] if _can_tab
-                    else ["replace", "keep", "cancel"]
+                    ["replace", "keep", "new_tab", "cancel"] if _can_tab else ["replace", "keep", "cancel"]
                 ),
             }
         if dialog.kind == pending_dialogs.SMART_GEN:
             return {
                 "kind": "smart_confirm",
-                "question": (
-                    "Do you want me to continue and run the Spec-Driven "
-                    "generator on your model?"
-                ),
+                "question": ("Do you want me to continue and run the Spec-Driven generator on your model?"),
                 "valid_answers": ["confirm", "cancel"],
             }
         if dialog.kind != pending_dialogs.GENERATOR:
@@ -566,10 +570,7 @@ def _pending_flow_context(session: Any) -> dict | None:
         if pending_gen == "_awaiting_selection":
             return {
                 "kind": "generator_menu",
-                "question": (
-                    "Which code generator should I run? (I listed the "
-                    "available options.)"
-                ),
+                "question": ("Which code generator should I run? (I listed the available options.)"),
                 "valid_answers": ["other_answer", "cancel"],
             }
         _gen_cfg = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
@@ -617,11 +618,7 @@ def get_or_classify(
     event_id = _current_event_id(session)
     cached_event_id = session.get(UNIFIED_CLASSIFICATION_EVENT_ID)
     cached_classification = session.get(UNIFIED_CLASSIFICATION)
-    if (
-        event_id is not None
-        and cached_event_id == event_id
-        and cached_classification is not None
-    ):
+    if event_id is not None and cached_event_id == event_id and cached_classification is not None:
         return cached_classification
 
     frontend_event = frontend_event_verdict(request)
@@ -638,7 +635,9 @@ def get_or_classify(
         _recent_smart = recent_smart_gen_for_project(session, 15 * 60) or repo_holds_app(session)
         _project_id = request_project_id(request)
         result = classify_message(
-            request, llm_provider, _recent_history(session, request),
+            request,
+            llm_provider,
+            _recent_history(session, request),
             recent_smart_gen=_recent_smart,
             pending_flow=_pending_flow,
             remembered_target=target_for_project(session, _project_id),
@@ -654,15 +653,20 @@ def get_or_classify(
 
 
 def _remember_stated_target_and_language(
-    session: Any, request: AssistantRequest, result: UnifiedClassification,
+    session: Any,
+    request: AssistantRequest,
+    result: UnifiedClassification,
     project_id: str | None,
 ) -> None:
     """Keep the target the user stated for this project and the language they
     write in. Never raises."""
     try:
         remember_target(
-            session, project_id, kind=result.target_kind,
-            description=result.target_description, architecture=result.architecture,
+            session,
+            project_id,
+            kind=result.target_kind,
+            description=result.target_description,
+            architecture=result.architecture,
         )
         # A quick-action click sends the button's English prompt: it says
         # nothing about the language the user writes in.
@@ -673,9 +677,7 @@ def _remember_stated_target_and_language(
         logger.debug("Remembering target/language failed", exc_info=True)
 
 
-def _log_classification(
-    request: AssistantRequest, result: UnifiedClassification
-) -> None:
+def _log_classification(request: AssistantRequest, result: UnifiedClassification) -> None:
     """One concise INFO line per real classification — the agent's routing
     decision. Makes "why did it route there?" answerable from the logs. Never raises."""
     try:
@@ -723,11 +725,7 @@ def _generate_button_guard(
     the agent built this project's class diagram from the user's own request.
     Any other context keeps the classifier's verdict."""
     message = re.sub(r"[\s.!]+$", "", (request.message or "").strip().lower())
-    if (
-        message != _GENERATE_BUTTON_PROMPT
-        or result.intent != "generation_intent"
-        or result.generation_route == "smart"
-    ):
+    if message != _GENERATE_BUTTON_PROMPT or result.intent != "generation_intent" or result.generation_route == "smart":
         return result
     from utilities.original_request import (
         original_request_for_project,
@@ -738,18 +736,21 @@ def _generate_button_guard(
         return result
     logger.warning(
         "Generate-button guard: %s/%s -> smart (agent-built model in this project)",
-        result.generation_route, result.generator_type,
+        result.generation_route,
+        result.generator_type,
     )
-    return result.model_copy(update={
-        "generation_route": "smart",
-        "generator_type": None,
-        "model_disposition": "reuse_for_generation",
-        # The user's original request rides along separately
-        # (generation_handler._original_for_smart_generation).
-        "refined_instructions": (result.refined_instructions or "").strip()
-        or "Build the application from the current class diagram.",
-        "reason": "Generate-button guard: post-build 'generate the application' -> smart",
-    })
+    return result.model_copy(
+        update={
+            "generation_route": "smart",
+            "generator_type": None,
+            "model_disposition": "reuse_for_generation",
+            # The user's original request rides along separately
+            # (generation_handler._original_for_smart_generation).
+            "refined_instructions": (result.refined_instructions or "").strip()
+            or "Build the application from the current class diagram.",
+            "reason": "Generate-button guard: post-build 'generate the application' -> smart",
+        }
+    )
 
 
 # ---------------------------------------------------------------------
@@ -801,7 +802,8 @@ def _history_lines(history: list | None) -> list:
 
 
 def _build_user_block(
-    request: AssistantRequest, history: list | None = None,
+    request: AssistantRequest,
+    history: list | None = None,
     recent_smart_gen: bool = False,
     pending_flow: dict | None = None,
     remembered_target: dict | None = None,
@@ -821,9 +823,7 @@ def _build_user_block(
         if remembered_target.get("architecture"):
             parts.append(f"architecture={remembered_target['architecture']!r}")
         lines.append("")
-        lines.append(
-            "REMEMBERED TARGET (stated earlier for this project): " + "; ".join(parts)
-        )
+        lines.append("REMEMBERED TARGET (stated earlier for this project): " + "; ".join(parts))
     if conversation_language:
         lines.append("")
         lines.append(f"CONVERSATION LANGUAGE: {conversation_language}")
@@ -832,10 +832,7 @@ def _build_user_block(
         # The assistant is awaiting a reply — see PENDING QUESTION HANDLING
         # in the system prompt.
         lines.append("")
-        lines.append(
-            "PENDING QUESTION (the assistant just asked this and is awaiting "
-            "a reply):"
-        )
+        lines.append("PENDING QUESTION (the assistant just asked this and is awaiting a reply):")
         lines.append(f"\u00ab{pending_flow.get('question', '')}\u00bb")
         lines.append(
             "VALID ANSWERS: "
@@ -885,9 +882,7 @@ def _build_user_block(
     # Full class-name list (up to 30) for the domain_mismatch judgement.
     class_names = _extract_class_names(ctx)
     if class_names:
-        summary_lines.append(
-            "- all class names: " + ", ".join(class_names[:30])
-        )
+        summary_lines.append("- all class names: " + ", ".join(class_names[:30]))
 
     if summary_lines:
         lines.append("")
@@ -899,8 +894,11 @@ def _build_user_block(
 # Sub-element types whose names are member rows, not top-level diagram
 # elements — excluded from the per-diagram name preview.
 _NAME_SKIP_TYPES = {
-    "ClassAttribute", "ClassMethod", "ClassOCLConstraint",
-    "ObjectAttribute", "ObjectMethod",
+    "ClassAttribute",
+    "ClassMethod",
+    "ClassOCLConstraint",
+    "ObjectAttribute",
+    "ObjectMethod",
 }
 
 # The diagram types worth surfacing to the classifier, with a human unit.
@@ -1024,13 +1022,13 @@ def _looks_like_unambiguous_deploy(lower_message: str) -> bool:
     mis-typed as ``generator_type='export'`` (structurally similar to
     "export the model") or dropped into the ``'other'`` (refusal) route.
     """
-    return any(w in lower_message for w in _DEPLOY_WORDS) and not any(
-        w in lower_message for w in _EXPORT_WORDS
-    )
+    return any(w in lower_message for w in _DEPLOY_WORDS) and not any(w in lower_message for w in _EXPORT_WORDS)
 
 
 def _post_validate(
-    result: UnifiedClassification, message: str = "", *,
+    result: UnifiedClassification,
+    message: str = "",
+    *,
     follow_up_target_kind: str | None = None,
     has_class_model: bool = True,
     linked_repo_has_app: bool = False,
@@ -1049,12 +1047,10 @@ def _post_validate(
     # returned decline_intent for exactly that message while setting
     # target_kind, so its own field is the signal. Web and backend targets
     # have built-in generators and keep the classifier's verdict.
-    if result.target_kind == "other" and (
-        result.intent == "decline_intent" or result.pending_flow_answer == "cancel"
-    ):
+    if result.target_kind == "other" and (result.intent == "decline_intent" or result.pending_flow_answer == "cancel"):
         logger.warning(
-            "decline_intent that names a non-web target; treating it as a "
-            "corrected %s request", "generation" if has_class_model else "create",
+            "decline_intent that names a non-web target; treating it as a corrected %s request",
+            "generation" if has_class_model else "create",
         )
         if not has_class_model:
             return _rebuilt(
@@ -1085,12 +1081,11 @@ def _post_validate(
     # on its classified intent. pending_flow_action='new_request' frees the
     # message from any pending question's answer gate.
     if result.intent != "generation_intent":
-        if _GITHUB_CONTINUE_VERB_RE.search(message or "") and (
-            _extract_github_reference(message or "") is not None
-        ):
+        if _GITHUB_CONTINUE_VERB_RE.search(message or "") and (_extract_github_reference(message or "") is not None):
             logger.warning(
                 "Continue-from-GitHub message classified as %s; rerouting to "
-                "generation_intent for the github-import guard", result.intent,
+                "generation_intent for the github-import guard",
+                result.intent,
             )
             return _rebuilt(
                 result,
@@ -1150,7 +1145,9 @@ def _post_validate(
             and re.search(r"\b(generate|create|build|make|design)\b", _low)
             and not re.search(
                 r"\b(web ?app|application|app\b|code|backend|frontend|"
-                r"django|sql|api)\b", _low)
+                r"django|sql|api)\b",
+                _low,
+            )
         ):
             logger.warning(
                 "Request asks for the GUI diagram, not code; rerouting "
@@ -1175,11 +1172,12 @@ def _post_validate(
             and re.search(r"\b(add|insert|remove|delete|rename)\b", _low)
             and not re.search(
                 r"\b(web ?app|application|code|backend|frontend|"
-                r"django|sql|api)\b", _low)
+                r"django|sql|api)\b",
+                _low,
+            )
         ):
             logger.warning(
-                "Request edits GUI pages, not code; rerouting "
-                "generation_intent -> modify_model_intent (GUI)"
+                "Request edits GUI pages, not code; rerouting generation_intent -> modify_model_intent (GUI)"
             )
             return _rebuilt(
                 result,
@@ -1214,10 +1212,7 @@ def _post_validate(
                     "Generate the requested code from the current model."
                 )
         if result.generation_route is None:
-            logger.warning(
-                "LLM returned generation_intent with no generation_route; "
-                "demoting to fallback_intent"
-            )
+            logger.warning("LLM returned generation_intent with no generation_route; demoting to fallback_intent")
             return _rebuilt(
                 result,
                 intent="fallback_intent",
@@ -1232,13 +1227,23 @@ def _post_validate(
             # smartdata AND doesn't also ask for something the template
             # can't do (those genuinely belong on the smart path).
             _smart_extras = (
-                "auth", "jwt", "oauth", "docker", "container", "migrat",
-                "rate limit", "middleware", "cors", "ci/cd", "role",
-                "permission", "login", "signup", "sign-in",
+                "auth",
+                "jwt",
+                "oauth",
+                "docker",
+                "container",
+                "migrat",
+                "rate limit",
+                "middleware",
+                "cors",
+                "ci/cd",
+                "role",
+                "permission",
+                "login",
+                "signup",
+                "sign-in",
             )
-            if re.search(r"\bsmart\s*data\b", lower_msg) and not any(
-                w in lower_msg for w in _smart_extras
-            ):
+            if re.search(r"\bsmart\s*data\b", lower_msg) and not any(w in lower_msg for w in _smart_extras):
                 logger.warning(
                     "LLM routed 'smartdata' request to smart via substring "
                     "confusion; correcting to deterministic/smartdata"
@@ -1256,21 +1261,17 @@ def _post_validate(
                     "synthesizing instructions from the user message"
                 )
                 result.refined_instructions = (
-                    (message or "").strip()
-                    or "Build a custom application from the current model."
-                )
+                    message or ""
+                ).strip() or "Build a custom application from the current model."
         elif result.generation_route == "deterministic":
             # Safety net: a DEPLOY-shaped message ("deploy this model",
             # "push this to prod") sometimes gets mis-typed as 'export'
             # (structurally similar to "export the model") or left with
             # generator_type=None (falls through to the generic menu).
             lower_msg = (message or "").lower()
-            if result.generator_type in (None, "export") and _looks_like_unambiguous_deploy(
-                lower_msg
-            ):
+            if result.generator_type in (None, "export") and _looks_like_unambiguous_deploy(lower_msg):
                 logger.warning(
-                    "LLM routed a deploy-shaped message to generator_type=%s; "
-                    "correcting to deploy",
+                    "LLM routed a deploy-shaped message to generator_type=%s; correcting to deploy",
                     result.generator_type,
                 )
                 result.generator_type = "deploy"
@@ -1285,10 +1286,7 @@ def _post_validate(
             # the 'deterministic' branch above.
             lower_msg = (message or "").lower()
             if _looks_like_unambiguous_deploy(lower_msg):
-                logger.warning(
-                    "LLM routed a deploy-shaped message to 'other'; "
-                    "correcting to deterministic/deploy"
-                )
+                logger.warning("LLM routed a deploy-shaped message to 'other'; correcting to deterministic/deploy")
                 result.generation_route = "deterministic"
                 result.generator_type = "deploy"
     return result
@@ -1331,8 +1329,7 @@ def _safe_fallback(reason: str) -> UnifiedClassification:
     # The "[classifier-error]" tag lets downstream adapters distinguish an
     # ERROR fallback (this function) from the LLM's deliberate
     # none-of-the-above verdict — see routing.guards.generation_route.
-    return UnifiedClassification(
-        intent="fallback_intent", reason=f"[classifier-error] {reason}")
+    return UnifiedClassification(intent="fallback_intent", reason=f"[classifier-error] {reason}")
 
 
 def _current_event_id(session: Any) -> str | None:

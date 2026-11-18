@@ -38,8 +38,7 @@ def layout_object_single(
     occupied = extract_occupied_rects(existing_model, "ObjectDiagram")
     center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
     center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
+    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
     spec["position"] = {"x": x, "y": y}
     return spec
 
@@ -78,9 +77,7 @@ def layout_object_system(
     occupied = extract_occupied_rects(existing_model, "ObjectDiagram")
 
     # --- Build lookup ---
-    obj_names: dict[str, dict[str, Any]] = {
-        o.get("objectName", ""): o for o in objects
-    }
+    obj_names: dict[str, dict[str, Any]] = {o.get("objectName", ""): o for o in objects}
     all_nodes = list(obj_names.keys())
 
     # --- Compute element sizes ---
@@ -151,7 +148,11 @@ def layout_object_system(
     # Object diagrams have no inheritance, so parent_of is empty
     parent_of: dict[str, str] = {}
     layers = _sugiyama_minimize_crossings(
-        layers, successors, predecessors, parent_of, num_sweeps=8,
+        layers,
+        successors,
+        predecessors,
+        parent_of,
+        num_sweeps=8,
     )
 
     # ================================================================
@@ -161,7 +162,10 @@ def layout_object_system(
     # parent_of and owner_of are empty dicts.
     owner_of: dict[str, str] = {}
     positions = _sugiyama_assign_coordinates(
-        layers, sizes, parent_of, owner_of,
+        layers,
+        sizes,
+        parent_of,
+        owner_of,
         default_size=(OBJECT_WIDTH, OBJECT_MIN_HEIGHT),
         successors=successors,
         predecessors=predecessors,
@@ -174,8 +178,11 @@ def layout_object_system(
             continue
         w, h = sizes.get(name, (OBJECT_WIDTH, OBJECT_MIN_HEIGHT))
         x, y = _find_free_position(
-            w, h, occupied,
-            preferred_x=px, preferred_y=py,
+            w,
+            h,
+            occupied,
+            preferred_x=px,
+            preferred_y=py,
             canvas_bounds=canvas_bounds,
         )
         spec["position"] = {"x": x, "y": y}
@@ -184,8 +191,10 @@ def layout_object_system(
     # --- Compute link directions ---
     _compute_edge_directions(
         links,
-        {name: (spec.get("position", {}), sizes.get(name, (OBJECT_WIDTH, OBJECT_MIN_HEIGHT)))
-         for name, spec in obj_names.items()},
+        {
+            name: (spec.get("position", {}), sizes.get(name, (OBJECT_WIDTH, OBJECT_MIN_HEIGHT)))
+            for name, spec in obj_names.items()
+        },
     )
 
     return system_spec
@@ -197,6 +206,7 @@ def layout_object_system(
 # positions and edge directions are computed by the existing Sugiyama code.
 # ---------------------------------------------------------------------------
 
+
 def layout_user_single(
     spec: dict[str, Any],
     existing_model: dict[str, Any] | None = None,
@@ -206,8 +216,7 @@ def layout_user_single(
     occupied = extract_occupied_rects(existing_model, "UserDiagram")
     center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
     center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
+    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
     spec["position"] = {"x": x, "y": y}
     return spec
 

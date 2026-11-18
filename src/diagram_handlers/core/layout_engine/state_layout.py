@@ -38,8 +38,7 @@ def layout_state_single(
     occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
     center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
     center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
+    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
     spec["position"] = {"x": x, "y": y}
     return spec
 
@@ -81,9 +80,7 @@ def layout_state_system(
     occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
 
     # --- Build state lookup ---
-    state_names: dict[str, dict[str, Any]] = {
-        s.get("stateName", ""): s for s in states
-    }
+    state_names: dict[str, dict[str, Any]] = {s.get("stateName", ""): s for s in states}
     all_nodes = list(state_names.keys())
 
     # --- Categorize states ---
@@ -140,8 +137,7 @@ def layout_state_system(
             (layer for n, layer in node_layer.items() if n not in final_states),
             default=0,
         )
-        final_layer = max(max(node_layer.values()) if node_layer else 0,
-                          non_final_max + 1)
+        final_layer = max(max(node_layer.values()) if node_layer else 0, non_final_max + 1)
         for name in final_states:
             if name in node_layer:
                 node_layer[name] = final_layer
@@ -159,7 +155,11 @@ def layout_state_system(
     # ================================================================
     # parent_of is empty for state machines (no inheritance hierarchy)
     layers = _sugiyama_minimize_crossings(
-        layers, successors, predecessors, parent_of={}, num_sweeps=8,
+        layers,
+        successors,
+        predecessors,
+        parent_of={},
+        num_sweeps=8,
     )
 
     # ================================================================
@@ -167,7 +167,10 @@ def layout_state_system(
     # ================================================================
     # parent_of and owner_of are empty for state machines
     positions = _sugiyama_assign_coordinates(
-        layers, sizes, parent_of={}, owner_of={},
+        layers,
+        sizes,
+        parent_of={},
+        owner_of={},
         default_size=(STATE_WIDTH, STATE_MIN_HEIGHT),
         successors=successors,
         predecessors=predecessors,
@@ -180,8 +183,11 @@ def layout_state_system(
             continue
         w, h = sizes.get(name, (STATE_WIDTH, STATE_MIN_HEIGHT))
         x, y = _find_free_position(
-            w, h, occupied,
-            preferred_x=px, preferred_y=py,
+            w,
+            h,
+            occupied,
+            preferred_x=px,
+            preferred_y=py,
             canvas_bounds=canvas_bounds,
         )
         spec["position"] = {"x": x, "y": y}
@@ -190,8 +196,10 @@ def layout_state_system(
     # --- Compute transition directions ---
     _compute_edge_directions(
         transitions,
-        {name: (spec.get("position", {}), sizes.get(name, (STATE_WIDTH, STATE_MIN_HEIGHT)))
-         for name, spec in state_names.items()},
+        {
+            name: (spec.get("position", {}), sizes.get(name, (STATE_WIDTH, STATE_MIN_HEIGHT)))
+            for name, spec in state_names.items()
+        },
     )
 
     return system_spec

@@ -99,11 +99,13 @@ class ConversationMemory:
             ):
                 compress_text, compress_count = self._extract_for_compress()
 
-            self._messages.append(_Message(
-                role=role,
-                content=content,
-                metadata=metadata,
-            ))
+            self._messages.append(
+                _Message(
+                    role=role,
+                    content=content,
+                    metadata=metadata,
+                )
+            )
             self._total_messages += 1
 
         # Run the summarizer outside the lock so it doesn't block other threads
@@ -133,10 +135,13 @@ class ConversationMemory:
                 content = turn["content"]
                 if turn["role"] == "assistant":
                     content = content[:MAX_ASSISTANT_MEMORY_CHARS]
-                self._messages.append(_Message(
-                    role=turn["role"], content=content,
-                    metadata={"source": "client_history"},
-                ))
+                self._messages.append(
+                    _Message(
+                        role=turn["role"],
+                        content=content,
+                        metadata={"source": "client_history"},
+                    )
+                )
             self._total_messages = len(self._messages)
             return self._total_messages
 
@@ -161,12 +166,12 @@ class ConversationMemory:
 
             # Prepend rolling summary as a system message
             if self._summary:
-                msgs.append({
-                    "role": "system",
-                    "content": (
-                        f"Previous conversation summary:\n{self._summary}"
-                    ),
-                })
+                msgs.append(
+                    {
+                        "role": "system",
+                        "content": (f"Previous conversation summary:\n{self._summary}"),
+                    }
+                )
 
             limit = max_messages or self._window_size
             recent = list(self._messages)[-limit:]
@@ -238,16 +243,14 @@ class ConversationMemory:
             # downstream prompt frames it honestly.
             snippet = text_to_summarize[:_DEFAULT_MAX_SUMMARY_LEN].strip()
             new_summary = (
-                "[Partial transcript — automatic summarization was unavailable "
-                "for these earlier turns]\n" + snippet
+                "[Partial transcript — automatic summarization was unavailable for these earlier turns]\n" + snippet
             )[:_DEFAULT_MAX_SUMMARY_LEN]
 
         # Store under lock (fast operation)
         with self._lock:
             self._summary = new_summary
         logger.info(
-            f"[Memory:{self.session_id}] Compressed {message_count} messages "
-            f"into summary ({len(new_summary)} chars)"
+            f"[Memory:{self.session_id}] Compressed {message_count} messages into summary ({len(new_summary)} chars)"
         )
 
     def clear(self) -> None:
@@ -270,10 +273,7 @@ class ConversationMemory:
                 "window_count": len(self._messages),
                 "has_summary": bool(self._summary),
                 "summary": self._summary[:200] if self._summary else "",
-                "recent_messages": [
-                    {"role": m.role, "content": m.content[:100]}
-                    for m in list(self._messages)[-5:]
-                ],
+                "recent_messages": [{"role": m.role, "content": m.content[:100]} for m in list(self._messages)[-5:]],
             }
 
 

@@ -30,7 +30,11 @@ def main() -> int:
         print("::error::pyright is not installed (pip install -r requirements-dev.txt).", file=sys.stderr)
         return 1
     result = subprocess.run(
-        [pyright, "--outputjson"], cwd=ROOT, capture_output=True, text=True, check=False,
+        [pyright, "--outputjson"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     # Exit 0: no errors, 1: errors found. Anything else (a crash, a config
     # error) means the project was not checked: never count that as few errors.

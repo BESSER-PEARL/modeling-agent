@@ -50,12 +50,15 @@ def _find_state_ids(elements: dict[str, Any], name: str | None) -> list[str]:
         return folded
     keyword = key.strip("()").strip().lower()
     return [
-        i for i, e in elements.items()
+        i
+        for i, e in elements.items()
         if isinstance(e, dict) and keyword in _PSEUDOSTATE_KEYWORDS.get(e.get("type"), ())
     ]
 
 
-def _name_transition_endpoints_in_changes(mods: list[dict[str, Any]], current_model: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _name_transition_endpoints_in_changes(
+    mods: list[dict[str, Any]], current_model: dict[str, Any] | None
+) -> list[dict[str, Any]]:
     """Also name an ``add_transition``'s endpoints where the v3 editor reads them.
 
     The production (v3) editor reads ``changes.source`` / ``changes.target`` and
@@ -90,7 +93,9 @@ def _name_transition_endpoints_in_changes(mods: list[dict[str, Any]], current_mo
     return mods
 
 
-def _resolve_transition_removals(mods: list[dict[str, Any]], current_model: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _resolve_transition_removals(
+    mods: list[dict[str, Any]], current_model: dict[str, Any] | None
+) -> list[dict[str, Any]]:
     """Turn transition removals into ``remove_transition`` ops keyed by id.
 
     The LLM removes a transition as ``remove_element`` naming its endpoints. The
@@ -106,7 +111,11 @@ def _resolve_transition_removals(mods: list[dict[str, Any]], current_model: dict
     out: list[dict[str, Any]] = []
     for mod in mods:
         target = (mod.get("target") or {}) if isinstance(mod, dict) else {}
-        if not isinstance(mod, dict) or mod.get("action") != "remove_element" or (target.get("stateName") or "").strip():
+        if (
+            not isinstance(mod, dict)
+            or mod.get("action") != "remove_element"
+            or (target.get("stateName") or "").strip()
+        ):
             out.append(mod)
             continue
         source, dest = target.get("sourceState"), target.get("targetState")
@@ -115,8 +124,10 @@ def _resolve_transition_removals(mods: list[dict[str, Any]], current_model: dict
             continue
         sources, dests = set(_find_state_ids(elements, source)), set(_find_state_ids(elements, dest))
         ids = [
-            rid for rid, rel in relationships.items()
-            if isinstance(rel, dict) and rel.get("type") == "StateTransition"
+            rid
+            for rid, rel in relationships.items()
+            if isinstance(rel, dict)
+            and rel.get("type") == "StateTransition"
             and (rel.get("source") or {}).get("element") in sources
             and (rel.get("target") or {}).get("element") in dests
         ]
@@ -141,11 +152,18 @@ class StateMachineHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return state_machine_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_single_element(
+        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs
+    ) -> tuple[str, str]:
         return self.get_system_prompt(), f"Create a state specification for: {user_request}"
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate a single state with structured outputs and deterministic positioning."""
 
@@ -235,7 +253,9 @@ class StateMachineHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
 
     def _validate_and_refine_state_machine(
-        self, spec: dict[str, Any], user_request: str,
+        self,
+        spec: dict[str, Any],
+        user_request: str,
     ) -> dict[str, Any]:
         """Validate a generated state machine and fix common issues.
 
@@ -265,8 +285,9 @@ class StateMachineHandler(BaseDiagramHandler):
                 valid_transitions.append(t)
             else:
                 logger.info(
-                    "[StateMachine] Validation: dropping transition with unknown "
-                    "endpoint(s): source=%r target=%r", src, tgt,
+                    "[StateMachine] Validation: dropping transition with unknown endpoint(s): source=%r target=%r",
+                    src,
+                    tgt,
                 )
         transitions = valid_transitions
 
@@ -279,51 +300,61 @@ class StateMachineHandler(BaseDiagramHandler):
             initial_name = "Initial"
             if initial_name in state_names:
                 initial_name = "InitialNode"
-            states.insert(0, {
-                "stateName": initial_name,
-                "stateType": "initial",
-                "entryAction": "",
-                "exitAction": "",
-                "doActivity": "",
-            })
+            states.insert(
+                0,
+                {
+                    "stateName": initial_name,
+                    "stateType": "initial",
+                    "entryAction": "",
+                    "exitAction": "",
+                    "doActivity": "",
+                },
+            )
             first_regular = next(
                 (s.get("stateName") for s in states if s.get("stateType") == "regular"),
                 None,
             )
             if first_regular:
-                transitions.insert(0, {
-                    "source": initial_name,
-                    "target": first_regular,
-                    "trigger": "start",
-                    "guard": "",
-                    "effect": "",
-                })
+                transitions.insert(
+                    0,
+                    {
+                        "source": initial_name,
+                        "target": first_regular,
+                        "trigger": "start",
+                        "guard": "",
+                        "effect": "",
+                    },
+                )
             logger.info("[StateMachine] Validation: added missing initial state")
 
         if not has_final:
             final_name = "Final"
             if final_name in state_names:
                 final_name = "FinalNode"
-            states.append({
-                "stateName": final_name,
-                "stateType": "final",
-                "entryAction": "",
-                "exitAction": "",
-                "doActivity": "",
-            })
+            states.append(
+                {
+                    "stateName": final_name,
+                    "stateType": "final",
+                    "entryAction": "",
+                    "exitAction": "",
+                    "doActivity": "",
+                }
+            )
             last_regular = None
             for s in reversed(states):
                 if s.get("stateType") == "regular":
                     last_regular = s.get("stateName")
                     break
             if last_regular:
-                transitions.append({
-                    "source": last_regular,
-                    "target": final_name,
-                    "trigger": "complete",
-                    "guard": "",
-                    "effect": "",
-                })
+                transitions.append(
+                    {
+                        "source": last_regular,
+                        "target": final_name,
+                        "trigger": "complete",
+                        "guard": "",
+                        "effect": "",
+                    }
+                )
             logger.info("[StateMachine] Validation: added missing final state")
 
         # Connect orphan regular states into the flow. An orphan has no
@@ -333,10 +364,12 @@ class StateMachineHandler(BaseDiagramHandler):
         sources = {t.get("source") for t in transitions}
         targets = {t.get("target") for t in transitions}
         initial_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "initial"), None,
+            (s.get("stateName") for s in states if s.get("stateType") == "initial"),
+            None,
         )
         final_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "final"), None,
+            (s.get("stateName") for s in states if s.get("stateType") == "final"),
+            None,
         )
         for s in states:
             if s.get("stateType", "regular") != "regular":
@@ -345,27 +378,32 @@ class StateMachineHandler(BaseDiagramHandler):
             if not name or name in sources or name in targets:
                 continue
             if initial_state and initial_state != name:
-                transitions.append({
-                    "source": initial_state,
-                    "target": name,
-                    "trigger": "",
-                    "guard": "",
-                    "effect": "",
-                })
+                transitions.append(
+                    {
+                        "source": initial_state,
+                        "target": name,
+                        "trigger": "",
+                        "guard": "",
+                        "effect": "",
+                    }
+                )
                 sources.add(initial_state)
                 targets.add(name)
             if final_state and final_state != name:
-                transitions.append({
-                    "source": name,
-                    "target": final_state,
-                    "trigger": "",
-                    "guard": "",
-                    "effect": "",
-                })
+                transitions.append(
+                    {
+                        "source": name,
+                        "target": final_state,
+                        "trigger": "",
+                        "guard": "",
+                        "effect": "",
+                    }
+                )
                 sources.add(name)
                 targets.add(final_state)
             logger.info(
-                "[StateMachine] Validation: connected orphan state %r into the flow", name,
+                "[StateMachine] Validation: connected orphan state %r into the flow",
+                name,
             )
 
         spec["states"] = states
@@ -381,7 +419,7 @@ class StateMachineHandler(BaseDiagramHandler):
             "stateType": "regular",
             "entryAction": "",
             "exitAction": "",
-            "doActivity": ""
+            "doActivity": "",
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -398,44 +436,14 @@ class StateMachineHandler(BaseDiagramHandler):
         fallback_system = {
             "systemName": "BasicStateMachine",
             "states": [
-                {
-                    "stateName": "Initial",
-                    "stateType": "initial",
-                    "entryAction": "",
-                    "exitAction": "",
-                    "doActivity": ""
-                },
-                {
-                    "stateName": "Active",
-                    "stateType": "regular",
-                    "entryAction": "",
-                    "exitAction": "",
-                    "doActivity": ""
-                },
-                {
-                    "stateName": "Final",
-                    "stateType": "final",
-                    "entryAction": "",
-                    "exitAction": "",
-                    "doActivity": ""
-                }
+                {"stateName": "Initial", "stateType": "initial", "entryAction": "", "exitAction": "", "doActivity": ""},
+                {"stateName": "Active", "stateType": "regular", "entryAction": "", "exitAction": "", "doActivity": ""},
+                {"stateName": "Final", "stateType": "final", "entryAction": "", "exitAction": "", "doActivity": ""},
             ],
             "transitions": [
-                {
-                    "source": "Initial",
-                    "target": "Active",
-                    "trigger": "start",
-                    "guard": "",
-                    "effect": ""
-                },
-                {
-                    "source": "Active",
-                    "target": "Final",
-                    "trigger": "end",
-                    "guard": "",
-                    "effect": ""
-                }
-            ]
+                {"source": "Initial", "target": "Active", "trigger": "start", "guard": "", "effect": ""},
+                {"source": "Active", "target": "Final", "trigger": "end", "guard": "", "effect": ""},
+            ],
         }
 
         # Apply deterministic layout so the fallback doesn't render at 0,0
@@ -482,27 +490,37 @@ class StateMachineHandler(BaseDiagramHandler):
     # Modification Support
     # ------------------------------------------------------------------
 
-    def _prepare_modification(self, user_request: str, current_model: dict[str, Any] = None, **kwargs) -> tuple[str, str]:
+    def _prepare_modification(
+        self, user_request: str, current_model: dict[str, Any] = None, **kwargs
+    ) -> tuple[str, str]:
         system_prompt = state_machine_prompts.MODIFY_SYSTEM_PROMPT_STATE_MACHINE
 
         # Build context from current model using centralized helper
-        context_block = ''
+        context_block = ""
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'StateMachineDiagram')
+            summary = detailed_model_summary(current_model, "StateMachineDiagram")
             if summary:
                 context_block = f"\n\n{summary}"
 
         return system_prompt, f"Modify the state machine: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         """Generate modifications for existing state machine elements."""
         system_prompt, user_prompt = prepared
         return self._execute_modification(
-            user_prompt, system_prompt, StateMachineModificationResponse,
+            user_prompt,
+            system_prompt,
+            StateMachineModificationResponse,
             post_processor=lambda mods: _name_transition_endpoints_in_changes(
-                _resolve_transition_removals(mods, current_model), current_model,
+                _resolve_transition_removals(mods, current_model),
+                current_model,
             ),
         )
 
@@ -512,8 +530,8 @@ class StateMachineHandler(BaseDiagramHandler):
             "modification": {
                 "action": "modify_state",
                 "target": {"stateName": "Unknown"},
-                "changes": {"name": "ModifiedState"}
+                "changes": {"name": "ModifiedState"},
             },
             "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*."
+            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*.",
         }

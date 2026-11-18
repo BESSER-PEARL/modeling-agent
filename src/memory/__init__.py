@@ -35,6 +35,7 @@ def memory_session_key(session: Any, request: Any | None = None) -> str:
             # Deferred import: memory must stay importable without the
             # protocol/BAF stack (pure unit tests).
             from protocol.adapters import parse_assistant_request
+
             parsed = parse_assistant_request(session)
             sid = getattr(parsed, "session_id", None)
         except Exception as exc:

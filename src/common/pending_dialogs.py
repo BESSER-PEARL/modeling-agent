@@ -159,6 +159,7 @@ def current(session: Any) -> PendingDialog | None:
 
 # ── One question per parallel plan ────────────────────────────────────
 
+
 class PlanDialog:
     """The dialog a parallel plan opened: its groups run in threads, and a
     second question would overwrite the first's slot or bury it."""

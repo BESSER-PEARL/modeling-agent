@@ -163,9 +163,7 @@ def build_trigger_smart_generator_payload(
     and rebuilding; without it the editor decides.
     """
     if classification.route != "smart":
-        raise ValueError(
-            "build_trigger_smart_generator_payload called with non-smart classification"
-        )
+        raise ValueError("build_trigger_smart_generator_payload called with non-smart classification")
     instructions = (classification.refined_instructions or "").strip()
     if not instructions:
         raise ValueError("smart classification has no refined_instructions")

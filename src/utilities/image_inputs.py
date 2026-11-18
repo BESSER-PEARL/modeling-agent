@@ -17,9 +17,7 @@ def openai_content(text: str, images: Sequence[str] = ()) -> str | list[dict[str
     """Chat Completions user content: the plain string without images."""
     if not images:
         return text
-    return [{"type": "text", "text": text}] + [
-        {"type": "image_url", "image_url": {"url": url}} for url in images
-    ]
+    return [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": url}} for url in images]
 
 
 def anthropic_content(text: str, images: Sequence[str] = ()) -> str | list[dict[str, Any]]:
@@ -30,10 +28,12 @@ def anthropic_content(text: str, images: Sequence[str] = ()) -> str | list[dict[
     for url in images:
         header, _, b64 = url.partition(",")
         media_type = header.removeprefix("data:").removesuffix(";base64")
-        blocks.append({
-            "type": "image",
-            "source": {"type": "base64", "media_type": media_type, "data": b64},
-        })
+        blocks.append(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": media_type, "data": b64},
+            }
+        )
     blocks.append({"type": "text", "text": text})
     return blocks
 

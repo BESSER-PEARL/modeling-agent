@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 # Structured error payloads
 # ------------------------------------------------------------------
 
+
 def _build_error_payload(operation: dict, error: Exception, error_code: str = "unknown") -> dict:
     """Build a structured error payload with recovery hints."""
     try:
@@ -90,6 +91,7 @@ def _clear_paused_plan_generation(session: Session) -> None:
 # Parallel operation dispatch helpers
 # ------------------------------------------------------------------
 
+
 def _can_run_parallel(operations: list[dict]) -> tuple[list[list[dict]], list[dict]]:
     """Split operations into parallel-safe groups.
 
@@ -110,10 +112,7 @@ def _can_run_parallel(operations: list[dict]) -> tuple[list[list[dict]], list[di
         independent_model_groups.setdefault(dt, []).append(op)
 
     all_types = set(independent_model_groups.keys())
-    has_dependency = any(
-        _DIAGRAM_DEPENDENCIES.get(dtype, set()) & all_types
-        for dtype in all_types
-    )
+    has_dependency = any(_DIAGRAM_DEPENDENCIES.get(dtype, set()) & all_types for dtype in all_types)
     if has_dependency:
         return [model_ops], gen_ops
 
@@ -123,6 +122,7 @@ def _can_run_parallel(operations: list[dict]) -> tuple[list[list[dict]], list[di
 # ------------------------------------------------------------------
 # Planned-operation dispatch
 # ------------------------------------------------------------------
+
 
 def execute_planned_operations(
     session: Session,
@@ -146,6 +146,7 @@ def execute_planned_operations(
     _llm_target = None
     try:
         from common.session_keys import UNIFIED_CLASSIFICATION
+
         _uc = session.get(UNIFIED_CLASSIFICATION)
         _llm_target = getattr(_uc, "target_diagram_type", None) if _uc is not None else None
     except Exception:
@@ -175,17 +176,18 @@ def execute_planned_operations(
     # user triggers generation explicitly afterwards. Explicit non-GUI plans
     # ("create X and generate django") have no GUINoCodeDiagram op, so their
     # generation is untouched and still runs.
-    _webapp_build = (
-        any(isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram" for op in operations)
-        and any(isinstance(op, dict) and op.get("type") == "generation" for op in operations)
-    )
+    _webapp_build = any(
+        isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram" for op in operations
+    ) and any(isinstance(op, dict) and op.get("type") == "generation" for op in operations)
     # The flag belongs to this plan: one left by an earlier web-app plan that
     # failed or was abandoned must not announce screens for this one.
     pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True if _webapp_build else None)
     if _webapp_build:
         gen_ops = []  # nothing auto-runs
-        logger.info("⏸️ [PlannedOps] Web-app build — stripped auto-generation; "
-                    "user will be asked to generate after the GUI is built")
+        logger.info(
+            "⏸️ [PlannedOps] Web-app build — stripped auto-generation; "
+            "user will be asked to generate after the GUI is built"
+        )
 
     # ── GENERALIZED PAUSE (every other generator) ────────────────────
     # A mixed "design X and generate Y" plan would auto-run generation the
@@ -206,8 +208,7 @@ def execute_planned_operations(
     )
     if _mixed_plan:
         _paused_op = next(
-            (op for op in gen_ops
-             if isinstance(op.get("generatorType"), str) and op.get("generatorType")),
+            (op for op in gen_ops if isinstance(op.get("generatorType"), str) and op.get("generatorType")),
             None,
         )
         if _paused_op is not None:
@@ -215,23 +216,22 @@ def execute_planned_operations(
                 logger.info(
                     "⏸️ [PlannedOps] Mixed plan carried %d generation ops — "
                     "stashing the first (%s); the user drives the rest explicitly",
-                    len(gen_ops), _paused_op.get("generatorType"),
+                    len(gen_ops),
+                    _paused_op.get("generatorType"),
                 )
-            _paused_config = (
-                _paused_op.get("config")
-                if isinstance(_paused_op.get("config"), dict) else {}
-            )
+            _paused_config = _paused_op.get("config") if isinstance(_paused_op.get("config"), dict) else {}
             pending_dialogs.put(session, PENDING_GENERATOR_TYPE, _paused_op["generatorType"])
-            pending_dialogs.put(session,
-                PENDING_GENERATOR_CONFIG, {**_paused_config, PLAN_GENERATION_CONFIRM_FLAG: True},
+            pending_dialogs.put(
+                session,
+                PENDING_GENERATOR_CONFIG,
+                {**_paused_config, PLAN_GENERATION_CONFIRM_FLAG: True},
             )
             gen_ops = []  # nothing auto-runs
             for group in model_groups:
                 for model_op in group:
                     model_op[PLAN_PAUSED_GENERATION_OP_KEY] = True
             logger.info(
-                "⏸️ [PlannedOps] Mixed modeling+generation plan — paused '%s' "
-                "generation until the user confirms",
+                "⏸️ [PlannedOps] Mixed modeling+generation plan — paused '%s' generation until the user confirms",
                 _paused_op["generatorType"],
             )
 
@@ -243,9 +243,7 @@ def execute_planned_operations(
 
     # ── Phase 1: Model operations ────────────────────────────────────
     if len(model_groups) > 1:
-        logger.info(
-            f"[PlannedOps] Running {len(model_groups)} independent model group(s) in parallel"
-        )
+        logger.info(f"[PlannedOps] Running {len(model_groups)} independent model group(s) in parallel")
 
         confirmation_triggered = False
         # (planned op, op to queue) whose question waits for the plan's one dialog.
@@ -256,16 +254,22 @@ def execute_planned_operations(
             for op in group:
                 try:
                     executed = execute_model_operation(
-                        session, working_request, op, default_mode=default_mode,
+                        session,
+                        working_request,
+                        op,
+                        default_mode=default_mode,
                     )
                     results.append((op, executed, None))
                 except Exception as exc:
                     results.append((op, None, exc))
             return results
 
-        with pending_dialogs.one_per_plan() as plan_dialog, concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(len(model_groups), 4),
-        ) as executor:
+        with (
+            pending_dialogs.one_per_plan() as plan_dialog,
+            concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(model_groups), 4),
+            ) as executor,
+        ):
             # Each group runs in a copy of this context: worker threads start
             # with an empty one and would lose the request's BYOK key.
             futures = {
@@ -314,7 +318,8 @@ def execute_planned_operations(
                     if isinstance(executed_target, str) and executed_target:
                         screens_built = screens_built or op.get("diagramType") == "GUINoCodeDiagram"
                         working_request = build_request_for_target(
-                            working_request, executed_target,
+                            working_request,
+                            executed_target,
                         )
 
         # Asked in plan order once the open dialog is answered.
@@ -331,7 +336,9 @@ def execute_planned_operations(
             step_counter -= len(queued)  # their steps were counted above
         elif confirmation_triggered or queued:
             _store_remaining_ops(
-                session, queued + gen_ops, request,
+                session,
+                queued + gen_ops,
+                request,
                 slots=(plan_dialog.slot,) if plan_dialog.slot else None,
             )
             logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
@@ -346,13 +353,13 @@ def execute_planned_operations(
 
             try:
                 executed_target = execute_model_operation(
-                    session, working_request, operation, default_mode=default_mode,
+                    session,
+                    working_request,
+                    operation,
+                    default_mode=default_mode,
                 )
                 if executed_target is None:
-                    remaining = (
-                        [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
-                        + gen_ops
-                    )
+                    remaining = [op for op in flat_model_ops[idx + 1 :] if isinstance(op, dict)] + gen_ops
                     _store_remaining_ops(session, remaining, request)
                     logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
                     return
@@ -422,7 +429,9 @@ def execute_planned_operations(
 
 
 def _store_remaining_ops(
-    session: Session, remaining: list[dict], request: AssistantRequest,
+    session: Session,
+    remaining: list[dict],
+    request: AssistantRequest,
     slots: tuple[str, ...] | None = None,
 ) -> None:
     """Persist remaining operations alongside a pending confirmation (the
@@ -434,10 +443,7 @@ def _store_remaining_ops(
     for key in slots or (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
         pending = pending_dialogs.get(session, key)
         if isinstance(pending, dict):
-            pending['remaining_operations'] = remaining
-            pending['original_message'] = request.message
+            pending["remaining_operations"] = remaining
+            pending["original_message"] = request.message
             pending_dialogs.put(session, key, pending)
-            logger.info(
-                f"[PlannedOps] Stored {len(remaining)} remaining operation(s) "
-                f"alongside {key}"
-            )
+            logger.info(f"[PlannedOps] Stored {len(remaining)} remaining operation(s) alongside {key}")

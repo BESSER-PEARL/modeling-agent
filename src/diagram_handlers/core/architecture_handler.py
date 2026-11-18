@@ -86,7 +86,10 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         return inject_complete_system(system_spec, tag, self._build_system_message(system_spec))
 
     def _prepare_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        **kwargs,
     ) -> tuple[dict[str, Any], str]:
         tag = self.get_diagram_type()
         # Passed explicitly: handlers are singletons shared by every session.
@@ -103,11 +106,19 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         return elements, f"Modify the {self._LABEL}: {user_request}{context_block}"
 
     def _build_modification(
-        self, user_request: str, current_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        current_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         elements, user_prompt = prepared
         result = self._execute_modification(
-            user_prompt, self._MODIFY_SYSTEM_PROMPT, self._MODIFICATION_SCHEMA, elements=elements,
+            user_prompt,
+            self._MODIFY_SYSTEM_PROMPT,
+            self._MODIFICATION_SCHEMA,
+            elements=elements,
         )
         return self._validate_mod_refs(result, elements)
 
@@ -119,12 +130,20 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
 
     # No LLM call: a single-element request gets a starter diagram.
     def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        **kwargs,
     ) -> str:
         return self.extract_name_from_request(user_request, self._STARTER_DEFAULT_NAME)
 
     def _build_single_element(
-        self, user_request: str, existing_model: dict[str, Any] = None, *, prepared=None, **kwargs,
+        self,
+        user_request: str,
+        existing_model: dict[str, Any] = None,
+        *,
+        prepared=None,
+        **kwargs,
     ) -> dict[str, Any]:
         return self._starter_element(prepared)
 

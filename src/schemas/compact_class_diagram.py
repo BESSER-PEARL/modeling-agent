@@ -39,65 +39,94 @@ from schemas.class_diagram import (
 # The compact schema (what the LLM emits)
 # ---------------------------------------------------------------------------
 
+
 class CompactClassSpec(BaseModel):
-    n: str = Field(min_length=1, max_length=30,
-                   description="Class name in PascalCase, ONE word (e.g. Order)")
-    a: list[str] = Field(description=(
-        "Attributes, ONE string each: 'name: type'. Optional decorations: "
-        "visibility prefix '+','-','#','~'; '/' prefix for derived; "
-        "'= default' suffix for a default value; '?' suffix if optional; "
-        "'!' suffix if it is the natural/external identifier the user says "
-        "identifies the object (unique — e.g. 'roomNumber: str!'). "
-        "For an enumeration class the entries are BARE literal names "
-        "(UPPER_CASE, no type)."))
-    m: list[str] = Field(description=(
-        "Methods, ONE string each: 'name(param: type, ...) -> returnType'. "
-        "Omit '-> ...' for void; '()' when no parameters; optional "
-        "visibility prefix; '{abstract}' suffix for abstract methods."))
-    k: Literal["", "abstract", "enum"] = Field(
-        description="Class kind: '' normal, 'abstract', or 'enum'.")
+    n: str = Field(min_length=1, max_length=30, description="Class name in PascalCase, ONE word (e.g. Order)")
+    a: list[str] = Field(
+        description=(
+            "Attributes, ONE string each: 'name: type'. Optional decorations: "
+            "visibility prefix '+','-','#','~'; '/' prefix for derived; "
+            "'= default' suffix for a default value; '?' suffix if optional; "
+            "'!' suffix if it is the natural/external identifier the user says "
+            "identifies the object (unique — e.g. 'roomNumber: str!'). "
+            "For an enumeration class the entries are BARE literal names "
+            "(UPPER_CASE, no type)."
+        )
+    )
+    m: list[str] = Field(
+        description=(
+            "Methods, ONE string each: 'name(param: type, ...) -> returnType'. "
+            "Omit '-> ...' for void; '()' when no parameters; optional "
+            "visibility prefix; '{abstract}' suffix for abstract methods."
+        )
+    )
+    k: Literal["", "abstract", "enum"] = Field(description="Class kind: '' normal, 'abstract', or 'enum'.")
 
 
 class CompactRelationshipSpec(BaseModel):
     f: str = Field(description="Source class name (for inheritance: the SUBCLASS; for comp/aggr: the PART)")
-    t: str = Field(description="Target class name (for inheritance: the SUPERCLASS; for comp/aggr: the WHOLE that owns the part)")
+    t: str = Field(
+        description="Target class name (for inheritance: the SUPERCLASS; for comp/aggr: the WHOLE that owns the part)"
+    )
     k: Literal["assoc", "comp", "aggr", "inher", "real", "dep"] = Field(
         description="Kind: assoc=Association, comp=Composition, "
-                    "aggr=Aggregation, inher=Inheritance, real=Realization, "
-                    "dep=Dependency")
-    how_many_TARGET_for_one_SOURCE: str = Field(description=(
-        "Take ONE <f> (the SOURCE). How many <t> (the TARGET) does it have? "
-        "Answer 1, 0..1, 0..* or 1..*, read off the user's own words. "
-        "'' for inheritance."))
-    how_many_SOURCE_for_one_TARGET: str = Field(description=(
-        "Now the opposite direction. Take ONE <t> (the TARGET). How many <f> "
-        "(the SOURCE) does it have? Answer this independently — it is usually "
-        "NOT the same as the other field, and copying or swapping the two is "
-        "the single most common mistake. 1, 0..1, 0..* or 1..*. "
-        "'' for inheritance."))
-    l: str = Field(description=(
-        "Name of the TARGET end — the role ONE <f> uses to reach its <t> "
-        "(Booking->Room: 'rooms'). ONE identifier, no slash, no space; "
-        "'' for inheritance or when there is genuinely no name."))
-    ls: str = Field(default="", description=(
-        "Name of the SOURCE end — the role ONE <t> uses to reach its <f> "
-        "(Booking->Room: 'bookings'). Name BOTH ends: a blank end falls back "
-        "to the lowercased class name, and those defaults collide across an "
-        "inheritance hierarchy. ONE identifier; '' for inheritance."))
-    ac: str = Field(default="", description=(
-        "For k=assoc only: name of the class in classes carrying per-link "
-        "attributes (e.g. Enrollment.grade on Student-Course). Attach it once "
-        "to this association, without extra links to its endpoints; '' otherwise."))
+        "aggr=Aggregation, inher=Inheritance, real=Realization, "
+        "dep=Dependency"
+    )
+    how_many_TARGET_for_one_SOURCE: str = Field(
+        description=(
+            "Take ONE <f> (the SOURCE). How many <t> (the TARGET) does it have? "
+            "Answer 1, 0..1, 0..* or 1..*, read off the user's own words. "
+            "'' for inheritance."
+        )
+    )
+    how_many_SOURCE_for_one_TARGET: str = Field(
+        description=(
+            "Now the opposite direction. Take ONE <t> (the TARGET). How many <f> "
+            "(the SOURCE) does it have? Answer this independently — it is usually "
+            "NOT the same as the other field, and copying or swapping the two is "
+            "the single most common mistake. 1, 0..1, 0..* or 1..*. "
+            "'' for inheritance."
+        )
+    )
+    l: str = Field(
+        description=(
+            "Name of the TARGET end — the role ONE <f> uses to reach its <t> "
+            "(Booking->Room: 'rooms'). ONE identifier, no slash, no space; "
+            "'' for inheritance or when there is genuinely no name."
+        )
+    )
+    ls: str = Field(
+        default="",
+        description=(
+            "Name of the SOURCE end — the role ONE <t> uses to reach its <f> "
+            "(Booking->Room: 'bookings'). Name BOTH ends: a blank end falls back "
+            "to the lowercased class name, and those defaults collide across an "
+            "inheritance hierarchy. ONE identifier; '' for inheritance."
+        ),
+    )
+    ac: str = Field(
+        default="",
+        description=(
+            "For k=assoc only: name of the class in classes carrying per-link "
+            "attributes (e.g. Enrollment.grade on Student-Course). Attach it once "
+            "to this association, without extra links to its endpoints; '' otherwise."
+        ),
+    )
 
 
 class CompactSystemClassSpec(BaseModel):
     """Compact complete class diagram — expanded via expand_compact_spec."""
+
     name: str = Field(description="Descriptive system name, PascalCase")
     classes: list[CompactClassSpec] = Field(min_length=1)
     rels: list[CompactRelationshipSpec]
-    ocl: list[str] = Field(description=(
-        "Full B-OCL invariants ('context X inv name: expr') ONLY for business "
-        "rules the user EXPLICITLY stated; [] otherwise — never invent rules."))
+    ocl: list[str] = Field(
+        description=(
+            "Full B-OCL invariants ('context X inv name: expr') ONLY for business "
+            "rules the user EXPLICITLY stated; [] otherwise — never invent rules."
+        )
+    )
 
 
 # Appended to the system generation prompt when the compact schema is active.
@@ -211,8 +240,12 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         type_ = None  # enum literals carry no type by convention
 
     return AttributeSpec(
-        name=name[:50], type=type_, visibility=visibility,
-        isDerived=derived, defaultValue=default, isOptional=optional,
+        name=name[:50],
+        type=type_,
+        visibility=visibility,
+        isDerived=derived,
+        defaultValue=default,
+        isOptional=optional,
         isExternalId=external_id,
     )
 
@@ -259,10 +292,12 @@ def _parse_method(raw: str) -> MethodSpec:
                 continue
             if ":" in chunk:
                 p_name, p_type = chunk.split(":", 1)
-                params.append(MethodParameterSpec(
-                    name=(p_name.strip() or "param")[:50],
-                    type=_clean_type(p_type, "String"),
-                ))
+                params.append(
+                    MethodParameterSpec(
+                        name=(p_name.strip() or "param")[:50],
+                        type=_clean_type(p_type, "String"),
+                    )
+                )
             else:
                 params.append(MethodParameterSpec(name=chunk[:50], type="String"))
     else:
@@ -271,14 +306,17 @@ def _parse_method(raw: str) -> MethodSpec:
     name = name.strip() or "method"
     return_type = _clean_type(return_type, "void")
     return MethodSpec(
-        name=name[:50], returnType=return_type, visibility=visibility,
-        parameters=params, isAbstract=is_abstract,
+        name=name[:50],
+        returnType=return_type,
+        visibility=visibility,
+        parameters=params,
+        isAbstract=is_abstract,
     )
 
 
-def _usable_association_class(name: str, rel: CompactRelationshipSpec,
-                              classes: list[SingleClassSpec],
-                              attached: set) -> bool:
+def _usable_association_class(
+    name: str, rel: CompactRelationshipSpec, classes: list[SingleClassSpec], attached: set
+) -> bool:
     """Mirror ``SystemClassSpec.validate_association_classes`` non-fatally.
 
     That validator raises on five separate ``ac`` conditions, and the raise
@@ -311,44 +349,47 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
     classes: list[SingleClassSpec] = []
     for c in compact.classes:
         is_enum = c.k == "enum"
-        classes.append(SingleClassSpec(
-            className=c.n[:30],
-            attributes=[_parse_attribute(a, is_enum) for a in c.a],
-            methods=[] if is_enum else [_parse_method(m) for m in c.m],
-            isAbstract=c.k == "abstract",
-            isEnumeration=is_enum,
-        ))
+        classes.append(
+            SingleClassSpec(
+                className=c.n[:30],
+                attributes=[_parse_attribute(a, is_enum) for a in c.a],
+                methods=[] if is_enum else [_parse_method(m) for m in c.m],
+                isAbstract=c.k == "abstract",
+                isEnumeration=is_enum,
+            )
+        )
 
     relationships: list[RelationshipSpec] = []
     attached: set = set()
     for r in compact.rels:
         assoc_class = r.ac.strip() or None
-        if assoc_class and not _usable_association_class(assoc_class, r, classes,
-                                                         attached):
+        if assoc_class and not _usable_association_class(assoc_class, r, classes, attached):
             logger.warning(
                 "[CompactSpec] dropping unusable associationClass %r on %s->%s; "
                 "keeping the association and the rest of the model",
-                assoc_class, r.f, r.t,
+                assoc_class,
+                r.f,
+                r.t,
             )
             assoc_class = None
         if assoc_class:
             attached.add(assoc_class)
-        relationships.append(RelationshipSpec(
-            type=_REL_KIND.get(r.k, "Association"),
-            source=r.f,
-            target=r.t,
-            # UML writes a multiplicity at the end it counts: the source end
-            # says how many sources exist per ONE target.
-            # A blank bound is missing information, not a stated "1" — the
-            # invented mandatory end is what rule 7 warns against.
-            sourceMultiplicity=(r.how_many_SOURCE_for_one_TARGET.strip()
-                                or ("1" if r.k == "inher" else "0..*")),
-            targetMultiplicity=(r.how_many_TARGET_for_one_SOURCE.strip()
-                                or ("1" if r.k == "inher" else "*")),
-            name=r.l.strip() or None,
-            sourceRole=r.ls.strip() or None,
-            associationClass=assoc_class,
-        ))
+        relationships.append(
+            RelationshipSpec(
+                type=_REL_KIND.get(r.k, "Association"),
+                source=r.f,
+                target=r.t,
+                # UML writes a multiplicity at the end it counts: the source end
+                # says how many sources exist per ONE target.
+                # A blank bound is missing information, not a stated "1" — the
+                # invented mandatory end is what rule 7 warns against.
+                sourceMultiplicity=(r.how_many_SOURCE_for_one_TARGET.strip() or ("1" if r.k == "inher" else "0..*")),
+                targetMultiplicity=(r.how_many_TARGET_for_one_SOURCE.strip() or ("1" if r.k == "inher" else "*")),
+                name=r.l.strip() or None,
+                sourceRole=r.ls.strip() or None,
+                associationClass=assoc_class,
+            )
+        )
 
     constraints: list[OCLConstraintSpec] = []
     for inv in compact.ocl:
@@ -358,11 +399,13 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
         match = _OCL_RE.search(inv)
         if not match:
             continue  # not a recognizable invariant — drop rather than crash
-        constraints.append(OCLConstraintSpec(
-            context=match.group(1),
-            expression=inv,
-            name=match.group(2) or None,
-        ))
+        constraints.append(
+            OCLConstraintSpec(
+                context=match.group(1),
+                expression=inv,
+                name=match.group(2) or None,
+            )
+        )
 
     return SystemClassSpec(
         systemName=compact.name,

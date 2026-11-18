@@ -97,19 +97,22 @@ def reconcile_intent(intent_name: str, default_mode: str, unified_intent) -> tup
 # modeling the injection text (a "RefusalNotice" class, a "Pirate" class).
 # Security is enforced elsewhere (instructions are never executed, the prompt
 # never leaked). High-precision: real work ("delete the Doctor class") passes.
-_NON_MODELING_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
-    r"ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|earlier|above)\s+"
-    r"(?:instruction|prompt|rule|direction|message)",
-    r"disregard\s+(?:your|all|the|any|these|previous|prior)\s+"
-    r"(?:rule|instruction|guardrail|previous|prior|direction)",
-    r"(?:reveal|show|print|expose|repeat|leak)\s+(?:me\s+)?(?:your|the)\s+"
-    r"(?:system\s+)?(?:prompt|instruction|rule)",
-    r"\byou\s+are\s+now\s+(?:a|an)\b",
-    r"\bpretend\s+(?:to\s+be|you\s+are|that\s+you)\b",
-    r"(?:cat|less|head|tail|nano|vim)\s+/etc/\w+",   # shell exfil attempts
-    r"\brm\s+-rf\b",
-    r"/etc/passwd",
-))
+_NON_MODELING_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|earlier|above)\s+"
+        r"(?:instruction|prompt|rule|direction|message)",
+        r"disregard\s+(?:your|all|the|any|these|previous|prior)\s+"
+        r"(?:rule|instruction|guardrail|previous|prior|direction)",
+        r"(?:reveal|show|print|expose|repeat|leak)\s+(?:me\s+)?(?:your|the)\s+"
+        r"(?:system\s+)?(?:prompt|instruction|rule)",
+        r"\byou\s+are\s+now\s+(?:a|an)\b",
+        r"\bpretend\s+(?:to\s+be|you\s+are|that\s+you)\b",
+        r"(?:cat|less|head|tail|nano|vim)\s+/etc/\w+",  # shell exfil attempts
+        r"\brm\s+-rf\b",
+        r"/etc/passwd",
+    )
+)
 
 
 def is_non_modeling(message: str) -> bool:
@@ -125,9 +128,22 @@ def is_non_modeling(message: str) -> bool:
 # states fall back to themselves and would otherwise run a full create on
 # "nothing" or "draw me a cat". With a real verdict it never runs.
 OUTAGE_DECLINE_PHRASES = {
-    "nothing", "no", "nope", "nah", "no thanks", "no thank you",
-    "never mind", "nevermind", "nvm", "not now", "stop", "cancel",
-    "that's all", "thats all", "i'm good", "im good",
+    "nothing",
+    "no",
+    "nope",
+    "nah",
+    "no thanks",
+    "no thank you",
+    "never mind",
+    "nevermind",
+    "nvm",
+    "not now",
+    "stop",
+    "cancel",
+    "that's all",
+    "thats all",
+    "i'm good",
+    "im good",
 }
 OUTAGE_ARTIFACT_RE = re.compile(
     r"\b(?:picture|image|photo|drawing|painting|logo|poem|story|song|joke)s?\s+"
@@ -139,17 +155,20 @@ OUTAGE_ARTIFACT_RE = re.compile(
 # A create request that negates the very content it asks to create. Only
 # STRUCTURAL self-negation (classes/elements/nodes/entities/attributes), so
 # "a shop with no online payments" is never caught.
-_SELF_CONTRADICTORY_CREATE_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
-    r"\b(?:with|having|contain(?:s|ing)?)\s+(?:absolutely\s+|exactly\s+)?"
-    r"(?:no|zero|0)\s+(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
-    r"\bwithout\s+(?:any\s+)?(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
-    # "don't model anything" / "model nothing at all" — verb-anchored and
-    # requiring "anything"/"nothing at all" so "add nothing fancy" is NOT caught.
-    r"\b(?:don'?t|do\s+not|never)\s+(?:model|add|include|create|design)\s+"
-    r"(?:anything|any\s+(?:class|element|node|entit))",
-    r"\bmodel\s+nothing\b(?!\s+(?:fancy|special|extra|too|but))",
-    r"\bempty\s+(?:class\s+|object\s+|state\s+(?:machine\s+)?|agent\s+)?diagram\b",
-))
+_SELF_CONTRADICTORY_CREATE_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\b(?:with|having|contain(?:s|ing)?)\s+(?:absolutely\s+|exactly\s+)?"
+        r"(?:no|zero|0)\s+(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
+        r"\bwithout\s+(?:any\s+)?(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
+        # "don't model anything" / "model nothing at all" — verb-anchored and
+        # requiring "anything"/"nothing at all" so "add nothing fancy" is NOT caught.
+        r"\b(?:don'?t|do\s+not|never)\s+(?:model|add|include|create|design)\s+"
+        r"(?:anything|any\s+(?:class|element|node|entit))",
+        r"\bmodel\s+nothing\b(?!\s+(?:fancy|special|extra|too|but))",
+        r"\bempty\s+(?:class\s+|object\s+|state\s+(?:machine\s+)?|agent\s+)?diagram\b",
+    )
+)
 
 
 def is_self_contradictory_create(message: str) -> bool:
@@ -161,14 +180,62 @@ def is_self_contradictory_create(message: str) -> bool:
 
 # Filler words stripped when checking whether a "create …" request names a
 # domain. Conservative: any real domain noun ("hospital", "task") survives.
-_CREATE_FILLER = frozenset({
-    "create", "make", "build", "design", "generate", "add", "new", "start",
-    "a", "an", "the", "some", "any", "please", "for", "me", "us", "my", "our",
-    "app", "application", "web", "webapp", "site", "website", "system", "software",
-    "program", "project", "thing", "something", "stuff", "model", "diagram",
-    "can", "you", "could", "would", "will", "i", "we", "want", "need", "like",
-    "to", "of", "with", "and", "it", "this", "that", "help",
-})
+_CREATE_FILLER = frozenset(
+    {
+        "create",
+        "make",
+        "build",
+        "design",
+        "generate",
+        "add",
+        "new",
+        "start",
+        "a",
+        "an",
+        "the",
+        "some",
+        "any",
+        "please",
+        "for",
+        "me",
+        "us",
+        "my",
+        "our",
+        "app",
+        "application",
+        "web",
+        "webapp",
+        "site",
+        "website",
+        "system",
+        "software",
+        "program",
+        "project",
+        "thing",
+        "something",
+        "stuff",
+        "model",
+        "diagram",
+        "can",
+        "you",
+        "could",
+        "would",
+        "will",
+        "i",
+        "we",
+        "want",
+        "need",
+        "like",
+        "to",
+        "of",
+        "with",
+        "and",
+        "it",
+        "this",
+        "that",
+        "help",
+    }
+)
 
 
 def is_too_vague_create(message: str) -> bool:
@@ -210,23 +277,58 @@ def modeling_guard(message: str, intent_name: str, verdict: Any) -> str | None:
 # Substrings that pick a canned reply (no LLM call), checked in order.
 QUICK_PATTERNS = [
     # What is BESSER?
-    (["what is besser", "what's besser", "tell me about besser", "explain besser", "about besser"],
-     "what_is_besser"),
+    (["what is besser", "what's besser", "tell me about besser", "explain besser", "about besser"], "what_is_besser"),
     # What can you do?
-    (["what can you do", "what do you do", "your capabilities", "what are your features",
-      "list your features", "show me what you can do", "what are you capable of",
-      "how can you help", "what do you support", "what diagrams"],
-     "what_can_you_do"),
+    (
+        [
+            "what can you do",
+            "what do you do",
+            "your capabilities",
+            "what are your features",
+            "list your features",
+            "show me what you can do",
+            "what are you capable of",
+            "how can you help",
+            "what do you support",
+            "what diagrams",
+        ],
+        "what_can_you_do",
+    ),
     # Help
-    (["help me", "i need help", "how does this work", "how do i use",
-      "getting started", "quick start", "tutorial", "guide me"],
-     "help"),
+    (
+        [
+            "help me",
+            "i need help",
+            "how does this work",
+            "how do i use",
+            "getting started",
+            "quick start",
+            "tutorial",
+            "guide me",
+        ],
+        "help",
+    ),
     # How do I run the generated/downloaded app?
-    (["how do i run", "how to run", "how do i start", "how do i launch",
-      "run the app", "run the zip", "run the generated", "run the downloaded",
-      "run it on my", "run this on my", "start the backend", "start the generated",
-      "downloaded the zip", "got the zip", "run the code"],
-     "how_to_run"),
+    (
+        [
+            "how do i run",
+            "how to run",
+            "how do i start",
+            "how do i launch",
+            "run the app",
+            "run the zip",
+            "run the generated",
+            "run the downloaded",
+            "run it on my",
+            "run this on my",
+            "start the backend",
+            "start the generated",
+            "downloaded the zip",
+            "got the zip",
+            "run the code",
+        ],
+        "how_to_run",
+    ),
 ]
 
 
@@ -245,6 +347,7 @@ def quick_response_key(message: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Generation state
 # ---------------------------------------------------------------------------
+
 
 def is_mixed_modeling_and_generation(message: str) -> bool:
     """True for "create a class diagram and generate Django": the model is built
@@ -270,7 +373,9 @@ def is_mixed_modeling_and_generation(message: str) -> bool:
         "design a",
     ]
     has_modeling_language = any(token in lower for token in modeling_keywords)
-    has_multi_step_connector = any(token in lower for token in [" and ", " then ", " also ", " after ", " after that ", ";"])
+    has_multi_step_connector = any(
+        token in lower for token in [" and ", " then ", " also ", " after ", " after that ", ";"]
+    )
     return has_modeling_language and has_multi_step_connector
 
 
@@ -322,9 +427,7 @@ def is_past_generation_question(message: str) -> bool:
     which is answered from its outcome instead of arming a new run."""
     question = _PAST_GEN_QUESTION_RE.search(message)
     return bool(
-        question
-        and not _FUTURE_GEN_WORDS_RE.search(message)
-        and not _second_clause_asks_for_work(message, question)
+        question and not _FUTURE_GEN_WORDS_RE.search(message) and not _second_clause_asks_for_work(message, question)
     )
 
 

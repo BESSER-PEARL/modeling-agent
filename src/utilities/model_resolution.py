@@ -13,7 +13,8 @@ from utilities.model_context import is_diagram_nontrivial
 
 
 def resolve_target_model(
-    request: AssistantRequest, target_diagram_type: str,
+    request: AssistantRequest,
+    target_diagram_type: str,
 ) -> dict[str, Any] | None:
     """Find the best available model for *target_diagram_type* in the request context.
 
@@ -57,10 +58,7 @@ def resolve_target_model(
     # type makes callers believe that target already exists (e.g. a new
     # AgentDiagram requested while viewing a ClassDiagram would trigger a
     # replace/keep prompt for a diagram the user never had).
-    active_type = (
-        getattr(request.context, "active_diagram_type", None)
-        or getattr(request, "diagram_type", None)
-    )
+    active_type = getattr(request.context, "active_diagram_type", None) or getattr(request, "diagram_type", None)
     if active_type == target_diagram_type and isinstance(request.current_model, dict):
         return request.current_model
     return None

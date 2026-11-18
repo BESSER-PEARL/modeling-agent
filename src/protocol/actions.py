@@ -61,7 +61,10 @@ def inject_element(element: dict[str, Any], diagram_type: str, message: str) -> 
 
 
 def inject_complete_system(
-    system_spec: dict[str, Any], diagram_type: str, message: str, **fields: Any,
+    system_spec: dict[str, Any],
+    diagram_type: str,
+    message: str,
+    **fields: Any,
 ) -> dict[str, Any]:
     """A whole diagram injected from a system spec."""
     return {

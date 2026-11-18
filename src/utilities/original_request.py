@@ -18,7 +18,9 @@ def request_project_id(request):
 
 
 def remember_original_request(session, message, project_id):
-    message = validate_message_length((message or "").strip(), label="The combined original specification and follow-up requests")
+    message = validate_message_length(
+        (message or "").strip(), label="The combined original specification and follow-up requests"
+    )
     session.set(ORIGINAL_APP_REQUEST, message)
     session.set(ORIGINAL_APP_REQUEST_PROJECT_ID, project_id)
 
@@ -38,8 +40,10 @@ def clear_original_request(session):
 
 
 def snapshot_original_request(session):
-    return {"message": session.get(ORIGINAL_APP_REQUEST) or "",
-            "project_id": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID)}
+    return {
+        "message": session.get(ORIGINAL_APP_REQUEST) or "",
+        "project_id": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID),
+    }
 
 
 def restore_original_request(session, snapshot):
@@ -55,8 +59,11 @@ def remember_target(session, project_id, *, kind=None, description=None, archite
         return
     previous = target_for_project(session, project_id) or {}
     if kind in _TARGET_KINDS:
-        previous = {"architecture": previous.get("architecture"), "kind": kind,
-                    "description": (description or "").strip()[:120]}
+        previous = {
+            "architecture": previous.get("architecture"),
+            "kind": kind,
+            "description": (description or "").strip()[:120],
+        }
     if architecture and architecture.strip():
         previous = {**previous, "architecture": architecture.strip()[:60]}
     if not previous:

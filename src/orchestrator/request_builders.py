@@ -23,7 +23,9 @@ def build_request_for_target(
 ) -> AssistantRequest:
     """Build a new AssistantRequest re-targeted to *target_diagram_type*."""
     resolved_diagram_id = target_diagram_id or resolve_diagram_id(base_request, target_diagram_type)
-    resolved_model = target_model if isinstance(target_model, dict) else resolve_target_model(base_request, target_diagram_type)
+    resolved_model = (
+        target_model if isinstance(target_model, dict) else resolve_target_model(base_request, target_diagram_type)
+    )
 
     context = WorkspaceContext(
         active_diagram_type=target_diagram_type,
@@ -75,7 +77,11 @@ def build_generation_request(
     config = config or {}
     override_message = message_override.strip() if isinstance(message_override, str) else ""
     if override_message:
-        message = override_message if detect_generator_type(override_message) else f"generate {generator_type} {override_message}"
+        message = (
+            override_message
+            if detect_generator_type(override_message)
+            else f"generate {generator_type} {override_message}"
+        )
     else:
         inline_config: list[str] = []
         for key, value in config.items():

@@ -65,8 +65,7 @@ def _claude_rejects_sampling(name: str) -> bool:
     if not match:
         return False
     family, major, minor = match.group(1), int(match.group(2) or 0), int(match.group(3) or 0)
-    return (family in ("fable", "mythos") or major >= 5
-            or (family == "opus" and (major, minor) >= (4, 7)))
+    return family in ("fable", "mythos") or major >= 5 or (family == "opus" and (major, minor) >= (4, 7))
 
 
 def supports_custom_temperature(model: str) -> bool:

@@ -38,91 +38,135 @@ class AgentSettings(BaseSettings):
     # Defaults are final values, not raw text, so they are not parsed again.
     # No protected namespace: the model tiers are named ``model_*``.
     model_config = SettingsConfigDict(
-        case_sensitive=True, extra="ignore", validate_default=False,
-        protected_namespaces=())
+        case_sensitive=True, extra="ignore", validate_default=False, protected_namespaces=()
+    )
 
     # -- Container config.yaml (rendered by app.container_config) ---------------
     openai_api_key: SecretStr = Field(
-        SecretStr(""), validation_alias="OPENAI_API_KEY",
-        description="Server OpenAI key, written to config.yaml as nlp.openai.api_key.")
+        SecretStr(""),
+        validation_alias="OPENAI_API_KEY",
+        description="Server OpenAI key, written to config.yaml as nlp.openai.api_key.",
+    )
     ws_origin: Annotated[str, BeforeValidator(lambda v: v or "https://editor.besser-pearl.org")] = Field(
-        "https://editor.besser-pearl.org", validation_alias="BESSER_AGENT_WS_ORIGIN",
-        description="First allowed browser origin in config.yaml (blank: the default).")
+        "https://editor.besser-pearl.org",
+        validation_alias="BESSER_AGENT_WS_ORIGIN",
+        description="First allowed browser origin in config.yaml (blank: the default).",
+    )
     ws_origin_alt: Annotated[str, BeforeValidator(lambda v: v or "https://experimental.besser-pearl.org")] = Field(
-        "https://experimental.besser-pearl.org", validation_alias="BESSER_AGENT_WS_ORIGIN_ALT",
-        description="Second allowed browser origin in config.yaml (blank: the default).")
+        "https://experimental.besser-pearl.org",
+        validation_alias="BESSER_AGENT_WS_ORIGIN_ALT",
+        description="Second allowed browser origin in config.yaml (blank: the default).",
+    )
 
     # -- Model tiers (read at import by llm.model_config; blank is the default) ---
     model_classifier: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
-        "CLASSIFIER", "gpt-6-luna", "Unified classifier, planner, repair, summaries, help.")
+        "CLASSIFIER", "gpt-6-luna", "Unified classifier, planner, repair, summaries, help."
+    )
     model_generation_large: Annotated[str, _stripped_or("gpt-5-mini")] = _model(
-        "GENERATION_LARGE", "gpt-5-mini", "Complete-system generation of the larger diagram types.")
+        "GENERATION_LARGE", "gpt-5-mini", "Complete-system generation of the larger diagram types."
+    )
     model_generation_gui: Annotated[str, _stripped_or("gpt-6-sol")] = _model(
-        "GENERATION_GUI", "gpt-6-sol", "GUI complete-system generation.")
+        "GENERATION_GUI", "gpt-6-sol", "GUI complete-system generation."
+    )
     model_generation_small: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
-        "GENERATION_SMALL", "gpt-6-luna", "Single-element and modification calls.")
+        "GENERATION_SMALL", "gpt-6-luna", "Single-element and modification calls."
+    )
     model_reasoning: Annotated[str, _stripped_or("gpt-5-mini")] = _model(
-        "REASONING", "gpt-5-mini", "Free-text reasoning pass of two-pass generation.")
-    model_vision: Annotated[str, _stripped_or("gpt-4o")] = _model(
-        "VISION", "gpt-4o", "File-conversion vision calls.")
+        "REASONING", "gpt-5-mini", "Free-text reasoning pass of two-pass generation."
+    )
+    model_vision: Annotated[str, _stripped_or("gpt-4o")] = _model("VISION", "gpt-4o", "File-conversion vision calls.")
     model_embeddings: Annotated[str, _stripped_or("text-embedding-3-small")] = _model(
-        "EMBEDDINGS", "text-embedding-3-small", "RAG embeddings.")
+        "EMBEDDINGS", "text-embedding-3-small", "RAG embeddings."
+    )
     model_reasoning_effort: Annotated[str, _stripped_or("low")] = _model(
-        "REASONING_EFFORT", "low", "reasoning_effort sent to reasoning models.")
+        "REASONING_EFFORT", "low", "reasoning_effort sent to reasoning models."
+    )
 
     # -- LLM routing and cost ------------------------------------------------------
     model_catalog: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
-        "", validation_alias="BESSER_MODEL_CATALOG",
-        description="Path to the deployment's model catalog; read once per process.")
+        "",
+        validation_alias="BESSER_MODEL_CATALOG",
+        description="Path to the deployment's model catalog; read once per process.",
+    )
     allow_custom_base_url: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
-        False, validation_alias="BESSER_AGENT_ALLOW_CUSTOM_BASE_URL",
-        description="Let a BYOK request name its own API base URL (1, true, yes, on). Read per request.")
+        False,
+        validation_alias="BESSER_AGENT_ALLOW_CUSTOM_BASE_URL",
+        description="Let a BYOK request name its own API base URL (1, true, yes, on). Read per request.",
+    )
     openai_base_url: Annotated[str | None, BeforeValidator(lambda v: v or None)] = Field(
-        None, validation_alias="OPENAI_BASE_URL",
-        description="Endpoint of the shared OpenAI client, for per-route pricing (blank: none). Read per call.")
+        None,
+        validation_alias="OPENAI_BASE_URL",
+        description="Endpoint of the shared OpenAI client, for per-route pricing (blank: none). Read per call.",
+    )
     # Text: float() at import, as before, so a malformed value fails there.
     cost_log_interval: str = Field(
-        "600", validation_alias="BESSER_AGENT_COST_LOG_INTERVAL",
-        description="Seconds between the token/cost INFO lines (blank or 0: off). Read at import.")
+        "600",
+        validation_alias="BESSER_AGENT_COST_LOG_INTERVAL",
+        description="Seconds between the token/cost INFO lines (blank or 0: off). Read at import.",
+    )
 
     # -- Features and diagnostics ----------------------------------------------
     compact_spec: Annotated[bool, BeforeValidator(lambda v: v != "0")] = Field(
-        True, validation_alias="BESSER_AGENT_COMPACT_SPEC",
-        description="Compact class-diagram spec schema; off only for exactly '0'. Read at import.")
+        True,
+        validation_alias="BESSER_AGENT_COMPACT_SPEC",
+        description="Compact class-diagram spec schema; off only for exactly '0'. Read at import.",
+    )
     stt_language: Annotated[str | None, BeforeValidator(lambda v: str(v).strip() or None)] = Field(
-        None, validation_alias="BESSER_AGENT_STT_LANGUAGE",
-        description="Pins speech-to-text to a language (blank: auto-detect). Read at startup.")
+        None,
+        validation_alias="BESSER_AGENT_STT_LANGUAGE",
+        description="Pins speech-to-text to a language (blank: auto-detect). Read at startup.",
+    )
     backend_url: str = Field(
-        "http://localhost:3001", validation_alias="BESSER_BACKEND_URL",
-        description="BESSER backend base URL for the opt-in study telemetry. Read per event.")
+        "http://localhost:3001",
+        validation_alias="BESSER_BACKEND_URL",
+        description="BESSER backend base URL for the opt-in study telemetry. Read per event.",
+    )
     local_token: SecretStr = Field(
-        SecretStr(""), validation_alias="BESSER_LOCAL_TOKEN",
+        SecretStr(""),
+        validation_alias="BESSER_LOCAL_TOKEN",
         description="Desktop app's per-launch token: required on the WebSocket handshake (?token=) and "
-        "/health, sent to the backend as X-BESSER-Local-Token (blank: no check). Read per connection.")
+        "/health, sent to the backend as X-BESSER-Local-Token (blank: no check). Read per connection.",
+    )
     log_prompts: Annotated[bool, _one_of("1", "true", "yes")] = Field(
-        False, validation_alias="LOG_PROMPTS",
-        description="Log full LLM prompts at INFO (1, true, yes). Read at import.")
+        False,
+        validation_alias="LOG_PROMPTS",
+        description="Log full LLM prompts at INFO (1, true, yes). Read at import.",
+    )
 
     # -- Assistant engine: the user's installed AI CLI (llm.cli_engine) ----------
     llm_provider: Annotated[str, BeforeValidator(lambda v: str(v).strip().lower())] = Field(
-        "", validation_alias="BESSER_LLM_PROVIDER",
-        description="claude-code or codex: answer through that installed CLI (else API keys). Read per call.")
+        "",
+        validation_alias="BESSER_LLM_PROVIDER",
+        description="claude-code or codex: answer through that installed CLI (else API keys). Read per call.",
+    )
     llm_model: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
-        "", validation_alias="BESSER_LLM_MODEL",
-        description="Model the CLI engine uses for every call (blank: the CLI's default). Read per call.")
+        "",
+        validation_alias="BESSER_LLM_MODEL",
+        description="Model the CLI engine uses for every call (blank: the CLI's default). Read per call.",
+    )
     llm_small_model: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
-        "", validation_alias="BESSER_LLM_SMALL_MODEL",
-        description="Model the CLI engine uses for routing and edits (blank: BESSER_LLM_MODEL). Read per call.")
+        "",
+        validation_alias="BESSER_LLM_SMALL_MODEL",
+        description="Model the CLI engine uses for routing and edits (blank: BESSER_LLM_MODEL). Read per call.",
+    )
     llm_cli_path: Annotated[str, BeforeValidator(lambda v: str(v).strip())] = Field(
-        "", validation_alias="BESSER_LLM_CLI_PATH",
-        description="Path of the CLI engine's executable (blank: claude / codex on PATH). Read per call.")
+        "",
+        validation_alias="BESSER_LLM_CLI_PATH",
+        description="Path of the CLI engine's executable (blank: claude / codex on PATH). Read per call.",
+    )
     # Text: parsed where it is used (a bad value falls back to 300).
     llm_cli_timeout: str = Field(
-        "300", validation_alias="BESSER_LLM_CLI_TIMEOUT",
-        description="Seconds a CLI engine call may take before it is stopped. Read per call.")
+        "300",
+        validation_alias="BESSER_LLM_CLI_TIMEOUT",
+        description="Seconds a CLI engine call may take before it is stopped. Read per call.",
+    )
     enable_claude_code_provider: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
-        False, validation_alias="BESSER_ENABLE_CLAUDE_CODE_PROVIDER",
-        description="Feature flag: allow the claude-code engine (1, true, yes, on). Read per call.")
+        False,
+        validation_alias="BESSER_ENABLE_CLAUDE_CODE_PROVIDER",
+        description="Feature flag: allow the claude-code engine (1, true, yes, on). Read per call.",
+    )
     enable_codex_provider: Annotated[bool, _one_of("1", "true", "yes", "on")] = Field(
-        False, validation_alias="BESSER_ENABLE_CODEX_PROVIDER",
-        description="Feature flag: allow the codex engine (1, true, yes, on). Read per call.")
+        False,
+        validation_alias="BESSER_ENABLE_CODEX_PROVIDER",
+        description="Feature flag: allow the codex engine (1, true, yes, on). Read per call.",
+    )

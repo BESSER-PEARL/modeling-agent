@@ -47,6 +47,7 @@ def _requested_diagram_type(session: Session, request: AssistantRequest) -> str 
         return None
     try:
         from llm.provider import get_provider
+
         return get_or_classify(session, request, get_provider()).target_diagram_type
     except Exception:
         logger.warning("[FileConversion] No classifier verdict for the message", exc_info=True)
@@ -64,6 +65,7 @@ def _vision_predict():
     """The vision call for this request, or None when no key can serve it:
     the user's key when its provider has an image model, else the server's."""
     from llm.provider import get_provider
+
     provider = get_provider()
     if provider is None or not (byok.active_vision_model() or ctx.openai_api_key):
         return None
@@ -90,12 +92,16 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
     if len(attachments) > MAX_ATTACHMENTS:
         logger.warning(
             "[FileConversion] %d attachments — processing first %d only",
-            len(attachments), MAX_ATTACHMENTS,
+            len(attachments),
+            MAX_ATTACHMENTS,
         )
-        reply_payload(session, assistant_message(
-            f"You attached {len(attachments)} files — I'll process the first "
-            f"{MAX_ATTACHMENTS} to stay responsive. Send the rest in a follow-up.",
-        ))
+        reply_payload(
+            session,
+            assistant_message(
+                f"You attached {len(attachments)} files — I'll process the first "
+                f"{MAX_ATTACHMENTS} to stay responsive. Send the rest in a follow-up.",
+            ),
+        )
         attachments = attachments[:MAX_ATTACHMENTS]
 
     requested_type = _requested_diagram_type(session, request)
@@ -106,11 +112,15 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
         if len(attachment.content_b64 or "") > MAX_FILE_B64_CHARS:
             logger.warning(
                 "[FileConversion] Skipping oversized attachment %s (%d b64 chars)",
-                attachment.filename, len(attachment.content_b64 or ""),
+                attachment.filename,
+                len(attachment.content_b64 or ""),
             )
-            reply_payload(session, assistant_message(
-                f"Skipped **{attachment.filename}** — it's too large to process.",
-            ))
+            reply_payload(
+                session,
+                assistant_message(
+                    f"Skipped **{attachment.filename}** — it's too large to process.",
+                ),
+            )
             continue
         logger.info(
             f"[FileConversion] Processing attachment: {attachment.filename} "
@@ -152,9 +162,9 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
                 target_diagram_type=target_diagram_type,
                 existing_summary=summary,
                 pending_data={
-                    'message': attachment.filename,
-                    'diagram_type': target_diagram_type,
-                    'precomputed_payload': result,
+                    "message": attachment.filename,
+                    "diagram_type": target_diagram_type,
+                    "precomputed_payload": result,
                 },
                 source_description=f"I extracted a {target_diagram_type} from '{attachment.filename}'",
             )
@@ -167,10 +177,12 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
     if mockups:
         if awaiting_answer:
             # One pending question at a time: the GUI would ask its own.
-            reply_payload(session, assistant_message(
-                "Once you've answered, send the screenshot again and I'll "
-                "build the GUI from it.",
-            ))
+            reply_payload(
+                session,
+                assistant_message(
+                    "Once you've answered, send the screenshot again and I'll build the GUI from it.",
+                ),
+            )
         else:
             # The normal GUI creation path: same replace/keep question, class
             # diagram binding and progress as a typed request.

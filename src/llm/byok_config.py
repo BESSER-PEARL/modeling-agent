@@ -26,17 +26,12 @@ class BYOKConfig:
     def redacted(self) -> str:
         """A log-safe description that never reveals the key."""
         base = f", base_url={self.base_url}" if self.base_url else ""
-        return (
-            f"BYOK(provider={self.provider}, model={self.model or '<default>'}"
-            f"{base}, key=(redacted))"
-        )
+        return f"BYOK(provider={self.provider}, model={self.model or '<default>'}{base}, key=(redacted))"
 
 
 # Holds the active per-request BYOK config, or ``None`` when the request
 # uses the shared server LLM. Read by the routing call sites.
-current_byok: contextvars.ContextVar[BYOKConfig | None] = contextvars.ContextVar(
-    "current_byok", default=None
-)
+current_byok: contextvars.ContextVar[BYOKConfig | None] = contextvars.ContextVar("current_byok", default=None)
 
 
 def get_current() -> BYOKConfig | None:

@@ -29,19 +29,14 @@ def continue_generating_prompt(artifact: str = "web app") -> str:
 # Closing line of a plain modeling reply (a model built or a GUI laid out with
 # no generation asked for). The assistant helps with the modeling; it does not
 # propose generating the application (BESSER-PEARL/BESSER#747).
-REFINE_MODEL_PROMPT = (
-    "You can now review the model on the canvas or tell me what to refine."
-)
+REFINE_MODEL_PROMPT = "You can now review the model on the canvas or tell me what to refine."
 
 # The same closing line for a reply that built screens (the GUI diagram).
-REFINE_SCREENS_PROMPT = (
-    "You can now review the screens on the canvas or tell me what to refine."
-)
+REFINE_SCREENS_PROMPT = "You can now review the screens on the canvas or tell me what to refine."
 
 
 DECLINE_ACK = (
-    "No problem — I'm here whenever you'd like to build or change something. "
-    "Just tell me what you have in mind."
+    "No problem — I'm here whenever you'd like to build or change something. Just tell me what you have in mind."
 )
 
 OUT_OF_SCOPE_REDIRECT = (
@@ -92,6 +87,5 @@ META_ANSWER = (
 # wrote that request and lists the open issues itself, so this neither repeats
 # them nor asks the user to rephrase.
 AUTO_FIX_UNFIXED = (
-    "The diagram is unchanged. You can fix these issues on the canvas, or tell "
-    "me how you'd like them resolved."
+    "The diagram is unchanged. You can fix these issues on the canvas, or tell me how you'd like them resolved."
 )

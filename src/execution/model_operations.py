@@ -88,6 +88,7 @@ class Deferred(NamedTuple):
     *operation* is what to queue; a destructive modify carries its computed
     change under :data:`_QUEUED_DESTRUCTIVE` so asking later costs no LLM call.
     """
+
     operation: dict[str, Any]
 
 
@@ -233,7 +234,9 @@ def _elements_from_result(
 
 
 def _record_created_model_in_snapshot(
-    context: Any, diagram_type: str, result_payload: dict[str, Any],
+    context: Any,
+    diagram_type: str,
+    result_payload: dict[str, Any],
 ) -> bool:
     """Make an in-turn creation visible to a later generate step in the same plan.
 
@@ -269,10 +272,7 @@ def _record_created_model_in_snapshot(
         snapshot["diagrams"] = diagrams
 
     existing = diagrams.get(diagram_type)
-    existing_entries = (
-        existing if isinstance(existing, list)
-        else ([existing] if existing is not None else [])
-    )
+    existing_entries = existing if isinstance(existing, list) else ([existing] if existing is not None else [])
     if any(_entry_is_nonempty(e) for e in existing_entries):
         # A non-empty model for this type is already in the snapshot; the guard
         # already passes, so there is nothing to bridge.
@@ -280,7 +280,8 @@ def _record_created_model_in_snapshot(
 
     direct_model = result_payload.get("model")
     if isinstance(direct_model, dict) and is_diagram_nontrivial(
-        direct_model, diagram_type,
+        direct_model,
+        diagram_type,
     ):
         bridged_model = dict(direct_model)
     else:
@@ -307,6 +308,7 @@ def _record_created_model_in_snapshot(
 # Shared confirmation flow for existing-model guard
 # ------------------------------------------------------------------
 
+
 def _matches_regen_prompt(session: Session, request: AssistantRequest) -> bool:
     """True when this message IS the stashed mismatch rebuild prompt."""
     _regen_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
@@ -317,7 +319,9 @@ def _matches_regen_prompt(session: Session, request: AssistantRequest) -> bool:
 
 
 def _classifier_asked_for_new_tab(
-    session: Session, request: AssistantRequest, target_diagram_type: str,
+    session: Session,
+    request: AssistantRequest,
+    target_diagram_type: str,
 ) -> bool:
     """True when this turn's verdict is disposition new_tab for this type and a tab is free."""
     verdict = session.get(UNIFIED_CLASSIFICATION)
@@ -359,7 +363,7 @@ def _build_existing_model_confirmation(
         confirmation_actions.append({"label": "Create in a new diagram tab", "prompt": "new tab"})
 
     # Store pending state
-    pending_data['can_add_tab'] = can_add_tab
+    pending_data["can_add_tab"] = can_add_tab
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
 
     # Build message
@@ -396,14 +400,22 @@ def _build_existing_model_confirmation(
 # must be excluded from the "how many top-level elements would this remove"
 # tally below, or a normal single-class deletion would be over-guarded.
 _CHILD_SCOPE_TARGET_KEYS = (
-    "attributeName", "attributeId",
-    "methodName", "methodId",
-    "relationshipName", "relationshipId",
-    "sourceClass", "targetClass",
-    "sourceStateName", "targetStateName",
-    "sourceState", "targetState",
-    "sourceObject", "targetObject",
-    "transitionName", "transitionId",
+    "attributeName",
+    "attributeId",
+    "methodName",
+    "methodId",
+    "relationshipName",
+    "relationshipId",
+    "sourceClass",
+    "targetClass",
+    "sourceStateName",
+    "targetStateName",
+    "sourceState",
+    "targetState",
+    "sourceObject",
+    "targetObject",
+    "transitionName",
+    "transitionId",
 )
 
 # Element "type" values that are always children of another element
@@ -411,8 +423,11 @@ _CHILD_SCOPE_TARGET_KEYS = (
 # extraction) -- these never count as a top-level element when tallying
 # the EXISTING model either.
 _CHILD_ELEMENT_TYPES = {
-    "ClassAttribute", "ClassMethod",
-    "AgentStateBody", "AgentStateFallbackBody", "AgentIntentBody",
+    "ClassAttribute",
+    "ClassMethod",
+    "AgentStateBody",
+    "AgentStateFallbackBody",
+    "AgentIntentBody",
 }
 
 # Any ONE of these being true means the modify_model plan would destroy a
@@ -435,10 +450,7 @@ def _is_top_level_removal(target: Any) -> bool:
         return False
     if any(target.get(key) for key in _CHILD_SCOPE_TARGET_KEYS):
         return False
-    return any(
-        isinstance(value, str) and value.strip()
-        for value in target.values()
-    )
+    return any(isinstance(value, str) and value.strip() for value in target.values())
 
 
 def _count_removed_top_level_elements(result: dict[str, Any]) -> int:
@@ -461,9 +473,7 @@ def _count_removed_top_level_elements(result: dict[str, Any]) -> int:
     return sum(
         1
         for mod in mods
-        if isinstance(mod, dict)
-        and mod.get("action") == "remove_element"
-        and _is_top_level_removal(mod.get("target"))
+        if isinstance(mod, dict) and mod.get("action") == "remove_element" and _is_top_level_removal(mod.get("target"))
     )
 
 
@@ -538,18 +548,22 @@ def _build_destructive_modify_confirmation(
         "confirm before applying such a large change. **Confirm** to go "
         "ahead, or **cancel** to keep your model as is."
     )
-    reply_payload(session, assistant_message(
-        message,
-        suggestedActions=[
-            {"label": "Confirm — apply the change", "prompt": "confirm"},
-            {"label": "Cancel — keep my model", "prompt": "cancel"},
-        ],
-    ))
+    reply_payload(
+        session,
+        assistant_message(
+            message,
+            suggestedActions=[
+                {"label": "Confirm — apply the change", "prompt": "confirm"},
+                {"label": "Cancel — keep my model", "prompt": "cancel"},
+            ],
+        ),
+    )
 
 
 # ------------------------------------------------------------------
 # Single model operation
 # ------------------------------------------------------------------
+
 
 def _complete_system_progress_steps(target_diagram_type: str, diagram_label: str) -> list:
     """Timed progress lines for a complete build, worded for the diagram being built."""
@@ -605,7 +619,8 @@ def execute_model_operation(
     target_diagram_type = operation.get("diagramType")
     if not isinstance(target_diagram_type, str) or not target_diagram_type:
         target_diagram_type = determine_target_diagram_type(
-            request, last_intent=session.get(LAST_MATCHED_INTENT),
+            request,
+            last_intent=session.get(LAST_MATCHED_INTENT),
         )
 
     operation_mode = operation.get("mode")
@@ -655,7 +670,9 @@ def execute_model_operation(
     )
 
     spec_to_stash = original_request_to_stash(
-        request, operation_mode, target_diagram_type,
+        request,
+        operation_mode,
+        target_diagram_type,
     )
     resuming_spec = _skip_existing_check or _matches_regen_prompt(session, request)
     if _skip_existing_check and operation.get(_ORIGINAL_REQUEST_KEY):
@@ -673,10 +690,7 @@ def execute_model_operation(
     remember_request = spec_to_stash if spec_to_stash and not resuming_spec else None
 
     # ── Existing-model guard for complete_system ─────────────────────────
-    if (
-        not _skip_existing_check
-        and operation_mode == 'complete_system'
-    ):
+    if not _skip_existing_check and operation_mode == "complete_system":
         # Mismatch "Update model + generate" rebuild: the user ALREADY chose
         # to replace their model at the mismatch question. Re-asking replace/
         # keep here would derail the resume when the model arrived via
@@ -691,7 +705,9 @@ def execute_model_operation(
         else:
             existing_model = resolve_target_model(request, target_diagram_type)
             if model_has_elements(existing_model) and _classifier_asked_for_new_tab(
-                session, request, target_diagram_type,
+                session,
+                request,
+                target_diagram_type,
             ):
                 # "In a new diagram tab, create ..." already answers the
                 # replace/keep/new-tab question.
@@ -707,7 +723,7 @@ def execute_model_operation(
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
                     return Deferred(operation)
                 summary = compact_model_summary(existing_model, target_diagram_type)
-                stored_operation = {**operation, 'mode': operation_mode}
+                stored_operation = {**operation, "mode": operation_mode}
                 if remember_request:
                     stored_operation[_ORIGINAL_REQUEST_KEY] = remember_request
 
@@ -717,16 +733,14 @@ def execute_model_operation(
                     target_diagram_type=target_diagram_type,
                     existing_summary=summary,
                     pending_data={
-                        'message': operation_request,
-                        'diagram_type': target_diagram_type,
-                        'operation': stored_operation,
-                        'default_mode': default_mode,
+                        "message": operation_request,
+                        "diagram_type": target_diagram_type,
+                        "operation": stored_operation,
+                        "default_mode": default_mode,
                     },
                     source_description=f"I can create a new {target_diagram_type}",
                 )
-                logger.info(
-                    f"[ModelOp] Asked user to confirm replace/keep for existing {target_diagram_type}"
-                )
+                logger.info(f"[ModelOp] Asked user to confirm replace/keep for existing {target_diagram_type}")
                 return None
 
     # Remembered only once the build goes ahead: a reply that only raised the
@@ -751,24 +765,31 @@ def execute_model_operation(
         if _has_class_diagram and not _skip_gui_choice and not operation.get("images"):
             if not pending_dialogs.may_open(PENDING_GUI_CHOICE):
                 return Deferred(operation)
-            pending_dialogs.put(session, PENDING_GUI_CHOICE, {
-                'operation_request': operation_request,
-                'operation': operation,
-                'default_mode': default_mode,
-                'diagram_type': target_diagram_type,
-                '_replace_existing': _replace_existing,
-            })
-            reply_payload(session, {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "How would you like me to create your screens?\n\n"
-                    "1️⃣ **Basic CRUD pages** — one page per class to list, "
-                    "create, edit and delete its records.\n"
-                    "2️⃣ **Experimental AI design** — custom-designed screens "
-                    "with navigation, styling and realistic content."
-                ),
-                "suggestedActions": gui_choice_actions(),
-            })
+            pending_dialogs.put(
+                session,
+                PENDING_GUI_CHOICE,
+                {
+                    "operation_request": operation_request,
+                    "operation": operation,
+                    "default_mode": default_mode,
+                    "diagram_type": target_diagram_type,
+                    "_replace_existing": _replace_existing,
+                },
+            )
+            reply_payload(
+                session,
+                {
+                    "action": Action.ASSISTANT_MESSAGE,
+                    "message": (
+                        "How would you like me to create your screens?\n\n"
+                        "1️⃣ **Basic CRUD pages** — one page per class to list, "
+                        "create, edit and delete its records.\n"
+                        "2️⃣ **Experimental AI design** — custom-designed screens "
+                        "with navigation, styling and realistic content."
+                    ),
+                    "suggestedActions": gui_choice_actions(),
+                },
+            )
             logger.info("[ModelOp] Asked user to choose GUI generation mode")
             return None
 
@@ -798,6 +819,7 @@ def execute_model_operation(
     if not _skip_existing_check:
         try:
             from memory import get_memory, memory_session_key
+
             # Stable payload sessionId so memory survives reconnects.
             session_id = memory_session_key(session, request)
             mem = get_memory(session_id)
@@ -819,15 +841,11 @@ def execute_model_operation(
                     content = msg.get("content", "")[:limit]
                     history_lines.append(f"  {role}: {content}")
                 if history_lines:
-                    blocks.append(
-                        "Recent messages (oldest first):\n" + "\n".join(history_lines)
-                    )
+                    blocks.append("Recent messages (oldest first):\n" + "\n".join(history_lines))
             if blocks:
                 conversation_context = (
                     "Recent conversation context (use this to understand what the "
-                    "user has been working on):\n"
-                    + "\n\n".join(blocks)
-                    + "\n\n"
+                    "user has been working on):\n" + "\n\n".join(blocks) + "\n\n"
                 )
         except Exception as exc:
             logger.debug(f"Conversation memory retrieval failed (best-effort): {exc}")
@@ -853,9 +871,7 @@ def execute_model_operation(
         if isinstance(class_diagram_model, dict):
             gui_class_metadata = extract_class_metadata(class_diagram_model)
             if gui_class_metadata:
-                logger.info(
-                    f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding"
-                )
+                logger.info(f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding")
 
     logger.debug(f"[ModelOp] Modeling prompt ({len(modeling_prompt)} chars): {modeling_prompt[:300]!r}")
     logger.debug(f"[ModelOp] Target model present: {target_model is not None}, type: {type(target_model).__name__}")
@@ -884,13 +900,11 @@ def execute_model_operation(
 
     # BPMN agentDiagramRef must point at one of the project's AgentDiagrams.
     bpmn_kwargs: dict[str, Any] = (
-        {"agent_diagram_refs": resolve_agent_diagram_refs(request)}
-        if target_diagram_type == "BPMN" else {}
+        {"agent_diagram_refs": resolve_agent_diagram_refs(request)} if target_diagram_type == "BPMN" else {}
     )
     # Screenshots / mockups the GUI reproduces (see ingestion/file_handling.py).
     mockup_kwargs: dict[str, Any] = (
-        {"images": operation["images"]}
-        if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
+        {"images": operation["images"]} if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
     )
     # The editor's validation repair: a failure reply must not ask its author,
     # the editor, to rephrase. The editor lists the open issues.
@@ -930,9 +944,7 @@ def execute_model_operation(
                     )
                     return None
                 else:
-                    logger.warning(
-                        "[ModelOp] ObjectDiagram modify reference is missing or empty; output may drift."
-                    )
+                    logger.warning("[ModelOp] ObjectDiagram modify reference is missing or empty; output may drift.")
                 extra_kwargs["reference_diagram"] = reference_diagram
             result = handler.generate_modification(
                 modeling_prompt,
@@ -944,13 +956,9 @@ def execute_model_operation(
                 reference_diagram = resolve_object_reference_diagram(request, target_model)
                 reference_class_count = count_reference_classes(reference_diagram)
                 if reference_class_count > 0:
-                    logger.info(
-                        f"[ModelOp] ObjectDiagram reference resolved with {reference_class_count} class(es)."
-                    )
+                    logger.info(f"[ModelOp] ObjectDiagram reference resolved with {reference_class_count} class(es).")
                 else:
-                    logger.warning(
-                        "[ModelOp] ObjectDiagram reference is missing or empty."
-                    )
+                    logger.warning("[ModelOp] ObjectDiagram reference is missing or empty.")
                     reply_message(
                         session,
                         "Please create a **Class Diagram** first — Object Diagrams "
@@ -980,12 +988,14 @@ def execute_model_operation(
         # fails, tell them to check it. errorCode (rate_limit / auth_error) is
         # carried so the frontend can offer "Add your API key".
         from common.errors import ErrorCode, classify_error
+
         try:
             _code = classify_error(exc)
         except Exception:
             _code = ErrorCode.UNKNOWN
         try:
             from llm import byok
+
             _byok_active = byok.is_active()
         except Exception:
             _byok_active = False
@@ -997,55 +1007,66 @@ def execute_model_operation(
         elif _byok_active and _code in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
             # No SDK error to go by. Not retryable: the "Try again" chip would
             # send suggestedRecovery as the prompt.
-            reply_payload(session, {
-                "action": Action.AGENT_ERROR,
-                "errorCode": "auth_error",
-                "message": (
-                    "Your API key was rejected or hit its rate limit. Check the "
-                    "key (the key icon in the assistant) and try again."
-                ),
-                "retryable": False,
-                "suggestedRecovery": "Check your API key",
-            })
+            reply_payload(
+                session,
+                {
+                    "action": Action.AGENT_ERROR,
+                    "errorCode": "auth_error",
+                    "message": (
+                        "Your API key was rejected or hit its rate limit. Check the "
+                        "key (the key icon in the assistant) and try again."
+                    ),
+                    "retryable": False,
+                    "suggestedRecovery": "Check your API key",
+                },
+            )
         elif _code == ErrorCode.RATE_LIMIT:
-            reply_payload(session, {
-                "action": Action.AGENT_ERROR,
-                "errorCode": "rate_limit",
-                "message": (
-                    "We've hit the shared free usage limit for the AI service. "
-                    "Add your own API key (the key icon in the assistant) to keep "
-                    "going — it stays in your browser and is used only for your "
-                    "requests."
-                ),
-                "retryable": True,
-                "suggestedRecovery": "Add your own API key",
-            })
+            reply_payload(
+                session,
+                {
+                    "action": Action.AGENT_ERROR,
+                    "errorCode": "rate_limit",
+                    "message": (
+                        "We've hit the shared free usage limit for the AI service. "
+                        "Add your own API key (the key icon in the assistant) to keep "
+                        "going — it stays in your browser and is used only for your "
+                        "requests."
+                    ),
+                    "retryable": True,
+                    "suggestedRecovery": "Add your own API key",
+                },
+            )
         elif _code == ErrorCode.MODEL_REFUSAL:
-            reply_payload(session, {
-                "action": Action.AGENT_ERROR,
-                "errorCode": "model_refusal",
-                "message": exc.user_message(),
-                "retryable": False,
-                "suggestedRecovery": "Rephrase the request or switch models",
-            })
+            reply_payload(
+                session,
+                {
+                    "action": Action.AGENT_ERROR,
+                    "errorCode": "model_refusal",
+                    "message": exc.user_message(),
+                    "retryable": False,
+                    "suggestedRecovery": "Rephrase the request or switch models",
+                },
+            )
         elif _code == ErrorCode.AUTH_ERROR:
-            reply_payload(session, {
-                "action": Action.AGENT_ERROR,
-                "errorCode": "auth_error",
-                "message": (
-                    "The AI service is temporarily unavailable. Please try again "
-                    "shortly, or add your own API key in the assistant settings."
-                ),
-                "retryable": False,
-                "suggestedRecovery": "Try again shortly, or add your own API key",
-            })
+            reply_payload(
+                session,
+                {
+                    "action": Action.AGENT_ERROR,
+                    "errorCode": "auth_error",
+                    "message": (
+                        "The AI service is temporarily unavailable. Please try again "
+                        "shortly, or add your own API key in the assistant settings."
+                    ),
+                    "retryable": False,
+                    "suggestedRecovery": "Try again shortly, or add your own API key",
+                },
+            )
         elif auto_fix:
             reply_message(session, AUTO_FIX_UNFIXED)
         else:
             reply_message(
                 session,
-                f"Something went wrong while processing your {diagram_label} request. "
-                "Please try again or rephrase.",
+                f"Something went wrong while processing your {diagram_label} request. Please try again or rephrase.",
             )
         return None
     finally:
@@ -1077,8 +1098,7 @@ def execute_model_operation(
     # they aren't surprised by a whole new diagram instead of a small edit.
     if _promoted_modify_to_complete and isinstance(result.get("message"), str):
         result["message"] = (
-            f"There wasn't an existing {diagram_label} to modify, so I created a "
-            f"new one instead. " + result["message"]
+            f"There wasn't an existing {diagram_label} to modify, so I created a new one instead. " + result["message"]
         )
 
     result["diagramType"] = target_diagram_type
@@ -1123,12 +1143,10 @@ def execute_model_operation(
                 if operation_mode == "complete_system":
                     result["message"] += "\n\n" + continue_generating_prompt(_artifact)
                 else:
-                    result["message"] += (
-                        f"\n\nWant to keep refining, or continue with generating your "
-                        f"{_artifact}?"
-                    )
+                    result["message"] += f"\n\nWant to keep refining, or continue with generating your {_artifact}?"
                 result["suggestedActions"] = get_post_spec_suggestions(
-                    _detected_gen, label=_non_web_target_label(session, request),
+                    _detected_gen,
+                    label=_non_web_target_label(session, request),
                 )
             elif operation_mode == "complete_system":
                 if target_diagram_type != "GUINoCodeDiagram":
@@ -1177,7 +1195,9 @@ def execute_model_operation(
     # model) update the snapshot here.
     if result.get("action") in (Action.INJECT_COMPLETE_SYSTEM, Action.INJECT_ELEMENT):
         _record_created_model_in_snapshot(
-            getattr(request, "context", None), target_diagram_type, result,
+            getattr(request, "context", None),
+            target_diagram_type,
+            result,
         )
 
     session.set(LAST_EXECUTED_DIAGRAM_TYPE, target_diagram_type)
@@ -1192,10 +1212,7 @@ def execute_model_operation(
     # after a mismatch never triggers this. Skipped on an explicit "keep".
     _regen_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
     _regen_msg = " ".join((getattr(request, "message", "") or "").strip().lower().split())
-    _regen_expect = (
-        " ".join(_regen_prompt.strip().lower().split())
-        if isinstance(_regen_prompt, str) else None
-    )
+    _regen_expect = " ".join(_regen_prompt.strip().lower().split()) if isinstance(_regen_prompt, str) else None
     if (
         operation_mode == "complete_system"
         and result.get("action") == Action.INJECT_COMPLETE_SYSTEM
@@ -1228,8 +1245,7 @@ def execute_model_operation(
     action_label = result.get("action", "unknown")
     record_session_action(
         session,
-        f"{action_label} on {target_diagram_type} (mode={operation_mode}): "
-        f"{operation_request[:80]}",
+        f"{action_label} on {target_diagram_type} (mode={operation_mode}): {operation_request[:80]}",
     )
 
     return target_diagram_type
@@ -1263,11 +1279,7 @@ def _get_model_summary(result: dict) -> dict:
     elements = result.get("elements")
     if isinstance(elements, dict):
         summary["element_count"] = len(elements)
-        names = [
-            el.get("name") or el.get("id", "")
-            for el in elements.values()
-            if isinstance(el, dict)
-        ]
+        names = [el.get("name") or el.get("id", "") for el in elements.values() if isinstance(el, dict)]
         summary["element_names"] = names[:20]
     elif isinstance(elements, list):
         summary["element_count"] = len(elements)
@@ -1275,8 +1287,10 @@ def _get_model_summary(result: dict) -> dict:
     relationships = result.get("relationships")
     if isinstance(relationships, (list, dict)):
         summary["relationship_count"] = (
-            len(relationships) if isinstance(relationships, list)
-            else len(relationships.keys()) if isinstance(relationships, dict)
+            len(relationships)
+            if isinstance(relationships, list)
+            else len(relationships.keys())
+            if isinstance(relationships, dict)
             else 0
         )
     return summary

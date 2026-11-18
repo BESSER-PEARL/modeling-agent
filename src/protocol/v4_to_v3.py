@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 class ModelConversionError(ValueError):
     """A v4 diagram could not be read; the message is safe to show the user."""
 
+
 __all__ = [
     "NON_UML_DIAGRAM_TYPES",
     "is_v4_model",
@@ -157,19 +158,35 @@ _V3_CLASS_TYPES = {"Class", "AbstractClass", "Interface", "Enumeration"}
 # the per-type converters re-expand them into child elements (or they are
 # v4-only render state).
 _COLLAPSED_DATA_KEYS = {
-    "attributes", "methods", "oclConstraints",          # Class / Object / User
-    "bodies", "fallbackBodies",                         # State / AgentState
-    "training_phrases", "entity_slots",                 # AgentIntent
+    "attributes",
+    "methods",
+    "oclConstraints",  # Class / Object / User
+    "bodies",
+    "fallbackBodies",  # State / AgentState
+    "training_phrases",
+    "entity_slots",  # AgentIntent
 }
 _V4_ONLY_NODE_KEYS = {"initial", "measured", "selected", "dragging", "resizing"}
 
 # Edge ``data`` keys consumed explicitly by the edge converter.
 _EDGE_HANDLED_KEYS = {
-    "points", "label", "name",
-    "sourceRole", "targetRole", "sourceMultiplicity", "targetMultiplicity",
-    "sourceNavigable", "targetNavigable",
-    "isManuallyLayouted", "messages", "params",
-    "transitionType", "predefined", "custom", "legacy", "legacyShape",
+    "points",
+    "label",
+    "name",
+    "sourceRole",
+    "targetRole",
+    "sourceMultiplicity",
+    "targetMultiplicity",
+    "sourceNavigable",
+    "targetNavigable",
+    "isManuallyLayouted",
+    "messages",
+    "params",
+    "transitionType",
+    "predefined",
+    "custom",
+    "legacy",
+    "legacyShape",
     "flowType",
 }
 
@@ -377,9 +394,7 @@ def _base_element(
 ) -> dict[str, Any]:
     data = _as_dict(node.get("data"))
     element: dict[str, Any] = {
-        k: _copy(v)
-        for k, v in data.items()
-        if k not in _COLLAPSED_DATA_KEYS and k not in _V4_ONLY_NODE_KEYS
+        k: _copy(v) for k, v in data.items() if k not in _COLLAPSED_DATA_KEYS and k not in _V4_ONLY_NODE_KEYS
     }
     width, height = _node_size(node)
     parent_id = node.get("parentId")
@@ -415,9 +430,7 @@ def _convert_class_node(node, data, element, elements) -> None:
         if not isinstance(row, dict):
             continue
         rid = _row_id(row, node_id, "attr", i)
-        elements[rid] = _child_element(
-            row, rid, "ClassAttribute", node_id, exclude=("parameters", "returnType")
-        )
+        elements[rid] = _child_element(row, rid, "ClassAttribute", node_id, exclude=("parameters", "returnType"))
         attr_ids.append(rid)
     method_ids: list[str] = []
     for i, row in enumerate(_as_list(data.get("methods"))):
@@ -477,8 +490,12 @@ def _convert_object_node(node, data, element, elements) -> None:
     if icon:
         icon_id = f"{node_id}-icon"
         elements[icon_id] = {
-            "id": icon_id, "name": "", "type": "ObjectIcon", "owner": node_id,
-            "bounds": dict(_ZERO_BOUNDS), "icon": icon,
+            "id": icon_id,
+            "name": "",
+            "type": "ObjectIcon",
+            "owner": node_id,
+            "bounds": dict(_ZERO_BOUNDS),
+            "icon": icon,
         }
 
 
@@ -562,8 +579,12 @@ def _convert_user_node(node, data, element, elements) -> None:
     if icon:
         icon_id = f"{node_id}-icon"
         elements[icon_id] = {
-            "id": icon_id, "name": "", "type": "UserModelIcon", "owner": node_id,
-            "bounds": dict(_ZERO_BOUNDS), "icon": icon,
+            "id": icon_id,
+            "name": "",
+            "type": "UserModelIcon",
+            "owner": node_id,
+            "bounds": dict(_ZERO_BOUNDS),
+            "icon": icon,
         }
 
 
@@ -584,9 +605,7 @@ def _convert_node(node: dict[str, Any], abs_pos, elements: dict[str, Any]) -> di
     elif v3_type == "State":
         _convert_state_node(node, data, element, elements, "StateBody", "StateFallbackBody")
     elif v3_type == "AgentState":
-        _convert_state_node(
-            node, data, element, elements, "AgentStateBody", "AgentStateFallbackBody"
-        )
+        _convert_state_node(node, data, element, elements, "AgentStateBody", "AgentStateFallbackBody")
         if not isinstance(element.get("replyType"), str):
             element["replyType"] = "text"
     elif v3_type == "AgentIntent":
@@ -678,9 +697,7 @@ def _convert_edge(edge: dict[str, Any]) -> dict[str, Any]:
     min_x, min_y = (min(xs), min(ys)) if points else (0, 0)
     max_x, max_y = (max(xs), max(ys)) if points else (0, 0)
 
-    rel: dict[str, Any] = {
-        k: _copy(v) for k, v in data.items() if k not in _EDGE_HANDLED_KEYS
-    }
+    rel: dict[str, Any] = {k: _copy(v) for k, v in data.items() if k not in _EDGE_HANDLED_KEYS}
     name = data.get("name")
     if not isinstance(name, str) or not name:
         name = _str(data.get("label"))
@@ -711,9 +728,18 @@ def _convert_edge(edge: dict[str, Any]) -> dict[str, Any]:
 
     if edge_type == "AgentStateTransition":
         rel.update(_agent_transition_fields(data))
-        for legacy_key in ("predefinedType", "intentName", "fileType", "conditionValue",
-                           "condition", "customEvent", "customConditions",
-                           "variable", "operator", "targetValue"):
+        for legacy_key in (
+            "predefinedType",
+            "intentName",
+            "fileType",
+            "conditionValue",
+            "condition",
+            "customEvent",
+            "customConditions",
+            "variable",
+            "operator",
+            "targetValue",
+        ):
             rel.pop(legacy_key, None)
 
     params = _params_to_v3(data.get("params"))
@@ -775,10 +801,7 @@ def _synthesize_agent_initial(
     """v4 marks the agent entry state with ``data.initial``; v3 used a
     ``StateInitialNode`` wired by an ``AgentStateTransitionInit`` edge."""
     initial_node = next(
-        (
-            n for n in nodes
-            if n.get("type") == "AgentState" and _as_dict(n.get("data")).get("initial") is True
-        ),
+        (n for n in nodes if n.get("type") == "AgentState" and _as_dict(n.get("data")).get("initial") is True),
         None,
     )
     if initial_node is None:
@@ -789,8 +812,7 @@ def _synthesize_agent_initial(
         and _as_dict(rel.get("target")).get("element") == state_id
         and (
             rel.get("type") == "AgentStateTransitionInit"
-            or _as_dict(elements.get(_as_dict(rel.get("source")).get("element"))).get("type")
-            == "StateInitialNode"
+            or _as_dict(elements.get(_as_dict(rel.get("source")).get("element"))).get("type") == "StateInitialNode"
         )
         for rel in relationships.values()
     )
@@ -800,16 +822,24 @@ def _synthesize_agent_initial(
     marker_id = f"{state_id}__initial"
     edge_id = f"{state_id}__initial-edge"
     elements[marker_id] = {
-        "id": marker_id, "name": "", "type": "StateInitialNode", "owner": None,
+        "id": marker_id,
+        "name": "",
+        "type": "StateInitialNode",
+        "owner": None,
         "bounds": {
             "x": _num(state_bounds.get("x")) - 300,
             "y": _num(state_bounds.get("y")) + 20,
-            "width": 45, "height": 45,
+            "width": 45,
+            "height": 45,
         },
     }
     relationships[edge_id] = {
-        "id": edge_id, "name": "", "type": "AgentStateTransitionInit", "owner": None,
-        "bounds": dict(_ZERO_BOUNDS), "path": [],
+        "id": edge_id,
+        "name": "",
+        "type": "AgentStateTransitionInit",
+        "owner": None,
+        "bounds": dict(_ZERO_BOUNDS),
+        "path": [],
         "source": {"element": marker_id, "direction": "Right"},
         "target": {"element": state_id, "direction": "Left"},
     }
@@ -822,7 +852,9 @@ def _convert_components(components: Any) -> dict[str, Any]:
     entries = (
         list(components.items())
         if isinstance(components, dict)
-        else [(None, c) for c in components] if isinstance(components, list) else []
+        else [(None, c) for c in components]
+        if isinstance(components, list)
+        else []
     )
     for key, comp in entries:
         if not isinstance(comp, dict):
@@ -833,9 +865,7 @@ def _convert_components(components: Any) -> dict[str, Any]:
         if isinstance(comp.get("data"), dict):
             extra: dict[str, Any] = {}
             pos = _as_dict(comp.get("position"))
-            element = _convert_node(
-                {**comp, "id": comp_id}, (_num(pos.get("x")), _num(pos.get("y"))), extra
-            )
+            element = _convert_node({**comp, "id": comp_id}, (_num(pos.get("x")), _num(pos.get("y"))), extra)
             if "position" not in comp:
                 # Off-canvas components carry no bounds in the v3 format either.
                 element.pop("bounds", None)
@@ -963,7 +993,8 @@ def _normalize_entry(entry: Any, diagram_type: str, is_active: bool = False) -> 
             raise
         logger.warning(
             "[v4_to_v3] Skipped unreadable background %s tab %r; its model is not sent on",
-            diagram_type, entry.get("title") or entry.get("id"),
+            diagram_type,
+            entry.get("title") or entry.get("id"),
         )
         return {**entry, "model": None} if isinstance(entry.get("model"), dict) else None
     return entry

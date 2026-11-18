@@ -96,8 +96,9 @@ SPECS: dict[str, EngineSpec] = {
         command="claude",
         label="Claude Code (your installed CLI)",
         enable_flag="BESSER_ENABLE_CLAUDE_CODE_PROVIDER",
-        sign_in_hint=("Run `claude auth login` in a terminal (or give Claude Code an API key), "
-                      "then send your message again."),
+        sign_in_hint=(
+            "Run `claude auth login` in a terminal (or give Claude Code an API key), then send your message again."
+        ),
         install_hint="Install Claude Code, or choose another assistant engine in Settings.",
         efforts=("low", "medium", "high", "xhigh", "max"),
     ),
@@ -117,10 +118,19 @@ FORWARD_PREFIX = "BESSER_CLI_ENV_"
 # Set by a Claude Code session that started this process: a child claude
 # would act as part of that session.
 _HOST_SESSION_VARIABLES = (
-    "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID",
-    "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_DESKTOP_APP_VERSION",
-    "CLAUDE_EFFORT", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_DESKTOP_APP_VERSION",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_ENTRYPOINT",
     # Electron's "run as Node" switch would make an Electron app the CLI starts exit.
     "ELECTRON_RUN_AS_NODE",
 )
@@ -208,7 +218,7 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
         env.pop(name, None)
     for key, value in environ.items():
         if key.startswith(FORWARD_PREFIX) and len(key) > len(FORWARD_PREFIX):
-            env[key[len(FORWARD_PREFIX):]] = value
+            env[key[len(FORWARD_PREFIX) :]] = value
     return env
 
 
@@ -249,8 +259,13 @@ def _kill(proc: subprocess.Popen) -> None:
         if _POSIX:
             os.killpg(proc.pid, signal.SIGKILL)
         else:  # pragma: no cover - Windows
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10)
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=10,
+            )
     except (OSError, subprocess.SubprocessError):
         pass
     try:
@@ -298,8 +313,15 @@ class RunResult:
 
 
 def run_cli(
-    argv: Sequence[str], stdin_text: str, *, env: Mapping[str, str], cwd: str, timeout: float, label: str,
-    install_hint: str = "", engine: str = "",
+    argv: Sequence[str],
+    stdin_text: str,
+    *,
+    env: Mapping[str, str],
+    cwd: str,
+    timeout: float,
+    label: str,
+    install_hint: str = "",
+    engine: str = "",
 ) -> RunResult:
     """Run *argv* with *stdin_text* on stdin and collect its output.
 
@@ -311,8 +333,13 @@ def run_cli(
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
-            list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=cwd, env=dict(env), start_new_session=_POSIX,
+            list(argv),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=cwd,
+            env=dict(env),
+            start_new_session=_POSIX,
         )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         raise EngineNotInstalled(label, f"{argv[0]}: {exc}", hint=install_hint, engine=engine) from exc
@@ -334,9 +361,12 @@ def run_cli(
         except subprocess.TimeoutExpired as exc:
             _kill(proc)
             proc.wait()
-            raise EngineTimeout(label, f"no answer within {timeout:.0f} s",
-                                hint="The request took too long; try again or a smaller step.",
-                                engine=engine) from exc
+            raise EngineTimeout(
+                label,
+                f"no answer within {timeout:.0f} s",
+                hint="The request took too long; try again or a smaller step.",
+                engine=engine,
+            ) from exc
         finally:
             out.join(_DRAIN_SECONDS)
             err.join(_DRAIN_SECONDS)
@@ -357,8 +387,12 @@ def run_cli(
                 except OSError:
                     pass
     if out.overflow:
-        raise EngineFailed(label, f"output exceeded {MAX_STDOUT_BYTES // (1024 * 1024)} MB; the CLI was stopped",
-                           hint="Try again in a moment.", engine=engine)
+        raise EngineFailed(
+            label,
+            f"output exceeded {MAX_STDOUT_BYTES // (1024 * 1024)} MB; the CLI was stopped",
+            hint="Try again in a moment.",
+            engine=engine,
+        )
     return RunResult(proc.returncode, out.text(), err.text(), time.monotonic() - started)
 
 
@@ -375,8 +409,9 @@ class CLIEngineClient:
 
     openai_client = None  # no Structured Outputs API: JSON mode + validation
 
-    def __init__(self, config: EngineConfig, *, environ: Mapping[str, str] | None = None,
-                 runner: Runner = run_cli) -> None:
+    def __init__(
+        self, config: EngineConfig, *, environ: Mapping[str, str] | None = None, runner: Runner = run_cli
+    ) -> None:
         self.config = config
         self.provider = config.engine
         self._environ = os.environ if environ is None else environ
@@ -418,15 +453,16 @@ class CLIEngineClient:
         none); ``temperature`` and ``max_tokens`` are accepted and ignored."""
         del temperature, max_tokens, reasoning_effort
         text = prompt + _JSON_SUFFIX if json_mode else prompt
-        answer = self._call(text, system or _DEFAULT_SYSTEM, self.resolve_model(model), images,
-                            timeout or self.config.timeout)
+        answer = self._call(
+            text, system or _DEFAULT_SYSTEM, self.resolve_model(model), images, timeout or self.config.timeout
+        )
         return cli_output.strip_code_fences(answer) if json_mode else answer
 
-    def vision(self, prompt: str, images: Sequence[str], *, temperature: float, max_tokens: int,
-               timeout: float) -> str:
+    def vision(self, prompt: str, images: Sequence[str], *, temperature: float, max_tokens: int, timeout: float) -> str:
         """The file-conversion image call (JSON mode)."""
-        return self.predict_raw(prompt, model=self.config.model, json_mode=True, images=images,
-                                timeout=max(timeout, self.config.timeout))
+        return self.predict_raw(
+            prompt, model=self.config.model, json_mode=True, images=images, timeout=max(timeout, self.config.timeout)
+        )
 
     # -- internals ------------------------------------------------------
 
@@ -434,8 +470,7 @@ class CLIEngineClient:
         effort = (MODEL_REASONING_EFFORT or "").strip().lower()
         return effort if effort in self.config.spec.efforts else None
 
-    def _call(self, prompt: str, system: str, model: str | None, images: Sequence[str],
-              timeout: float) -> str:
+    def _call(self, prompt: str, system: str, model: str | None, images: Sequence[str], timeout: float) -> str:
         spec = self.config.spec
         workdir = tempfile.mkdtemp(prefix="besser-engine-")
         try:
@@ -443,15 +478,21 @@ class CLIEngineClient:
                 argv, stdin_text = self._claude_invocation(prompt, system, model, images, workdir)
             else:
                 argv, stdin_text = self._codex_invocation(prompt, system, model, images, workdir)
-            run = self._runner(argv, stdin_text, env=child_environment(self._environ), cwd=workdir,
-                               timeout=timeout, label=spec.label, install_hint=spec.install_hint,
-                               engine=self.config.engine)
+            run = self._runner(
+                argv,
+                stdin_text,
+                env=child_environment(self._environ),
+                cwd=workdir,
+                timeout=timeout,
+                label=spec.label,
+                install_hint=spec.install_hint,
+                engine=self.config.engine,
+            )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
         parse = cli_output.parse_claude if self.config.engine == CLAUDE_CODE else cli_output.parse_codex
         outcome = parse(run.stdout)
-        logger.info("[engine] %s exit=%s %.1fs images=%d", self.config.engine, run.returncode,
-                    run.seconds, len(images))
+        logger.info("[engine] %s exit=%s %.1fs images=%d", self.config.engine, run.returncode, run.seconds, len(images))
         if outcome.text is not None and not outcome.error and run.returncode == 0:
             self._track(outcome)
             return outcome.text
@@ -461,11 +502,22 @@ class CLIEngineClient:
         system_file = Path(workdir) / "system-prompt.txt"
         system_file.write_text(system, encoding="utf-8")
         argv = [
-            self.config.executable, "-p",
-            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-            "--setting-sources", "user", "--no-session-persistence",
-            "--system-prompt-file", str(system_file),
+            self.config.executable,
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--setting-sources",
+            "user",
+            "--no-session-persistence",
+            "--system-prompt-file",
+            str(system_file),
         ]
         if model:
             argv += ["--model", model]
@@ -477,10 +529,20 @@ class CLIEngineClient:
 
     def _codex_invocation(self, prompt, system, model, images, workdir) -> tuple[list[str], str]:
         argv = [
-            self.config.executable, "exec", "--json", "--color", "never",
-            "--skip-git-repo-check", "--ephemeral", "--ignore-rules",
-            "--sandbox", "read-only", "--cd", workdir,
-            "--config", 'web_search="disabled"',
+            self.config.executable,
+            "exec",
+            "--json",
+            "--color",
+            "never",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--ignore-rules",
+            "--sandbox",
+            "read-only",
+            "--cd",
+            workdir,
+            "--config",
+            'web_search="disabled"',
         ]
         if model:
             argv += ["--model", model]
@@ -496,8 +558,7 @@ class CLIEngineClient:
     def _error(self, outcome: cli_output.Outcome, run: RunResult) -> EngineError:
         spec = self.config.spec
         stderr = run.stderr.strip()
-        detail = " | ".join(part for part in (
-            outcome.error or f"exit status {run.returncode}", stderr[-1500:]) if part)
+        detail = " | ".join(part for part in (outcome.error or f"exit status {run.returncode}", stderr[-1500:]) if part)
         kind = cli_output.classify(" ".join([outcome.error or "", outcome.error_kind or "", run.stderr[-4000:]]))
         logger.warning("[engine] %s failed (%s): %s", self.config.engine, kind or "error", detail[:500])
         engine = self.config.engine
@@ -515,9 +576,11 @@ class CLIEngineClient:
             return
         try:
             get_tracker().record(
-                prompt_tokens=usage.get("prompt", 0), completion_tokens=usage.get("completion", 0),
+                prompt_tokens=usage.get("prompt", 0),
+                completion_tokens=usage.get("completion", 0),
                 model=outcome.model or self.config.model or self.config.engine,
-                cached_prompt_tokens=usage.get("cached", 0), cache_write_tokens=usage.get("cache_write", 0),
+                cached_prompt_tokens=usage.get("cached", 0),
+                cache_write_tokens=usage.get("cache_write", 0),
             )
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Engine token tracking failed (best-effort): %s", exc)
@@ -529,8 +592,9 @@ def get_engine_client() -> CLIEngineClient | None:
     if config is None:
         return None
     if os.path.sep not in config.executable and shutil.which(config.executable) is None:
-        _warn_once(f"missing:{config.executable}", "Assistant engine %s: %r is not on PATH",
-                   config.engine, config.executable)
+        _warn_once(
+            f"missing:{config.executable}", "Assistant engine %s: %r is not on PATH", config.engine, config.executable
+        )
     return CLIEngineClient(config)
 
 
@@ -539,5 +603,7 @@ def describe() -> str | None:
     config = load_config()
     if config is None:
         return None
-    return (f"Assistant engine: {config.spec.label} ({config.executable}, "
-            f"model {config.model or 'CLI default'}, timeout {config.timeout:.0f} s)")
+    return (
+        f"Assistant engine: {config.spec.label} ({config.executable}, "
+        f"model {config.model or 'CLI default'}, timeout {config.timeout:.0f} s)"
+    )

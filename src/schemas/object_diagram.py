@@ -8,44 +8,31 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class ObjectAttributeSpec(BaseModel):
-    name: str = Field(
-        description="Attribute name matching the reference class definition."
-    )
-    value: str = Field(
-        description="Concrete example value for this attribute (e.g. 'John Doe', '99.99')."
-    )
+    name: str = Field(description="Attribute name matching the reference class definition.")
+    value: str = Field(description="Concrete example value for this attribute (e.g. 'John Doe', '99.99').")
     attributeId: str | None = Field(
-        default=None,
-        description="Element id of this attribute in the reference class diagram."
+        default=None, description="Element id of this attribute in the reference class diagram."
     )
     type: str | None = Field(
-        default=None,
-        description="Attribute type from the reference class (populated server-side)."
+        default=None, description="Attribute type from the reference class (populated server-side)."
     )
 
 
 class SingleObjectSpec(BaseModel):
     """Schema for a single object instance."""
+
     objectName: str = Field(
-        min_length=1,
-        max_length=30,
-        description="Instance name in lowerCamelCase (e.g. 'user1', 'orderA')."
+        min_length=1, max_length=30, description="Instance name in lowerCamelCase (e.g. 'user1', 'orderA')."
     )
     className: str = Field(
-        min_length=1,
-        max_length=30,
-        description="Class this object instantiates, matching the reference class diagram."
+        min_length=1, max_length=30, description="Class this object instantiates, matching the reference class diagram."
     )
-    classId: str | None = Field(
-        default=None,
-        description="Element id of the class in the reference class diagram."
-    )
+    classId: str | None = Field(default=None, description="Element id of the class in the reference class diagram.")
     attributes: list[ObjectAttributeSpec] = Field(
-        default_factory=list,
-        description="Attribute name/value pairs for this object instance."
+        default_factory=list, description="Attribute name/value pairs for this object instance."
     )
 
-    @model_validator(mode='after')
+    @model_validator(mode="after")
     def object_name_must_differ_from_class(self) -> SingleObjectSpec:
         """Auto-fix objectName if it matches className (e.g., 'Order' → 'order1')."""
         if self.objectName.lower() == self.className.lower():
@@ -54,105 +41,68 @@ class SingleObjectSpec(BaseModel):
 
 
 class ObjectLinkSpec(BaseModel):
-    source: str = Field(
-        description="Source object name."
-    )
-    target: str = Field(
-        description="Target object name."
-    )
+    source: str = Field(description="Source object name.")
+    target: str = Field(description="Target object name.")
     relationshipType: str | None = Field(
-        default=None,
-        description="Relationship type or name (e.g. 'association', 'placedBy')."
+        default=None, description="Relationship type or name (e.g. 'association', 'placedBy')."
     )
 
 
 class SystemObjectSpec(BaseModel):
     """Schema for a complete object diagram system."""
-    systemName: str = Field(
-        default="",
-        description="Descriptive name for the object diagram."
-    )
-    objects: list[SingleObjectSpec] = Field(
-        min_length=1,
-        description="Object instances in the diagram."
-    )
+
+    systemName: str = Field(default="", description="Descriptive name for the object diagram.")
+    objects: list[SingleObjectSpec] = Field(min_length=1, description="Object instances in the diagram.")
     links: list[ObjectLinkSpec] = Field(
-        default_factory=list,
-        description="Links between objects representing relationships."
+        default_factory=list, description="Links between objects representing relationships."
     )
 
 
 # -- Modification schemas --
 
+
 class ObjectModificationTarget(BaseModel):
-    objectName: str | None = Field(
-        default=None,
-        description="Object name to modify or remove."
-    )
-    attributeName: str | None = Field(
-        default=None,
-        description="Attribute name to modify on the target object."
-    )
-    sourceObject: str | None = Field(
-        default=None,
-        description="Source object name for link operations."
-    )
-    targetObject: str | None = Field(
-        default=None,
-        description="Target object name for link operations."
-    )
+    objectName: str | None = Field(default=None, description="Object name to modify or remove.")
+    attributeName: str | None = Field(default=None, description="Attribute name to modify on the target object.")
+    sourceObject: str | None = Field(default=None, description="Source object name for link operations.")
+    targetObject: str | None = Field(default=None, description="Target object name for link operations.")
+
 
 class ObjectModificationChanges(BaseModel):
     objectName: str | None = Field(
-        default=None,
-        max_length=30,
-        description="New or renamed object name in lowerCamelCase."
+        default=None, max_length=30, description="New or renamed object name in lowerCamelCase."
     )
-    className: str | None = Field(
-        default=None,
-        max_length=30,
-        description="Class name for add_object."
-    )
+    className: str | None = Field(default=None, max_length=30, description="Class name for add_object.")
     classId: str | None = Field(
         default=None,
         description=(
             "Element id of the class this object instantiates, taken from the "
             "reference class diagram. Required for add_object so the frontend "
             "update panel can link the object to its class definition."
-        )
+        ),
     )
     attributes: list[ObjectAttributeSpec] | None = Field(
-        default=None,
-        description="Attributes with concrete values for add_object."
+        default=None, description="Attributes with concrete values for add_object."
     )
-    value: str | None = Field(
-        default=None,
-        description="New attribute value to set."
-    )
-    relationshipType: str | None = Field(
-        default=None,
-        description="Relationship type for a new or modified link."
-    )
+    value: str | None = Field(default=None, description="New attribute value to set.")
+    relationshipType: str | None = Field(default=None, description="Relationship type for a new or modified link.")
+
 
 class ObjectModification(BaseModel):
     action: Literal[
-        "add_object", "modify_object",
+        "add_object",
+        "modify_object",
         "modify_attribute_value",
         "add_link",
         "remove_element",
-    ] = Field(
-        description="Action to perform."
-    )
-    target: ObjectModificationTarget = Field(
-        description="Identifies the element to modify."
-    )
+    ] = Field(description="Action to perform.")
+    target: ObjectModificationTarget = Field(description="Identifies the element to modify.")
     changes: ObjectModificationChanges | None = Field(
-        default=None,
-        description="Changes to apply. Not needed for remove_element."
+        default=None, description="Changes to apply. Not needed for remove_element."
     )
+
 
 class ObjectModificationResponse(BaseModel):
     modifications: list[ObjectModification] = Field(
-        min_length=1,
-        description="List of modifications to apply to the object diagram."
+        min_length=1, description="List of modifications to apply to the object diagram."
     )

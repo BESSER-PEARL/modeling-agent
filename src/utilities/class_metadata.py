@@ -35,10 +35,10 @@ def _clean_method_name(raw: str) -> str:
         cleaned = cleaned[1:].strip()
     # Strip parameters and return type
     if "(" in cleaned:
-        cleaned = cleaned[:cleaned.index("(")].strip()
+        cleaned = cleaned[: cleaned.index("(")].strip()
     # Strip trailing return type after colon
     if ":" in cleaned:
-        cleaned = cleaned[:cleaned.index(":")].strip()
+        cleaned = cleaned[: cleaned.index(":")].strip()
     return cleaned
 
 
@@ -54,7 +54,7 @@ def _parse_method_params(raw: str) -> list[str]:
     for part in params_str.split(","):
         part = part.strip()
         if ":" in part:
-            part = part[:part.index(":")].strip()
+            part = part[: part.index(":")].strip()
         # Strip visibility prefix
         if part and part[0] in "+-#~":
             part = part[1:].strip()
@@ -73,7 +73,7 @@ def _is_instance_method(raw: str) -> bool:
         return False
     first_param = params_str.split(",")[0].strip()
     if ":" in first_param:
-        first_param = first_param[:first_param.index(":")].strip()
+        first_param = first_param[: first_param.index(":")].strip()
     if first_param and first_param[0] in "+-#~":
         first_param = first_param[1:].strip()
     return first_param.lower() in ("self", "session")
@@ -159,19 +159,21 @@ def extract_class_metadata(model: dict[str, Any] | None) -> list[dict[str, Any]]
         clean_name = _clean_attribute_name(raw_name)
         if not clean_name:
             continue
-        classes[owner]["attributes"].append({
-            "id": eid,
-            "name": clean_name,
-            "type": attr_type,
-            "isNumeric": attr_type in _NUMERIC_TYPES,
-            "isString": attr_type in _STRING_TYPES,
-            # Which attributes a create form must supply
-            "isId": bool(element.get("isId")),
-            "isExternalId": bool(element.get("isExternalId")),
-            "isOptional": bool(element.get("isOptional")),
-            "isDerived": bool(element.get("isDerived")),
-            "hasDefault": element.get("defaultValue") not in (None, ""),
-        })
+        classes[owner]["attributes"].append(
+            {
+                "id": eid,
+                "name": clean_name,
+                "type": attr_type,
+                "isNumeric": attr_type in _NUMERIC_TYPES,
+                "isString": attr_type in _STRING_TYPES,
+                # Which attributes a create form must supply
+                "isId": bool(element.get("isId")),
+                "isExternalId": bool(element.get("isExternalId")),
+                "isOptional": bool(element.get("isOptional")),
+                "isDerived": bool(element.get("isDerived")),
+                "hasDefault": element.get("defaultValue") not in (None, ""),
+            }
+        )
         if enum_literals.get(attr_type):
             classes[owner]["attributes"][-1]["enumLiterals"] = enum_literals[attr_type]
 
@@ -190,12 +192,14 @@ def extract_class_metadata(model: dict[str, Any] | None) -> list[dict[str, Any]]
         clean_name = _clean_method_name(raw_name)
         if not clean_name:
             continue
-        classes[owner]["methods"].append({
-            "id": eid,
-            "name": clean_name,
-            "isInstanceMethod": _is_instance_method(raw_name),
-            "params": _parse_method_params(raw_name),
-        })
+        classes[owner]["methods"].append(
+            {
+                "id": eid,
+                "name": clean_name,
+                "isInstanceMethod": _is_instance_method(raw_name),
+                "params": _parse_method_params(raw_name),
+            }
+        )
 
     # Fourth pass: extract association ends from relationships
     relationships = model.get("relationships")
@@ -234,13 +238,15 @@ def extract_class_metadata(model: dict[str, Any] | None) -> list[dict[str, Any]]
                 if not display_attr and target_cls.get("attributes"):
                     display_attr = target_cls["attributes"][0]
 
-                classes[source_id]["associationEnds"].append({
-                    "relationshipId": rid,
-                    "targetClassId": target_id,
-                    "targetClassName": target_cls["name"],
-                    "displayAttributeId": display_attr["id"] if display_attr else None,
-                    "displayAttributeName": display_attr["name"] if display_attr else None,
-                })
+                classes[source_id]["associationEnds"].append(
+                    {
+                        "relationshipId": rid,
+                        "targetClassId": target_id,
+                        "targetClassName": target_cls["name"],
+                        "displayAttributeId": display_attr["id"] if display_attr else None,
+                        "displayAttributeName": display_attr["name"] if display_attr else None,
+                    }
+                )
 
     return list(classes.values())
 
@@ -264,7 +270,8 @@ def format_class_metadata_for_prompt(class_metadata: list[dict[str, Any]]) -> st
         if attrs:
             attr_parts = [
                 f"{a['name']} ({a['type']}: {' | '.join(a['enumLiterals'])})"
-                if a.get("enumLiterals") else f"{a['name']} ({a['type']})"
+                if a.get("enumLiterals")
+                else f"{a['name']} ({a['type']})"
                 for a in attrs
             ]
             attrs_str = ", ".join(attr_parts)
@@ -272,7 +279,7 @@ def format_class_metadata_for_prompt(class_metadata: list[dict[str, Any]]) -> st
             attrs_str = "no attributes"
         inherits = cls.get("inheritsFrom")
         inherit_str = f" extends {', '.join(inherits)}" if inherits else ""
-        lines.append(f"- Class \"{cls['name']}\"{inherit_str} (id: {cls['id']}): {attrs_str}")
+        lines.append(f'- Class "{cls["name"]}"{inherit_str} (id: {cls["id"]}): {attrs_str}')
 
         methods = cls.get("methods", [])
         if methods:

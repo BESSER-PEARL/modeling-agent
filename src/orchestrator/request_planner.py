@@ -37,15 +37,15 @@ PLANNER_CONNECTORS = (
 
 SEGMENT_SPLIT_PATTERN = re.compile(
     r"(?:"
-    r"\s*;\s*"                         # semicolon separator
-    r"|\s+and then\s+"                 # "and then"
-    r"|\s+then\s+"                     # "then"
-    r"|\s+also\s+"                     # "also"
-    r"|\s+after that\s+"               # "after that"
-    r"|\s+finally\s+"                  # "finally"
-    r"|\s+next\s+"                     # "next"
-    r"|(?:^|\n)\s*\d+[\.\)]\s+"        # numbered list items (1. / 2) / etc.)
-    r"|(?:^|\n)\s*[-*]\s+"             # bulleted list items (- / * )
+    r"\s*;\s*"  # semicolon separator
+    r"|\s+and then\s+"  # "and then"
+    r"|\s+then\s+"  # "then"
+    r"|\s+also\s+"  # "also"
+    r"|\s+after that\s+"  # "after that"
+    r"|\s+finally\s+"  # "finally"
+    r"|\s+next\s+"  # "next"
+    r"|(?:^|\n)\s*\d+[\.\)]\s+"  # numbered list items (1. / 2) / etc.)
+    r"|(?:^|\n)\s*[-*]\s+"  # bulleted list items (- / * )
     r")",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -85,10 +85,7 @@ def _build_context_summary(request: AssistantRequest) -> str:
     # Surface the active tab index for each diagram type so the planner is
     # aware that multiple tabs may exist and which one is currently visible.
     if context.current_diagram_indices:
-        index_parts = [
-            f"{dt}=tab{idx}"
-            for dt, idx in context.current_diagram_indices.items()
-        ]
+        index_parts = [f"{dt}=tab{idx}" for dt, idx in context.current_diagram_indices.items()]
         if index_parts:
             lines.append(f"Active tab indices: {', '.join(index_parts)}")
 
@@ -219,11 +216,7 @@ def _should_use_llm_planner(
         "create_complete_system_intent",
         "modify_model_intent",
     }
-    if (
-        matched_intent in _SINGLE_TARGET_INTENTS
-        and inferred_target_count == 1
-        and not has_generation_request
-    ):
+    if matched_intent in _SINGLE_TARGET_INTENTS and inferred_target_count == 1 and not has_generation_request:
         return False
 
     if has_multi_clause and (inferred_target_count > 1 or has_generation_request):
@@ -354,7 +347,9 @@ def _normalize_operations(
         if op_type == "generation":
             generator_type = operation.get("generatorType")
             if not isinstance(generator_type, str) or generator_type not in ALLOWED_GENERATORS:
-                inferred = detect_generator_type(operation.get("request") if isinstance(operation.get("request"), str) else request.message)
+                inferred = detect_generator_type(
+                    operation.get("request") if isinstance(operation.get("request"), str) else request.message
+                )
                 generator_type = inferred
 
             if not isinstance(generator_type, str) or generator_type not in ALLOWED_GENERATORS:
@@ -519,10 +514,18 @@ def _try_heuristic_decomposition(
     if match:
         domain = match.group("domain").strip().rstrip(".")
         return [
-            {"type": "model", "diagramType": "ClassDiagram", "mode": "complete_system",
-             "request": f"create a class diagram for {domain}"},
-            {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "complete_system",
-             "request": f"create a GUI for {domain}"},
+            {
+                "type": "model",
+                "diagramType": "ClassDiagram",
+                "mode": "complete_system",
+                "request": f"create a class diagram for {domain}",
+            },
+            {
+                "type": "model",
+                "diagramType": "GUINoCodeDiagram",
+                "mode": "complete_system",
+                "request": f"create a GUI for {domain}",
+            },
             {"type": "generation", "generatorType": "web_app", "config": {}},
         ]
 
@@ -536,8 +539,7 @@ def _try_heuristic_decomposition(
             # Determine diagram type from the modeling part
             target = _match_segment_target(model_part) or "ClassDiagram"
             operations: list[dict[str, Any]] = [
-                {"type": "model", "diagramType": target, "mode": "complete_system",
-                 "request": model_part},
+                {"type": "model", "diagramType": target, "mode": "complete_system", "request": model_part},
             ]
             # If the generator needs additional prerequisite diagrams, add them
             prereqs = GENERATOR_PREREQUISITES.get(gen_type, [])
@@ -547,8 +549,12 @@ def _try_heuristic_decomposition(
                         r"^(?:create|build|design|make)\s+(?:a\s+)?", "", model_part, flags=re.IGNORECASE
                     ).strip()
                     operations.append(
-                        {"type": "model", "diagramType": prereq, "mode": "complete_system",
-                         "request": f"create {prereq} for {domain_hint}"}
+                        {
+                            "type": "model",
+                            "diagramType": prereq,
+                            "mode": "complete_system",
+                            "request": f"create {prereq} for {domain_hint}",
+                        }
                     )
             operations.append({"type": "generation", "generatorType": gen_type, "config": {}})
             return operations
@@ -572,8 +578,7 @@ def _try_heuristic_decomposition(
                 pass
             req_text = stripped if domain else stripped
             return [
-                {"type": "model", "diagramType": diagram_type, "mode": default_mode,
-                 "request": req_text},
+                {"type": "model", "diagramType": diagram_type, "mode": default_mode, "request": req_text},
             ]
 
     return None
@@ -582,6 +587,7 @@ def _try_heuristic_decomposition(
 # ---------------------------------------------------------------------------
 # Post-planning validation: ensure prerequisites and remove duplicates.
 # ---------------------------------------------------------------------------
+
 
 def _tab_has_content(tab: Any) -> bool:
     """True when a diagram tab holds something the user or the assistant made.
@@ -631,13 +637,10 @@ def _get_workspace_diagram_types(request: AssistantRequest) -> set[str]:
         return {
             diagram_type
             for diagram_type, payload in diagrams.items()
-            if any(
-                _tab_has_content(tab)
-                for tab in (payload if isinstance(payload, list) else [payload])
-            )
+            if any(_tab_has_content(tab) for tab in (payload if isinstance(payload, list) else [payload]))
         }
     existing: set[str] = set()
-    for summary in (request.context.diagram_summaries or []):
+    for summary in request.context.diagram_summaries or []:
         if isinstance(summary, dict):
             dt = summary.get("diagramType")
             if isinstance(dt, str):
@@ -650,16 +653,60 @@ def _get_workspace_diagram_types(request: AssistantRequest) -> set[str]:
 _GENERATE_COMMAND_WORDS = frozenset(
     word
     for phrase in [
-        *GENERATOR_PREREQUISITES, *GENERATOR_KEYWORDS,
+        *GENERATOR_PREREQUISITES,
+        *GENERATOR_KEYWORDS,
         *(keyword for keywords in GENERATOR_KEYWORDS.values() for keyword in keywords),
     ]
     for word in re.findall(r"[a-z0-9]+", phrase.lower())
 ) | {
-    "a", "an", "the", "my", "our", "this", "that", "these", "those", "it", "them", "its",
-    "current", "existing", "same", "whole", "full", "complete", "new",
-    "for", "of", "to", "from", "with", "in", "into", "as", "on", "and", "based", "using",
-    "model", "models", "diagram", "diagrams", "class", "classes", "uml",
-    "code", "source", "files", "file", "download", "now", "again", "please", "me", "us",
+    "a",
+    "an",
+    "the",
+    "my",
+    "our",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "them",
+    "its",
+    "current",
+    "existing",
+    "same",
+    "whole",
+    "full",
+    "complete",
+    "new",
+    "for",
+    "of",
+    "to",
+    "from",
+    "with",
+    "in",
+    "into",
+    "as",
+    "on",
+    "and",
+    "based",
+    "using",
+    "model",
+    "models",
+    "diagram",
+    "diagrams",
+    "class",
+    "classes",
+    "uml",
+    "code",
+    "source",
+    "files",
+    "file",
+    "download",
+    "now",
+    "again",
+    "please",
+    "me",
+    "us",
 }
 
 
@@ -667,9 +714,7 @@ def _is_bare_generate_command(message: str) -> bool:
     """True for "generate django code for my model": a generate command whose
     words after the verb name only the generator, the user's model or filler."""
     match = _HEURISTIC_GENERATE_ONLY.match(message.strip())
-    return bool(match) and set(
-        re.findall(r"[a-z0-9]+", match.group("gen_part").lower())
-    ) <= _GENERATE_COMMAND_WORDS
+    return bool(match) and set(re.findall(r"[a-z0-9]+", match.group("gen_part").lower())) <= _GENERATE_COMMAND_WORDS
 
 
 def _validate_and_fix_plan(
@@ -717,12 +762,14 @@ def _validate_and_fix_plan(
             if prereq not in planned_diagrams and prereq not in workspace_diagrams:
                 # Build a helpful sub-request from the original user message
                 domain_hint = request.message.strip()
-                injected.append({
-                    "type": "model",
-                    "diagramType": prereq,
-                    "mode": "complete_system",
-                    "request": f"create {prereq} for: {domain_hint}",
-                })
+                injected.append(
+                    {
+                        "type": "model",
+                        "diagramType": prereq,
+                        "mode": "complete_system",
+                        "request": f"create {prereq} for: {domain_hint}",
+                    }
+                )
                 planned_diagrams.add(prereq)
 
     if injected:
@@ -809,7 +856,9 @@ def _asks_for_an_interface(message: str) -> bool:
 
 
 def _without_web_gui_plan(
-    operations: list[dict[str, Any]], request: AssistantRequest, default_mode: str,
+    operations: list[dict[str, Any]],
+    request: AssistantRequest,
+    default_mode: str,
     keep_gui: bool,
 ) -> list[dict[str, Any]]:
     """Drop the screens + ``web_app`` steps from a plan for a non-web target.
@@ -820,18 +869,21 @@ def _without_web_gui_plan(
     it is what the user asked for.
     """
     kept = [
-        op for op in operations
+        op
+        for op in operations
         if not (op.get("type") == "generation" and op.get("generatorType") == "web_app")
-        and not (not keep_gui and op.get("type") == "model"
-                 and op.get("diagramType") == "GUINoCodeDiagram"
-                 and op.get("mode") == "complete_system")
+        and not (
+            not keep_gui
+            and op.get("type") == "model"
+            and op.get("diagramType") == "GUINoCodeDiagram"
+            and op.get("mode") == "complete_system"
+        )
     ]
     if len(kept) < len(operations):
         logger.info("Non-web target: removed the GUI diagram / web_app steps from the plan")
     if kept or not operations:
         return kept
-    return [{"type": "model", "diagramType": "ClassDiagram", "mode": default_mode,
-             "request": request.message}]
+    return [{"type": "model", "diagramType": "ClassDiagram", "mode": default_mode, "request": request.message}]
 
 
 def plan_assistant_operations(
@@ -854,11 +906,18 @@ def plan_assistant_operations(
     on its own, but keeps it when the classifier's target is the GUI diagram.
     """
     operations = _plan_operations(
-        request, default_mode, matched_intent, llm_predict, llm_target_type, app_target_kind,
+        request,
+        default_mode,
+        matched_intent,
+        llm_predict,
+        llm_target_type,
+        app_target_kind,
     )
     if app_target_kind == "other":
         return _without_web_gui_plan(
-            operations, request, default_mode,
+            operations,
+            request,
+            default_mode,
             keep_gui=llm_target_type == "GUINoCodeDiagram",
         )
     return operations
@@ -893,38 +952,61 @@ def _plan_operations(
         matched_intent == "create_complete_system_intent"
         and app_target_kind != "other"
         and _asks_for_an_interface(request.message or "")
-        and set(determine_target_diagram_types(
-            request, last_intent=matched_intent, max_targets=len(SUPPORTED_DIAGRAM_TYPES),
-            llm_target_type=llm_target_type,
-        )) <= _WEB_APP_ROUTE_DIAGRAMS
+        and set(
+            determine_target_diagram_types(
+                request,
+                last_intent=matched_intent,
+                max_targets=len(SUPPORTED_DIAGRAM_TYPES),
+                llm_target_type=llm_target_type,
+            )
+        )
+        <= _WEB_APP_ROUTE_DIAGRAMS
         and not _WEB_APP_ROUTE_DIAGRAMS & _get_workspace_diagram_types(request)
     ):
         message = request.message.strip()
-        return _validate_and_fix_plan([
-            {"type": "model", "diagramType": "ClassDiagram", "mode": "complete_system",
-             "request": (
-                 f"create a class diagram for: {message}\n"
-                 "Model the domain data only. The screens are built in the next "
-                 "step, so add no UI, screen or view classes."
-             )},
-            {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "complete_system",
-             "request": f"create a GUI for: {message}"},
-            {"type": "generation", "generatorType": "web_app", "config": {}},
-        ], request)
+        return _validate_and_fix_plan(
+            [
+                {
+                    "type": "model",
+                    "diagramType": "ClassDiagram",
+                    "mode": "complete_system",
+                    "request": (
+                        f"create a class diagram for: {message}\n"
+                        "Model the domain data only. The screens are built in the next "
+                        "step, so add no UI, screen or view classes."
+                    ),
+                },
+                {
+                    "type": "model",
+                    "diagramType": "GUINoCodeDiagram",
+                    "mode": "complete_system",
+                    "request": f"create a GUI for: {message}",
+                },
+                {"type": "generation", "generatorType": "web_app", "config": {}},
+            ],
+            request,
+        )
 
     # ----- Phase 1: keyword-based fallback -----
     fallback = _fallback_operations(
-        request, default_mode=default_mode, matched_intent=matched_intent,
+        request,
+        default_mode=default_mode,
+        matched_intent=matched_intent,
         llm_target_type=llm_target_type,
     )
     inferred_targets = determine_target_diagram_types(
-        request, last_intent=matched_intent, max_targets=6, llm_target_type=llm_target_type,
+        request,
+        last_intent=matched_intent,
+        max_targets=6,
+        llm_target_type=llm_target_type,
     )
     # Cache detect_generator_type — called once and reused
     detected_gen = detect_generator_type(request.message)
     has_generation_request = detected_gen is not None
 
-    if not _should_use_llm_planner(request.message, len(inferred_targets), has_generation_request, matched_intent=matched_intent):
+    if not _should_use_llm_planner(
+        request.message, len(inferred_targets), has_generation_request, matched_intent=matched_intent
+    ):
         return _validate_and_fix_plan(fallback, request)
 
     # ----- Phase 2: LLM planner -----
@@ -946,7 +1028,14 @@ def _plan_operations(
     if app_target_kind == "other" and llm_target_type != "GUINoCodeDiagram":
         intent_hint += planner_prompts.NON_WEB_APP_HINT
 
-    planner_prompt = planner_prompts.planner_prompt(request.message, context_summary, intent_hint, detected_targets_hint, generation_hint, json.dumps(GENERATOR_PREREQUISITES, indent=2))
+    planner_prompt = planner_prompts.planner_prompt(
+        request.message,
+        context_summary,
+        intent_hint,
+        detected_targets_hint,
+        generation_hint,
+        json.dumps(GENERATOR_PREREQUISITES, indent=2),
+    )
 
     try:
         raw_response = llm_predict(planner_prompt)
