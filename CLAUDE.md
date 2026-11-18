@@ -54,7 +54,7 @@ the image alike. Never import through `src.` and never add `sys.path` inserts. E
 (only the entrypoint `modeling_agent.py` sits at the repo root); a new package goes into the import-linter
 layers (`tests/test_packaging.py` checks). Its `version` is the agent's only version.
 
-**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `guards` → `generation_signals` / `intents`; `llm` is `provider` → `byok` → `tracking` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
+**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `guards` → `generation_signals` / `intents`; `llm` is `provider` → `byok` / `cli_engine` → `tracking` / `cli_output` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
 
 - Handler tests instantiate handlers directly, e.g. `BPMNDiagramHandler(None)` (the LLM arg is only needed by
   methods that call the model), and test deterministic repair such as `_validate_and_refine` as a pure function
@@ -292,7 +292,8 @@ src/
   prompts/                        Prompt text, one module per diagram type or state (see Prompts)
   schemas/<type>.py               Structured-output schemas
   llm/                            provider.py (the only SDK caller: text, JSON, structured, stream, vision), retry.py
-                                  (shared-client retry), byok.py (per-request bring-your-own key), byok_config.py
+                                  (shared-client retry), byok.py (per-request bring-your-own key), cli_engine.py +
+                                  cli_output.py (the user's installed AI CLI as engine), byok_config.py
                                   (its contextvar), model_config.py (per-call-site model tiers, all
                                   BESSER_AGENT_MODEL_* overridable), model_catalog.py,
                                   tracking/ (token/cost tracking; prices: tracking/data/model_prices.json)

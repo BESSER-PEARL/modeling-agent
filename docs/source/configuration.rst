@@ -374,6 +374,71 @@ edits, routing and repair calls stay inexpensive on the user's key. The
 mapping and its cost effect are in :ref:`cost-and-model-routing`.
 
 
+.. _assistant-engines:
+
+Assistant Engines: the User's Installed AI CLI
+----------------------------------------------
+
+**Location:** ``src/llm/cli_engine.py`` (calls), ``src/llm/cli_output.py``
+(output parsing).
+
+For a single local user (the BESSER desktop app), the agent can answer
+through an AI command-line tool the user installed and signed in to
+themselves, instead of an API key: Claude Code (``claude -p``) or Codex
+(``codex exec``). The agent never handles credentials: it starts the CLI as a
+subprocess with the user's own environment (``HOME``, ``CLAUDE_CONFIG_DIR``,
+``CODEX_HOME`` untouched), and the CLI authenticates however the user set it
+up. Nothing in the agent reads, copies or parses a credential file or signs
+anyone in. **Never configure an engine on a shared server**: every user's
+request would run on the operator's own CLI account.
+
+``LLMProvider`` uses the engine for every call that carries no key of its own
+(a key typed in the assistant's dialog still wins). Each call is a pure
+completion: no saved session, no tools, MCP servers or slash commands
+(Claude Code), a read-only sandbox in an empty working directory (Codex). The
+prompt goes on stdin, images as Claude content blocks or Codex ``--image``
+files, structured output as JSON mode plus local validation (as for the
+non-OpenAI BYOK providers). Failures become ``EngineNotInstalled`` /
+``EngineNotSignedIn`` / ``EngineRateLimited`` / ``EngineTimeout`` /
+``EngineFailed`` (``common.errors``); the first three reach the user as an
+``agent_error`` that names the command to run (``claude auth login``,
+``codex login``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 14 48
+
+   * - Variable
+     - Default
+     - Description
+   * - ``BESSER_LLM_PROVIDER``
+     - unset
+     - ``claude-code`` or ``codex``; anything else keeps the API-key path.
+   * - ``BESSER_ENABLE_CLAUDE_CODE_PROVIDER`` / ``BESSER_ENABLE_CODEX_PROVIDER``
+     - unset (off)
+     - Feature flags: an engine is only used when its flag is ``1``. The
+       desktop app sets them from its own build-time flags, which are off in
+       release builds until each vendor has approved the integration.
+   * - ``BESSER_LLM_MODEL``
+     - CLI default
+     - Model passed to the CLI (``--model``) for every call: the user's own
+       choice, e.g. an alias their CLI accepts.
+   * - ``BESSER_LLM_SMALL_MODEL``
+     - ``BESSER_LLM_MODEL``
+     - Model for the small tier (routing, edits, repairs).
+   * - ``BESSER_LLM_CLI_PATH``
+     - ``claude`` / ``codex`` on ``PATH``
+     - Path of the executable.
+   * - ``BESSER_LLM_CLI_TIMEOUT``
+     - ``300``
+     - Seconds a call may take before the CLI is stopped.
+   * - ``BESSER_CLI_ENV_<NAME>``
+     - —
+     - Passed to the CLI as ``<NAME>`` and to nothing else (the desktop app
+       forwards the user's own ``ANTHROPIC_API_KEY`` / ``OPENAI_API_KEY`` this
+       way, so the agent itself never sees them).
+
+
 .. _cost-and-model-routing:
 
 Cost and Model Routing
