@@ -210,6 +210,10 @@ Routing (``src/routing/``)
   - ``get_or_classify(session, request, llm_provider)`` — per-message cache
   - its system prompt, the authoritative routing rulebook, is ``SYSTEM_PROMPT`` in
     ``src/prompts/classifier.py``
+  - re-exports the modules below it: ``classification.py`` (``UnifiedClassification``
+    and its vocabularies, ``_names_unsupported_stack``), ``classifier_context.py``
+    (history and the user block the call is shown) and ``classifier_postprocess.py``
+    (``_post_validate``, target normalization, ``_safe_fallback``)
 
 ``src/routing/guards.py``
   The deterministic routing rules, pure functions over the request or message

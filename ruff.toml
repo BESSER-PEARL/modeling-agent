@@ -56,3 +56,6 @@ known-first-party = [
 "src/diagram_handlers/types/gui_nocode_diagram_handler.py" = ["F401"]
 # Re-exports the names that moved to generation_dialogs.py / generator_config.py.
 "src/codegen/generation_handler.py" = ["F401"]
+# Re-exports the names that moved to classification.py / classifier_context.py /
+# classifier_postprocess.py.
+"src/routing/unified_classifier.py" = ["F401"]

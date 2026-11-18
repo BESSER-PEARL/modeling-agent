@@ -58,7 +58,7 @@ the image alike. Never import through `src.` and never add `sys.path` inserts. E
 (only the entrypoint `modeling_agent.py` sits at the repo root); a new package goes into the import-linter
 layers (`tests/test_packaging.py` checks). Its `version` is the agent's only version.
 
-**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `guards` → `generation_signals` / `intents`; `llm` is `provider` → `byok` / `cli_engine` → `tracking` / `cli_output` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
+**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `classifier_postprocess` / `classifier_context` → `guards` / `classification` → `generation_signals` / `intents`; `codegen` is `generation_handler` → `generation_dialogs` → `smart_generation_handler` / `generator_config`; the GUI handler sits above `gui_page_actions` / `gui_salvage` → `gui_sections` → `gui_blocks` → `gui_forms_charts` → `gui_widgets_base` → `gui_design_system` / `gui_html_converter`; `llm` is `provider` → `byok` / `cli_engine` → `tracking` / `cli_output` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
 
 - Handler tests instantiate handlers directly, e.g. `BPMNDiagramHandler(None)` (the LLM arg is only needed by
   methods that call the model), and test deterministic repair such as `_validate_and_refine` as a pure function
@@ -97,7 +97,7 @@ WebSocket message
 
 - **`SYSTEM_PROMPT` in `prompts/classifier.py` is the single authoritative rulebook.** Routing changes go there,
   or — for decisions the LLM is measurably unreliable at — in an explicit deterministic guard
-  (`_names_unsupported_stack()` in `unified_classifier.py`; `_GITHUB_URL_RE` / `_GITHUB_CONTINUE_VERB_RE` in
+  (`_names_unsupported_stack()` in `routing/classification.py`; `_GITHUB_URL_RE` / `_GITHUB_CONTINUE_VERB_RE` in
   `routing/generation_signals.py`). There is no keyword pre-filter layer to add special cases to.
 - **Every other deterministic routing rule lives in `routing/guards.py`**, as a pure function over the request or
   message (and the verdict where it depends on it): before the classifier, `skips_classification`,
@@ -146,7 +146,7 @@ in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
    `tests/test_handler_envelopes.py` and regenerate the fixture
 3. `src/diagram_handlers/registry/factory.py` — add to `HANDLER_CLASSES` (keyed on the handler's own
    `get_diagram_type()`)
-4. `src/routing/unified_classifier.py` — token in `_TARGET_DIAGRAM_TYPES` **and** vocabulary in `SYSTEM_PROMPT` (`src/prompts/classifier.py`). This is
+4. `src/routing/classification.py` (re-exported by `unified_classifier.py`) — token in `_TARGET_DIAGRAM_TYPES` **and** vocabulary in `SYSTEM_PROMPT` (`src/prompts/classifier.py`). This is
    what makes the type reachable. Add one representative `training_sentence` in `modeling_agent.py`, but no
    vocabulary in its `description=`
 5. `src/orchestrator/workspace_orchestrator.py` — `KEYWORD_TARGETS`, an `_IMPLICIT_PATTERNS` regex, and
@@ -299,7 +299,9 @@ src/
   conversation/                   session_helpers.py (reply/stream helpers), reply_language.py, reply_copy.py,
                                   suggestions.py ("What's next?"), telemetry.py, agent_context.py (runtime handles
                                   the entrypoint fills in)
-  routing/                        unified_classifier.py (layer 1 router), guards.py (deterministic routing
+  routing/                        unified_classifier.py (layer 1 router; its verdict model in classification.py,
+                                  prompt context in classifier_context.py, post-checks in
+                                  classifier_postprocess.py), guards.py (deterministic routing
                                   rules), generation_signals.py (generator vocabulary + signals), intents.py
   memory/                         Verbatim window + rolling LLM summary per session
   diagram_handlers/               core/ (base_handler, layout_engine/: one module per

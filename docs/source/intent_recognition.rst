@@ -301,7 +301,7 @@ translation pauses briefly.
 Stage 3: Post-Validation and the Pending-Flow Gate
 ---------------------------------------------------
 
-``_post_validate()`` (``src/routing/unified_classifier.py``) runs on the returned
+``_post_validate()`` (``src/routing/classifier_postprocess.py``) runs on the returned
 object before it is cached, correcting verdicts the rulebook says must hold
 (for example rerouting a continue-from-GitHub message).
 

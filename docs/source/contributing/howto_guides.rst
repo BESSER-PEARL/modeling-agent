@@ -94,7 +94,7 @@ the new diagram's own tab never exercises routing or discoverability, because
    resolved from the project snapshot when nothing else matches.
 
 8. **Teach the classifier**: add the token to ``_TARGET_DIAGRAM_TYPES`` in
-   ``src/routing/unified_classifier.py`` and add the type's vocabulary to
+   ``src/routing/classification.py`` (re-exported by ``unified_classifier.py``) and add the type's vocabulary to
    ``SYSTEM_PROMPT`` in ``src/prompts/classifier.py``, so a request naming it reaches a modeling intent at
    all. Without this the message can fall through to the fallback body.
 
@@ -273,7 +273,7 @@ cross-validation) has been **removed**. Routing rules belong in
 Reach for a deterministic guard only where the LLM is *measurably* unreliable
 and the decision must never be guessed. Existing examples:
 
-- ``_names_unsupported_stack()`` in ``src/routing/unified_classifier.py`` — forces the
+- ``_names_unsupported_stack()`` in ``src/routing/classification.py`` — forces the
   smart generation route when a message names a language or framework BESSER
   has no generator for. Added because the classifier mapped "c classes" to
   ``java`` and "c++ classes" to ``python``.

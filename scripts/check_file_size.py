@@ -30,7 +30,6 @@ ALLOWLIST: dict[str, int] = {
     "src/ingestion/file_conversion_handler.py": 1093,
     "src/orchestrator/request_planner.py": 1052,
     "src/protocol/v4_to_v3.py": 1051,
-    "src/routing/unified_classifier.py": 1355,
     "src/utilities/model_context.py": 1431,
 }
 
