@@ -9,3 +9,7 @@ jsonschema==4.26.0
 ruff==0.16.6
 import-linter==2.15
 pyright==1.1.414
+# pre-commit hooks (.pre-commit-config.yaml). virtualenv is held at the last
+# release that accepts the packaging<26 langchain-core 0.3 pins.
+pre-commit==4.7.0
+virtualenv==21.14.5

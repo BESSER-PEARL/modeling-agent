@@ -49,7 +49,8 @@ python scripts/lock_desktop.py                      # refresh requirements-deskt
 CI (`.github/workflows/tests.yml`) runs this suite, `ruff check`, `ruff format --check` (src, scripts, the
 entrypoint; 120 columns), the pyright and file-size ratchets and
 the desktop-lock check (`lock_desktop.py --check`: the desktop bundle installs `requirements-desktop.lock`, no
-TensorFlow, with `--require-hashes --no-deps`) on every PR and push. Fixing pyright errors? Lower `BASELINE` in `scripts/typecheck.py` in the same commit.
+TensorFlow, with `--require-hashes --no-deps`) on every PR and push; `security.yml` runs CodeQL. `pre-commit` (pinned in `requirements-dev.txt`) runs the fast checks
+locally. Issue/PR templates are the org's (`BESSER-PEARL/.github`), Renovate uses its preset. Fixing pyright errors? Lower `BASELINE` in `scripts/typecheck.py` in the same commit.
 
 **Packaging**: `pyproject.toml` installs `src/` as the import root, so the agent's packages are top-level
 names (`from protocol.types import ...`, `from conversation import session_helpers`) in the app, the tests and

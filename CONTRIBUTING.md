@@ -40,15 +40,18 @@ and the unit tests on every pull request. To run the fast ones before each commi
 end-of-file and trailing-whitespace fixers, `check-yaml`, and `lint-imports`):
 
 ```bash
-pip install -r requirements-dev.txt && pip install -e .   # lint-imports runs in this environment
-pipx install pre-commit                                   # or pip install pre-commit in another venv
+pip install -r requirements-dev.txt && pip install -e .   # pre-commit and lint-imports (run in this environment)
 pre-commit install                                        # run on every git commit
 pre-commit run --all-files                                # run once over the whole repository
 ```
 
-`pre-commit` stays out of `requirements-dev.txt`: its `virtualenv` needs a newer `packaging` than the
-pinned langchain allows. The hooks leave data files alone (`uml_specs/`, `tests/fixtures/`, `src/*/data/`,
-the generated protocol schema) and `patches/`, which is vendored over BAF. The slower checks stay in CI:
+`requirements-dev.txt` pins `pre-commit` and holds `virtualenv` at a release that still accepts the
+`packaging<26` the langchain-core 0.3 pin needs (newer ones require `packaging>=26.3`). The hooks leave data
+files alone (`uml_specs/`, `tests/fixtures/`, `src/*/data/`, the generated protocol schema, the vendored v4
+diagram schema, the desktop locks) and `patches/`, which is vendored over BAF.
+
+Issue and pull request templates come from the organization (`BESSER-PEARL/.github`); this repository keeps
+none of its own. Renovate uses the org preset (`renovate.json`); CodeQL runs in `security.yml`. The slower checks stay in CI:
 
 ```bash
 python -m pytest tests -q --ignore=tests/live

@@ -1,6 +1,6 @@
 # pre-commit hooks: the same checks CI runs, before each commit.
-#   pip install pre-commit   (or pipx; kept out of requirements-dev.txt, whose
-#                             langchain pins conflict with its virtualenv)
+#   pip install -r requirements-dev.txt   (pins pre-commit, and a virtualenv
+#                                          that fits the langchain pins)
 #   pre-commit install
 #   pre-commit run --all-files
 # Files the hooks must not rewrite: pinned fixtures, specs, certificates, data
