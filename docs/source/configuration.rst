@@ -265,6 +265,15 @@ use.
      - ``http://localhost:3001``
      - Base URL of the BESSER backend, used by the opt-in study telemetry
        collector (``src/conversation/telemetry.py``).
+   * - ``BESSER_DESKTOP_LLM_KEY`` / ``BESSER_DESKTOP_LLM_PROVIDER``
+     - unset
+     - Desktop app only: the user's LLM key and its provider (``openai`` when
+       blank, or another BYOK provider). Read once at startup by
+       ``app/desktop_key.py``, which removes both from the environment (no child
+       process inherits them): an OpenAI key becomes the server key
+       (``nlp.openai.api_key``, never written to ``config.yaml``), any other
+       provider's the default key of every request that brings none (a key typed
+       in the assistant's dialog still wins). Never logged.
    * - ``BESSER_LOCAL_TOKEN``
      - unset (no check)
      - The desktop app's per-launch local-service token (``common/local_token.py``).

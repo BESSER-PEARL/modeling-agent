@@ -285,7 +285,8 @@ src/
   app/                            The top layer: agent_setup.py (LLM/RAG/STT/factory bootstrapping), state_bodies.py
                                   (state bodies, transitions, global fallback, quick responses), confirmation.py
                                   (resume_pending, replace/keep and GUI-mode choice flows), container_config.py (Docker
-                                  entrypoint: config.yaml from AgentSettings)
+                                  entrypoint: config.yaml from AgentSettings), handshake.py (/health and the
+                                  local token), desktop_key.py (the desktop app's LLM key)
   ingestion/                      file_handling.py (the attachment step of a turn), file_conversion_handler.py
                                   (file → diagram spec)
   execution/                      planning.py (multi-op dispatch), model_operations.py, progress.py

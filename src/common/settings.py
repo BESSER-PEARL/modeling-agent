@@ -127,6 +127,17 @@ class AgentSettings(BaseSettings):
         description="Desktop app's per-launch token: required on the WebSocket handshake (?token=) and "
         "/health, sent to the backend as X-BESSER-Local-Token (blank: no check). Read per connection.",
     )
+    desktop_llm_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias="BESSER_DESKTOP_LLM_KEY",
+        description="Desktop app only: the user's LLM key (app.desktop_key; removed from the environment at "
+        "startup, never written to config.yaml). Read at startup.",
+    )
+    desktop_llm_provider: Annotated[str, BeforeValidator(lambda v: str(v).strip().lower())] = Field(
+        default="",
+        validation_alias="BESSER_DESKTOP_LLM_PROVIDER",
+        description="Provider of BESSER_DESKTOP_LLM_KEY: openai (blank) or another BYOK provider. Read at startup.",
+    )
     log_prompts: Annotated[bool, _one_of("1", "true", "yes")] = Field(
         default=False,
         validation_alias="LOG_PROMPTS",

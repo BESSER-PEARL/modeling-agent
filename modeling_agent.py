@@ -25,6 +25,7 @@ from baf.exceptions.logger import logger
 
 baf_patch.verify()
 
+from app import desktop_key
 from app.agent_setup import (
     init_diagram_factory,
     init_intent_classifier_config,
@@ -56,6 +57,8 @@ os.environ.setdefault("CHROMA_TELEMETRY_ENABLED", "False")
 agent = Agent("uml_modeling_agent")
 agent.load_properties("config.yaml")
 logger.info(f"Agent properties loaded from config.yaml (name={agent.name})")
+# The desktop app's key (BESSER_DESKTOP_LLM_KEY), if any; a no-op elsewhere.
+desktop_key.install(agent)
 
 websocket_platform = agent.use_websocket_platform(use_ui=False)
 

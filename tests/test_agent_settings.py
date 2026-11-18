@@ -104,6 +104,11 @@ ROWS = [
     # The desktop app's local-service token (common.local_token): new, so "old" is its specification.
     ("local_token", "BESSER_LOCAL_TOKEN", "",
      lambda: os.getenv("BESSER_LOCAL_TOKEN", "").strip() or None, lambda s: _local_token()),
+    # The desktop app's LLM key (app.desktop_key): new, so "old" is their specification.
+    ("desktop_llm_key", "BESSER_DESKTOP_LLM_KEY", "",
+     lambda: os.getenv("BESSER_DESKTOP_LLM_KEY", ""), lambda s: s.desktop_llm_key.get_secret_value()),
+    ("desktop_llm_provider", "BESSER_DESKTOP_LLM_PROVIDER", "",
+     lambda: os.getenv("BESSER_DESKTOP_LLM_PROVIDER", "").strip().lower(), lambda s: s.desktop_llm_provider),
     # The assistant engine (llm.cli_engine): new variables, so "old" is their specification.
     ("llm_provider", "BESSER_LLM_PROVIDER", "",
      lambda: os.getenv("BESSER_LLM_PROVIDER", "").strip().lower(), lambda s: s.llm_provider),

@@ -188,6 +188,30 @@ def _allow_custom_base_url() -> bool:
     return AgentSettings().allow_custom_base_url
 
 
+# The process-wide default key (the desktop app's Settings key for a provider
+# other than OpenAI; see app.desktop_key): used by every request that brings
+# no key of its own. Never logged.
+_process_default: tuple[str, str] | None = None
+
+
+def set_process_default(provider: str | None, api_key: str | None) -> bool:
+    """Make (*provider*, *api_key*) the key of every request without its own.
+
+    Returns False (and sets nothing) for an empty key or an unsupported
+    provider. ``set_process_default(None, None)`` clears it.
+    """
+    global _process_default
+    provider_norm = (provider or "").strip().lower()
+    key = (api_key or "").strip()
+    if not key and not provider_norm:
+        _process_default = None
+        return True
+    if not key or provider_norm not in SUPPORTED_PROVIDERS:
+        return False
+    _process_default = (provider_norm, key)
+    return True
+
+
 def set_current(
     provider: str | None,
     api_key: str | None,
@@ -203,6 +227,11 @@ def set_current(
     provider_norm = (provider or "").strip().lower()
     key = (api_key or "").strip()
     base = (base_url or "").strip() or None
+    if not key and _process_default is not None:
+        # No key of its own: the process default (the desktop app's key), on
+        # its provider's endpoint, with the model the request may name.
+        provider_norm, key = _process_default
+        base = None
     gateway = load_model_catalog().base_url(provider_norm)
     if key and gateway:
         # A gateway of the deployment's model catalog (e.g. 'pia'): the
