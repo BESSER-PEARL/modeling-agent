@@ -42,7 +42,9 @@ import atexit
 import json
 import logging
 import os
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -123,6 +125,14 @@ _HOST_SESSION_VARIABLES = (
     "ELECTRON_RUN_AS_NODE",
 )
 
+# The agent's own secrets: the CLI is another program and needs none of them
+# (the desktop app's per-launch service token and the key it hands the agent).
+_AGENT_SECRETS = ("BESSER_LOCAL_TOKEN", "BESSER_DESKTOP_LLM_KEY", "BESSER_DESKTOP_LLM_PROVIDER")
+
+# A model name as the CLIs take it (e.g. "family-name", "provider/model:tag").
+# It must not start with "-", or the CLI would read it as an option.
+_MODEL_RE = re.compile(r"[A-Za-z0-9][\w.:/@\[\]-]{0,99}")
+
 # The engine is the agent's language model, not a coding agent: it gets the
 # agent's own system prompt (never the CLI's default one).
 _DEFAULT_SYSTEM = (
@@ -173,10 +183,20 @@ def load_config(settings: AgentSettings | None = None) -> EngineConfig | None:
     return EngineConfig(
         engine=engine,
         executable=s.llm_cli_path or spec.command,
-        model=s.llm_model or None,
-        small_model=s.llm_small_model or None,
+        model=_valid_model(s.llm_model, "BESSER_LLM_MODEL"),
+        small_model=_valid_model(s.llm_small_model, "BESSER_LLM_SMALL_MODEL"),
         timeout=timeout if timeout > 0 else DEFAULT_TIMEOUT_SECONDS,
     )
+
+
+def _valid_model(value: str, variable: str) -> str | None:
+    """*value* when it is a plausible model name, else None (the CLI's default)."""
+    if not value:
+        return None
+    if _MODEL_RE.fullmatch(value):
+        return value
+    _warn_once(f"model:{variable}", "%s ignored: not a model name (letters, digits, . : / @ [ ] - _)", variable)
+    return None
 
 
 def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
@@ -184,7 +204,7 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
     variables untouched), without a host Claude Code session's variables,
     plus the ``BESSER_CLI_ENV_*`` variables under their real names."""
     env = {k: v for k, v in environ.items() if not k.startswith(FORWARD_PREFIX)}
-    for name in _HOST_SESSION_VARIABLES:
+    for name in (*_HOST_SESSION_VARIABLES, *_AGENT_SECRETS):
         env.pop(name, None)
     for key, value in environ.items():
         if key.startswith(FORWARD_PREFIX) and len(key) > len(FORWARD_PREFIX):
@@ -193,8 +213,17 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Subprocesses: timeout, stderr capture, cancellation
+# Subprocesses: timeout, bounded output, cancellation of the whole tree
 # ---------------------------------------------------------------------------
+
+# A CLI's answer is one model reply (plus JSONL events): far below these. A
+# runaway process is stopped instead of filling the agent's memory.
+MAX_STDOUT_BYTES = 16 * 1024 * 1024
+MAX_STDERR_BYTES = 256 * 1024
+# After a kill, how long the readers may take to see the pipes close.
+_DRAIN_SECONDS = 5.0
+
+_POSIX = os.name == "posix"
 
 _running: set[subprocess.Popen] = set()
 _running_lock = threading.Lock()
@@ -213,10 +242,51 @@ atexit.register(cancel_running)
 
 
 def _kill(proc: subprocess.Popen) -> None:
+    """Kill the CLI and everything it started. Each call runs in its own
+    process group (POSIX) or tree (Windows), so a helper process that still
+    holds the output pipes cannot keep the call alive."""
+    try:
+        if _POSIX:
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # pragma: no cover - Windows
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
     try:
         proc.kill()
     except OSError:
         pass
+
+
+class _Reader(threading.Thread):
+    """Reads one pipe to EOF, keeping at most *limit* bytes; calls
+    *on_overflow* once when the stream is longer."""
+
+    def __init__(self, stream: Any, limit: int, on_overflow: Callable[[], None]) -> None:
+        super().__init__(daemon=True)
+        self._stream = stream
+        self._limit = limit
+        self._on_overflow = on_overflow
+        self._chunks: list[bytes] = []
+        self.size = 0
+        self.overflow = False
+
+    def run(self) -> None:
+        try:
+            while chunk := self._stream.read1(65536):
+                kept = self._limit - self.size
+                if kept > 0:
+                    self._chunks.append(chunk[:kept])
+                self.size += len(chunk)
+                if self.size > self._limit and not self.overflow:
+                    self.overflow = True
+                    self._on_overflow()
+        except (OSError, ValueError):
+            pass
+
+    def text(self) -> str:
+        return b"".join(self._chunks).decode("utf-8", errors="replace")
 
 
 @dataclass(frozen=True)
@@ -235,29 +305,61 @@ def run_cli(
 
     Raises:
         EngineNotInstalled: the executable cannot be started.
-        EngineTimeout: no exit within *timeout* seconds (the process is killed).
+        EngineTimeout: no exit within *timeout* seconds (the process tree is killed).
+        EngineFailed: the output exceeded ``MAX_STDOUT_BYTES`` (the tree is killed).
     """
     started = time.monotonic()
     try:
         proc = subprocess.Popen(
             list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=cwd, env=dict(env), text=True, encoding="utf-8", errors="replace",
+            cwd=cwd, env=dict(env), start_new_session=_POSIX,
         )
     except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
         raise EngineNotInstalled(label, f"{argv[0]}: {exc}", hint=install_hint, engine=engine) from exc
     with _running_lock:
         _running.add(proc)
+    out = _Reader(proc.stdout, MAX_STDOUT_BYTES, lambda: _kill(proc))
+    err = _Reader(proc.stderr, MAX_STDERR_BYTES, lambda: None)  # stderr is only kept for the log
+    out.start()
+    err.start()
     try:
-        stdout, stderr = proc.communicate(stdin_text, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _kill(proc)
-        proc.communicate()
-        raise EngineTimeout(label, f"no answer within {timeout:.0f} s",
-                            hint="The request took too long; try again or a smaller step.", engine=engine) from exc
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write(stdin_text.encode("utf-8"))
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass  # the CLI exited without reading its input: its output says why
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            _kill(proc)
+            proc.wait()
+            raise EngineTimeout(label, f"no answer within {timeout:.0f} s",
+                                hint="The request took too long; try again or a smaller step.",
+                                engine=engine) from exc
+        finally:
+            out.join(_DRAIN_SECONDS)
+            err.join(_DRAIN_SECONDS)
     finally:
         with _running_lock:
             _running.discard(proc)
-    return RunResult(proc.returncode, stdout or "", stderr or "", time.monotonic() - started)
+        if out.is_alive() or err.is_alive():
+            # The CLI is gone but something it started still holds a pipe.
+            _kill(proc)
+            out.join(1.0)
+            err.join(1.0)
+        for reader, stream in ((out, proc.stdout), (err, proc.stderr)):
+            # A reader still blocked means a process outside the group holds
+            # the pipe: leave it (a daemon thread) rather than block on close.
+            if stream is not None and not reader.is_alive():
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    if out.overflow:
+        raise EngineFailed(label, f"output exceeded {MAX_STDOUT_BYTES // (1024 * 1024)} MB; the CLI was stopped",
+                           hint="Try again in a moment.", engine=engine)
+    return RunResult(proc.returncode, out.text(), err.text(), time.monotonic() - started)
 
 
 # ---------------------------------------------------------------------------

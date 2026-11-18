@@ -400,7 +400,14 @@ prompt goes on stdin, images as Claude content blocks or Codex ``--image``
 files, structured output as JSON mode plus local validation (as for the
 non-OpenAI BYOK providers). Failures become ``EngineNotInstalled`` /
 ``EngineNotSignedIn`` / ``EngineRateLimited`` / ``EngineTimeout`` /
-``EngineFailed`` (``common.errors``); the first three reach the user as an
+``EngineFailed`` (``common.errors``). Each call runs in its own process group
+(a process tree on Windows): a timeout or the agent's shutdown kills the CLI and
+everything it started, and an answer longer than 16 MB stops it (``EngineFailed``).
+The CLI's environment is the agent's minus the agent's own secrets
+(``BESSER_LOCAL_TOKEN``, ``BESSER_DESKTOP_LLM_KEY``/``_PROVIDER``) and a host Claude
+Code session's variables. A model name that is not one (for example one starting
+with ``-``, which the CLI would read as an option) is ignored with a warning.
+The first three reach the user as an
 ``agent_error`` that names the command to run (``claude auth login``,
 ``codex login``) and carries ``engineStatus`` (``not-installed``,
 ``needs-sign-in``, ``rate-limited``) and ``engine`` for the editor

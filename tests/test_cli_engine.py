@@ -89,6 +89,17 @@ FAKE_CLI = textwrap.dedent('''\
     mode = os.environ.get("FAKE_MODE", "ok")
     if mode == "sleep":
         time.sleep(30)
+    if mode == "grandchild":
+        # A helper that inherits the output pipes and outlives the CLI.
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        with open(os.environ["FAKE_CHILD_PID"], "w") as f:
+            f.write(str(child.pid))
+        time.sleep(30)
+    if mode == "flood":
+        chunk = "x" * 65536
+        while True:
+            sys.stdout.write(chunk)
     if mode == "crash":
         sys.stderr.write("segfault-ish failure\\n")
         sys.exit(3)
@@ -193,6 +204,7 @@ def test_child_environment_keeps_home_drops_host_session_and_forwards_keys():
     env = cli_engine.child_environment({
         "HOME": "/home/u", "CLAUDE_CONFIG_DIR": "/home/u/.cfg", "CODEX_HOME": "/home/u/.codex",
         "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "ELECTRON_RUN_AS_NODE": "1",
+        "BESSER_LOCAL_TOKEN": "t" * 64, "BESSER_DESKTOP_LLM_KEY": "k", "BESSER_DESKTOP_LLM_PROVIDER": "openai",
         "BESSER_CLI_ENV_ANTHROPIC_API_KEY": "user-key", "BESSER_CLI_ENV_": "x", "PATH": "/bin",
     })
     assert env == {"HOME": "/home/u", "CLAUDE_CONFIG_DIR": "/home/u/.cfg", "CODEX_HOME": "/home/u/.codex",
@@ -310,6 +322,64 @@ def test_timeout_kills_the_cli(fake_bin, monkeypatch):
         cli_engine.get_engine_client().predict_raw("hi")
     assert classify_error(EngineTimeout("x", "y")) == ErrorCode.TIMEOUT
     assert cli_engine._running == set()
+
+
+def test_timeout_kills_the_whole_process_tree(fake_bin, monkeypatch, tmp_path):
+    """A helper the CLI started keeps the output pipes open: the call still
+    ends at the timeout, and the helper is gone too."""
+    import time
+
+    _engine(monkeypatch, "codex", CODEX_SUCCESS)
+    pid_file = tmp_path / "child.pid"
+    monkeypatch.setenv("FAKE_MODE", "grandchild")
+    monkeypatch.setenv("FAKE_CHILD_PID", str(pid_file))
+    monkeypatch.setenv("BESSER_LLM_CLI_TIMEOUT", "2")
+    started = time.monotonic()
+    with pytest.raises(EngineTimeout):
+        cli_engine.get_engine_client().predict_raw("hi")
+    assert time.monotonic() - started < 10
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        # A zombie still answers kill(0); it is dead when its state is Z.
+        try:
+            with open(f"/proc/{child}/stat") as f:
+                if f.read().split(")")[-1].split()[0] == "Z":
+                    break
+        except OSError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the CLI's helper process survived the timeout")
+
+
+def test_runaway_output_is_stopped(fake_bin, monkeypatch):
+    _engine(monkeypatch, "claude-code", CLAUDE_SUCCESS)
+    monkeypatch.setenv("FAKE_MODE", "flood")
+    monkeypatch.setattr(cli_engine, "MAX_STDOUT_BYTES", 1024 * 1024)
+    with pytest.raises(EngineFailed) as info:
+        cli_engine.get_engine_client().predict_raw("hi")
+    assert "output exceeded" in info.value.detail
+    assert cli_engine._running == set()
+
+
+@pytest.mark.parametrize("model, kept", [
+    ("family-name", True), ("provider/model:tag", True), ("m[1m]", True), ("a.b_c@2", True),
+    ("-x", False), ("--dangerously-skip-permissions", False), ("a b", False), ("x" * 101, False),
+])
+def test_model_names_that_look_like_options_are_ignored(fake_bin, monkeypatch, model, kept):
+    _engine(monkeypatch, "claude-code", CLAUDE_SUCCESS)
+    monkeypatch.setenv("BESSER_LLM_MODEL", model)
+    monkeypatch.setenv("BESSER_LLM_SMALL_MODEL", model)
+    config = cli_engine.load_config()
+    assert config.model == (model if kept else None)
+    assert config.small_model == (model if kept else None)
+    cli_engine.get_engine_client().predict_raw("hi")
+    argv = _recorded(fake_bin)["argv"]
+    assert (model in argv) is kept
 
 
 def test_cancel_running_stops_calls_in_flight(fake_bin, monkeypatch):
@@ -493,6 +563,9 @@ def test_parse_codex_ignores_noise_and_takes_the_last_message():
     ("You've hit your usage limit", "rate"),
     ("unexpected status 429 Too Many Requests", "rate"),
     ("Overloaded", None),
+    # Bare numbers inside other text are not status codes.
+    ("wrote /tmp/x4010/out.json in 1401 ms", None),
+    ("processed 14290 tokens", None),
 ])
 def test_classify(text, kind):
     assert cli_output.classify(text) == kind
@@ -502,3 +575,11 @@ def test_write_images_skips_bad_data(tmp_path):
     paths = cli_output.write_images(["data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,@@@"],
                                     str(tmp_path))
     assert [os.path.basename(p) for p in paths] == ["image-0.png"]
+
+
+def test_write_images_skips_urls_and_empty_data(tmp_path):
+    paths = cli_output.write_images(["https://example.org/a.png", "data:image/png;base64,",
+                                     "image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/4AAQ"],
+                                    str(tmp_path))
+    assert [os.path.basename(p) for p in paths] == ["image-3.jpg"]
+    assert all(os.path.getsize(p) > 0 for p in paths)

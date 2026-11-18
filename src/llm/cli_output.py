@@ -126,12 +126,12 @@ def parse_codex(stdout: str) -> Outcome:
 
 _AUTH = re.compile(
     r"authentication_failed|not logged in|please run /login|run `?(?:claude auth|codex) login|"
-    r"invalid api key|invalid x-api-key|oauth token (?:has )?expired|401|unauthorized|"
+    r"invalid api key|invalid x-api-key|oauth token (?:has )?expired|\b401\b|unauthorized|"
     r"missing bearer|not authenticated|login required",
     re.IGNORECASE,
 )
 _RATE = re.compile(
-    r"rate_limit|rate limit|usage limit|limit reached|429|too many requests|quota|"
+    r"rate_limit|rate limit|usage limit|limit reached|\b429\b|too many requests|quota|"
     r"credit balance is too low",
     re.IGNORECASE,
 )
@@ -163,14 +163,19 @@ def strip_code_fences(text: str) -> str:
 
 def write_images(images: list[str] | tuple[str, ...] | Any, directory: str) -> list[str]:
     """Write ``data:`` URL images into *directory* (for ``codex --image``);
-    returns their paths. A URL that is not base64 data is skipped."""
+    returns their paths. A URL that is not base64 ``data:`` (an https URL, an
+    empty payload) is skipped."""
     paths = []
     for index, url in enumerate(images or ()):
         header, _, b64 = str(url).partition(",")
-        media_type = header.removeprefix("data:").removesuffix(";base64").lower()
+        if not header.lower().startswith("data:") or not header.lower().endswith(";base64"):
+            continue
+        media_type = header[len("data:"):-len(";base64")].lower()
         try:
             data = base64.b64decode(b64, validate=True)
         except (binascii.Error, ValueError):
+            continue
+        if not data:
             continue
         path = Path(directory) / f"image-{index}{_EXTENSIONS.get(media_type, '.png')}"
         path.write_bytes(data)
