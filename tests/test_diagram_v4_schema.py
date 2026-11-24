@@ -71,10 +71,10 @@ def _types(kind):
 
 
 def test_schema_is_the_vendored_one():
-    assert SCHEMA["diagramSchemaVersion"] == "1.1.0"
+    assert SCHEMA["diagramSchemaVersion"] == "1.2.0"
     assert SCHEMA["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
-    assert "5d4f1046" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
+    assert "fecf7e18" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
 
 
 def test_the_fixtures_cover_the_agents_v4_diagram_types():
@@ -119,3 +119,14 @@ def test_converter_edge_types_are_schema_types():
 def test_every_schema_bpmn_edge_is_a_flow_the_converter_knows():
     bpmn = {t for t in _types("edges") if t.startswith("BPMN")}
     assert bpmn == set(v4_to_v3._BPMN_EDGE_FLOW_TYPES)
+
+
+def test_an_options_reply_label_is_a_schema_field():
+    """1.2.0: an agent state's ws_options row may carry ws_options_label (develop 8.2.0 sends it in specs)."""
+    model = copy.deepcopy(test_v4_to_v3.TestAgentDiagram.MODEL)
+    row = {"id": "r9", "name": "", "replyType": "ws_options", "ws_options": "Yes\nNo", "ws_options_label": "Pick one"}
+    model["nodes"][0]["data"]["bodies"].append(row)
+    errors = sorted(VALIDATOR.iter_errors(model), key=lambda e: list(e.absolute_path))
+    assert not errors, errors[0].message
+    row["ws_options_label"] = 3
+    assert not VALIDATOR.is_valid(model)

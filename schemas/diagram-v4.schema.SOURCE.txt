@@ -1,9 +1,11 @@
 diagram-v4.schema.json is vendored, not generated here. Do not edit it.
 
-Source:  BESSER-PEARL/BESSER, schemas/diagram-v4.schema.json, commit 5d4f1046
+Source:  BESSER-PEARL/BESSER, schemas/diagram-v4.schema.json, commit fecf7e18
          (branch work), exported from
          besser/utilities/web_modeling_editor/backend/models/diagram_v4.py by
-         scripts/export_diagram_schema.py. diagramSchemaVersion 1.1.0.
+         scripts/export_diagram_schema.py. diagramSchemaVersion 1.2.0
+         (1.2.0: AgentActionRow.ws_options_label, the label of an
+         options reply; 1.1.0: StateTransition params may be a string list).
 Format:  JSON Schema draft 2020-12; the root is a oneOf over the diagram types.
 Used by: tests/test_diagram_v4_schema.py, which validates the agent's v4
          fixtures (the inbound shape protocol/v4_to_v3.py converts) against it
