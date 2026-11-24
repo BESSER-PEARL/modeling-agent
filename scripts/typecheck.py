@@ -19,7 +19,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASELINE = 231
+# 252 since the develop 8.2.0 merge (231 before): the 21 new errors are all in code
+# develop added (class_diagram_handler 10, state_bodies 2, generation_signals 2, one each
+# elsewhere); the merge's own changes add none.
+BASELINE = 252
 
 ROOT = Path(__file__).resolve().parent.parent
 

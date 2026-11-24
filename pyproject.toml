@@ -129,6 +129,35 @@ type = "layers"
 containers = ["llm"]
 layers = ["provider", "byok | cli_engine", "tracking | cli_output", "byok_config | model_catalog | model_config | retry"]
 
+[[tool.importlinter.contracts]]
+name = "Class diagram: the handler above its requirements extraction"
+type = "layers"
+containers = ["diagram_handlers.types"]
+layers = ["class_diagram_handler", "class_diagram_requirements"]
+
+# The Docker health check runs in its own short-lived process every 30 s: it
+# must not load BAF or the agent, only the local-token helper in common.
+[[tool.importlinter.contracts]]
+name = "The health check loads neither BAF nor the agent"
+type = "forbidden"
+source_modules = ["app.healthcheck"]
+forbidden_modules = [
+    "baf",
+    "codegen",
+    "conversation",
+    "diagram_handlers",
+    "execution",
+    "ingestion",
+    "llm",
+    "memory",
+    "orchestrator",
+    "prompts",
+    "protocol",
+    "routing",
+    "schemas",
+    "utilities",
+]
+
 # Every LLM call goes through llm.provider (CLAUDE.md, "LLM Pitfalls"), so it
 # gets BYOK, retry, tracking and the sampling rules in one place.
 [[tool.importlinter.contracts]]

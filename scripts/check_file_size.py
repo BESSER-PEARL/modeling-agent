@@ -16,21 +16,23 @@ from pathlib import Path
 MAX_LINES = 1000
 
 # path (from the repository root) -> its line count when it was listed. Re-counted
-# once when the code was first formatted with ruff format (line breaks, not code).
+# once when the code was first formatted with ruff format (line breaks, not code), and
+# once more when develop's 8.2.0 features were merged in (code those files gained on
+# develop before this ratchet applied to it).
 ALLOWLIST: dict[str, int] = {
-    "src/app/state_bodies.py": 1077,
-    "src/codegen/generation_handler.py": 1182,
-    "src/diagram_handlers/core/base_handler.py": 1998,
-    "src/diagram_handlers/types/agent_diagram_handler.py": 1209,
+    "src/app/state_bodies.py": 1222,
+    "src/codegen/generation_handler.py": 1249,
+    "src/diagram_handlers/core/base_handler.py": 2061,
+    "src/diagram_handlers/types/agent_diagram_handler.py": 1325,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1150,
-    "src/diagram_handlers/types/class_diagram_handler.py": 4498,
+    "src/diagram_handlers/types/class_diagram_handler.py": 4863,
     "src/diagram_handlers/types/gui_design_system.py": 1145,
-    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1101,
-    "src/execution/model_operations.py": 1296,
+    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1106,
+    "src/execution/model_operations.py": 1386,
     "src/ingestion/file_conversion_handler.py": 1093,
-    "src/orchestrator/request_planner.py": 1052,
+    "src/orchestrator/request_planner.py": 1053,
     "src/protocol/v4_to_v3.py": 1051,
-    "src/utilities/model_context.py": 1431,
+    "src/utilities/model_context.py": 1433,
 }
 
 ROOT = Path(__file__).resolve().parent.parent
