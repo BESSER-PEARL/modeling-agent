@@ -581,6 +581,8 @@ class CLIEngineClient:
                 model=outcome.model or self.config.model or self.config.engine,
                 cached_prompt_tokens=usage.get("cached", 0),
                 cache_write_tokens=usage.get("cache_write", 0),
+                # The turn's llmUsage names the engine, not the server's provider.
+                provider=self.config.engine,
             )
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Engine token tracking failed (best-effort): %s", exc)

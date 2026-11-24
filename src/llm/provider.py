@@ -270,10 +270,15 @@ class LLMProvider:
     def model_for(self, model: str | None = None) -> tuple[str, str]:
         """``(provider, model)`` a call requesting the tier *model* runs on: the
         user's key's provider and the model it maps the tier to (their chosen
-        model, else the provider's tier default), else the server's OpenAI model."""
+        model, else the provider's tier default); else the assistant engine and
+        the model it passes the CLI (the engine's name when it leaves the CLI's
+        own default); else the server's OpenAI model."""
         requested = model or self._model
         cfg = get_current()
         if cfg is None:
+            engine = cli_engine.get_engine_client()
+            if engine is not None:
+                return engine.provider, engine.resolve_model(requested) or engine.provider
             return "openai", requested
         return cfg.provider, byok.resolve_model(cfg.provider, requested, cfg.model)
 

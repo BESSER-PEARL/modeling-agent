@@ -309,7 +309,31 @@ def test_claude_records_usage(fake_bin, monkeypatch):
     _engine(monkeypatch, "claude-code", CLAUDE_SUCCESS)
     cli_engine.get_engine_client().predict_raw("x")
     assert calls == [{"prompt_tokens": 162, "completion_tokens": 7, "model": "a-model",
-                      "cached_prompt_tokens": 50, "cache_write_tokens": 100}]
+                      "cached_prompt_tokens": 50, "cache_write_tokens": 100, "provider": "claude-code"}]
+
+
+@pytest.mark.parametrize("engine, output", [("claude-code", CLAUDE_SUCCESS), ("codex", CODEX_SUCCESS)])
+def test_the_turns_llm_usage_names_the_engine(fake_bin, monkeypatch, engine, output):
+    from llm.tracking import turn_usage
+
+    _engine(monkeypatch, engine, output)
+    turn_usage.begin_turn("event")
+    try:
+        LLMProvider(_NoServer()).complete("Describe a library")
+        snapshot = turn_usage.current_turn().snapshot()
+    finally:
+        turn_usage.end_turn()
+    assert snapshot is not None and snapshot["provider"] == engine
+
+
+def test_model_for_names_the_engine_and_its_model(fake_bin, monkeypatch):
+    from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
+
+    _engine(monkeypatch, "codex", CODEX_SUCCESS)
+    provider = LLMProvider(_NoServer())
+    assert provider.model_for(MODEL_GENERATION_SMALL) == ("codex", "codex")
+    monkeypatch.setenv("BESSER_LLM_SMALL_MODEL", "small")
+    assert provider.model_for(MODEL_CLASSIFIER) == ("codex", "small")
 
 
 def test_claude_not_signed_in(fake_bin, monkeypatch):
