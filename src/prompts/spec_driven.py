@@ -45,7 +45,8 @@ def starting_point(has_request: bool) -> str:
     sources = (
         "the current model and the requests below; where they ask to continue or fix "
         "earlier work, build that work as part of the new application"
-        if has_request else "the current model"
+        if has_request
+        else "the current model"
     )
     return (
         "The previous result is no longer available, so there is no earlier code to "

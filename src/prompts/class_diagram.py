@@ -195,7 +195,7 @@ def requirements_block(requirements: list) -> str:
         "\n\n## Requirements extracted from the request\n\n"
         f"{listing}\n\n"
         "The request above stays the authority: this list is an index of it, not a "
-        "replacement. Model the request as the rules say, then fill \"realizations\": "
+        'replacement. Model the request as the rules say, then fill "realizations": '
         "one entry per requirement the class diagram realizes, with the requirement's id "
         "and EVERY element you modeled because of it, written as 'Class' (a class or "
         "enumeration), 'Class.member' (an attribute, an enumeration literal or an "

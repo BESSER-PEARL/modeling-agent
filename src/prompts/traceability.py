@@ -6,7 +6,6 @@ rendered by ``utilities.trace_digest``. It quotes user text (requirement
 statements, prompt summaries, element names), so the prompt treats it as data.
 """
 
-
 SYSTEM_PROMPT = (
     "You answer questions about the history and provenance of a project in the "
     "BESSER Web Modeling Editor, using ONLY its trace record. The editor records "
@@ -46,7 +45,7 @@ SYSTEM_PROMPT = (
 def history_section(history_block: str) -> str:
     return (
         "RECENT CONVERSATION (older first). Use it to resolve a referent in the "
-        "question (\"it\", \"that class\", \"the first one\"):\n"
+        'question ("it", "that class", "the first one"):\n'
         f"{history_block}\n\n"
     )
 
@@ -61,6 +60,6 @@ def trace_qa_prompt(trace_record: str, full_summary: str, history_section: str, 
         "with the record, e.g. for requirement coverage):\n"
         f"{summary}\n\n"
         f"{history_section}"
-        f"The user asks: \"{message}\"\n\n"
+        f'The user asks: "{message}"\n\n'
         "Answer from the trace record above, following the rules."
     )

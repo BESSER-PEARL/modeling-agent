@@ -60,7 +60,8 @@ def _run_event_thread(self: Session) -> None:
                 if waited >= _PLATFORM_START_TIMEOUT_SECONDS:
                     logger.error(
                         "Platform did not start within %ss for session %s. Aborting session start.",
-                        _PLATFORM_START_TIMEOUT_SECONDS, self.id,
+                        _PLATFORM_START_TIMEOUT_SECONDS,
+                        self.id,
                     )
                     return
                 time.sleep(_PLATFORM_POLL_SECONDS)
@@ -95,9 +96,9 @@ def _stop_event_thread(self: Session) -> None:
         thread.join(STOP_JOIN_TIMEOUT_SECONDS)
         if thread.is_alive():
             logger.warning(
-                "[session-loops] session %s is still running a turn after %ss; "
-                "its loop closes when the turn returns.",
-                self.id, STOP_JOIN_TIMEOUT_SECONDS,
+                "[session-loops] session %s is still running a turn after %ss; its loop closes when the turn returns.",
+                self.id,
+                STOP_JOIN_TIMEOUT_SECONDS,
             )
     elif thread is None and loop is not None and not loop.is_running():
         _close_loop(loop)  # created but its thread never started

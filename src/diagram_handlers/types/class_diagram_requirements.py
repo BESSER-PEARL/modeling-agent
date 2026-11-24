@@ -12,7 +12,8 @@ per requirement, and each realization as a trace link from it
 
 import logging
 import re
-from typing import Any, Dict, Iterable, List, Optional, Set
+from collections.abc import Iterable
+from typing import Any
 
 from common.agent_config import MAX_REQUIREMENT_CHARS, MAX_REQUIREMENTS
 from common.errors import LLMPredictionError, non_recoverable_cause
@@ -28,9 +29,17 @@ logger = logging.getLogger(__name__)
 # The kinds a class diagram can realize; the structured pass lists only these. A
 # screen, an external service, a quality or a technology is realized by the
 # application, not by a class, so listing them costs tokens for no realization.
-CLASS_REALIZABLE_KINDS = frozenset({
-    "data", "uniqueness", "validation", "rule", "computed", "transition", "action",
-})
+CLASS_REALIZABLE_KINDS = frozenset(
+    {
+        "data",
+        "uniqueness",
+        "validation",
+        "rule",
+        "computed",
+        "transition",
+        "action",
+    }
+)
 
 # Completion tokens added to the structured pass per listed requirement, for its
 # ``realizations`` entry (about 40-55 tokens: an id and every element modeled
@@ -57,7 +66,7 @@ def normalise_for_quote(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", text).strip().lower()
 
 
-def extract_requirements(handler: BaseDiagramHandler, request_text: str) -> List[Dict[str, str]]:
+def extract_requirements(handler: BaseDiagramHandler, request_text: str) -> list[dict[str, str]]:
     """``[{"id": "R1", "text", "quote", "kind"}, ...]``: the requirements *request_text* states.
 
     One structured call on the small model tier, through *handler*'s
@@ -86,7 +95,7 @@ def extract_requirements(handler: BaseDiagramHandler, request_text: str) -> List
         return []
 
     source = normalise_for_quote(request_text)
-    requirements: List[Dict[str, str]] = []
+    requirements: list[dict[str, str]] = []
     for item in parsed.requirements:
         text, quote = item.text.strip(), item.quote.strip()
         if not text or len(text) > MAX_REQUIREMENT_CHARS:
@@ -99,14 +108,17 @@ def extract_requirements(handler: BaseDiagramHandler, request_text: str) -> List
             logger.warning("[Requirements] dropping %r: its quote %r is not in the request", text, quote)
             continue
         if len(requirements) == MAX_REQUIREMENTS:
-            logger.warning("[Requirements] more than %d requirements extracted; keeping the first %d",
-                           MAX_REQUIREMENTS, MAX_REQUIREMENTS)
+            logger.warning(
+                "[Requirements] more than %d requirements extracted; keeping the first %d",
+                MAX_REQUIREMENTS,
+                MAX_REQUIREMENTS,
+            )
             break
         requirements.append({"id": f"R{len(requirements) + 1}", "text": text, "quote": quote, "kind": item.kind})
     return requirements
 
 
-def extraction_model(handler: BaseDiagramHandler) -> Dict[str, str]:
+def extraction_model(handler: BaseDiagramHandler) -> dict[str, str]:
     """``{"name", "provider"}`` of the LLM :func:`extract_requirements` runs on for
     *handler*'s request (a user's own key maps the tier to its model): the editor
     records the extraction as a call to it."""
@@ -114,7 +126,7 @@ def extraction_model(handler: BaseDiagramHandler) -> Dict[str, str]:
     return {"name": name, "provider": provider}
 
 
-def class_realizable(requirements: List[Dict[str, str]]) -> List[Dict[str, str]]:
+def class_realizable(requirements: list[dict[str, str]]) -> list[dict[str, str]]:
     """The *requirements* of a kind a class diagram can realize, in order."""
     return [r for r in requirements if r["kind"] in CLASS_REALIZABLE_KINDS]
 
@@ -122,19 +134,22 @@ def class_realizable(requirements: List[Dict[str, str]]) -> List[Dict[str, str]]
 class _SpecIndex:
     """The elements of a class-diagram system spec, by the names a realization uses."""
 
-    def __init__(self, system_spec: Dict[str, Any]):
+    def __init__(self, system_spec: dict[str, Any]):
         self.classes = {c.get("className"): c for c in system_spec.get("classes", []) if c.get("className")}
-        self.associations = [r for r in system_spec.get("relationships", [])
-                             if r.get("type") not in ("Inheritance", "Realization", "Dependency")]
+        self.associations = [
+            r
+            for r in system_spec.get("relationships", [])
+            if r.get("type") not in ("Inheritance", "Realization", "Dependency")
+        ]
         # An invariant is named by its expression, as the editor names it; an
         # unnamed one cannot be referred to.
-        self.invariants: Dict[str, str] = {}
+        self.invariants: dict[str, str] = {}
         for constraint in system_spec.get("constraints", []):
             match = _INVARIANT_NAME_RE.search(constraint.get("expression") or "")
             if match:
                 self.invariants[match.group(1)] = constraint.get("context")
 
-    def resolve(self, reference: str) -> Optional[Dict[str, str]]:
+    def resolve(self, reference: str) -> dict[str, str] | None:
         """The element *reference* names, as ``{"type", "name"[, "owner"]}``, or None."""
         reference = reference.strip()
         if match := _INVARIANT_REF_RE.match(reference):
@@ -157,20 +172,24 @@ class _SpecIndex:
             return {"type": "Enumeration" if cls.get("isEnumeration") else "Class", "name": match.group(1)}
         return None
 
-    def literals(self, enumeration: str) -> List[Dict[str, str]]:
+    def literals(self, enumeration: str) -> list[dict[str, str]]:
         """The literals of *enumeration*, as :meth:`resolve` gives them."""
         attributes = self.classes.get(enumeration, {}).get("attributes") or []
-        return [{"type": "EnumerationLiteral", "name": a["name"], "owner": enumeration}
-                for a in attributes if a.get("name")]
+        return [
+            {"type": "EnumerationLiteral", "name": a["name"], "owner": enumeration} for a in attributes if a.get("name")
+        ]
 
-    def _member(self, owner: str, name: str) -> Optional[Dict[str, str]]:
+    def _member(self, owner: str, name: str) -> dict[str, str] | None:
         """An attribute or enumeration literal of *owner*, else an association end *owner* navigates."""
         cls = self.classes.get(owner)
         if cls is None:
             return None
         if any(a.get("name") == name for a in cls.get("attributes") or []):
-            return {"type": "EnumerationLiteral" if cls.get("isEnumeration") else "Property",
-                    "name": name, "owner": owner}
+            return {
+                "type": "EnumerationLiteral" if cls.get("isEnumeration") else "Property",
+                "name": name,
+                "owner": owner,
+            }
         for rel in self.associations:
             ends = ((rel.get("source"), rel.get("name")), (rel.get("target"), rel.get("sourceRole")))
             if (owner, name) in ends and rel.get("name"):
@@ -180,8 +199,10 @@ class _SpecIndex:
 
 
 def resolve_realizations(
-    realizations: Iterable[Dict[str, Any]], system_spec: Dict[str, Any], requirement_ids: Set[str],
-) -> List[Dict[str, Any]]:
+    realizations: Iterable[dict[str, Any]],
+    system_spec: dict[str, Any],
+    requirement_ids: set[str],
+) -> list[dict[str, Any]]:
     """``[{"requirement": "R2", "elements": [{"type", "name"[, "owner"]}, ...]}]`` for the editor.
 
     Each reference is resolved against the FINAL *system_spec*, after every
@@ -197,7 +218,7 @@ def resolve_realizations(
     status does not claim the others).
     """
     index = _SpecIndex(system_spec)
-    elements_by_requirement: Dict[str, List[Dict[str, str]]] = {}
+    elements_by_requirement: dict[str, list[dict[str, str]]] = {}
     for realization in realizations:
         requirement = (realization.get("requirement") or "").strip()
         if requirement not in requirement_ids:
@@ -217,5 +238,4 @@ def resolve_realizations(
             for realizing in [element, *(index.literals(element["name"]) if whole_enumeration else [])]:
                 if realizing not in elements:
                     elements.append(realizing)
-    return [{"requirement": rid, "elements": elements}
-            for rid, elements in elements_by_requirement.items() if elements]
+    return [{"requirement": rid, "elements": elements} for rid, elements in elements_by_requirement.items() if elements]

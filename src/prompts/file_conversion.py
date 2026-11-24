@@ -73,7 +73,8 @@ OBJECT_DIAGRAM_SCHEMA = """{
   ]
 }"""
 
-AGENT_DIAGRAM_SCHEMA = """{
+AGENT_DIAGRAM_SCHEMA = (
+    """{
   "diagramType": "AgentDiagram",
   "intents": [
     {
@@ -142,11 +143,14 @@ state one "custom_condition" transition per destination, whose "conditionCode" i
 
 Each reply's "replyType" is one of the following. Choose the one that best fits what the agent
 is communicating, and use several replies in one state when the content calls for it:
-""" + reply_type_help("  ") + """
+"""
+    + reply_type_help("  ")
+    + """
 
 An option button, when clicked, is sent back to the agent as its label text, so a state that
 offers options needs outgoing "when_intent_matched" transitions whose intents have training
 phrases matching those labels."""
+)
 
 BPMN_SCHEMA = """{
   "diagramType": "BPMN",

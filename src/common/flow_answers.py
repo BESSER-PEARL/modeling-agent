@@ -1,13 +1,27 @@
 """Bare answers a user types (or a quick-action button sends) to an open question."""
+
 import re
 
 # A message that normalizes to one of these answers a pending confirmation and
 # is never a pivot, whatever intent label the classifier stamped on it.
 FLOW_ANSWER_TOKENS = {
-    "replace", "replace it", "keep", "keep it", "keep both",
-    "keep it and add alongside", "add alongside", "new tab",
-    "create in a new tab", "confirm", "confirm apply the change",
-    "apply the change", "go ahead", "yes", "no", "cancel", "ok",
+    "replace",
+    "replace it",
+    "keep",
+    "keep it",
+    "keep both",
+    "keep it and add alongside",
+    "add alongside",
+    "new tab",
+    "create in a new tab",
+    "confirm",
+    "confirm apply the change",
+    "apply the change",
+    "go ahead",
+    "yes",
+    "no",
+    "cancel",
+    "ok",
 }
 
 

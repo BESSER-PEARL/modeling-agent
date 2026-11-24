@@ -109,8 +109,8 @@ TRACE_NOT_AVAILABLE = (
 
 TRACE_QUESTION_EMPTY = (
     "What would you like to know about the project's history? For example: "
-    "*\"which code was generated from Book?\"*, *\"which requirement does this "
-    "class realize?\"* or *\"what is out of date since the last generation?\"*."
+    '*"which code was generated from Book?"*, *"which requirement does this '
+    'class realize?"* or *"what is out of date since the last generation?"*.'
 )
 
 # The label of the ``show_trace`` button, by view: with the artifact's name

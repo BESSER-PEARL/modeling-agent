@@ -18,7 +18,7 @@ speech-to-text (``user_voice``) and the RAG engine's query embedding.
 import contextvars
 import threading
 import weakref
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from llm.byok_config import get_current
 
@@ -42,7 +42,7 @@ class TurnUsage:
             self._event = lambda: event
         self._lock = threading.Lock()
         # (provider, model) -> [input tokens, output tokens], in first-call order.
-        self._per_model: Dict[Tuple[str, str], list] = {}
+        self._per_model: dict[tuple[str, str], list] = {}
 
     def belongs_to(self, event: Any) -> bool:
         """True when this is the turn of *event* (the same object)."""
@@ -54,7 +54,7 @@ class TurnUsage:
             totals[0] += max(int(input_tokens or 0), 0)
             totals[1] += max(int(output_tokens or 0), 0)
 
-    def snapshot(self) -> Optional[Dict[str, Any]]:
+    def snapshot(self) -> dict[str, Any] | None:
         """``{"model", "provider", "inputTokens", "outputTokens"}``: the totals
         of every call so far, named after the model that used the most tokens
         (the first one on a tie); None before the turn's first call."""
@@ -62,7 +62,8 @@ class TurnUsage:
             if not self._per_model:
                 return None
             (provider, model), _ = max(
-                self._per_model.items(), key=lambda item: item[1][0] + item[1][1],
+                self._per_model.items(),
+                key=lambda item: item[1][0] + item[1][1],
             )
             return {
                 "model": model,
@@ -72,8 +73,9 @@ class TurnUsage:
             }
 
 
-_current: "contextvars.ContextVar[Optional[TurnUsage]]" = contextvars.ContextVar(
-    "turn_usage", default=None,
+_current: "contextvars.ContextVar[TurnUsage | None]" = contextvars.ContextVar(
+    "turn_usage",
+    default=None,
 )
 
 
@@ -88,7 +90,7 @@ def begin_turn(event: Any) -> TurnUsage:
     return usage
 
 
-def current_turn() -> Optional[TurnUsage]:
+def current_turn() -> TurnUsage | None:
     return _current.get()
 
 
@@ -97,7 +99,7 @@ def end_turn() -> None:
     _current.set(None)
 
 
-def record_call(input_tokens: int, output_tokens: int, model: str, *, provider: Optional[str] = None) -> None:
+def record_call(input_tokens: int, output_tokens: int, model: str, *, provider: str | None = None) -> None:
     """Add one call to the open turn, if any: on *provider* when given, else
     on the user's provider when a BYOK key is active, else on the server's."""
     usage = _current.get()

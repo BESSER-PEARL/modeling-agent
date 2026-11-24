@@ -20,7 +20,7 @@ import html
 import json
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from common.agent_config import TRACE_DIGEST_PROMPT_MAX_CHARS
 
@@ -85,13 +85,16 @@ def _reasons(reasons: Any) -> str:
     return "; ".join(f"{r} ({OUT_OF_DATE_MEANING.get(r, '')})" for r in reasons or [])
 
 
-def _header(digest: Dict[str, Any]) -> str:
+def _header(digest: dict[str, Any]) -> str:
     parts = [f"Recording: {'on' if digest.get('recording', True) else 'off'}"]
     counts = digest.get("counts") or {}
     totals = [
         f"{label} {counts[key]}"
-        for key, label in (("artifacts", "artifacts"), ("links", "trace links"),
-                           ("outOfDateLinks", "out-of-date links"))
+        for key, label in (
+            ("artifacts", "artifacts"),
+            ("links", "trace links"),
+            ("outOfDateLinks", "out-of-date links"),
+        )
         if key in counts
     ]
     if totals:
@@ -106,7 +109,7 @@ def _cut_line(count: int, what: str) -> str:
     return f"   - ... {count} {what} not shown (the record was cut to fit)"
 
 
-def _focus_entry(index: int, item: Dict[str, Any], cut: Optional[Dict[str, int]] = None) -> str:
+def _focus_entry(index: int, item: dict[str, Any], cut: dict[str, int] | None = None) -> str:
     """One focus artifact; *cut* counts the entries of each of its lists the
     budget removed (the oldest history, the last sources and code)."""
     cut = cut or {}
@@ -144,8 +147,7 @@ def _focus_entry(index: int, item: Dict[str, Any], cut: Optional[Dict[str, int]]
             text = f"   - {_clean(target['path'])}"
             if target.get("lines"):
                 text += f" lines {_clean(target['lines'])}"
-            text += (f" OUT OF DATE: {_reasons(target['outOfDate'])}" if target.get("outOfDate")
-                     else " up to date")
+            text += f" OUT OF DATE: {_reasons(target['outOfDate'])}" if target.get("outOfDate") else " up to date"
             lines.append(text)
         if cut.get("derived"):
             lines.append(_cut_line(cut["derived"], "more generated fragments"))
@@ -154,7 +156,7 @@ def _focus_entry(index: int, item: Dict[str, Any], cut: Optional[Dict[str, int]]
     return "\n".join(lines)
 
 
-def _out_of_date_entry(item: Dict[str, Any]) -> str:
+def _out_of_date_entry(item: dict[str, Any]) -> str:
     text = f"- {_clean(item.get('source', '?'))} -> {_clean(item.get('target', '?'))}"
     if item.get("reasons"):
         text += f" [{_reasons(item['reasons'])}]"
@@ -163,7 +165,7 @@ def _out_of_date_entry(item: Dict[str, Any]) -> str:
     return text
 
 
-def _requirement_entry(item: Dict[str, Any]) -> str:
+def _requirement_entry(item: dict[str, Any]) -> str:
     text = "- " + _clean(item.get("id", "?"))
     if item.get("kind"):
         text += f" [{_clean(item['kind'])}]"
@@ -180,7 +182,7 @@ def _requirement_entry(item: Dict[str, Any]) -> str:
     return text
 
 
-def _generation_entry(item: Dict[str, Any]) -> str:
+def _generation_entry(item: dict[str, Any]) -> str:
     text = f"- {_clean(item['generator'])}"
     if item.get("at"):
         text += f" at {_clean(item['at'])}"
@@ -191,7 +193,7 @@ def _generation_entry(item: Dict[str, Any]) -> str:
     return text
 
 
-def _operation_entry(item: Dict[str, Any]) -> str:
+def _operation_entry(item: dict[str, Any]) -> str:
     text = f"- {_clean(item.get('type', 'Operation'))}"
     if item.get("status"):
         text += f" ({_clean(item['status'])})"
@@ -233,7 +235,7 @@ def _title(key: str, total: int) -> str:
     }[key]
 
 
-def _block(title: str, entries: List[str], omitted: int) -> str:
+def _block(title: str, entries: list[str], omitted: int) -> str:
     if not entries:
         return f"{title}: {omitted} entr{'y' if omitted == 1 else 'ies'} not shown (the record was cut to fit)"
     block = title + ":\n" + "\n".join(entries)
@@ -246,7 +248,7 @@ class _Focus:
     """A focus entry the budget may shorten: its lists, what was cut of each,
     and its rendering."""
 
-    def __init__(self, index: int, item: Dict[str, Any]) -> None:
+    def __init__(self, index: int, item: dict[str, Any]) -> None:
         self.index = index
         self.item = {**item, **{key: list(item.get(key) or []) for key in _FOCUS_LISTS}}
         self.cut = {key: 0 for key in _FOCUS_LISTS}
@@ -264,7 +266,7 @@ class _Focus:
         return True
 
 
-def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PROMPT_MAX_CHARS) -> str:
+def render_trace_digest(digest: dict[str, Any], max_chars: int = TRACE_DIGEST_PROMPT_MAX_CHARS) -> str:
     """The digest as compact prompt text of at most *max_chars* characters.
 
     Sections are shown in a fixed order (focus elements, out-of-date links,
@@ -281,8 +283,7 @@ def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     header = _header(digest)[:max_chars]
     totals = {key: len(digest.get(key) or []) for key, _ in _SECTIONS}
     rendered = {
-        key: [render(item) for item in digest.get(key) or []]
-        for key, render in _SECTIONS if render is not None
+        key: [render(item) for item in digest.get(key) or []] for key, render in _SECTIONS if render is not None
     }
     focus = [_Focus(i, item) for i, item in enumerate(digest.get("focus") or [])]
 
@@ -314,7 +315,7 @@ def _mentions(message: str, name: str) -> bool:
     return re.search(pattern, message, re.IGNORECASE) is not None
 
 
-def pick_focus_artifact(digest: Optional[Dict[str, Any]], message: str) -> Optional[Dict[str, Any]]:
+def pick_focus_artifact(digest: dict[str, Any] | None, message: str) -> dict[str, Any] | None:
     """The one focus artifact the question is about, else None.
 
     The editor puts in ``focus`` the artifacts whose name appears in the
@@ -329,8 +330,5 @@ def pick_focus_artifact(digest: Optional[Dict[str, Any]], message: str) -> Optio
         return focus[0]
     named = [item for item in focus if _mentions(message or "", item["name"])]
     # "Book" named only as part of "Book.isbn" is not a second artifact.
-    named = [
-        item for item in named
-        if not any(other["name"].startswith(item["name"] + ".") for other in named)
-    ]
+    named = [item for item in named if not any(other["name"].startswith(item["name"] + ".") for other in named)]
     return named[0] if len(named) == 1 else None

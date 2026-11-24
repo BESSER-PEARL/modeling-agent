@@ -30,9 +30,9 @@ TRACE_DIGEST_MAX_FOCUS = 5
 TRACE_DIGEST_MAX_FOCUS_HISTORY = 20
 TRACE_DIGEST_MAX_FOCUS_DERIVED_FROM = 10
 TRACE_DIGEST_MAX_FOCUS_DERIVED = 20
-TRACE_DIGEST_MAX_LIST_ITEMS = 20       # a list of names (by, tools, realizedBy, reasons)
-TRACE_DIGEST_MAX_NAME_CHARS = 200      # names, ids, paths, dates, kinds
-TRACE_DIGEST_MAX_TEXT_CHARS = 500      # requirement text and quote, summaries, old/new values
+TRACE_DIGEST_MAX_LIST_ITEMS = 20  # a list of names (by, tools, realizedBy, reasons)
+TRACE_DIGEST_MAX_NAME_CHARS = 200  # names, ids, paths, dates, kinds
+TRACE_DIGEST_MAX_TEXT_CHARS = 500  # requirement text and quote, summaries, old/new values
 # The largest count (counts.*, a generation's files, schemaVersion) taken as
 # real: a bigger one is dropped, so a forged number cannot blow up the record
 # or the classifier's workspace line (10**4000 renders to 4,000 digits).

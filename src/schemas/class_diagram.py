@@ -172,7 +172,7 @@ class SystemClassSpec(BaseModel):
     realizations: list[RealizationSpec] = Field(
         default_factory=list,
         description="For each listed requirement the diagram realizes, the elements that realize it. "
-                    "EMPTY when no requirements are listed.",
+        "EMPTY when no requirements are listed.",
     )
 
     @model_validator(mode="after")
