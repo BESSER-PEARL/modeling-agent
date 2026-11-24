@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.2"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.3"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -41,6 +41,14 @@ page describe the same contract in prose; when they disagree, the schema wins.
   ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
+* ``2.3`` (8.2.0) adds ``context.traceDigest`` / ``context.traceabilityEnabled``
+  inbound; the ``trigger_github_save`` and ``show_trace`` actions; ``llmUsage``
+  on terminal replies; ``requirements`` / ``realizations`` /
+  ``requirementsModel`` on a class diagram's ``inject_complete_system``; and
+  ``remember_newest`` (snake case on the wire, sent only as ``false``) on
+  ``trigger_smart_generator``. ``2.2`` added ``engineStatus`` / ``engine`` on
+  ``agent_error`` and declared the editor's ``projectName`` /
+  ``projectMetadata``.
 
 **Announcement.** The agent sends no frame of its own on connect: the first frame
 of every turn (the one with ``replySeq: 1``, see `Turn ids and replay`_) carries
@@ -52,7 +60,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.2"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.3"}
 
 
 Inbound Messages (Frontend → Backend)

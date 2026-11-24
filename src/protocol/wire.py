@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.2"
+PROTOCOL_VERSION = "2.3"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -105,6 +105,103 @@ class ProjectMetadata(_WireModel):
     diagram_types: list[str] | None = None
 
 
+# ``context.traceDigest``: the editor's summary of the project trace. The agent
+# validates and caps it in ``adapters._parse_trace_digest`` (an invalid item or
+# field is dropped, never an error); every string in it is user data.
+TraceOutOfDateReason = Literal["SOURCE_CHANGED", "TARGET_CHANGED", "UPSTREAM_CHANGED"]
+
+
+class TraceOperationCounts(_WireModel):
+    modeling_session: int | None = Field(None, alias="ModelingSession")
+    code_generation: int | None = Field(None, alias="CodeGeneration")
+    requirement_extraction: int | None = Field(None, alias="RequirementExtraction")
+    conversation: int | None = Field(None, alias="Conversation")
+
+
+class TraceCounts(_WireModel):
+    artifacts: int | None = None
+    links: int | None = None
+    out_of_date_links: int | None = None
+    operations: TraceOperationCounts | None = None
+
+
+class TraceOperation(_WireModel):
+    id: str | None = None
+    type: Literal["ModelingSession", "CodeGeneration", "RequirementExtraction", "Conversation"] | None = None
+    status: str | None = None
+    started_at: str | None = None
+    by: list[str] | None = None
+    tools: list[str] | None = None
+    summary: str | None = None
+
+
+class TraceRequirement(_WireModel):
+    id: str | None = None
+    kind: str | None = None
+    text: str | None = None
+    quote: str | None = None
+    realized_by: list[str] | None = None
+    covered: bool | None = None
+
+
+class TraceOutOfDate(_WireModel):
+    source: str | None = None
+    target: str | None = None
+    reasons: list[TraceOutOfDateReason] | None = None
+    generation: str | None = None
+
+
+class TraceGeneration(_WireModel):
+    generator: str | None = None
+    at: str | None = None
+    files: int | None = None
+    out_of_date_files: int | None = None
+
+
+class TraceChange(_WireModel):
+    kind: Literal["CREATED", "UPDATED", "DELETED"]
+    feature: str | None = None
+    old: str | None = None
+    new: str | None = None
+    at: str | None = None
+    by: str | None = None
+    via: str | None = None
+
+
+class TraceSource(_WireModel):
+    type: str | None = None
+    name: str | None = None
+    evidence: str | None = None
+
+
+class TraceDerived(_WireModel):
+    path: str | None = None
+    lines: str | None = None
+    out_of_date: list[TraceOutOfDateReason] | None = None
+
+
+class TraceFocus(_WireModel):
+    artifact_id: str = Field(description="The only id a show_trace reply may name.")
+    name: str
+    element_type: str | None = None
+    history: list[TraceChange] | None = None
+    derived_from: list[TraceSource] | None = None
+    derived: list[TraceDerived] | None = None
+
+
+class TraceDigest(_WireModel):
+    """Sent only while trace recording is on and a trace exists (caps: ``agent_config.TRACE_DIGEST_*``)."""
+
+    schema_version: int = Field(1, ge=1)
+    recording: bool = True
+    counts: TraceCounts | None = None
+    recent_operations: list[TraceOperation] | None = None
+    requirements: list[TraceRequirement] | None = None
+    out_of_date: list[TraceOutOfDate] | None = None
+    generations: list[TraceGeneration] | None = None
+    focus: list[TraceFocus] | None = None
+
+
 class WorkspaceContext(_WireModel):
     """``context`` of a ``user_message``: the editor's workspace."""
 
@@ -134,6 +231,10 @@ class WorkspaceContext(_WireModel):
     github_repo: GitHubRepo | None = None
     generation_key: GenerationKey | None = None
     last_generation: LastGeneration | None = None
+    trace_digest: TraceDigest | None = None
+    traceability_enabled: bool | None = Field(
+        None, description="The project records traces (opt-in); anything but true reads as off."
+    )
 
 
 class FileAttachmentPayload(_WireModel):
@@ -205,9 +306,21 @@ class _Frame(_OutboundModel):
     )
 
 
+class LlmUsage(_WireModel):
+    """The turn's LLM totals so far, on its terminal replies once it made a call."""
+
+    model: str = Field(description="The model that used the most tokens this turn.")
+    provider: str = Field(
+        description="openai (the server), the user's own key's provider, or the assistant engine (claude-code, codex)."
+    )
+    input_tokens: int
+    output_tokens: int
+
+
 class _Reply(_Frame):
     message: str = ""
     suggested_actions: list[SuggestedAction] | None = None
+    llm_usage: LlmUsage | None = None
 
 
 class AssistantMessage(_Reply):
@@ -247,6 +360,41 @@ class InjectElement(_Reply):
     model: JsonObject | None = Field(None, description="Quantum Circuit / GUI: the editor model itself.")
 
 
+class ExtractedRequirement(_WireModel):
+    id: str = Field(description="R1, R2, ... in order.")
+    text: str
+    quote: str = Field(description="The words of the user's message that state it.")
+    kind: Literal[
+        "data",
+        "uniqueness",
+        "validation",
+        "rule",
+        "computed",
+        "transition",
+        "action",
+        "ui",
+        "integration",
+        "quality",
+        "technical",
+    ]
+
+
+class RealizingElement(_WireModel):
+    type: Literal["Class", "Enumeration", "Property", "EnumerationLiteral", "Method", "BinaryAssociation", "Constraint"]
+    name: str
+    owner: str | None = None
+
+
+class Realization(_WireModel):
+    requirement: str
+    elements: list[RealizingElement]
+
+
+class RequirementsModel(_WireModel):
+    name: str
+    provider: str
+
+
 class InjectCompleteSystem(_Reply):
     action: Literal[Action.INJECT_COMPLETE_SYSTEM]
     diagram_type: DiagramType
@@ -255,6 +403,13 @@ class InjectCompleteSystem(_Reply):
     model: JsonObject | None = Field(None, description="Quantum Circuit / GUI: the editor model itself.")
     replace_existing: bool | None = None
     create_new_tab: bool | None = None
+    requirements: list[ExtractedRequirement] | None = Field(
+        None, description="Class diagram only: the requirements the request states, recorded in the project trace."
+    )
+    realizations: list[Realization] | None = Field(None, description="Sent with requirements.")
+    requirements_model: RequirementsModel | None = Field(
+        None, description="Sent with requirements: the LLM that extracted them."
+    )
 
 
 class ModifyModel(_Reply):
@@ -282,6 +437,11 @@ class TriggerSmartGenerator(_Reply):
     instructions: str = Field(description="Required non-empty: the editor aborts on an empty value.")
     provider: str | None = None
     mode: Literal["generate"] | None = None
+    remember_newest: Literal[False] | None = Field(
+        None,
+        alias="remember_newest",
+        description="Sent only as false: the last later-request section states nothing new; do not keep it.",
+    )
 
 
 class TriggerGithubImport(_Reply):
@@ -300,6 +460,20 @@ class TriggerDeploy(_Reply):
     action: Literal[Action.TRIGGER_DEPLOY]
     platform: str | None = None
     config: JsonObject | None = None
+
+
+class TriggerGithubSave(_Reply):
+    """Open the editor's Save to GitHub (the last generated app, else the model)."""
+
+    action: Literal[Action.TRIGGER_GITHUB_SAVE]
+
+
+class ShowTrace(_Reply):
+    """After a streamed answer to a trace question: open the Traceability page."""
+
+    action: Literal[Action.SHOW_TRACE]
+    view: Literal["lineage", "coverage", "timeline"]
+    artifact_id: str | None = Field(None, description="Only ever a context.traceDigest.focus artifactId.")
 
 
 class AutoGenerateGui(_Reply):
@@ -331,6 +505,7 @@ class StreamDone(_Frame):
     stream_id: str
     full_text: str = ""
     done: bool = True
+    llm_usage: LlmUsage | None = None
 
 
 class OutboundEnvelope(_WireModel):
@@ -353,6 +528,8 @@ OutboundMessage = Annotated[
     | TriggerGithubImport
     | TriggerExport
     | TriggerDeploy
+    | TriggerGithubSave
+    | ShowTrace
     | AutoGenerateGui
     | Progress
     | StreamStart

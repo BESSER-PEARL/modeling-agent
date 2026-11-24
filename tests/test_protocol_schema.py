@@ -158,3 +158,76 @@ def test_editor_extras_are_declared_and_ignored():
 def test_switch_diagram_is_not_part_of_the_contract():
     assert "switch_diagram" not in {a.value for a in Action}
     assert "switch_diagram" not in json.dumps(wire.json_schema())
+
+
+# --- 2.3: what develop's 8.2.0 features put on the wire ----------------------
+
+
+def _validates(payload):
+    return wire.OUTBOUND_ADAPTER.validate_python(json.loads(json.dumps(payload)))
+
+
+def test_show_trace_validates():
+    from protocol.actions import show_trace
+
+    frame = _validates(show_trace("lineage", "Open the lineage of Book", "a-book"))
+    assert frame.view == "lineage" and frame.artifact_id == "a-book"
+    _validates(show_trace("coverage", "Open coverage"))
+    with pytest.raises(Exception):
+        _validates({"action": "show_trace", "view": "graph", "message": "x"})
+
+
+def test_trigger_github_save_validates():
+    _validates({"action": Action.TRIGGER_GITHUB_SAVE, "message": "Opening **Save to GitHub**"})
+
+
+def test_remember_newest_is_snake_case_on_the_wire():
+    frame = _validates(
+        {"action": "trigger_smart_generator", "instructions": "x", "provider": "openai", "remember_newest": False}
+    )
+    assert frame.remember_newest is False
+    props = wire.json_schema()["$defs"]["TriggerSmartGenerator"]["properties"]
+    assert "remember_newest" in props and "rememberNewest" not in props
+
+
+def test_llm_usage_on_terminal_replies_validates():
+    usage = {"model": "m", "provider": "codex", "inputTokens": 10, "outputTokens": 2}
+    assert _validates({"action": "assistant_message", "message": "hi", "llmUsage": usage}).llm_usage.input_tokens == 10
+    assert _validates({"action": "stream_done", "streamId": "s", "llmUsage": usage}).llm_usage.provider == "codex"
+
+
+def test_requirements_on_a_class_system_validate():
+    frame = _validates(
+        {
+            "action": "inject_complete_system",
+            "diagramType": "ClassDiagram",
+            "systemSpec": {"classes": []},
+            "message": "done",
+            "requirements": [{"id": "R1", "text": "A room has a number", "quote": "rooms have a number",
+                              "kind": "data"}],
+            "realizations": [{"requirement": "R1",
+                              "elements": [{"type": "Property", "name": "number", "owner": "Room"}]}],
+            "requirementsModel": {"name": "small", "provider": "openai"},
+        }
+    )
+    assert frame.requirements[0].kind == "data"
+
+
+def test_trace_digest_context_validates():
+    payload = json.loads(make_v2_payload("which code came from Book?")["message"])
+    payload["context"]["traceabilityEnabled"] = True
+    payload["context"]["traceDigest"] = {
+        "schemaVersion": 1,
+        "recording": True,
+        "counts": {"artifacts": 4, "operations": {"CodeGeneration": 1}},
+        "recentOperations": [{"type": "CodeGeneration", "summary": "Generated SQLAlchemy", "by": ["Person:Ana"]}],
+        "requirements": [{"id": "R1", "text": "A book has an ISBN", "covered": True}],
+        "outOfDate": [{"source": "Book", "target": "a.py", "reasons": ["SOURCE_CHANGED"]}],
+        "generations": [{"generator": "sqlalchemy", "files": 3}],
+        "focus": [{"artifactId": "a-book", "name": "Book", "history": [{"kind": "CREATED"}],
+                   "derivedFrom": [{"type": "Requirement", "name": "R1"}],
+                   "derived": [{"path": "a.py", "outOfDate": ["SOURCE_CHANGED"]}]}],
+    }
+    parsed = wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload)
+    assert parsed.context.trace_digest.focus[0].artifact_id == "a-book"
+    assert parsed.context.traceability_enabled is True
