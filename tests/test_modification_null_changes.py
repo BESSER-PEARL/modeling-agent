@@ -121,4 +121,3 @@ def test_class_null_changes_on_a_missing_member_gets_the_second_sample():
     assert not samples
     assert result["action"] == "modify_model"
     assert result["modification"]["changes"]["name"] == "heading"
-
