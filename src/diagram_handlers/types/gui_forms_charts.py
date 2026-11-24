@@ -184,6 +184,27 @@ def _create_form_attributes(
     return chosen or creatable
 
 
+def _make_enum_select(node: dict[str, Any], attr: dict[str, Any]) -> None:
+    """Turn a form control into a ``<select>`` of *attr*'s enumeration literals, in place.
+
+    BESSER's form converter reads the choices from ``data-options``; the
+    ``<option>`` children show them in the editor. A field a new record may
+    leave out starts with an empty choice, as the generated app's dropdown does.
+    """
+    literals = attr["enumLiterals"]
+    attrs = node.setdefault("attributes", {})
+    for key in ("type", "placeholder", "list", "value"):
+        attrs.pop(key, None)
+    attrs["data-options"] = ",".join(literals)
+    node["tagName"] = "select"
+    node.pop("type", None)
+    node.pop("content", None)
+    node["components"] = [
+        {"tagName": "option", "attributes": {"value": literal}, "content": literal}
+        for literal in ([] if _is_required(attr) else [""]) + literals
+    ]
+
+
 def _labelled_input(attr: dict[str, Any], form_key: str, input_style: dict[str, str]) -> dict[str, Any]:
     """A ``<label>`` + ``<input name=attribute>`` pair for a create form."""
     input_id = f"{form_key}-{_slug(attr['name'])}"
@@ -192,6 +213,15 @@ def _labelled_input(attr: dict[str, Any], form_key: str, input_style: dict[str, 
     input_attrs = {"type": input_type, "name": attr["name"], "id": input_id}
     if input_type != "checkbox":
         input_attrs["placeholder"] = label
+        if _is_required(attr):
+            input_attrs["required"] = "required"
+    control = {
+        "tagName": "input",
+        "attributes": input_attrs,
+        "style": dict(input_style) if input_type != "checkbox" else {},
+    }
+    if attr.get("enumLiterals"):
+        _make_enum_select(control, attr)
     return {
         "tagName": "div",
         "style": {"display": "grid", "gap": "6px"},
@@ -202,11 +232,7 @@ def _labelled_input(attr: dict[str, Any], form_key: str, input_style: dict[str, 
                 "content": label,
                 "style": {"font-size": "0.85rem", "font-weight": "600", "color": "#334155"},
             },
-            {
-                "tagName": "input",
-                "attributes": input_attrs,
-                "style": dict(input_style) if input_type != "checkbox" else {},
-            },
+            control,
         ],
     }
 
@@ -863,7 +889,8 @@ def _table_component(
         "show-header": "true",
         "striped-rows": "false",
         "show-pagination": "true",
-        "action-buttons": "true",
+        # Add/edit/delete unless the design marks the table read-only
+        "action-buttons": "false" if section_spec.get("editable") is False else "true",
         "rows-per-page": "5",
     }
 
@@ -883,6 +910,15 @@ def _table_component(
             "border-radius": "12px",
         },
     }
+
+
+def _has_read_only_table(node: Any) -> bool:
+    if not isinstance(node, dict):
+        return False
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    if node.get("type") == "table" and attrs.get("action-buttons") == "false":
+        return True
+    return any(_has_read_only_table(child) for child in node.get("components") or [])
 
 
 def _dashboard_component(

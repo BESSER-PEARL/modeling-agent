@@ -226,12 +226,14 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
             parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}")
         lines.append(" | ".join(parts))
     if enum_items:
-        lines.append(
-            f"Enumerations ({len(enum_items)}): "
-            + "; ".join(
-                f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"] for _, cd in enum_items
-            )
+        enums = ", ".join(
+            f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
+            for _, cd in enum_items[:max_classes]
         )
+        if len(enum_items) > max_classes:
+            enums += f" (+{len(enum_items) - max_classes} more)"
+        lines.append(f"Enumerations ({len(enum_items)}): {enums}")
+    names = {eid: cd["name"] for eid, cd in class_data.items()}
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
@@ -254,8 +256,8 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
             target = rel.get("target")
             if not isinstance(source, dict) or not isinstance(target, dict):
                 continue
-            src_name = class_data.get(source.get("element", ""), {}).get("name", source.get("element", ""))
-            tgt_name = class_data.get(target.get("element", ""), {}).get("name", target.get("element", ""))
+            src_name = names.get(source.get("element", ""), source.get("element", ""))
+            tgt_name = names.get(target.get("element", ""), target.get("element", ""))
             rtype = rel.get("type", "ClassBidirectional")
             if rtype in _GEN_TYPES:
                 # Apollon inheritance arrow points child -> parent.

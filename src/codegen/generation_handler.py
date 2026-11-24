@@ -19,6 +19,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
     PENDING_SMART_GEN_PRIOR_ORIGINAL,
     PENDING_SMART_GEN_PROVIDER,
+    PENDING_SMART_GEN_REMEMBER_NEWEST,
     PENDING_SMART_GEN_TIMESTAMP,
     PLAN_GENERATION_CONFIRM_FLAG,
 )
@@ -33,9 +34,11 @@ from conversation.reply_copy import OUT_OF_SCOPE_REDIRECT, SPEC_DRIVEN_NAME
 from conversation.session_helpers import reply_message, reply_payload
 from llm import byok_config
 from llm.byok import PROVIDER_NAMES
+from prompts import spec_driven as spec_prompts
 from protocol.actions import Action
 from protocol.types import AssistantRequest
 from routing.generation_signals import (
+    EXPORT_FORMATS,
     GENERATOR_PREREQUISITES,
     _active_project_id,
     _extract_github_reference,
@@ -77,7 +80,6 @@ from codegen.generation_dialogs import (
     _CONFIG_CANCEL_PHRASES,
     _CONTENT_FREE_FOLLOW_UP_RE,
     _FIX,
-    _FIX_FOLLOW_UP_NOTE,
     _FIX_INTENT_RE,
     _FIX_OBJECT,
     _FOLLOW_UP_OBJECT,
@@ -94,10 +96,12 @@ from codegen.generation_dialogs import (
     _STARTING_OVER_DISPOSITIONS,
     _WHOLE_APP,
     _architecture_note,
+    _asks_to_start_over,
     _build_mismatch_confirmation,
     _build_smart_gen_confirmation,
     _classification_to_legacy,
     _clear_pending_smart_gen,
+    _editor_edits_last_result,
     _generation_key,
     _instructions_naming_target,
     _is_content_free_follow_up,
@@ -115,20 +119,20 @@ from codegen.generation_dialogs import (
     _project_has_diagram_model,
     _read_unified_mismatch_info,
     _request_context,
+    _request_for_run,
     _request_target,
+    _run_starts_from_the_model,
     _shown_model,
     _smart_gen_confirmation_decision,
     _smart_gen_stash_is_fresh,
     _starting_over_on_linked_repo,
     _stash_smart_gen,
-    _with_subsequent_request,
 )
 from codegen.generator_config import (
     _AWAITING_SELECTION,
     _DIAGRAM_TYPE_TOKENS,
     _DIALECT_ALIASES,
     DIALECT_VALUES,
-    EXPORT_FORMATS,
     GENERATOR_REQUIRED_FIELDS,
     MODE_VALUES,
     QISKIT_BACKENDS,
@@ -237,6 +241,7 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
         stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
         stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
         if _pending_smart_gen_project_changed(session):
             _clear_pending_smart_gen(session)
             _clear_pending_state(session)
@@ -262,6 +267,8 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
                 reason_prefix="generating with current model",
                 original_request=stashed_original,
                 mode=stashed_mode,
+                previous_result_gone=_run_starts_from_the_model(session),
+                remember_newest=stashed_remember_newest,
             )
             reply_payload(session, payload)
             return True
@@ -440,25 +447,75 @@ def _handle_smart_generator_result(
     if ok:
         blocker_count = metadata.get("blockerCount")
         blocker_count = blocker_count if isinstance(blocker_count, int) and blocker_count > 0 else 0
-        incomplete = bool(metadata.get("incomplete")) or blocker_count > 0
+        unverified = metadata.get("unverified") is True
+        # Real blockers of a run that was not cut short; None from an older
+        # backend, whose blockerCount mixes them with unverified checks.
+        # A newer backend pads blockerCount, so it is only read for incomplete runs.
+        real = metadata.get("unresolvedBlockerCount")
+        not_confirmed = metadata.get("notConfirmedCount")
+        if isinstance(real, int):
+            real = max(0, real)
+        elif isinstance(not_confirmed, int) and not unverified:
+            real = max(0, blocker_count - not_confirmed)
+        else:
+            real = None
+        # The editor's flag wins; only an older event without it falls back to the blocker count.
+        flag = metadata.get("incomplete")
+        incomplete = flag if isinstance(flag, bool) else (real is None and not unverified and blocker_count > 0)
         incomplete_reason = metadata.get("incompleteReason")
+        # "modify" when the run edited an existing app; absent from older editors.
+        edited = metadata.get("mode") == "modify"
+        verification = metadata.get("verification")
+        failed = verification.get("failed") if isinstance(verification, dict) else None
+        failed = failed if isinstance(failed, int) and failed > 0 else 0
         if incomplete:
             if blocker_count:
                 head = (
                     f"The {SPEC_DRIVEN_NAME} finished with {blocker_count} unresolved "
-                    f"blocker{'s' if blocker_count != 1 else ''}; the application is incomplete"
+                    f"blocker{'s' if blocker_count != 1 else ''}; the result is incomplete"
                 )
             else:
                 head = f"The {SPEC_DRIVEN_NAME} produced output, but the run stopped early so it may be incomplete"
             if incomplete_reason:
                 head += f": {incomplete_reason}"
             parts = [head + cost_text + "."]
+        elif unverified:
+            # Some class of checks left no evidence: never a success.
+            what = (
+                "finished updating your application, but the update is not verified"
+                if edited
+                else "generated your application, but it is not verified"
+            )
+            parts = [f"{SPEC_DRIVEN_NAME} {what}" + cost_text + "."]
+            reason = metadata.get("unverifiedReason")
+            if isinstance(reason, str) and reason.strip():
+                parts.append(reason.strip())
+            if real:
+                parts.append(f"{real} unresolved blocker{'s remain' if real != 1 else ' remains'}.")
+        elif real:
+            done = "finished updating your application with" if edited else "finished with"
+            parts = [
+                f"The {SPEC_DRIVEN_NAME} {done} {real} unresolved blocker{'s' if real != 1 else ''}" + cost_text + "."
+            ]
         else:
-            parts = [f"{SPEC_DRIVEN_NAME} generation finished successfully" + cost_text + "."]
+            done = "finished updating your application" if edited else "generation finished successfully"
+            parts = [f"{SPEC_DRIVEN_NAME} {done}" + cost_text + "."]
+            if real is None and blocker_count:
+                parts.append(f"{blocker_count} check{'s' if blocker_count != 1 else ''} could not be verified.")
+        if not incomplete and not unverified:
+            if isinstance(not_confirmed, int) and not_confirmed > 0:
+                parts.append(f"{not_confirmed} check{'s' if not_confirmed != 1 else ''} could not be confirmed.")
+            if failed:
+                parts.append(
+                    f"{failed} test{'s' if failed != 1 else ''} the agent wrote ran against the app and failed."
+                )
         if metadata.get("filename") or metadata.get("fileName"):
             parts.append(f"File: {metadata.get('filename') or metadata.get('fileName')}")
         if incomplete:
-            parts.append("You can run the generation again to finish the remaining changes.")
+            again = "start another run" if edited else "run the generation again"
+            parts.append(f"You can {again} to finish the remaining changes.")
+        elif unverified:
+            parts.append("You can download the application to inspect it as-is.")
         result_message = " ".join(parts)
         suggestions = None
     elif error_code == "COST_CAP":
@@ -679,6 +736,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> di
         stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
         stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
         stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
         if _pending_smart_gen_project_changed(session):
             _clear_pending_smart_gen(session)
             _clear_pending_state(session)
@@ -707,6 +765,8 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> di
                 reason_prefix="generating with current model",
                 original_request=stashed_original,
                 mode=stashed_mode,
+                previous_result_gone=_run_starts_from_the_model(session),
+                remember_newest=stashed_remember_newest,
             )
         # Fall through to normal classification if the stash was empty.
 
@@ -1131,6 +1191,13 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> di
             "action": Action.TRIGGER_EXPORT,
             "format": fmt,
             "message": f"Exporting your project as **{fmt.upper()}** \u2014 the download should start shortly.",
+        }
+
+    if generator_type == "github":
+        # The editor picks what to save: the last generated app, else the model.
+        return {
+            "action": Action.TRIGGER_GITHUB_SAVE,
+            "message": ("Opening **Save to GitHub** — connect GitHub if asked, then choose the repository."),
         }
 
     if generator_type == "deploy":

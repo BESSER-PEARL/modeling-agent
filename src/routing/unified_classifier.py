@@ -41,10 +41,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from common import pending_dialogs
-from common.pending_dialogs import (
-    PENDING_GENERATOR_CONFIG,
-    PLAN_GENERATION_CONFIRM_FLAG,
-)
+from common.pending_dialogs import PENDING_GENERATOR_CONFIG, PLAN_GENERATION_CONFIRM_FLAG
 from common.session_keys import (
     LAST_SUGGESTED_PROMPTS,
     REPLY_LANGUAGE,
@@ -192,6 +189,7 @@ def classify_message(
             follow_up_target_kind=follow_up_kind,
             has_class_model=ctx is None or bool(_extract_class_names(ctx)),
             linked_repo_has_app=(getattr(ctx, "github_repo", None) or {}).get("has_code") is True,
+            generated_app=bool(recent_smart_gen),
         )
     except Exception:
         logger.exception("classify_message failed; falling back to fallback_intent")
@@ -291,6 +289,7 @@ def get_or_classify(
     session: Any,
     request: AssistantRequest,
     llm_provider: Any,
+    answer_verdict: dict[str, Any] | None = None,
 ) -> UnifiedClassification:
     """Per-message cache wrapper around :func:`classify_message`.
 
@@ -300,7 +299,8 @@ def get_or_classify(
 
     Every transition condition and state body on a single incoming
     WebSocket message should go through this helper so the whole
-    request consumes exactly ONE classification call.
+    request consumes exactly ONE classification call. ``answer_verdict``
+    (the open dialog's own reading of the message) replaces that call.
     """
     event_id = _current_event_id(session)
     cached_event_id = session.get(UNIFIED_CLASSIFICATION_EVENT_ID)
@@ -311,6 +311,8 @@ def get_or_classify(
     frontend_event = frontend_event_verdict(request)
     if frontend_event is not None:
         result = UnifiedClassification(**frontend_event)
+    elif answer_verdict is not None:
+        result = UnifiedClassification(**answer_verdict)
     else:
         _pending_flow = _pending_flow_context(session)
         # Project-scoped: the SMART-GEN FOLLOW-UP rule is about the app in the

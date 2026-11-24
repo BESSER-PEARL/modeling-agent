@@ -18,7 +18,7 @@ from .gui_forms_charts import (
     _table_component,
     _value_attribute,
 )
-from .gui_widgets_base import _aggregation, _clean_text, _default_wrapper_component, _page_routes
+from .gui_widgets_base import _aggregation, _clean_text, _default_wrapper_component, _human_label, _page_routes
 
 
 def _card_wrap(title: str, inner: dict[str, Any]) -> dict[str, Any]:
@@ -227,7 +227,7 @@ def _metric_card_component(
         "metric-title": title,
         "value-color": "#2c3e50",
         "value-size": "32",
-        "show-trend": "true",
+        "show-trend": "false",
         "positive-color": "#27ae60",
         "negative-color": "#e74c3c",
         "format": "number",
@@ -311,7 +311,7 @@ def _stats_grid_component(
             "metric-title": label,
             "value-color": "#2c3e50",
             "value-size": "32",
-            "show-trend": "true",
+            "show-trend": "false",
             "positive-color": "#27ae60",
             "negative-color": "#e74c3c",
             "format": fmt,
@@ -385,7 +385,7 @@ def _stat_placeholder(label: str, cls: dict[str, Any] | None = None) -> dict[str
         "metric-title": label,
         "value-color": "#2c3e50",
         "value-size": "32",
-        "show-trend": "true",
+        "show-trend": "false",
         "positive-color": "#27ae60",
         "negative-color": "#e74c3c",
         "format": "number",
@@ -489,20 +489,21 @@ def _action_button_component(
     table_id: str = "",
 ) -> dict[str, Any]:
     """Build a GrapesJS action-button component for a class method."""
+    label = _human_label(method["name"])
     return {
         "type": "action-button",
-        "content": method["name"],
+        "content": label,
         "attributes": {
             "class": "action-button-component",
             "type": "button",
-            "data-button-label": method["name"],
+            "data-button-label": label,
             "data-action-type": "run-method",
             "data-method-class": cls["id"],
             "data-method": method["id"],
             "data-instance-source": table_id,
             "instance-method": "true" if method.get("isInstanceMethod") else "false",
         },
-        "button-label": method["name"],
+        "button-label": label,
         "action-type": "run-method",
         "method-class": cls["id"],
         "method": method["id"],

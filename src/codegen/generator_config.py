@@ -10,6 +10,7 @@ from baf.core.session import Session
 from common import pending_dialogs
 from common.pending_dialogs import PENDING_GENERATOR_CONFIG, PENDING_GENERATOR_TYPE
 from protocol.types import AssistantRequest
+from routing.generation_signals import EXPORT_FORMATS
 
 # Sentinel value for pending_generator when the user has been shown the
 # generator selection menu and we're waiting for their choice.
@@ -27,9 +28,8 @@ GENERATOR_REQUIRED_FIELDS: dict[str, list[str]] = {
     "rdf": [],
     "export": ["format"],
     "deploy": [],
+    "github": [],
 }
-
-EXPORT_FORMATS = ["json", "buml"]
 
 DIALECT_VALUES = ["sqlite", "postgresql", "mysql", "mssql", "mariadb", "oracle"]
 MODE_VALUES = ["regular", "smart_data"]

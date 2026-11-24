@@ -771,6 +771,11 @@ class BaseDiagramHandler(ABC):
             f"{type(self).__name__} implements neither generate_fallback_modification nor _modification_crash_reply"
         )
 
+    def _keep_ops_without_changes(self, mods: list, elements: dict[str, Any] | None) -> list:
+        """Of a reply whose ops all lack changes, those the handler resolves
+        itself instead of having them dropped (none by default)."""
+        return []
+
     # ------------------------------------------------------------------
     # Shared modification response handling
     # ------------------------------------------------------------------
@@ -831,6 +836,38 @@ class BaseDiagramHandler(ABC):
         if post_processor is not None:
             mod_list = post_processor(mod_list)
 
+        # A modify_* op without changes has nothing to apply. Dropped after the
+        # post-processor so a handler's own checks (e.g. a missing target) run first.
+        unchanged = [
+            m
+            for m in mod_list
+            if str(m.get("action", "")).startswith("modify_") and not isinstance(m.get("changes"), dict)
+        ]
+        # Only when no op has changes: a kept op would still be listed in a batch reply.
+        resolved = (
+            self._keep_ops_without_changes(unchanged, elements) if unchanged and len(unchanged) == len(mod_list) else []
+        )
+        no_changes = [
+            {"index": i, "reason": f"{m.get('action')} has no changes"}
+            for i, m in enumerate(mod_list)
+            if any(m is u for u in unchanged) and not any(m is r for r in resolved)
+        ]
+        if no_changes:
+            for skip in no_changes:
+                logger.warning(
+                    f"[{self.get_diagram_type()}] Skipping invalid modifications[{skip['index']}]: {skip['reason']}"
+                )
+            dropped = {skip["index"] for skip in no_changes}
+            if len(dropped) == len(mod_list):
+                # The generation-error code lets an editor repair request report it unchanged.
+                return self._error_response(
+                    "I couldn't turn that request into a concrete change to the diagram. "
+                    "Could you say which element to change and how?",
+                    code=ErrorCode.GENERATION_ERROR.value,
+                    retryable=False,
+                )
+            mod_list = [m for i, m in enumerate(mod_list) if i not in dropped]
+
         if len(mod_list) == 1:
             modification_spec: dict[str, Any] = {
                 "action": Action.MODIFY_MODEL,
@@ -849,10 +886,25 @@ class BaseDiagramHandler(ABC):
                 return modification_spec  # nothing left to apply
 
         self.validate_modification_spec(modification_spec)
+        if no_changes:
+            modification_spec["_skipped_modifications"] = no_changes + modification_spec.get(
+                "_skipped_modifications", []
+            )
 
         modification_spec.setdefault("action", Action.MODIFY_MODEL)
         modification_spec.setdefault("diagramType", self.get_diagram_type())
 
+        self._write_modification_message(modification_spec, elements)
+
+        return modification_spec
+
+    def _write_modification_message(
+        self,
+        modification_spec: dict[str, Any],
+        elements: dict[str, Any] | None = None,
+    ) -> None:
+        """Describe the operations of *modification_spec* in its ``message``
+        unless one is set, and note the operations skipped as invalid."""
         if "message" not in modification_spec:
             message = self._default_modification_message(modification_spec, elements=elements)
             if message:
@@ -865,8 +917,6 @@ class BaseDiagramHandler(ABC):
             existing = modification_spec.get("message") or ""
             note = f"{SKIPPED_PARTS_NOTE} {len(skipped)} part(s) I couldn't parse — the rest were applied."
             modification_spec["message"] = (existing + note).strip()
-
-        return modification_spec
 
     # ------------------------------------------------------------------
     # Server-side reference guardrail (opt-in per handler)
@@ -1203,6 +1253,7 @@ class BaseDiagramHandler(ABC):
         temperature: float = LLM_TEMPERATURE,
         model: str | None = None,
         images: Sequence[str] = (),
+        max_tokens: int | None = None,
     ) -> BaseModel:
         """Call the LLM with OpenAI Structured Outputs, returning a validated Pydantic model.
 
@@ -1222,6 +1273,8 @@ class BaseDiagramHandler(ABC):
             model: Optional per-call model override (see ``model_config``);
                 defaults to the handler's LLM instance model.
             images: Optional image data URLs sent with the prompt.
+            max_tokens: Completion budget; defaults to the schema's
+                (``_structured_max_tokens``).
 
         Returns:
             Validated Pydantic model instance.
@@ -1243,8 +1296,10 @@ class BaseDiagramHandler(ABC):
                 max_retries,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
-        effective_model = provider.structured_model(model)
+        effective_model = provider.model_for(model)[1]
+        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
 
         messages = []
         if system_prompt:
@@ -1285,7 +1340,6 @@ class BaseDiagramHandler(ABC):
                             break
 
             try:
-                max_tokens = self._structured_max_tokens(response_schema)
                 logger.info(
                     f"🤖 [{self.get_diagram_type()}] Structured LLM call started "
                     f"(attempt {attempt + 1}/{total_attempts}, "
@@ -1355,6 +1409,7 @@ class BaseDiagramHandler(ABC):
         max_retries: int,
         model: str | None = None,
         images: Sequence[str] = (),
+        max_tokens: int | None = None,
     ) -> BaseModel:
         """Fallback path when structured outputs API is unavailable.
 
@@ -1377,6 +1432,7 @@ class BaseDiagramHandler(ABC):
             max_retries=max_retries,
             model=model,
             images=images,
+            max_tokens=max_tokens,
         )
         json_text = self.clean_json_response(response)
 
@@ -1405,6 +1461,7 @@ class BaseDiagramHandler(ABC):
         model: str | None = None,
         reasoning_model: str | None = None,
         images: Sequence[str] = (),
+        max_tokens: int | None = None,
     ) -> BaseModel:
         """Two-pass generation with structured output for pass 2.
 
@@ -1432,6 +1489,8 @@ class BaseDiagramHandler(ABC):
             reasoning_model: Optional per-call model override for the
                 free-text reasoning pass (see ``model_config``).
             images: Optional image data URLs sent with both passes.
+            max_tokens: Completion budget of the structured pass; defaults to
+                the schema's (``_structured_max_tokens``).
         """
         # Fast path: simple requests don't need a reasoning pass.
         # Judge "simple" by the raw user message length when the caller
@@ -1450,6 +1509,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         # Pass 1: Design reasoning (free-text)
@@ -1476,6 +1536,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         if not reasoning or not reasoning.strip():
@@ -1487,6 +1548,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         logger.info(
@@ -1514,6 +1576,7 @@ class BaseDiagramHandler(ABC):
             temperature=temperature,
             model=model,
             images=images,
+            max_tokens=max_tokens,
         )
 
     # ------------------------------------------------------------------

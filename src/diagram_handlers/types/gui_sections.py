@@ -382,6 +382,7 @@ def _build_bind_widget(
         "valueField": value_field,
         "aggregation": _clean_text(bind.get("aggregation")),
         "filter": bind.get("filter"),
+        "editable": bind.get("editable"),
     }
 
     if kind in _BIND_CHART_KINDS:

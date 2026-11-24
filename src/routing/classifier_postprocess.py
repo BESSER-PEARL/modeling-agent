@@ -6,8 +6,18 @@ import logging
 import re
 from typing import Any
 
-from routing.classification import EXPLICIT_SCREEN_VOCAB_RE, UnifiedClassification, _names_unsupported_stack
-from routing.generation_signals import _GITHUB_CONTINUE_VERB_RE, _extract_github_reference
+from routing.classification import (
+    EXPLICIT_SCREEN_VOCAB_RE,
+    UnifiedClassification,
+    _names_generator,
+    _names_unsupported_stack,
+)
+from routing.generation_signals import (
+    _GITHUB_CONTINUE_VERB_RE,
+    _extract_github_reference,
+    is_github_save_request,
+    names_export_format,
+)
 
 # The log name of the module this code came from, so log lines stay as they were.
 logger = logging.getLogger("routing.unified_classifier")
@@ -38,6 +48,7 @@ def _post_validate(
     follow_up_target_kind: str | None = None,
     has_class_model: bool = True,
     linked_repo_has_app: bool = False,
+    generated_app: bool = False,
 ) -> UnifiedClassification:
     """Defensive validation of LLM output.
 
@@ -170,10 +181,11 @@ def _post_validate(
         # Same guard, EDIT form ("add a Reports page" with an existing GUI
         # must not stash a spec-driven web-app confirmation). Adding/
         # removing/renaming a page or screen edits the GUI DIAGRAM — unless a
-        # linked repo holds the app, whose pages live in its code.
+        # recent run or a linked repo holds the app, whose pages live in its code.
         if (
             _web_gui_guards
             and not linked_repo_has_app
+            and not generated_app
             and re.search(r"\b(pages?|screens?)\b", _low)
             and re.search(r"\b(add|insert|remove|delete|rename)\b", _low)
             and not re.search(
@@ -199,9 +211,13 @@ def _post_validate(
         # (C, C++, Rust, Kotlin, Go, ...), the LLM maps it to the nearest
         # built-in (c->java, c++->python). Force the smart / from-scratch route
         # so the LLM writes the actual language instead.
+        # A technology the user named themselves is never overridden: the
+        # stack words may be the app's domain ("an express delivery app").
+        # A kind of output ("a backend in Rust", "a MySQL database") names no technology.
         if (
             result.generation_route in ("deterministic", "smart")
-            and result.generator_type not in ("export", "deploy")
+            and result.generator_type not in ("export", "deploy", "github")
+            and not _names_generator(message, result.generator_type)
             and _names_unsupported_stack(message or "")
         ):
             if result.generation_route != "smart":
@@ -269,6 +285,25 @@ def _post_validate(
                 result.refined_instructions = (
                     message or ""
                 ).strip() or "Build a custom application from the current model."
+        elif (
+            (
+                result.generation_route == "other"
+                or (result.generation_route == "deterministic" and result.generator_type in (None, "export", "deploy"))
+            )
+            and is_github_save_request(message or "")
+            and not (result.generator_type == "export" and names_export_format(message or ""))
+        ):
+            # Safety net: "save to github" is the editor's GitHub save. Live
+            # 2026-11-20 it was typed 'deploy' and opened Render instead. An
+            # export that names its format ("export to json and save it on
+            # github") stays an export.
+            logger.warning(
+                "LLM routed a GitHub save to route=%s type=%s; correcting to github",
+                result.generation_route,
+                result.generator_type,
+            )
+            result.generation_route = "deterministic"
+            result.generator_type = "github"
         elif result.generation_route == "deterministic":
             # Safety net: a DEPLOY-shaped message ("deploy this model",
             # "push this to prod") sometimes gets mis-typed as 'export'
@@ -321,6 +356,7 @@ def _rebuilt(result: UnifiedClassification, **fields: Any) -> UnifiedClassificat
         target_description=result.target_description,
         architecture=result.architecture,
         reply_language=result.reply_language,
+        screens_listed=result.screens_listed,
         **fields,
     )
 

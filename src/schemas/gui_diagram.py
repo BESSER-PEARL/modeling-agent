@@ -163,6 +163,13 @@ class GUIBindSpec(BaseModel):
             "Omit for a figure over all records."
         ),
     )
+    editable: bool | None = Field(
+        default=None,
+        description=(
+            "table / dashboard only: true when users add, edit and delete records "
+            "of className in this table; false when it only shows them."
+        ),
+    )
 
     @field_validator("filter", mode="before")
     @classmethod

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+from routing.generation_signals import GENERATOR_KEYWORDS
 
 # Top-level intent — mirrors the ``new_intent`` declarations in
 # ``modeling_agent.py``. If a new state is added there, mirror it here.
@@ -27,6 +29,11 @@ _INTENT_NAMES = Literal[
     # websites?", "what can you do") or value ("why use you instead of
     # Claude/GPT?") — answer the pitch, do NOT build anything.
     "meta_question_intent",
+    # User asks about the project's HISTORY / PROVENANCE (who created or
+    # changed what and when, which code came from which element, which
+    # requirement an element realizes, what is out of date, requirement
+    # coverage) — answered from the editor's trace record, never builds.
+    "traceability_question_intent",
     # Catch-all — BAF's own fallback state body runs when nothing
     # matches. Routed to whatever state fallback the current state
     # has (typically modeling_help_state).
@@ -53,6 +60,7 @@ _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "rdf",
     "export",
     "deploy",
+    "github",
 ]
 
 
@@ -71,6 +79,25 @@ _UNSUPPORTED_STACK_RE = re.compile(
     re.I,
 )
 _UNSUPPORTED_STACK_LITERALS = ("c++", "c#", ".net", "f#")
+# Generators detected from a kind of output ("backend", "web app", "REST API"), not a technology.
+_OUTPUT_KIND_GENERATORS = frozenset({"backend", "web_app", "rest_api"})
+# Generator keywords that name a kind of output, not a technology.
+_OUTPUT_KIND_KEYWORDS = frozenset(
+    {"database", "relational database", "db schema"}
+    | {"agent generator", "generate agent", "quantum code", "quantum generator", "quantum circuit code"}
+    | {keyword for generator in _OUTPUT_KIND_GENERATORS for keyword in GENERATOR_KEYWORDS[generator]}
+)
+
+
+def _names_generator(message: str, generator_type: str | None) -> bool:
+    """True when *message* names *generator_type* by one of its technology keywords (or their plural)."""
+    lower = (message or "").lower()
+    return any(
+        keyword not in _OUTPUT_KIND_KEYWORDS and re.search(rf"\b{re.escape(keyword)}s?\b", lower)
+        for keyword in GENERATOR_KEYWORDS.get(generator_type or "", ())
+    )
+
+
 # Words that explicitly ask for screens. Shared with the planner's
 # from-scratch web-app route (orchestrator/request_planner.py).
 EXPLICIT_SCREEN_VOCAB_RE = re.compile(
@@ -135,7 +162,11 @@ class UnifiedClassification(BaseModel):
             "export / deploy; decline_intent = user opts out ('nothing', 'no "
             "thanks'); out_of_scope_intent = wants a non-software artifact "
             "(picture/poem/joke); meta_question_intent = asks what the "
-            "assistant can do or why to use it; fallback_intent = none fit."
+            "assistant can do or why to use it; "
+            "traceability_question_intent = asks about the project's history "
+            "or provenance (who/when, which code came from an element, which "
+            "requirement it realizes, what is out of date, requirement "
+            "coverage); fallback_intent = none fit."
         ),
     )
 
@@ -183,6 +214,20 @@ class UnifiedClassification(BaseModel):
         ),
     )
 
+    # --- Trace-question field (populated when intent == 'traceability_question_intent') ---
+
+    trace_view: Literal["lineage", "coverage", "timeline"] | None = Field(
+        default=None,
+        description=(
+            "ONLY for traceability_question_intent: the view of the editor's "
+            "Traceability page the question is about. 'lineage' = where an "
+            "element comes from or what was derived / generated from it, and "
+            "out-of-date links; 'coverage' = which requirements the model "
+            "covers or not; 'timeline' = who did what and when, the history "
+            "of an element or of the project. NULL for every other intent."
+        ),
+    )
+
     # --- Target fields (any intent; see TARGET in the system prompt) ---
 
     target_kind: Literal["web_app", "backend", "other"] | None = Field(
@@ -223,6 +268,15 @@ class UnifiedClassification(BaseModel):
             "language the USER MESSAGE is written in. For a message too short "
             "or language-neutral to tell ('ok', '1', a class name) use the "
             "CONVERSATION LANGUAGE line when present, else NULL."
+        ),
+    )
+    screens_listed: bool | None = Field(
+        default=None,
+        description=(
+            "true when the USER MESSAGE names or counts the app screens/pages to "
+            "build ('a calendar screen and a team page'), any language. NULL "
+            "otherwise: pages of a document, a 'pages' attribute, pagination, "
+            "'one page per class' and basic CRUD pages are not screens."
         ),
     )
 
@@ -293,6 +347,31 @@ class UnifiedClassification(BaseModel):
         ),
     )
 
+    start_over: bool = Field(
+        default=False,
+        description=(
+            "generation_intent only: True when the user EXPLICITLY asks to "
+            "rebuild the already generated APP from scratch and drop its "
+            "current code ('start over', 'scrap the app and build it again', "
+            "'regenerate everything from zero'), in any language. The user "
+            "is asked to confirm, and changes made in earlier runs are lost. "
+            "False for a change, fix or retry of the app, and for discarding "
+            "the MODEL (that is model_disposition)."
+        ),
+    )
+
+    states_requirements: bool = Field(
+        default=True,
+        description=(
+            "generation_intent only: False when the message states nothing "
+            "the app must do or have, and only asks to run, continue, retry, "
+            "finish or fix what was asked before ('can you continue with the "
+            "development?', 'retry the previous step'), in any language. It "
+            "is then sent to the run but not kept as part of the app's "
+            "request. True whenever it adds or changes anything."
+        ),
+    )
+
     needs_clarification: bool = Field(
         default=False,
         description=(
@@ -348,6 +427,12 @@ class UnifiedClassification(BaseModel):
             "Used for logs and surfaced to users as a hint."
         ),
     )
+
+    @field_validator("start_over", "states_requirements", "needs_clarification", "provider", mode="before")
+    @classmethod
+    def _null_is_default(cls, value: Any, info: ValidationInfo) -> Any:
+        """A JSON-mode answer may send null for a field it leaves unset: read it as the default."""
+        return cls.model_fields[info.field_name].default if value is None else value
 
 
 # ---------------------------------------------------------------------

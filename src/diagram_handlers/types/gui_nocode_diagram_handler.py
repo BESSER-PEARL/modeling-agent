@@ -75,11 +75,13 @@ from .gui_forms_charts import (
     _extract_sample_data,
     _find_attribute,
     _form_component,
+    _has_read_only_table,
     _html_data_table_node,
     _is_id_like,
     _is_required,
     _is_server_owned,
     _labelled_input,
+    _make_enum_select,
     _name_forms,
     _names_match,
     _pick_data_field,
@@ -1033,14 +1035,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             query = _clean_text(spec.get("sectionTitle"))
             section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if query and section_spec:
-                replacement = _build_section_component(section_spec, class_metadata)
                 for page in model.get("pages", []):
                     if not isinstance(page, dict):
                         continue
                     wrapper = _ensure_page_wrapper(page)
                     for parent, idx, comp in _iter_section_components(wrapper):
                         if _match_section(comp, query):
-                            parent[idx] = replacement
+                            bind = section_spec.get("bind")
+                            # A rewrite that does not say keeps a read-only table read-only
+                            if isinstance(bind, dict) and bind.get("editable") is None and _has_read_only_table(comp):
+                                section_spec = {**section_spec, "bind": {**bind, "editable": False}}
+                            parent[idx] = _build_section_component(section_spec, class_metadata)
                             return model, f"Updated the **{query}** section."
             return model, (f"I couldn't find a section matching **{query or 'that'}** to edit. Your GUI is unchanged.")
 

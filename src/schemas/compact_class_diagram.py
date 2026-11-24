@@ -34,6 +34,7 @@ from schemas.class_diagram import (
     SingleClassSpec,
     SystemClassSpec,
 )
+from schemas.requirements import RealizationSpec
 
 # ---------------------------------------------------------------------------
 # The compact schema (what the LLM emits)
@@ -126,6 +127,11 @@ class CompactSystemClassSpec(BaseModel):
             "Full B-OCL invariants ('context X inv name: expr') ONLY for business "
             "rules the user EXPLICITLY stated; [] otherwise — never invent rules."
         )
+    )
+    realizations: list[RealizationSpec] = Field(
+        default_factory=list,
+        description="For each listed requirement the diagram realizes, the elements that realize it; "
+        "[] when no requirements are listed.",
     )
 
 
@@ -412,4 +418,5 @@ def expand_compact_spec(compact: CompactSystemClassSpec) -> SystemClassSpec:
         classes=classes,
         relationships=relationships,
         constraints=constraints,
+        realizations=compact.realizations,
     )

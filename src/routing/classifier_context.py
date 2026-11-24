@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from common.agent_config import TRACE_DIGEST_MAX_COUNT
 from protocol.types import AssistantRequest
 
 # The log name of the module this code came from, so log lines stay as they were.
@@ -137,6 +138,23 @@ def _build_user_block(
     class_names = _extract_class_names(ctx)
     if class_names:
         summary_lines.append("- all class names: " + ", ".join(class_names[:30]))
+
+    # Whether the editor sent its trace record (see traceability_question_intent).
+    trace_digest = getattr(ctx, "trace_digest", None)
+    if isinstance(trace_digest, dict):
+        counts = trace_digest.get("counts")
+        counts = counts if isinstance(counts, dict) else {}
+
+        def _count(key: str):
+            # The parser bounds counts; a hand-built context is bounded here too.
+            value = counts.get(key)
+            ok = isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= TRACE_DIGEST_MAX_COUNT
+            return value if ok else "?"
+
+        summary_lines.append(
+            "- traceability record: sent "
+            f"({_count('artifacts')} artifacts, {_count('outOfDateLinks')} out-of-date links)"
+        )
 
     if summary_lines:
         lines.append("")

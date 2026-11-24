@@ -96,6 +96,12 @@ from .quantum_circuit import (
     SingleQuantumGateSpec,
     SystemQuantumCircuitSpec,
 )
+from .requirements import (
+    ExtractedRequirementSpec,
+    RealizationSpec,
+    RequirementKind,
+    RequirementsExtractionSpec,
+)
 from .state_machine import (
     SingleStateSpec,
     StateMachineModification,
@@ -218,4 +224,9 @@ __all__ = [
     "DeploymentModificationChanges",
     "DeploymentModification",
     "DeploymentModificationResponse",
+    # Requirements
+    "RequirementKind",
+    "ExtractedRequirementSpec",
+    "RequirementsExtractionSpec",
+    "RealizationSpec",
 ]

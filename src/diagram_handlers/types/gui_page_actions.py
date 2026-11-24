@@ -8,10 +8,10 @@ import re
 from typing import Any
 
 from .gui_blocks import _method_buttons_row
-from .gui_forms_charts import _all_attributes, _is_required, _names_match, _resolve_class_binding
+from .gui_forms_charts import _all_attributes, _is_required, _make_enum_select, _names_match, _resolve_class_binding
 from .gui_html_converter import lift_actions_from_text, lift_controls_from_labels, splice_widget
 from .gui_sections import _node_text
-from .gui_widgets_base import _clean_text, _ensure_page_wrapper, _model_page_routes, _page_routes, _slug
+from .gui_widgets_base import _clean_text, _ensure_page_wrapper, _human_label, _model_page_routes, _page_routes, _slug
 
 # The log name of the module this code came from, so log lines stay as they were.
 logger = logging.getLogger("diagram_handlers.types.gui_nocode_diagram_handler")
@@ -126,7 +126,7 @@ def _make_method_button(node: dict[str, Any], cls: dict[str, Any], method: dict[
     Same props as ``_action_button_component`` (the Basic CRUD encoding); the
     authored classes, content and style are kept so the design survives.
     """
-    label = _node_text(node) or method["name"]
+    label = _node_text(node) or _human_label(method["name"])
     attrs = node.setdefault("attributes", {})
     attrs.update(
         {
@@ -346,9 +346,21 @@ def _bind_form(form: dict[str, Any], classes: list[dict[str, Any]]) -> None:
         return
     attrs["data-source"] = cls["id"]
     form["attributes"] = attrs
+    required_groups = set()
     for node, attr in fields:
         if attr:
-            node.setdefault("attributes", {})["name"] = attr["name"]
+            control_attrs = node.setdefault("attributes", {})
+            control_attrs["name"] = attr["name"]
+            # A radio group already offers its choices; a checkbox sends false unticked
+            control_type = str(control_attrs.get("type", "")).lower()
+            choice = control_type in ("radio", "checkbox")
+            if attr.get("enumLiterals") and node.get("tagName") in ("input", "select") and not choice:
+                _make_enum_select(node, attr)
+            # One required radio makes HTML require a choice from its whole group
+            radio_group = control_type == "radio" and attr["name"] not in required_groups
+            if _is_required(attr) and (not choice or radio_group):
+                control_attrs["required"] = "required"
+                required_groups.add(attr["name"])
 
 
 def _wire_page_actions(
@@ -500,9 +512,11 @@ def _class_host_pages(
     page_index: list[dict[str, str]],
     class_metadata: list[dict[str, Any]] | None,
 ) -> dict[str, dict[str, str]]:
-    """Class name -> the first page with a table of it (where its records are
-    created and edited), so "Add book" can navigate there."""
+    """Class name -> the first page with an editable table of it (where its
+    records are created and edited), else with any table of it, so "Add book"
+    can navigate there."""
     hosts: dict[str, dict[str, str]] = {}
+    read_only: dict[str, dict[str, str]] = {}
     for page, entry in zip(pages_spec, page_index):
         for section in page.get("sections") or []:
             bind = section.get("bind") if isinstance(section, dict) else None
@@ -510,8 +524,8 @@ def _class_host_pages(
                 continue
             cls = _resolve_class_binding({"className": bind.get("className")}, class_metadata)
             if cls and bind.get("className"):
-                hosts.setdefault(cls["name"], entry)
-    return hosts
+                (read_only if bind.get("editable") is False else hosts).setdefault(cls["name"], entry)
+    return {**read_only, **hosts}
 
 
 def _wire_model_actions(
@@ -551,12 +565,17 @@ def _wire_model_actions(
             return
         attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
         if node.get("type") == "table" and attrs.get("data-source") in classes_by_id:
-            class_pages.setdefault(classes_by_id[attrs["data-source"]]["name"], entry)
+            pages = read_only_pages if attrs.get("action-buttons") == "false" else class_pages
+            pages.setdefault(classes_by_id[attrs["data-source"]]["name"], entry)
         for child in node.get("components") or []:
             _find_tables(child, entry)
 
+    read_only_pages: dict[str, dict[str, str]] = {}
     for wrapper, entry in zip(wrappers, page_index):
         _find_tables(wrapper, entry)
+    # A read-only table's page hosts its class only when no table of it is editable
+    for name, entry in read_only_pages.items():
+        class_pages.setdefault(name, entry)
     if new_ids and len(new_ids) < len(page_index):
         _add_new_pages_to_navs(wrappers, page_index, new_ids)
     for wrapper, entry in zip(wrappers, page_index):
