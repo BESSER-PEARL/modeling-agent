@@ -18,9 +18,10 @@ actions (`inject_complete_system`, `inject_element`, `modify_model`, `trigger_ge
   names as BESSER's `development` / `master`.
 - One long-lived process (`modeling_agent.py`) hosting BAF's `websocket_platform` on
   `config.yaml` → `platforms.websocket.port` (default 8765); reverse-proxied at `wss://<host>/agent`.
-- **Boot is slow by design**: BAF trains a NER model plus one local intent classifier per state *before* the
-  socket opens (several minutes). The Docker `HEALTHCHECK` uses `--start-period=300s`. A "hang" on first run is
-  usually this.
+- **Boot**: no state has an intent since 8.2.0, so BAF trains no intent classifier and the socket opens a few
+  seconds after start (about 6 s locally, most of it imports; the UML RAG index is built on first run). The Docker
+  `HEALTHCHECK` (`python -m app.healthcheck`: `GET /health` must answer 200 and the agent must hold under 90% of
+  its open-file limit) keeps `--start-period=300s` for a cold RAG index.
 
 Long-form docs: `docs/source/` — `intent_recognition.rst` (routing), `orchestration.rst` (planner and diagram-type
 resolution), `diagram_handlers.rst`, `websocket_protocol.rst`, `configuration.rst`, `deployment.rst`,
@@ -58,7 +59,7 @@ the image alike. Never import through `src.` and never add `sys.path` inserts. E
 (only the entrypoint `modeling_agent.py` sits at the repo root); a new package goes into the import-linter
 layers (`tests/test_packaging.py` checks). Its `version` is the agent's only version.
 
-**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `classifier_postprocess` / `classifier_context` → `guards` / `classification` → `generation_signals` / `intents`; `codegen` is `generation_handler` → `generation_dialogs` → `smart_generation_handler` / `generator_config`; the GUI handler sits above `gui_page_actions` / `gui_salvage` → `gui_sections` → `gui_blocks` → `gui_forms_charts` → `gui_widgets_base` → `gui_design_system` / `gui_html_converter`; `llm` is `provider` → `byok` / `cli_engine` → `tracking` / `cli_output` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
+**Import layering** (each top-level package is one layer and imports only those below it): `app` → `ingestion` → `execution` → `codegen` / `orchestrator` → `conversation` → `routing` → `memory` / `diagram_handlers` → `prompts` → `llm` → `utilities` → `protocol` → `common` / `schemas`. Packages on one level (`/`) do not import each other. Inside a package: `app` is `state_bodies` / `agent_setup` → `confirmation`; `conversation` is `session_helpers` → `reply_language` → the rest; `routing` is `unified_classifier` → `classifier_postprocess` / `classifier_context` → `guards` / `classification` → `generation_signals` / `intents`; `codegen` is `generation_handler` → `generation_dialogs` → `smart_generation_handler` / `generator_config`; the GUI handler sits above `gui_page_actions` / `gui_salvage` → `gui_sections` → `gui_blocks` → `gui_forms_charts` → `gui_widgets_base` → `gui_design_system` / `gui_html_converter`; `llm` is `provider` → `byok` / `cli_engine` → `tracking` / `cli_output` → `byok_config` / `model_catalog` / `model_config` / `retry`, and only `llm` imports `openai` / `anthropic`; `class_diagram_handler` sits above `class_diagram_requirements`; `app.healthcheck` (the Docker health check, its own process) imports neither BAF nor any agent package but `common`. `lint-imports` enforces all of it (`[tool.importlinter]` in `pyproject.toml`), with the one known cycle (`codegen.generation_handler` → `execution`: a confirmed generation re-runs the planned operations) ignored.
 
 - Handler tests instantiate handlers directly, e.g. `BPMNDiagramHandler(None)` (the LLM arg is only needed by
   methods that call the model), and test deterministic repair such as `_validate_and_refine` as a pure function
@@ -290,7 +291,8 @@ src/
                                   (state bodies, transitions, global fallback, quick responses), confirmation.py
                                   (resume_pending, replace/keep and GUI-mode choice flows), container_config.py (Docker
                                   entrypoint: config.yaml from AgentSettings), handshake.py (/health and the
-                                  local token), desktop_key.py (the desktop app's LLM key)
+                                  local token), desktop_key.py (the desktop app's LLM key), healthcheck.py
+                                  (Docker HEALTHCHECK), session_loops.py (closes a session's event loop)
   ingestion/                      file_handling.py (the attachment step of a turn), file_conversion_handler.py
                                   (file → diagram spec)
   execution/                      planning.py (multi-op dispatch), model_operations.py, progress.py
@@ -320,8 +322,10 @@ src/
                                   cli_output.py (the user's installed AI CLI as engine), byok_config.py
                                   (its contextvar), model_config.py (per-call-site model tiers, all
                                   BESSER_AGENT_MODEL_* overridable), model_catalog.py,
-                                  tracking/ (token/cost tracking; prices: tracking/data/model_prices.json)
-  utilities/                      Model summaries/resolution, JSON repair, model_utils.py,
+                                  tracking/ (token/cost tracking, turn_usage.py: the turn's llmUsage;
+                                  prices: tracking/data/model_prices.json)
+  utilities/                      Model summaries/resolution, JSON repair, model_utils.py, trace_digest.py
+                                  (renders context.traceDigest for trace questions),
                                   user_metamodel.py (the bundled User Profile metamodel: data/)
   protocol/                       wire.py (the wire contract as Pydantic models, PROTOCOL_VERSION), actions.py
                                   (wire action names + envelope builders), types.py, adapters.py,

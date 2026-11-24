@@ -248,10 +248,11 @@ handshake hangs. To see the count by hand:
 .. warning::
 
    The ``start-period`` must cover the **full** boot, not just process start.
-   BAF trains a NER model plus one intent classifier per state before opening
-   the socket; container start to listening socket takes about **3.5 minutes**.
-   A shorter start-period marks a healthy container ``unhealthy`` during boot,
-   which makes a real failure easy to dismiss as the slow boot.
+   Since 8.2.0 BAF trains no intent classifier (no state has an intent), so the
+   socket opens seconds after start; the first boot with an empty
+   ``uml_vector_store`` still embeds the UML specification before the agent
+   is ready. A shorter start-period marks a healthy container ``unhealthy``
+   during that boot, which makes a real failure easy to dismiss as the slow boot.
 
 - **WebSocket keep-alive:** handled by the BESSER framework.
 - **Logs:** the agent logs to stdout. Use Docker log drivers (the production
@@ -290,8 +291,10 @@ The BESSER desktop app bundles the agent into its own Python
 installs its dependencies from a hash-locked file at this repository's root,
 with ``pip install --require-hashes --no-deps``:
 
-* ``requirements-desktop.lock``: the default bundle, **without TensorFlow** (the
-  desktop launcher replaces BAF's Keras intent classifier with a lexical one);
+* ``requirements-desktop.lock``: the default bundle, **without TensorFlow**. Since
+  8.2.0 the agent trains and imports no BAF intent classifier at all, so the
+  launcher's lexical replacement of BAF's Keras classifier is no longer needed
+  (it stays harmless);
 * ``requirements-desktop-tensorflow.lock``: for ``--with-tensorflow``. BAF's
   extra pins ``tensorflow-cpu``, which publishes Linux x64 and Windows x64
   wheels only, so this variant cannot be installed on macOS.

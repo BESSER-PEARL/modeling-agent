@@ -126,11 +126,9 @@ Glossary
 
    Simple Intent Classifier
       BAF's local, free TensorFlow intent classifier, trained at startup on
-      the ``training_sentences`` declared with each intent. It is the agent's
-      configured default classifier, but only decides routing on the
-      exception path (the unified call failed) and for voice / plain-text
-      events. Training it for every state is the main reason the agent takes
-      minutes to boot.
+      the ``training_sentences`` declared with each intent. Not used since
+      8.2.0: no state has an intent, so BAF trains none, and voice and typed
+      messages are both routed by the unified classifier.
 
    User Profile
       A BESSER model describing a *target user* as class-instance boxes drawn
