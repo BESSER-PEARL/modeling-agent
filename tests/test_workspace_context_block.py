@@ -92,3 +92,13 @@ def test_the_reference_class_diagram_is_not_repeated_when_it_is_the_open_one():
 
     assert block.count("Current class diagram:") == 1
     assert "Use the class diagram above as reference" in block
+
+
+def test_a_listed_diagram_names_its_type_once():
+    block = build_workspace_context_block(_request({
+        "StateMachineDiagram": {"elements": _elements("State", 3), "relationships": {}},
+    }), "ClassDiagram")
+
+    listed = _other_diagrams(block)
+    assert "- StateMachineDiagram: " in listed
+    assert "StateMachineDiagram: StateMachineDiagram:" not in listed

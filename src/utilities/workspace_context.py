@@ -71,7 +71,8 @@ def build_workspace_context_block(
                 # A counted summary reads "<type>: <count> ...": the editor's
                 # empty seeds (BPMN, User, ...) count 0.
                 if not summary.startswith(f"{dt}: 0 "):
-                    non_empty.append(f"- {dt}: {summary}")
+                    # A counted summary already starts with its type.
+                    non_empty.append(f"- {summary}" if summary.startswith(f"{dt}: ") else f"- {dt}: {summary}")
             if non_empty:
                 lines.append("Other diagrams in project:")
                 lines.extend(non_empty[:6])
