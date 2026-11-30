@@ -88,3 +88,19 @@ def test_the_project_snapshot_does_not_reach_the_log(caplog):
 
     assert VOICE_CONTEXT in caplog.text
     assert "SECRET-PROJECT-CONTENT" not in caplog.text
+
+
+@pytest.mark.parametrize("action, message", [
+    ("agent_reply_str", "run the plan"),
+    ("user_file", json.dumps({"name": "a.txt", "type": "text/plain", "base64": "aGk="})),
+    ("user_gui_event", {"messageId": "m1"}),
+])
+def test_actions_the_editor_never_sends_start_no_turn(action, message, monkeypatch):
+    """These reached the agent as events from any client: ``agent_reply_str``
+    ran a turn without the socket's BYOK key or the reply slot."""
+    monkeypatch.setattr(wp.ReceiveMessageEvent, "create_event_from", lambda **_: object())
+    platform = wp.WebSocketPlatform(_Agent(), use_ui=False)
+    platform.running = True
+    platform._message_handler(_Conn([{"action": action, "message": message}]))
+
+    assert platform._agent.events == []

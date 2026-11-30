@@ -20,7 +20,7 @@ from websockets.sync.server import ServerConnection, WebSocketServer, serve
 
 from baf.core.gui.agent_gui import AgentGUI
 from baf.core.gui.gui_serializer import gui_to_json
-from baf.library.transition.events.base_events import ReceiveMessageEvent, ReceiveFileEvent, GUIEvent
+from baf.library.transition.events.base_events import ReceiveMessageEvent
 from baf.core.message import Message, MessageType
 from baf.core.session import Session
 from baf.exceptions.exceptions import PlatformMismatchError, StreamlitDatabaseException
@@ -343,18 +343,8 @@ class WebSocketPlatform(Platform):
                             self._agent.receive_event(event)
                         finally:
                             _reset_request_byok(_byok_token)
-                    elif payload.action == PayloadAction.USER_FILE.value:
-                        event: ReceiveFileEvent = ReceiveFileEvent(
-                            file=File.decode(payload.message),
-                            session_id=session.id,
-                            human=True)
-                        self._agent.receive_event(event)
-                    elif payload.action == PayloadAction.AGENT_REPLY_STR.value:
-                        event: ReceiveMessageEvent = ReceiveMessageEvent.create_event_from(
-                            message=payload.message,
-                            session=session,
-                            human=False)
-                        self._agent.receive_event(event)
+                    # The editor sends no user_file, agent_reply_str or user_gui_event,
+                    # and any client could start a turn with them: they are ignored.
                     elif payload.action == PayloadAction.RESET.value:
                         self._agent.reset(session.id)
                     elif payload.action == PayloadAction.USER_SET_VARIABLE.value:
@@ -383,20 +373,6 @@ class WebSocketPlatform(Platform):
                                 continue
                             # The value is a key or the user's whole project: log its size only.
                             logger.info(f"Session variable {key} set ({len(str(value))} chars).")
-                    elif payload.action == PayloadAction.USER_GUI_EVENT.value:
-                        event_data = payload.message
-                        if isinstance(event_data, str):
-                            try:
-                                event_data = json.loads(event_data)
-                            except Exception:
-                                event_data = {'raw': event_data}
-                        if not isinstance(event_data, dict):
-                            event_data = {}
-                        event: GUIEvent = GUIEvent(
-                            event_data=event_data,
-                            session_id=session.id,
-                            message_id=event_data.get('messageId'))
-                        self._agent.receive_event(event)
             except ConnectionClosedError:
                 logger.info('Client connection closed unexpectedly')
             except Exception as e:
