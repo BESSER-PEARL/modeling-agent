@@ -26,6 +26,7 @@ Usage::
     result = provider.parse(messages, schema=MyPydanticModel)
 """
 
+import contextlib
 import json
 import logging
 import threading
@@ -42,7 +43,7 @@ from common.agent_config import (
 )
 from common.errors import ImagesNotSupported, LLMPredictionError, raise_if_openai_refusal
 from llm import byok, tracking
-from llm.byok_config import get_current
+from llm.byok_config import current_byok, get_current
 from llm.model_config import (
     MODEL_CLASSIFIER,
     MODEL_VISION,
@@ -92,6 +93,23 @@ def _image_capable(byok_client: Optional["byok.BYOKClient"], images: Sequence[st
         )
         return None
     return byok_client
+
+
+@contextlib.contextmanager
+def _on_server_key(in_place_of_user_key: bool):
+    """Run a call the server key makes in place of the user's: its usage is not
+    counted on their provider, and its errors are marked as the server's."""
+    if not in_place_of_user_key:
+        yield
+        return
+    token = current_byok.set(None)
+    try:
+        yield
+    except Exception as exc:
+        exc.server_key_fallback = True
+        raise
+    finally:
+        current_byok.reset(token)
 
 
 def _rejects_images(exc: Exception) -> bool:
@@ -168,7 +186,8 @@ class LLMProvider:
         instance. ``images`` are data URLs sent with the prompt, routed as
         in :meth:`vision` (the server key when the user's cannot read them).
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        user_client = byok.get_active_client()
+        byok_client = _image_capable(user_client, images)
         if byok_client is not None:
             return byok_client.predict_raw(
                 prompt,
@@ -179,24 +198,25 @@ class LLMProvider:
                 max_tokens=max_tokens,
                 images=images,
             )
-        client = self.client
-        if images and not model:
-            model = self._model
-        if model and client is not None and hasattr(client, 'chat'):
-            kwargs: Dict[str, Any] = {
-                "model": model,
-                "messages": [{"role": "user", "content": openai_content(prompt, images)}],
-                "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
-                **sampling_params(model, temperature),
-            }
+        with _on_server_key(user_client is not None):
+            client = self.client
+            if images and not model:
+                model = self._model
+            if model and client is not None and hasattr(client, 'chat'):
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "messages": [{"role": "user", "content": openai_content(prompt, images)}],
+                    "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
+                    **sampling_params(model, temperature),
+                }
+                if json_mode:
+                    kwargs["response_format"] = {"type": "json_object"}
+                return self._create(client, kwargs)
+            if images:
+                raise LLMPredictionError("This LLM client cannot send images")
             if json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
-            return self._create(client, kwargs)
-        if images:
-            raise LLMPredictionError("This LLM client cannot send images")
-        if json_mode:
-            return self._predict(prompt, parameters=_json_params(self._model))
-        return self._predict(prompt)
+                return self._predict(prompt, parameters=_json_params(self._model))
+            return self._predict(prompt)
 
     def vision(self, prompt: str, images: Sequence[str], *, timeout: float) -> str:
         """The file-conversion vision call (JSON mode).
@@ -211,7 +231,8 @@ class LLMProvider:
             ImagesNotSupported: the provider rejected the image input (an
                 HTTP 400 about the image); other errors propagate as is.
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        user_client = byok.get_active_client()
+        byok_client = _image_capable(user_client, images)
         model = byok_client.vision_model if byok_client is not None else MODEL_VISION
         try:
             if byok_client is not None and byok_client.openai_client is None:
@@ -222,13 +243,14 @@ class LLMProvider:
             client = byok_client.openai_client if byok_client is not None else self.client
             if client is None:
                 raise LLMPredictionError("No LLM client is available for vision")
-            return self._create(client, {
-                "model": model,
-                "messages": [{"role": "user", "content": openai_content(prompt, images)}],
-                "response_format": {"type": "json_object"},
-                **_vision_params(model),
-                "timeout": timeout,
-            })
+            with _on_server_key(user_client is not None and byok_client is None):
+                return self._create(client, {
+                    "model": model,
+                    "messages": [{"role": "user", "content": openai_content(prompt, images)}],
+                    "response_format": {"type": "json_object"},
+                    **_vision_params(model),
+                    "timeout": timeout,
+                })
         except Exception as exc:
             if _rejects_images(exc):
                 raise ImagesNotSupported(model, str(exc)) from exc

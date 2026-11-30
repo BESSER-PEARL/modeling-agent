@@ -49,7 +49,7 @@ from common.agent_config import (
     LLM_MAX_TOKENS_LARGE,
     LLM_TEMPERATURE,
 )
-from common.errors import is_key_rejection, non_recoverable_cause
+from common.errors import is_key_rejection, non_recoverable_cause, ran_on_server_key
 from common.settings import AgentSettings
 from llm.model_config import (
     MODEL_CLASSIFIER,
@@ -287,8 +287,9 @@ def _account_exhausted(error: BaseException) -> bool:
 
 def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
     """How *error* says the provider refused this request's BYOK key, else None.
-    With no key active the credentials and limits are the server's own."""
-    if not is_active():
+    With no key active, or for a call the server key made in its place, the
+    credentials and limits are the server's own."""
+    if not is_active() or ran_on_server_key(error):
         return None
     if is_key_rejection(error):
         return KeyFault.REJECTED

@@ -1020,7 +1020,9 @@ def execute_model_operation(
         # own key, prompt them to add one (BYOK); when the user's OWN key
         # fails, tell them to check it. errorCode (rate_limit / auth_error) is
         # carried so the frontend can offer "Add your API key".
-        from common.errors import classify_error, ErrorCode
+        from common.errors import (
+            classify_error, ErrorCode, ran_on_server_key, SERVER_IMAGE_FALLBACK_MESSAGE,
+        )
         try:
             _code = classify_error(exc)
         except Exception:
@@ -1035,6 +1037,14 @@ def execute_model_operation(
         _key_reply = user_key_reply(exc)
         if _key_reply is not None:
             reply_payload(session, _key_reply)
+        elif _byok_active and ran_on_server_key(exc) and _code in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
+            # The user's key cannot read images, and the server key's fallback failed.
+            reply_payload(session, {
+                "action": Action.AGENT_ERROR,
+                "errorCode": ErrorCode.LLM_FAILURE.value,
+                "message": SERVER_IMAGE_FALLBACK_MESSAGE,
+                "retryable": True,
+            })
         elif _byok_active and _code in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
             # No SDK error to go by. Not retryable: the "Try again" chip would
             # send suggestedRecovery as the prompt.

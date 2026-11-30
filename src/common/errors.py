@@ -115,6 +115,23 @@ def is_key_rejection(error: Optional[BaseException]) -> bool:
     }
 
 
+def ran_on_server_key(error: Optional[BaseException]) -> bool:
+    """Whether *error*'s cause/context chain holds a call the server key made in
+    place of the user's key (``LLMProvider``'s image fallback marks it)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "server_key_fallback", False):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+SERVER_IMAGE_FALLBACK_MESSAGE = (
+    "Your AI provider can't read images, so this request went to the shared AI "
+    "service, which is unavailable right now. Try again later, or describe the "
+    "image in text."
+)
 REJECTED_KEY_MESSAGE = (
     "The AI provider rejected your API key. Open the key icon in the assistant "
     "to check or replace it, then send your message again."
