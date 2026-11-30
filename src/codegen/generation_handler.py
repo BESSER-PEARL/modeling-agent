@@ -18,6 +18,8 @@ from utilities.original_request import (
     remember_original_request,
 )
 from common.session_keys import (
+    ORIGINAL_APP_REQUEST,
+    ORIGINAL_APP_REQUEST_PROJECT_ID,
     LAST_SMART_GEN_AT,
     LAST_SMART_GEN_PROJECT_ID,
     LAST_SMART_GEN_SUMMARY,
@@ -35,6 +37,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_REMEMBER_NEWEST,
+    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_SMART_GEN_TIMESTAMP,
     PLAN_GENERATION_CONFIRM_FLAG,
 )
@@ -217,6 +220,9 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
         message = spec_prompts.with_later_request(previous, message)
         if states_nothing_new:
             return message, True
+    pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, {
+        "request": session.get(ORIGINAL_APP_REQUEST), "project": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID),
+    })
     remember_original_request(session, message, project_id)
     return message, False
 
@@ -490,8 +496,10 @@ def _build_smart_gen_confirmation(
             return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
         original = ""
     if reason_prefix:
-        # A resume: the request that armed it decided the mode.
+        # A resume: the request that armed it decided the mode. The user went on
+        # with that request (the model was rebuilt for it), so a cancel keeps it.
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+        pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
     else:
         starting_over = _starting_over_on_linked_repo(session)
         mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
@@ -1072,8 +1080,18 @@ def _clear_pending_smart_gen(session: Session) -> None:
         PENDING_SMART_GEN_ORIGINAL_REQUEST,
         PENDING_SMART_GEN_MODE,
         PENDING_SMART_GEN_REMEMBER_NEWEST,
+        PENDING_SMART_GEN_REPLACED_REQUEST,
         MISMATCH_REGEN_PENDING,
     )
+
+
+def _drop_pending_smart_gen(session: Session) -> None:
+    """Clear a run the user did not go ahead with (cancelled, declined, expired,
+    or armed in another project) and put back the request its card replaced."""
+    replaced = pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST)
+    if isinstance(replaced, dict):
+        remember_original_request(session, replaced.get("request") or "", replaced.get("project"))
+    _clear_pending_smart_gen(session)
 
 
 def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
@@ -1122,16 +1140,16 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
                 and getattr(_uc, "pending_flow_answer", None) == "cancel"):
             decision = "cancel"
 
-    if decision is None and (
-        not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP))
-        or _abandons_prepared_run(session, request.message)
-    ):
-        # Closed so a later bare "ok" cannot start it and the classifier stops being asked about it.
+    # Closed so a later bare "ok" cannot start it and the classifier stops being asked about it.
+    if decision is None and not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)):
+        _drop_pending_smart_gen(session)
+        return False
+    if decision is None and _abandons_prepared_run(session, request.message):
         _clear_pending_smart_gen(session)
         return False
 
     if decision == "cancel":
-        _clear_pending_smart_gen(session)
+        _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         reply_message(session, "Cancelled. Your model is unchanged.")
         return True
@@ -1145,12 +1163,12 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
         stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
         if _pending_smart_gen_project_changed(session):
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             reply_message(session, "The open project changed. Please prepare generation for this project again.")
             return True
         if not _smart_gen_stash_is_fresh(stashed_ts):
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             reply_message(
                 session,
@@ -1627,7 +1645,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             smart_gen_decision = "cancel"
 
     if smart_gen_decision == "cancel":
-        _clear_pending_smart_gen(session)
+        _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         return {
             "action": Action.ASSISTANT_MESSAGE,
@@ -1648,7 +1666,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
         stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
         if _pending_smart_gen_project_changed(session):
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
@@ -1657,7 +1675,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         if not _smart_gen_stash_is_fresh(stashed_ts):
             # Reject stale confirmations: a stash older than the TTL may
             # belong to a long-abandoned dialog the user no longer means.
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
@@ -1730,7 +1748,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                     "message": OUT_OF_SCOPE_REDIRECT}
         if _stash_intent == "decline_intent":
             # A decline at the confirmation IS the answer: cancel cleanly.
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             return {"action": Action.ASSISTANT_MESSAGE,
                     "message": "Cancelled. Your model is unchanged."}

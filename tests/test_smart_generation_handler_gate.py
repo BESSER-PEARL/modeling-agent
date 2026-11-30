@@ -383,3 +383,77 @@ def test_an_expired_run_stops_being_the_open_question(monkeypatch):
     assert _turn(session, "what does the Book class hold?", "describe_model_intent",
                  flow_action="answer", flow_answer="other_answer") is False
     assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+# ---------------------------------------------------------------------
+# A cancelled request is not remembered
+# ---------------------------------------------------------------------
+
+_HOTEL = "A hotel booking app where guests reserve rooms."
+
+
+def _project_session(monkeypatch):
+    gen_mod = _gen_handler()
+    from utilities.original_request import remember_original_request
+
+    _patch_provider(monkeypatch, _smart_classification())
+    monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+    session = FakeSession()
+    remember_original_request(session, _HOTEL, "proj-1")
+    return gen_mod, session
+
+
+def test_a_cancelled_follow_up_is_not_remembered(monkeypatch):
+    """'also add a spa module' was remembered when the card was shown, so after
+    'cancel' the next run still built the spa as a stated requirement."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod.handle_generation_request(session, _make_request("also add a spa booking module with therapists"))
+    gen_mod.handle_generation_request(session, _make_request("cancel"))
+
+    assert original_request_for_project(session, "proj-1") == _HOTEL
+
+
+def test_a_cancelled_mismatch_card_keeps_the_original_request(monkeypatch):
+    """Cancelling the domain-mismatch card left the rejected request as the
+    project's original one, and the hotel spec was gone."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    gen_mod.handle_generation_request(session, _make_request("cancel the generation"))
+
+    assert original_request_for_project(session, "proj-1") == _HOTEL
+
+
+def test_the_mismatch_rebuild_keeps_the_new_request(monkeypatch):
+    """After 'Update model + generate' rebuilt the model, the new domain is the
+    project's request even if the run itself is then cancelled."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    gen_mod._build_smart_gen_confirmation(
+        session, "Build a pet grooming app.", "anthropic", reason_prefix="Model rebuilt and ready.",
+    )
+    gen_mod.handle_generation_request(session, _make_request("cancel"))
+
+    assert original_request_for_project(session, "proj-1") == "build me a pet grooming salon app in rails"
+
+
+def test_a_confirmed_follow_up_is_remembered(monkeypatch):
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod.handle_generation_request(session, _make_request("also add a spa booking module with therapists"))
+    result = gen_mod.handle_generation_request(session, _make_request("continue with the generation"))
+
+    assert result["action"] == "trigger_smart_generator"
+    assert "spa booking module" in original_request_for_project(session, "proj-1")

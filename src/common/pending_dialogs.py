@@ -79,6 +79,9 @@ PENDING_SMART_GEN_ORIGINAL_REQUEST = "_pending_smart_gen_original_request"
 PENDING_SMART_GEN_MODE = "_pending_smart_gen_mode"
 # False when the stashed request ends with a message that states nothing new.
 PENDING_SMART_GEN_REMEMBER_NEWEST = "_pending_smart_gen_remember_newest"
+# ``{"request", "project"}`` remembered before this card's request replaced it,
+# put back when the user cancels the run.
+PENDING_SMART_GEN_REPLACED_REQUEST = "_pending_smart_gen_replaced_request"
 # Set to the EXACT rebuild prompt ("create a class diagram for X") when the
 # domain-mismatch "Update model + generate" quick action is offered. That
 # action rebuilds the class diagram via a plain create; the guard and the
