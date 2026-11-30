@@ -57,7 +57,6 @@ _CLASS_DIAGRAM_SINGLE = [
 _CLASS_DIAGRAM_MODIFY = [
     ("Describe my diagram", "describe my diagram"),
     _REVIEW_MODEL,
-    ("Make another change", ""),
 ]
 
 _STATE_MACHINE_SUGGESTIONS = [
@@ -66,14 +65,18 @@ _STATE_MACHINE_SUGGESTIONS = [
     ("Describe my state machine", "describe my state machine"),
 ]
 
+# The editor opens the GUI tab on ``action: "open-gui"``, whatever the label is
+# translated to; the empty prompt is never sent.
+_SEE_GUI = ("See GUI", "", "open-gui")
+
 _GUI_SUGGESTIONS_WITH_CLASS = [
     ("Describe my GUI", "describe my gui"),
-    ("See GUI", ""),
+    _SEE_GUI,
 ]
 
 _GUI_SUGGESTIONS_WITHOUT_CLASS = [
     ("Create the backend model", "create a class diagram for this GUI"),
-    ("See GUI", ""),
+    _SEE_GUI,
 ]
 
 _AGENT_SUGGESTIONS = [
@@ -82,7 +85,6 @@ _AGENT_SUGGESTIONS = [
 ]
 
 _OBJECT_DIAGRAM_SUGGESTIONS = [
-    ("Modify the object diagram", ""),
     ("Describe my object diagram", "describe my object diagram"),
 ]
 
@@ -115,12 +117,6 @@ _DEPLOYMENT_SUGGESTIONS = [
     ("Add a deployment node", "add a cloud deployment node"),
     ("Place an artifact", "place a new artifact on a cloud node"),
     ("Describe the topology", "describe my deployment diagram"),
-]
-
-_GENERATION_SUGGESTIONS = [
-    ("Generate another format", "generate sql"),
-    ("Modify the model", ""),
-    ("Describe my diagram", "describe my diagram"),
 ]
 
 # Maps generator keys to friendly artifact display names (used in post-spec messages
@@ -175,10 +171,10 @@ def _has_diagram(available_diagrams: Optional[List[str]], diagram_type: str) -> 
 
 
 def _build_actions(candidates: List[tuple], limit: int = 4) -> List[Dict[str, str]]:
-    """Convert (label, prompt) tuples into action dicts, capped at *limit*."""
+    """Convert (label, prompt[, action]) tuples into action dicts, capped at *limit*."""
     actions: List[Dict[str, str]] = []
-    for label, prompt in candidates[:limit]:
-        actions.append({"label": label, "prompt": prompt})
+    for label, prompt, *action in candidates[:limit]:
+        actions.append({"label": label, "prompt": prompt, **({"action": action[0]} if action else {})})
     return actions
 
 
@@ -226,7 +222,8 @@ def get_suggested_actions(
 
     Each action is a dict with:
       - ``label``: Human-readable display text
-      - ``prompt``: Message the user can send (empty string for free-form)
+      - ``prompt``: Message the chip sends (empty only with ``action``)
+      - ``action`` (optional): what the editor does instead of sending, e.g. ``"open-gui"``
 
     Returns 2-4 of the most relevant suggestions based on the diagram
     type, what operation just completed, and which diagrams already
@@ -285,7 +282,6 @@ def _modeling_suggestions(
     # Fallback: generic next-step suggestions
     return _build_actions([
         ("Describe my diagram", "describe my diagram"),
-        ("Make another change", ""),
     ])
 
 
@@ -411,7 +407,6 @@ def _suggestions_after_generation(
     else:
         candidates.append(("Generate another format", "generate sql"))
 
-    candidates.append(("Modify the model", ""))
     candidates.append(("Describe my diagram", "describe my diagram"))
 
     return _build_actions(candidates)

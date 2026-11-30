@@ -9,11 +9,11 @@ from conversation.suggestions import get_suggested_actions, format_suggestions_a
 # ------------------------------------------------------------------
 
 def _assert_valid_actions(actions):
-    """Every action must be a dict with exactly 'label' and 'prompt' keys."""
+    """Every action must be a dict with 'label' and 'prompt' keys, and optionally 'action'."""
     assert isinstance(actions, list)
     for action in actions:
         assert isinstance(action, dict)
-        assert set(action.keys()) == {"label", "prompt"}
+        assert set(action.keys()) - {"action"} == {"label", "prompt"}
         assert isinstance(action["label"], str)
         assert isinstance(action["prompt"], str)
 
@@ -358,3 +358,33 @@ class TestSuggestionLimit:
             "ClassDiagram", "generation", generator_type="python",
         )
         assert len(actions) <= 4
+
+
+# ------------------------------------------------------------------
+# 19. Every chip does something when clicked
+# ------------------------------------------------------------------
+
+_ALL_TYPES = ["ClassDiagram", "StateMachineDiagram", "GUINoCodeDiagram", "AgentDiagram",
+              "ObjectDiagram", "QuantumCircuitDiagram", "BPMN", "UserDiagram",
+              "ComponentDiagram", "DeploymentDiagram", "UnknownDiagram"]
+
+
+class TestEveryChipActs:
+    @pytest.mark.parametrize("diagram_type", _ALL_TYPES)
+    @pytest.mark.parametrize("mode", ["complete_system", "single_element", "modify_model", "generation"])
+    @pytest.mark.parametrize("available", [None, ["ClassDiagram"]])
+    def test_no_chip_sends_an_empty_message(self, diagram_type, mode, available):
+        """The editor drops an empty message, so 'Make another change', 'Modify the
+        object diagram' and 'Modify the model' did nothing when clicked."""
+        generator = "python" if mode == "generation" else None
+        for action in get_suggested_actions(diagram_type, mode, available_diagrams=available,
+                                            generator_type=generator):
+            assert action["prompt"].strip() or action.get("action"), action
+
+    @pytest.mark.parametrize("available", [None, ["ClassDiagram"]])
+    def test_see_gui_opens_the_tab_whatever_its_label_becomes(self, available):
+        """The editor recognised 'See GUI' by its English label only, so once
+        translated ('Ver la GUI') the chip sent an empty message and did nothing."""
+        actions = get_suggested_actions("GUINoCodeDiagram", "complete_system", available_diagrams=available)
+        [see_gui] = [a for a in actions if a["label"] == "See GUI"]
+        assert see_gui["action"] == "open-gui"
