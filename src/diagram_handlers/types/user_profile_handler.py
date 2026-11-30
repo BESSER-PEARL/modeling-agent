@@ -816,19 +816,11 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_object",
-                "target": {"profileName": "Unknown"},
-                "changes": {"profileName": "ModifiedProfile"},
-            },
-            "diagramType": DIAGRAM_TYPE,
-            "message": (
-                "I couldn't apply that modification automatically. Could you rephrase it? "
-                "For example: *'set the age criterion to >= 21'* or *'add a Language box for French at C1'*."
-            ),
-        }
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? "
+            "For example: *'set the age criterion to >= 21'* or *'add a Language box for French at C1'*.",
+            code="generation_error", retryable=False,
+        )
 
     def _build_mod_target_name(
         self, action: str, target: dict, mod: dict = None, elements: Optional[Dict[str, Any]] = None,

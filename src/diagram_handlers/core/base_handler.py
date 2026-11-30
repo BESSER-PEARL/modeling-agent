@@ -162,14 +162,6 @@ class BaseDiagramHandler(ABC):
         """Return the system prompt for this diagram type"""
         pass
 
-    @abstractmethod
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Starter element returned when single-element generation crashes.
-
-        It must not call ``generate_single_element``: this is that entry
-        point's crash reply.
-        """
-
     # ------------------------------------------------------------------
     # Generation template. Each public entry point runs the handler's
     # ``_prepare_*`` hook (everything before the LLM call: prompts, model
@@ -187,6 +179,14 @@ class BaseDiagramHandler(ABC):
     _SINGLE_FAILURE_MESSAGE: str = "I couldn't generate that element. Please try again or rephrase your request."
     #: ``errorCode`` of those replies; None keeps ``_error_response``'s default.
     _LLM_FAILURE_CODE: Optional[str] = None
+    #: Reply when ``_build_system`` / ``_build_single_element`` crashes; nothing is applied.
+    _SYSTEM_CRASH_MESSAGE: str = (
+        "Something went wrong while building that diagram, so your current diagram is unchanged. "
+        "Please try again."
+    )
+    _SINGLE_CRASH_MESSAGE: str = (
+        "Something went wrong while building that element, so your diagram is unchanged. Please try again."
+    )
 
     def generate_complete_system(
         self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
@@ -228,11 +228,7 @@ class BaseDiagramHandler(ABC):
     def _system_crash_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
-        return self.generate_fallback_system()
-
-    @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Starter diagram returned when complete-system generation crashes."""
+        return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def generate_single_element(
         self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
@@ -273,7 +269,7 @@ class BaseDiagramHandler(ABC):
     def _single_crash_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
-        return self.generate_fallback_element(user_request)
+        return self._error_response(self._SINGLE_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def _error_response(
         self,

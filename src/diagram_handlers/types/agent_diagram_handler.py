@@ -182,9 +182,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
 
-    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
-        return self.generate_fallback_system(user_request)
-
     def generate_fallback_element(self, request: str) -> Dict[str, Any]:
         """Generate a fallback agent element when AI generation fails"""
         state_name = self.extract_name_from_request(request, "support")

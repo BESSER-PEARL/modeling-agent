@@ -495,9 +495,8 @@ def test_pre_llm_crash_propagates(case_id, dtype, entry, request_text, kwargs, p
         getattr(handler, entry)(request_text, **kwargs)
 
 
-# The starter-element handlers' fallback must not re-enter
-# generate_single_element (whose crash reply it is): a crash raised once,
-# not a RecursionError after hundreds of logged tracebacks.
+# A crash in the starter-element handlers is raised once, not a
+# RecursionError after hundreds of logged tracebacks.
 @pytest.mark.parametrize("dtype", ["BPMN", "ComponentDiagram", "DeploymentDiagram"])
 def test_single_element_crash_is_raised_once(dtype, monkeypatch):
     handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
@@ -510,17 +509,7 @@ def test_single_element_crash_is_raised_once(dtype, monkeypatch):
     monkeypatch.setattr(handler, "extract_name_from_request", crash)
     with pytest.raises(_PreLLMCrash):
         handler.generate_single_element("Add a Review step")
-    with pytest.raises(_PreLLMCrash):
-        handler.generate_fallback_element("Add a Review step")
-    assert calls == ["Add a Review step", "Add a Review step"]
-
-
-@pytest.mark.parametrize("dtype", ["BPMN", "ComponentDiagram", "DeploymentDiagram"])
-def test_fallback_element_is_the_starter_without_the_entry_point(dtype, monkeypatch):
-    handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
-    expected = handler.generate_single_element("Add a Review step")
-    monkeypatch.setattr(handler, "generate_single_element", _crash)
-    assert handler.generate_fallback_element("Add a Review step") == expected
+    assert calls == ["Add a Review step"]
 
 
 # Handlers are singletons shared by every session: per-request results must

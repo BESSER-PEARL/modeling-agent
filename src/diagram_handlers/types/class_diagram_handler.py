@@ -2565,8 +2565,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 )
 
         if not class_names:
-            logger.warning("[ClassDiagram] Could not extract any class names, using basic fallback")
-            return self.generate_fallback_system()
+            logger.warning("[ClassDiagram] Could not extract any class names")
+            return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
         # Generate each class individually
         classes: List[Dict[str, Any]] = []
@@ -2600,7 +2600,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 })
 
         if not classes:
-            return self.generate_fallback_system()
+            return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
         self._strip_surrogate_ids(classes, raw_request or user_request)
 
         system_spec = {
