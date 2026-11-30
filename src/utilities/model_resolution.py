@@ -47,29 +47,30 @@ def resolve_object_reference_diagram(
     """Resolve the best available ClassDiagram model for ObjectDiagram grounding.
 
     Priority:
-    1) Object diagram's own ``referenceDiagramData`` (if already set)
-    2) Active in-memory ClassDiagram model from current context
-    3) Current model when it is a ClassDiagram
-    4) Project snapshot ClassDiagram model
+    1) The snapshot ClassDiagram the object tab is bound to
+    2) Current model when it is a ClassDiagram
+    3) The object diagram's own ``referenceDiagramData``, only when the live
+       class diagram has no classes: the editor's copy goes stale once the
+       class diagram changes
     """
-    if isinstance(target_model, dict):
-        reference_diagram = target_model.get("referenceDiagramData")
-        if isinstance(reference_diagram, dict):
-            return reference_diagram
-
-    active_diagram_type = request.context.active_diagram_type or request.diagram_type
-
-    # Use current_model (resolved from snapshot by the adapter) when
-    # the active diagram is a ClassDiagram.
-    if active_diagram_type == "ClassDiagram" and isinstance(request.current_model, dict):
-        if isinstance(request.current_model.get("elements"), dict):
-            return request.current_model
-
+    live: Optional[Dict[str, Any]] = None
     cd = referenced_class_diagram_tab(request.context, "ObjectDiagram")
     if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
-        return cd["model"]
+        live = cd["model"]
+    else:
+        active_diagram_type = request.context.active_diagram_type or request.diagram_type
+        if (
+            active_diagram_type == "ClassDiagram"
+            and isinstance(request.current_model, dict)
+            and isinstance(request.current_model.get("elements"), dict)
+        ):
+            live = request.current_model
 
-    return None
+    if count_reference_classes(live) == 0 and isinstance(target_model, dict):
+        embedded = target_model.get("referenceDiagramData")
+        if isinstance(embedded, dict):
+            return embedded
+    return live
 
 
 # Element types the ObjectDiagram handler can instantiate objects from.

@@ -84,3 +84,59 @@ def test_without_a_live_reference_the_active_class_tab_is_used():
 
     assert resolve_class_diagram(deleted) is SHOP
     assert resolve_class_diagram(unlinked) is SHOP
+
+
+def _object_tab_with_embedded_copy(embedded):
+    live = _class_model("Book", "Author")
+    object_model = {**OBJECT_MODEL, "referenceDiagramData": embedded}
+    request = AssistantRequest(
+        diagram_type="ClassDiagram",
+        current_model=live,
+        context=WorkspaceContext(
+            active_diagram_type="ClassDiagram",
+            active_model=live,
+            project_snapshot={
+                "diagrams": {
+                    "ClassDiagram": [{"id": "cd-1", "model": live}],
+                    "ObjectDiagram": [{"id": "od-1", "model": object_model}],
+                }
+            },
+        ),
+    )
+    return request, object_model, live
+
+
+def test_live_class_diagram_outranks_the_object_diagrams_stale_copy():
+    """An Author class added after the object diagram was saved could not be
+    instantiated: the object diagram's embedded copy still held only Book."""
+    request, object_model, live = _object_tab_with_embedded_copy(_class_model("Book"))
+
+    assert resolve_object_reference_diagram(request, object_model) is live
+
+
+def test_empty_embedded_copy_does_not_hide_the_class_diagram():
+    """An object diagram first saved while the class diagram was empty answered
+    'Please create a Class Diagram first' although one existed."""
+    request, object_model, live = _object_tab_with_embedded_copy({"elements": {}, "relationships": {}})
+
+    assert resolve_object_reference_diagram(request, object_model) is live
+
+
+def test_embedded_copy_grounds_a_standalone_object_diagram():
+    embedded = _class_model("Book")
+    object_model = {**OBJECT_MODEL, "referenceDiagramData": embedded}
+    request = AssistantRequest(
+        diagram_type="ObjectDiagram",
+        current_model=object_model,
+        context=WorkspaceContext(
+            active_diagram_type="ObjectDiagram",
+            project_snapshot={
+                "diagrams": {
+                    "ClassDiagram": [{"id": "cd-1", "model": {"elements": {}, "relationships": {}}}],
+                    "ObjectDiagram": [{"id": "od-1", "model": object_model}],
+                }
+            },
+        ),
+    )
+
+    assert resolve_object_reference_diagram(request, object_model) is embedded
