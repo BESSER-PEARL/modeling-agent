@@ -306,6 +306,39 @@ def test_a_limit_on_the_server_key_still_offers_the_users_own_key(monkeypatch):
     assert "Add your own API key" in terminal[0]["message"]
 
 
+@pytest.mark.parametrize("error", [OPENAI_RATE_LIMIT, OPENAI_NO_QUOTA], ids=["rate-limit", "no-quota"])
+@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize("entry", _ENTRY_POINTS, ids=[e[0] for e in _ENTRY_POINTS])
+def test_handlers_hand_a_limited_server_key_up_instead_of_replying(handler_class, entry, error):
+    """The shared key at its limit answered "Please try again or rephrase" in
+    every handler but one, so users retried into the same limit."""
+    if entry[0] == "single_element" and handler_class.__name__ in _NO_LLM_SINGLE_ELEMENT:
+        pytest.skip("makes no model call")
+    with pytest.raises(openai.RateLimitError):
+        entry[1](handler_class(_server_llm(error)))
+
+
+@pytest.mark.parametrize("mode", ["complete_system", "modify_model"])
+def test_a_generation_turn_on_a_limited_server_key_offers_the_users_own_key(monkeypatch, mode):
+    """A state machine on the limited shared key got "try again or rephrase"
+    and no "Add your own API key" button."""
+    monkeypatch.setattr(ctx, "diagram_factory", DiagramHandlerFactory(_server_llm(OPENAI_RATE_LIMIT)))
+    session = make_session("create a library system", "StateMachineDiagram")
+
+    execute_model_operation(
+        session,
+        parse_assistant_request(session),
+        {"type": "model", "diagramType": "StateMachineDiagram", "mode": mode, "request": _BUILD},
+        default_mode=mode,
+    )
+
+    terminal = [r for r in _replies(session) if r["action"] != "progress"]
+    assert len(terminal) == 1
+    assert terminal[0]["action"] == "agent_error"
+    assert terminal[0]["errorCode"] == "rate_limit"
+    assert "Add your own API key" in terminal[0]["message"]
+
+
 # ---------------------------------------------------------------------------
 # File conversion
 # ---------------------------------------------------------------------------

@@ -97,7 +97,7 @@ def _sdk_exception_types() -> Tuple[Type[BaseException], ...]:
 # OpenAI/Anthropic error codes that are PERMANENT for the current key/account.
 # The dangerous one is ``insufficient_quota``: the SDK delivers it as a 429
 # ``RateLimitError``, so the "any RateLimitError is transient" rule in
-# :func:`_is_transient` would otherwise retry a depleted key — and under
+# :func:`is_transient` would otherwise retry a depleted key — and under
 # concurrency, every in-flight request parking a worker on a backoff that can
 # never succeed is what wedged the box.
 _PERMANENT_ERROR_CODES = frozenset({
@@ -133,7 +133,7 @@ def _permanent_error_code(exc: BaseException) -> "str | None":
     return None
 
 
-def _is_transient(exc: BaseException) -> bool:
+def is_transient(exc: BaseException) -> bool:
     """True when *exc* looks like a transient upstream failure worth retrying.
 
     Retries: rate-limit (429 / ``RateLimitError``), timeouts, connection
@@ -192,7 +192,7 @@ def with_retry(func: F, *, label: str = "llm_call") -> F:
                         label, permanent, exc,
                     )
                     raise
-                if attempt >= MAX_ATTEMPTS or not _is_transient(exc):
+                if attempt >= MAX_ATTEMPTS or not is_transient(exc):
                     raise
                 delay = min(MAX_DELAY_SECONDS, BASE_DELAY_SECONDS * (2 ** (attempt - 1)))
                 delay += random.uniform(0, JITTER_SECONDS)

@@ -283,3 +283,65 @@ def test_a_caller_effort_is_not_sent_to_a_model_that_rejects_it(monkeypatch):
     assert created["model"] == "claude-sonnet-5"
     assert "reasoning_effort" not in created
     assert "temperature" not in created
+
+
+# ---------------------------------------------------------------------------
+# Structured calls on an Anthropic / Mistral key keep budget, JSON mode and cache
+# ---------------------------------------------------------------------------
+
+class _Stop(Exception):
+    """Ends the call once the request was seen."""
+
+
+def _recording_stub(provider, seen, vision_model="claude-sonnet-5"):
+    def predict_raw(prompt, **kwargs):
+        seen.append({"prompt": prompt, **kwargs})
+        raise _Stop()
+
+    return SimpleNamespace(
+        provider=provider, openai_client=None, predict_raw=predict_raw, vision_model=vision_model,
+    )
+
+
+def test_a_gui_on_an_anthropic_key_keeps_its_budget_json_mode_and_cached_system(monkeypatch, server):
+    """A 5-page GUI on the user's Anthropic key was cut at 8192 tokens (not the
+    GUI's 16384), sent without JSON mode, and with the system prompt inlined
+    into the user text, so the provider never cached it."""
+    from common.errors import LLMPredictionError
+    from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+    from schemas import AuthoredSystemGUISpec
+
+    seen = []
+    token = _with_key(monkeypatch, "anthropic", _recording_stub("anthropic", seen))
+    try:
+        with pytest.raises(LLMPredictionError):
+            GUINoCodeDiagramHandler(server).predict_structured(
+                "make a shop app", AuthoredSystemGUISpec, system_prompt="SYSTEM-PROMPT", max_retries=0,
+            )
+    finally:
+        byok.reset_current(token)
+
+    call = seen[0]
+    assert call["max_tokens"] == 16384
+    assert call["json_mode"] is True
+    assert call["system"].startswith("SYSTEM-PROMPT")
+    assert "SYSTEM-PROMPT" not in call["prompt"]
+
+
+def test_an_image_request_on_an_anthropic_key_still_reaches_the_model(monkeypatch, server):
+    """A mockup sent on an Anthropic key must keep its image (the JSON-mode
+    parse path cannot carry one) and the schema's budget."""
+    from common.errors import LLMPredictionError
+
+    seen = []
+    token = _with_key(monkeypatch, "anthropic", _recording_stub("anthropic", seen))
+    try:
+        with pytest.raises(LLMPredictionError):
+            AgentDiagramHandler(server).predict_structured(
+                "build this", _Answer, max_retries=0, images=["data:image/png;base64,AAAA"],
+            )
+    finally:
+        byok.reset_current(token)
+
+    assert seen[0]["images"] == ["data:image/png;base64,AAAA"]
+    assert seen[0]["max_tokens"] == 8192

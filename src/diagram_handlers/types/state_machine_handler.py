@@ -400,13 +400,7 @@ class StateMachineHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_state",
-                "target": {"stateName": "Unknown"},
-                "changes": {"name": "ModifiedState"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*."
-        }
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*.",
+            code="generation_error", retryable=False,
+        )

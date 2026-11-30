@@ -21,13 +21,14 @@ from pydantic import BaseModel
 
 from common.agent_config import LLM_MAX_TOKENS_SMALL, LLM_MAX_TOKENS_LARGE, LLM_TEMPERATURE
 from common.settings import AgentSettings
-from llm.byok import user_key_fault
+from llm.byok import is_active as byok_is_active, user_key_fault
 from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
+from llm.retry import is_transient
 from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
-    non_recoverable_cause, _RECOVERY_HINTS,
+    is_key_rejection, non_recoverable_cause, _RECOVERY_HINTS,
 )
 
 from utilities.image_inputs import content_text, openai_content
@@ -121,11 +122,30 @@ MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 _ERROR_RECOVERY = _RECOVERY_HINTS
 
 
-def _raise_if_user_key_at_fault(error: Exception) -> None:
-    """A refused or limited user key is no case for "please rephrase" or a fallback
-    diagram: hand the provider's error to the caller, which says what to do."""
-    if user_key_fault(error) is not None:
-        raise non_recoverable_cause(error) from None
+def _raise_if_provider_fault(error: Exception) -> None:
+    """A refused or limited key (the user's or the shared one) is no case for
+    "please rephrase" or a fallback diagram: hand the provider's error to the
+    caller, which says what to do."""
+    cause = non_recoverable_cause(error)
+    if (
+        user_key_fault(error) is not None
+        or is_key_rejection(error)
+        or type(cause).__name__ == "RateLimitError"
+    ):
+        raise cause from None
+
+
+def _after_transport_retries(error: Optional[BaseException]) -> bool:
+    """Whether *error* or its cause is a timeout, connection error or 5xx: the
+    client's own retries (``llm.retry`` on the shared key, the SDK's on a
+    user's key) already gave up on it, so another attempt only adds waiting."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if is_transient(error):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class ReplyNow(NamedTuple):
@@ -156,14 +176,6 @@ class BaseDiagramHandler(ABC):
         """Return the system prompt for this diagram type"""
         pass
 
-    @abstractmethod
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Starter element returned when single-element generation crashes.
-
-        It must not call ``generate_single_element``: this is that entry
-        point's crash reply.
-        """
-
     # ------------------------------------------------------------------
     # Generation template. Each public entry point runs the handler's
     # ``_prepare_*`` hook (everything before the LLM call: prompts, model
@@ -181,6 +193,14 @@ class BaseDiagramHandler(ABC):
     _SINGLE_FAILURE_MESSAGE: str = "I couldn't generate that element. Please try again or rephrase your request."
     #: ``errorCode`` of those replies; None keeps ``_error_response``'s default.
     _LLM_FAILURE_CODE: Optional[str] = None
+    #: Reply when ``_build_system`` / ``_build_single_element`` crashes; nothing is applied.
+    _SYSTEM_CRASH_MESSAGE: str = (
+        "Something went wrong while building that diagram, so your current diagram is unchanged. "
+        "Please try again."
+    )
+    _SINGLE_CRASH_MESSAGE: str = (
+        "Something went wrong while building that element, so your diagram is unchanged. Please try again."
+    )
 
     def generate_complete_system(
         self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
@@ -194,11 +214,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_system(user_request, existing_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system LLM FAILED: {exc}")
             return self._system_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system FAILED: {exc}", exc_info=True)
             return self._system_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
@@ -222,11 +242,7 @@ class BaseDiagramHandler(ABC):
     def _system_crash_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
-        return self.generate_fallback_system()
-
-    @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Starter diagram returned when complete-system generation crashes."""
+        return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def generate_single_element(
         self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
@@ -239,11 +255,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_single_element(user_request, existing_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_single_element LLM FAILED: {exc}")
             return self._single_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_single_element FAILED: {exc}", exc_info=True)
             return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
@@ -267,7 +283,7 @@ class BaseDiagramHandler(ABC):
     def _single_crash_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
-        return self.generate_fallback_element(user_request)
+        return self._error_response(self._SINGLE_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def _error_response(
         self,
@@ -590,11 +606,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification LLM FAILED: {exc}")
             return self._modification_failure_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
             return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
 
@@ -1052,6 +1068,8 @@ class BaseDiagramHandler(ABC):
                     ) from exc
                 if non_recoverable_cause(exc) is not None:
                     raise LLMPredictionError(f"LLM call failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"LLM call failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(str(exc))
                 last_error_type = "llm_failure"
                 logger.warning(
@@ -1130,9 +1148,12 @@ class BaseDiagramHandler(ABC):
             LLMPredictionError: If all attempts fail.
         """
         provider = self.llm_provider
-        # Anthropic / Mistral / custom endpoints and clients without
-        # ``.parse()``: JSON on the same provider (BYOK-routed).
-        if not provider.supports_structured_outputs():
+        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
+        # A user's Anthropic / Mistral / custom key goes through provider.parse
+        # (JSON mode, cached system prefix), which carries no images. Image
+        # calls on such a key and server clients without ``.parse()`` take the
+        # prompt-only fallback.
+        if not provider.supports_structured_outputs() and (images or not byok_is_active()):
             logger.info(
                 f"[{self.get_diagram_type()}] Structured outputs unavailable, "
                 "falling back to predict_with_retry"
@@ -1142,7 +1163,6 @@ class BaseDiagramHandler(ABC):
                 images=images, max_tokens=max_tokens,
             )
         effective_model = provider.model_for(model)[1]
-        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
 
         messages = []
         if system_prompt:
@@ -1237,6 +1257,8 @@ class BaseDiagramHandler(ABC):
                 exc_name = type(exc).__name__
                 if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"Structured parse failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
                 logger.warning(
                     f"[{self.get_diagram_type()}] Structured parse attempt "
@@ -1365,7 +1387,7 @@ class BaseDiagramHandler(ABC):
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
+            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
                 raise  # the single-pass call would fail the same way
             logger.warning(
                 f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
@@ -1593,7 +1615,7 @@ class BaseDiagramHandler(ABC):
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
+            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
                 raise  # the single-pass call would fail the same way
             logger.warning(
                 f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "

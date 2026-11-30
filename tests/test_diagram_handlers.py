@@ -177,3 +177,61 @@ class TestBaseDiagramHandlerUtils:
         uid = h.generate_uuid()
         assert len(uid) == 36  # UUID format
         assert uid.count("-") == 4
+
+
+# ---------------------------------------------------------------------------
+# A crash after the LLM call leaves the user's diagram alone
+# ---------------------------------------------------------------------------
+
+from diagram_handlers.registry.factory import HANDLER_CLASSES  # noqa: E402
+
+_EXISTING = {"type": "X", "elements": {"a": {"id": "a", "type": "State", "name": "Open"}}, "relationships": {}}
+
+
+def _crashing(handler_class, monkeypatch, hook):
+    handler = handler_class(None)
+
+    def _bug(*_args, **_kwargs):
+        raise KeyError("bug in post-processing")
+
+    monkeypatch.setattr(handler, hook, _bug)
+    # ClassDiagram's per-class fallback asks the model for names first.
+    monkeypatch.setattr(handler, "predict_with_retry", _bug)
+    return handler
+
+
+@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
+def test_a_crash_building_a_diagram_injects_no_starter(handler_class, monkeypatch):
+    """A bug in post-processing replaced the user's diagram with a generic
+    starter ("I created a starter state machine") instead of reporting an error."""
+    handler = _crashing(handler_class, monkeypatch, "_build_system")
+
+    reply = handler.generate_complete_system("rebuild it", _EXISTING)
+
+    assert reply["action"] == "assistant_message"
+    assert reply["errorCode"] == "generation_error"
+    assert "starter" not in reply["message"]
+
+
+@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
+def test_a_crash_building_an_element_injects_no_starter(handler_class, monkeypatch):
+    """A crash while adding one element injected a placeholder element or a
+    starter diagram into the user's canvas."""
+    handler = _crashing(handler_class, monkeypatch, "_build_single_element")
+
+    reply = handler.generate_single_element("add a Refund step", _EXISTING)
+
+    assert reply["action"] == "assistant_message"
+    assert reply["errorCode"] == "generation_error"
+
+
+@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
+def test_a_crashing_edit_sends_no_placeholder_change(handler_class, monkeypatch):
+    """A crashing edit sent the editor a rename of an element called 'Unknown'
+    (to 'ModifiedState', 'ModifiedObject' or 'ModifiedProfile')."""
+    handler = _crashing(handler_class, monkeypatch, "_build_modification")
+
+    reply = handler.generate_modification("rename Open to Opened", _EXISTING)
+
+    assert "modification" not in reply
+    assert "modifications" not in reply

@@ -292,10 +292,10 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
                 name_str = f' "{rel_name}"' if rel_name else ""
                 assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}")
     if gens:
-        lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:15]))
+        lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:_SECTION_CAP]))
     if assocs:
-        more = f" (+{len(assocs) - 15} more)" if len(assocs) > 15 else ""
-        lines.append(f"Relationships ({len(assocs)}): " + "; ".join(assocs[:15]) + more)
+        more = f" (+{len(assocs) - _SECTION_CAP} more)" if len(assocs) > _SECTION_CAP else ""
+        lines.append(f"Relationships ({len(assocs)}): " + "; ".join(assocs[:_SECTION_CAP]) + more)
 
     constraints = ocl_constraint_blocks(model)
     if constraints:
@@ -309,7 +309,19 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     return lines
 
 
-def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
+# Lines per section (elements, relationships) of a summary: an edit prompt must
+# see every relationship of a mid-size model to change one.
+_SECTION_CAP = 100
+
+
+def _capped(lines: List[str], noun: str) -> List[str]:
+    """*lines* cut at ``_SECTION_CAP``, with a count of the lines cut."""
+    if len(lines) <= _SECTION_CAP:
+        return lines
+    return lines[:_SECTION_CAP] + [f"  …and {len(lines) - _SECTION_CAP} more {noun}"]
+
+
+def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = _SECTION_CAP) -> List[str]:
     """Summarize a StateMachineDiagram model: real states, bodies, transitions.
 
     Only genuine ``State`` elements are counted/listed as states — the editor
@@ -400,6 +412,7 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
         lines.append("Pseudostates (not counted as states): " + ", ".join(bits))
 
     # Transitions
+    transitions: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict):
@@ -425,12 +438,11 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
                 detail_parts.append(f"/{effect}")
             if detail_parts:
                 parts[0] += f" {' '.join(detail_parts)}"
-            lines.append(parts[0])
+            transitions.append(parts[0])
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more state/transition item(s)")
+    if transitions:
+        lines.append(f"Transitions ({len(transitions)}):")
+        lines.extend(_capped(transitions, "transition(s)"))
     return lines
 
 
@@ -707,13 +719,13 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
                 detail = ""
             transitions.append(f"{src_name} -> {tgt_name}{detail}")
         if transitions:
-            trans_str = "; ".join(transitions[:15])
-            more = f" (+{len(transitions) - 15} more)" if len(transitions) > 15 else ""
+            trans_str = "; ".join(transitions[:_SECTION_CAP])
+            more = f" (+{len(transitions) - _SECTION_CAP} more)" if len(transitions) > _SECTION_CAP else ""
             lines.append(f"Transitions ({len(transitions)}): {trans_str}{more}")
 
     return lines
 
-def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
     """Summarize BPMN pools, lanes, nodes, and flows for safe LLM modifications.
 
     WME stores pools and lanes as BPMNPool/BPMNSwimlane elements. Node owner
@@ -795,6 +807,8 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
         display = f" {name}" if name else ""
         lines.append(f"[{eid}]{display} ({', '.join(details)})")
 
+    lines = _capped(lines, "BPMN element(s)")
+    flows: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "BPMNFlow":
@@ -817,13 +831,11 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
             )
             label = rel.get("name", "")
             suffix = f" [{label}]" if label else ""
-            lines.append(f"Flow: {source_display} -> {target_display}{suffix}")
+            flows.append(f"Flow: {source_display} -> {target_display}{suffix}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more BPMN item(s)")
-
+    if flows:
+        lines.append(f"Flows ({len(flows)}):")
+        lines.extend(_capped(flows, "flow(s)"))
     return lines
 
 # Mapping of Quirk-style gate symbols to human-readable names.
@@ -1015,7 +1027,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
     return lines
 
 
-def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_component_diagram(model: Dict[str, Any]) -> List[str]:
     """Summarize a ComponentDiagram model: subsystems, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
@@ -1046,6 +1058,8 @@ def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) 
         owner_str = f" [in {owner_name}]" if owner_name else ""
         lines.append(f"[{eid}] {name} (Component:{stereotype}{owner_str})")
 
+    lines = _capped(lines, "element(s)")
+    dependencies: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "ComponentDependency":
@@ -1057,16 +1071,15 @@ def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) 
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
             stereotype = rel.get("stereotype", "uses")
-            lines.append(f"Dependency: [{s_id}] {s_name} --{stereotype}--> [{t_id}] {t_name}")
+            dependencies.append(f"Dependency: [{s_id}] {s_name} --{stereotype}--> [{t_id}] {t_name}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more item(s)")
+    if dependencies:
+        lines.append(f"Dependencies ({len(dependencies)}):")
+        lines.extend(_capped(dependencies, "dependency(ies)"))
     return lines
 
 
-def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_deployment_diagram(model: Dict[str, Any]) -> List[str]:
     """Summarize a DeploymentDiagram model: nodes, artifacts, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
@@ -1102,6 +1115,8 @@ def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25)
         stereotype = el.get("stereotype", "solution")
         lines.append(f"[{eid}] {name} (Component:{stereotype})")
 
+    lines = _capped(lines, "element(s)")
+    dependencies: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "DeploymentDependency":
@@ -1112,12 +1127,11 @@ def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25)
             t_id = target.get("element", "") if isinstance(target, dict) else ""
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
-            lines.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
+            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more item(s)")
+    if dependencies:
+        lines.append(f"Dependencies ({len(dependencies)}):")
+        lines.extend(_capped(dependencies, "dependency(ies)"))
     return lines
 
 

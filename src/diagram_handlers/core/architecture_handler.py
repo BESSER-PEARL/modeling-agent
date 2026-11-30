@@ -47,10 +47,6 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         """Reply text for a generated complete system."""
 
-    @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Starter diagram returned when generation fails unexpectedly."""
-
     #: Name of the single-element starter when the request names none, e.g. "Component".
     _STARTER_DEFAULT_NAME: str = ""
 
@@ -127,6 +123,3 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
     ) -> Dict[str, Any]:
         return self._starter_element(prepared)
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        return self._starter_element(self.extract_name_from_request(request, self._STARTER_DEFAULT_NAME))

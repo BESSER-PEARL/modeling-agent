@@ -747,13 +747,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_object",
-                "target": {"objectName": "Unknown"},
-                "changes": {"objectName": "ModifiedObject"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*."
-        }
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*.",
+            code="generation_error", retryable=False,
+        )

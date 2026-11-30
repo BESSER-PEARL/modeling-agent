@@ -249,13 +249,25 @@ def test_a_generation_turn_tells_the_user_their_key_was_rejected(rejected_key, m
     _assert_key_rejected(terminal[0])
 
 
-def test_handler_with_a_bad_server_key_keeps_its_own_reply():
-    handler = HANDLER_CLASSES[2](_server_llm(ANTHROPIC_401))
+@pytest.mark.parametrize("mode", ["complete_system", "modify_model"])
+def test_a_bad_server_key_is_an_outage_not_the_users_key(monkeypatch, mode):
+    """A rejected server key read "Please try again or rephrase" in the handlers:
+    it is an outage, reported as one, and never blamed on the user's key."""
+    monkeypatch.setattr(ctx, "diagram_factory", DiagramHandlerFactory(_server_llm(ANTHROPIC_401)))
+    session = make_session("create a library system", "StateMachineDiagram")
 
-    reply = handler.generate_complete_system(_BUILD, raw_request=_BUILD)
+    execute_model_operation(
+        session,
+        parse_assistant_request(session),
+        {"type": "model", "diagramType": "StateMachineDiagram", "mode": mode, "request": _BUILD},
+        default_mode=mode,
+    )
 
-    assert reply["action"] == "assistant_message"
-    assert "API key" not in reply["message"]
+    terminal = [r for r in _replies(session) if r["action"] != "progress"]
+    assert len(terminal) == 1
+    assert terminal[0]["errorCode"] == "auth_error"
+    assert "temporarily unavailable" in terminal[0]["message"]
+    assert "rejected your API key" not in terminal[0]["message"]
 
 
 # ---------------------------------------------------------------------------
