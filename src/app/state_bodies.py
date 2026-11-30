@@ -31,7 +31,6 @@ from memory import get_memory, memory_session_key
 from routing.generation_signals import remember_repo_recap
 from conversation.session_helpers import (
     begin_turn_usage,
-    get_user_message,
     reply_message,
     reply_payload,
     replay_last_reply,
@@ -971,7 +970,7 @@ def uml_rag_body(session: Session):
 
     session.set(LAST_MATCHED_INTENT, 'uml_spec_intent')
 
-    user_message = request.message or get_user_message(session)
+    user_message = request.message
 
     if not user_message:
         reply_message(session, "Please ask a question about UML — for example *'What is an association class?'*.")

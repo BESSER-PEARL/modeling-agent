@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,304** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,263.
+collects per file, each parametrized case counted: **5,301** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,260.
 
 ### Routing, classification & planning
 
@@ -194,7 +194,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 
 | File | Tests | Markers | What it verifies |
 | --- | --- | --- | --- |
-| `test_protocol.py` | 62 | — | v2 wire-payload parsing (`protocol/adapters.py`). |
+| `test_protocol.py` | 59 | — | v2 wire-payload parsing (`protocol/adapters.py`). |
 | `test_trace_digest.py` | 83 | — | `context.traceDigest`: validated, capped (absurd counts dropped) and stripped of unknown keys, malformed input dropped without raising; the rendered record (content, every angle bracket defused after entities, NFKC and invisible characters, fuzzed; the header charged to the budget; the editor's cut order with the focus last and trimmed before it is dropped) and `pick_focus_artifact`. |
 | `test_llm_usage.py` | 26 | — | `llmUsage`: the turn's LLM totals (per-event turn matched by identity, never `id()`: id reuse and two interleaving session threads; pool threads, BYOK provider; the UML RAG answer counted as an estimate on the server key; stamped on terminal replies only, running totals, absent without a call or a turn, kept on replay. |
 | `test_conversation_memory.py` | 19 | — | `ConversationMemory` sliding window, summarizer trigger, `build_context`, the global registry, and thread safety. |

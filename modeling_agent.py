@@ -57,19 +57,17 @@ websocket_platform = agent.use_websocket_platform(use_ui=False)
 # A broken BESSER_MODEL_CATALOG stops startup here, not on a user's first call.
 load_model_catalog()
 gpt, gpt_text, gpt_predict_json = init_llm(agent)
-stt = init_stt(agent)
+init_stt(agent)
 uml_rag = init_rag(agent)
 diagram_factory = init_diagram_factory(gpt)
 
 # ── Populate shared context ──────────────────────────────────────────────
-ctx.agent = agent
 ctx.gpt = gpt
 ctx.gpt_text = gpt_text
 ctx.gpt_predict_json = gpt_predict_json
 ctx.uml_rag = uml_rag
 ctx.diagram_factory = diagram_factory
 ctx.openai_api_key = agent.get_property(nlp.OPENAI_API_KEY)
-ctx.stt = stt
 
 # ── States ───────────────────────────────────────────────────────────────
 # No state has a BAF intent: the unified classifier's verdict routes every message

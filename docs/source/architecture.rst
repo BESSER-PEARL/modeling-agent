@@ -193,9 +193,6 @@ Shared Runtime Context
    * - Variable
      - Type
      - Description
-   * - ``agent``
-     - ``Agent``
-     - BESSER Agent instance
    * - ``gpt``
      - ``LLMOpenAI``
      - Structured / JSON call path. Defaults to the ``MODEL_CLASSIFIER``
@@ -218,9 +215,6 @@ Shared Runtime Context
    * - ``openai_api_key``
      - ``str``
      - Server API key from config.yaml
-   * - ``stt``
-     - ``OpenAISpeech2Text``
-     - Whisper speech-to-text for voice messages
 
 All modules import these at call-time (not import-time) to ensure they are
 populated when user messages arrive.

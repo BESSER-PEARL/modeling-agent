@@ -112,7 +112,6 @@ class AssistantRequest:
     """Canonical request object consumed by assistant states."""
 
     action: str = Action.USER_MESSAGE
-    protocol_version: str = "2.0"
     client_mode: str = "widget"
     session_id: Optional[str] = None
     message: str = ""
@@ -133,10 +132,6 @@ class AssistantRequest:
     # as ``{"role": "user" | "assistant", "content": str}``. Sent on the first
     # message after a (re)connect; seeds a conversation memory the server lost.
     recent_history: List[Dict[str, str]] = field(default_factory=list)
-
-    @property
-    def is_v2(self) -> bool:
-        return self.protocol_version == "2.0"
 
     @property
     def has_attachments(self) -> bool:

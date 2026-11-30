@@ -51,7 +51,6 @@ def build_request_for_target(
 
     return AssistantRequest(
         action=base_request.action,
-        protocol_version=base_request.protocol_version,
         client_mode=base_request.client_mode,
         session_id=base_request.session_id,
         message=base_request.message,

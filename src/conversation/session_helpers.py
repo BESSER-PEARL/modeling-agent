@@ -42,28 +42,6 @@ logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------
-# Message extraction helpers
-# ------------------------------------------------------------------
-
-def get_user_message(session: Session) -> str:
-    """Extract normalized message using protocol adapters."""
-    request = parse_assistant_request(session)
-    return request.message or ""
-
-
-def get_diagram_type(session: Session, default: str = 'ClassDiagram') -> str:
-    """Extract normalized diagram type using protocol adapters."""
-    request = parse_assistant_request(session, default_diagram_type=default)
-    return request.diagram_type or default
-
-
-def get_current_model(session: Session) -> Optional[Dict[str, Any]]:
-    """Extract normalized current model from protocol adapters."""
-    request = parse_assistant_request(session)
-    return request.current_model
-
-
-# ------------------------------------------------------------------
 # Intent-matching condition functions for JSON events
 # ------------------------------------------------------------------
 
@@ -277,14 +255,10 @@ def _emit_prompt_telemetry(session: Session, action: str) -> None:
 # ------------------------------------------------------------------
 
 def reply_message(session: Session, message: str, *, telemetry_exempt: bool = False):
-    """Send assistant message, wrapped for v2 protocol clients."""
+    """Send an assistant message as an ``assistant_message`` envelope."""
     try:
-        request = parse_assistant_request(session)
         shown = translate_text(session, message)
-        if request.is_v2:
-            sent = _send_to_session(session, assistant_message(shown))
-        else:
-            session.reply(shown)
+        sent = _send_to_session(session, assistant_message(shown))
     except Exception as exc:
         logger.error(f"❌ [Reply] Failed to send message: {exc}", exc_info=True)
         return
@@ -292,12 +266,8 @@ def reply_message(session: Session, message: str, *, telemetry_exempt: bool = Fa
     # Record in conversation memory
     _record_assistant_response(session, message)
 
-    # Buffer for reconnect recovery — assistant_message is the v2 terminal reply.
-    try:
-        if request.is_v2:
-            _buffer_terminal_reply(session, sent)
-    except Exception:
-        pass
+    # Buffer for reconnect recovery — assistant_message is a terminal reply.
+    _buffer_terminal_reply(session, sent)
 
     # Telemetry: a plain message is an "assistant_message" reply.
     # ``telemetry_exempt`` marks the rare mid-turn notice (e.g. the long-
@@ -307,7 +277,7 @@ def reply_message(session: Session, message: str, *, telemetry_exempt: bool = Fa
 
 
 def reply_payload(session: Session, payload: Dict[str, Any]):
-    """Send JSON payload response for both protocol versions."""
+    """Send a JSON payload response."""
     logger.info(
         f"📤 [Reply] Sending payload: action={payload.get('action')}, "
         f"diagramType={payload.get('diagramType')}, "

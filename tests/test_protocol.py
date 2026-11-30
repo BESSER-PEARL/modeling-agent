@@ -6,7 +6,6 @@ from protocol.types import AssistantRequest, WorkspaceContext, SUPPORTED_DIAGRAM
 from protocol.adapters import (
     safe_json_loads,
     normalize_diagram_type,
-    strip_diagram_prefix,
     parse_v2_payload,
     _unwrap_v2_envelope,
     _derive_diagram_summaries_from_snapshot,
@@ -56,32 +55,6 @@ class TestNormalizeDiagramType:
     def test_non_string_returns_default(self):
         assert normalize_diagram_type(42) == "ClassDiagram"
         assert normalize_diagram_type(None) == "ClassDiagram"
-
-
-# ---------------------------------------------------------------------------
-# strip_diagram_prefix
-# ---------------------------------------------------------------------------
-
-class TestStripDiagramPrefix:
-    def test_no_prefix(self):
-        msg, dt = strip_diagram_prefix("Create a User class")
-        assert msg == "Create a User class"
-        assert dt is None
-
-    def test_with_prefix(self):
-        msg, dt = strip_diagram_prefix("[DIAGRAM_TYPE:ObjectDiagram] Create an instance")
-        assert msg == "Create an instance"
-        assert dt == "ObjectDiagram"
-
-    def test_empty_string(self):
-        msg, dt = strip_diagram_prefix("")
-        assert msg == ""
-        assert dt is None
-
-    def test_non_string(self):
-        msg, dt = strip_diagram_prefix(None)  # type: ignore[arg-type]
-        assert msg == ""
-        assert dt is None
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +144,10 @@ class TestParseV2Payload:
         request = parse_v2_payload(raw)
         assert request.message == "Create a User class"
         assert request.diagram_type == "ClassDiagram"
-        assert request.is_v2
+
+    def test_message_is_trimmed(self):
+        request = parse_v2_payload(make_v2_payload("  Create a User class\n", "ClassDiagram"))
+        assert request.message == "Create a User class"
 
     def test_frontend_event_action(self):
         raw = make_v2_payload("", action="frontend_event")

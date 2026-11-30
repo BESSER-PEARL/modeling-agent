@@ -178,7 +178,6 @@ Conversation (``src/conversation/``)
   - ``json_no_intent_matched(session)`` — the fallback condition
   - ``replay_last_reply(session, request)`` — re-sends the buffered terminal
     reply after a reconnect
-  - ``get_user_message`` / ``get_diagram_type`` / ``get_current_model``
 
 ``src/conversation/suggestions.py``
   Context-aware next-step suggestions after operations:
@@ -204,9 +203,9 @@ Conversation (``src/conversation/``)
   ``pilotParticipant`` label. Every exception is swallowed.
 
 ``src/conversation/agent_context.py``
-  Shared runtime context container. Stores module-level globals (``agent``,
-  ``gpt``, ``gpt_text``, ``gpt_predict_json``, ``uml_rag``, ``diagram_factory``,
-  ``openai_api_key``, ``stt``) populated at startup.
+  Shared runtime context container. Stores module-level globals (``gpt``,
+  ``gpt_text``, ``gpt_predict_json``, ``uml_rag``, ``diagram_factory``,
+  ``openai_api_key``) populated at startup.
 
 Routing (``src/routing/``)
 --------------------------
@@ -521,7 +520,6 @@ Protocol Layer
   - ``extract_event_payload(session)`` — Extract from BESSER event
   - ``parse_v2_payload(payload)`` — Parse v2 protocol format
   - ``normalize_diagram_type(diagram_type)`` — Normalize type strings
-  - ``strip_diagram_prefix(message)`` — Remove diagram type prefixes
 
 Common (``src/common/``)
 ------------------------

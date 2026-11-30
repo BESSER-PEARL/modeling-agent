@@ -48,26 +48,6 @@ def _ensure_baf_stub_for_adapters():
         sys.modules["baf.core"] = baf_core
         sys.modules["baf.core.session"] = baf_session
 
-    if "baf.library.transition.events.base_events" not in sys.modules:
-        baf = sys.modules["baf"]
-        baf_library = types.ModuleType("baf.library")
-        baf_transition = types.ModuleType("baf.library.transition")
-        baf_events = types.ModuleType("baf.library.transition.events")
-        base_events = types.ModuleType("baf.library.transition.events.base_events")
-
-        class _StubReceiveJSONEvent:  # pragma: no cover - placeholder type only
-            pass
-
-        base_events.ReceiveJSONEvent = _StubReceiveJSONEvent
-        baf_events.base_events = base_events
-        baf_transition.events = baf_events
-        baf_library.transition = baf_transition
-        baf.library = baf_library
-        sys.modules["baf.library"] = baf_library
-        sys.modules["baf.library.transition"] = baf_transition
-        sys.modules["baf.library.transition.events"] = baf_events
-        sys.modules["baf.library.transition.events.base_events"] = base_events
-
 
 @pytest.fixture(autouse=True)
 def _clean_modules():

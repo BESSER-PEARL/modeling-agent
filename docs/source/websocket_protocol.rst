@@ -475,9 +475,9 @@ an LLM call, the totals of its LLM calls so far:
   deterministic guard) still carries the turn's usage. The field is absent
   while the turn has made no LLM call (a ``frontend_event`` callback, an
   ``[auto-fix]`` routed without the classifier), on non-terminal frames
-  (``progress``, ``stream_start``, ``stream_chunk``), on the oversized-message
-  rejection and on the replies of a pre-v2 (plain-text) client. A replayed
-  reply keeps the field it was sent with.
+  (``progress``, ``stream_start``, ``stream_chunk``) and on the
+  oversized-message rejection. A replayed reply keeps the field it was sent
+  with.
 * Tokens come from the provider's usage report, with one estimate (about
   4 characters a token, ``TokenTracker.record_estimate``) where none exists:
   the UML-spec answer of BAF's RAG engine (``uml_spec_intent``), which calls
