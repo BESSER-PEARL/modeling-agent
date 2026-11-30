@@ -100,8 +100,9 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
     requested_type = _requested_diagram_type(session, request)
     mockups = []  # UI screenshots / mockups, built together as one GUI
     awaiting_answer = False
+    injected_types = set()  # a later file of one of these types merges into it
 
-    for attachment in attachments:
+    for index, attachment in enumerate(attachments):
         if len(attachment.content_b64 or "") > MAX_FILE_B64_CHARS:
             logger.warning(
                 "[FileConversion] Skipping oversized attachment %s (%d b64 chars)",
@@ -166,9 +167,17 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
                 source_description=f"I extracted a {target_diagram_type} from '{attachment.filename}'",
             )
             awaiting_answer = True
+            unprocessed = ", ".join(f"**{a.filename}**" for a in attachments[index + 1:])
+            if unprocessed:
+                reply_payload(session, assistant_message(
+                    f"Once you've answered, send {unprocessed} again and I'll convert them.",
+                ))
             break
         else:
-            # No existing model — inject directly
+            # No existing model: inject directly, merging into an earlier file's diagram.
+            if target_diagram_type in injected_types:
+                result["replaceExisting"] = False
+            injected_types.add(target_diagram_type)
             reply_payload(session, result)
 
     if mockups:

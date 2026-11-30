@@ -992,9 +992,10 @@ class TestNonUtf8AndNestedInput:
         assert len(prompts) == 1
 
 
-def test_a_converter_crash_is_an_error_reply_for_that_file_only(monkeypatch):
-    """A crash in one file's conversion left the chat on 'thinking' with no
-    reply, and the files after it were never converted."""
+@pytest.fixture
+def attach_files(monkeypatch):
+    """Run handle_file_attachments over the named files with the conversion
+    faked by *convert* and the open diagram of each type given by *existing*."""
     from types import SimpleNamespace
 
     import ingestion.file_handling as fh
@@ -1003,33 +1004,78 @@ def test_a_converter_crash_is_an_error_reply_for_that_file_only(monkeypatch):
     from protocol.types import AssistantRequest, FileAttachment
     from tests.conftest import FakeSession
 
-    replies = []
-    converted = {"action": "inject_complete_system", "diagramType": "ClassDiagram"}
-
-    def convert(**kwargs):
-        if kwargs["filename"] == "broken.puml":
-            raise AttributeError("'NoneType' object has no attribute 'lower'")
-        return converted
-
+    replies, questions = [], []
     monkeypatch.setattr(llm.provider, "get_provider", lambda: None)
     monkeypatch.setattr(fh, "get_or_classify", lambda *a: SimpleNamespace(target_diagram_type=None))
     monkeypatch.setattr(fh, "reply_payload", lambda session, payload: replies.append(payload))
     monkeypatch.setattr(fh, "_vision_predict", lambda: None)
     monkeypatch.setattr(fh.ctx, "gpt_predict_json", lambda *a, **k: "{}", raising=False)
-    monkeypatch.setattr(fh, "convert_file_to_diagram_spec", convert)
-    monkeypatch.setattr(utilities.model_resolution, "resolve_target_model", lambda *a: None)
-    request = AssistantRequest(message="", attachments=[
-        FileAttachment(filename=name, content_b64="aGk=", mime_type="text/plain")
-        for name in ("broken.puml", "fine.puml")
-    ])
+    monkeypatch.setattr(fh, "_build_existing_model_confirmation", lambda **kw: questions.append(kw))
 
-    assert fh.handle_file_attachments(FakeSession(), request)
+    def run(names, convert, existing=None):
+        monkeypatch.setattr(fh, "convert_file_to_diagram_spec", convert)
+        monkeypatch.setattr(
+            utilities.model_resolution, "resolve_target_model",
+            lambda request, diagram_type: (existing or {}).get(diagram_type),
+        )
+        request = AssistantRequest(message="", attachments=[
+            FileAttachment(filename=name, content_b64="aGk=", mime_type="text/plain") for name in names
+        ])
+        assert fh.handle_file_attachments(FakeSession(), request)
+        return replies, questions
+
+    return run
+
+
+def _converted(diagram_type: str, filename: str) -> dict:
+    return {"action": "inject_complete_system", "diagramType": diagram_type, "message": filename}
+
+
+def test_a_converter_crash_is_an_error_reply_for_that_file_only(attach_files):
+    """A crash in one file's conversion left the chat on 'thinking' with no
+    reply, and the files after it were never converted."""
+    def convert(**kwargs):
+        if kwargs["filename"] == "broken.puml":
+            raise AttributeError("'NoneType' object has no attribute 'lower'")
+        return _converted("ClassDiagram", kwargs["filename"])
+
+    replies, _ = attach_files(["broken.puml", "fine.puml"], convert)
 
     error, injected = replies
     assert error["action"] == "agent_error"
     assert error["code"] == "file_conversion_error"
     assert "broken.puml" in error["message"]
-    assert injected == converted
+    assert injected["message"] == "fine.puml"
+
+
+def test_a_second_file_of_the_same_type_is_merged_not_replacing_the_first(attach_files):
+    """On an empty project, orders.puml and customers.puml both reported
+    'Converted', but the second injection replaced the first."""
+    replies, _ = attach_files(
+        ["orders.puml", "customers.puml"],
+        lambda **kw: _converted("ClassDiagram", kw["filename"]),
+    )
+
+    first, second = replies
+    assert "replaceExisting" not in first
+    assert second["replaceExisting"] is False
+
+
+def test_files_after_a_replace_question_are_named_not_dropped(attach_files):
+    """With a class diagram open, a.puml asked replace/keep and b.pdf and
+    c.ttl vanished without a word."""
+    from tests.conftest import MINIMAL_CLASS_MODEL
+
+    replies, questions = attach_files(
+        ["a.puml", "b.pdf", "c.ttl"],
+        lambda **kw: _converted("ClassDiagram", kw["filename"]),
+        existing={"ClassDiagram": MINIMAL_CLASS_MODEL},
+    )
+
+    assert len(questions) == 1
+    (note,) = replies
+    assert "b.pdf" in note["message"] and "c.ttl" in note["message"]
+    assert "a.puml" not in note["message"]
 
 
 # ── The typed message and the requested diagram type ────────────────────────
