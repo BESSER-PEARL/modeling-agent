@@ -279,3 +279,71 @@ class TestAssociationClassRequest:
         assert add_cls.changes.className == "RolePermission"
         assert not _is_placeholder(add_cls.changes.className)
         assert _no_placeholder_anywhere(resp.model_dump())
+
+
+# ---------------------------------------------------------------------------
+# A class rename drops only its own relationship echoes
+# ---------------------------------------------------------------------------
+
+def _shop_model():
+    return {
+        "elements": {
+            "c-cust": {"id": "c-cust", "name": "Customer", "type": "Class", "owner": None},
+            "c-order": {"id": "c-order", "name": "Order", "type": "Class", "owner": None},
+            "c-prod": {"id": "c-prod", "name": "Product", "type": "Class", "owner": None},
+        },
+        "relationships": {
+            "r-places": {"id": "r-places", "type": "ClassBidirectional", "name": "places",
+                         "source": {"element": "c-cust", "role": "customer", "multiplicity": "1"},
+                         "target": {"element": "c-order", "role": "orders", "multiplicity": "*"}},
+            "r-items": {"id": "r-items", "type": "ClassBidirectional", "name": "contains",
+                        "source": {"element": "c-order", "role": "order", "multiplicity": "*"},
+                        "target": {"element": "c-prod", "role": "products", "multiplicity": "1"}},
+        },
+    }
+
+
+def _modify_with(handler, ops, model, request):
+    parsed = ClassModificationResponse.model_validate({"modifications": ops})
+    handler.predict_structured = lambda *a, **k: parsed
+    return handler.generate_modification(request, model)
+
+
+def _mods(result):
+    return result.get("modifications") or [result["modification"]]
+
+
+class TestRenameKeepsRelationshipEdits:
+    _RENAME = {"action": "modify_class", "target": {"className": "Customer"},
+               "changes": {"name": "Client"}}
+
+    def test_unrelated_multiplicity_edit_survives_a_rename(self, handler):
+        """'rename Customer to Client and make Order-Product 0..*' applied the
+        rename, silently dropped the multiplicity change and replied 'Updated **Customer**.'"""
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Order", "targetClass": "Product"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], _shop_model(), "rename Customer to Client and make Order-Product 0..*")
+        rel_mods = [m for m in _mods(result) if m["action"] == "modify_relationship"]
+        assert len(rel_mods) == 1
+        assert rel_mods[0]["changes"]["targetMultiplicity"] == "0..*"
+
+    def test_relationship_echo_of_the_rename_is_dropped(self, handler):
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Customer", "targetClass": "Order"},
+             "changes": {"name": "ClientOrder"}},
+        ], _shop_model(), "rename Customer to Client")
+        assert [m["action"] for m in _mods(result)] == ["modify_class"]
+
+    def test_multiplicity_edit_on_the_renamed_class_survives(self, handler):
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Customer", "targetClass": "Order"},
+             "changes": {"targetMultiplicity": "1..*"}},
+        ], _shop_model(), "rename Customer to Client; a client places at least one order")
+        assert "modify_relationship" in [m["action"] for m in _mods(result)]

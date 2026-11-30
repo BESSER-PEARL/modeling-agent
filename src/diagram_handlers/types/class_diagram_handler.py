@@ -3667,15 +3667,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
         _dup_errors, system_prompt, user_prompt = prepared
 
         def _strip_spurious_relationship_mods(mod_list):
-            """Strip modify_relationship entries that accompany a modify_class
-            rename -- relationships are linked by ID and update automatically."""
-            has_class_rename = any(
-                m.get("action") == "modify_class" and (m.get("changes") or {}).get("name")
-                for m in mod_list
-            )
-            if has_class_rename:
+            """Strip the modify_relationship echoes of a modify_class rename
+            (relationships are linked by ID and update automatically): an op
+            on the renamed class that changes nothing but a name."""
+            renamed: set = set()
+            for m in mod_list:
+                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
+                    renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
+            renamed.discard(None)
+
+            def _is_rename_echo(m):
+                if m.get("action") != "modify_relationship":
+                    return False
+                target = m.get("target") or {}
+                ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
+                changes = m.get("changes") or {}
+                return bool(ends & renamed) and all(
+                    v is None for k, v in changes.items() if k not in ("name", "className"))
+
+            if renamed:
                 before = len(mod_list)
-                mod_list = [m for m in mod_list if m.get("action") != "modify_relationship"]
+                mod_list = [m for m in mod_list if not _is_rename_echo(m)]
                 if len(mod_list) < before:
                     logger.info(
                         f"[ClassDiagram] Stripped {before - len(mod_list)} "
