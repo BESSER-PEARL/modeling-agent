@@ -32,7 +32,7 @@ from common.pending_dialogs import (
     PENDING_WEBAPP_GENERATE,
 )
 from execution import execute_model_operation
-from execution.model_operations import AI_DESIGN_FAILED, gui_choice_from_label, reoffer_gui_choice
+from execution.model_operations import AI_DESIGN_FAILED, FAILED, gui_choice_from_label, reoffer_gui_choice
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
@@ -746,6 +746,10 @@ def _resume_remaining_ops(
                     operation=remaining_op,
                     default_mode=stored_default_mode,
                 )
+                if result is FAILED:
+                    # Its failure is already said; the steps after it still run.
+                    all_built = False
+                    continue
                 if result is None:
                     all_built = False
                     # This operation stored a new pending confirmation.

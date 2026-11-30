@@ -71,6 +71,17 @@ class Deferred(NamedTuple):
     operation: Dict[str, Any]
 
 
+class Failed:
+    """execute_model_operation's result when the step built nothing; its
+    failure reply is already sent and no question is open."""
+
+    def __repr__(self) -> str:
+        return "FAILED"
+
+
+FAILED = Failed()
+
+
 _QUEUED_DESTRUCTIVE = "_queued_destructive_confirmation"
 # The user's request on an operation parked behind the replace/keep question.
 _ORIGINAL_REQUEST_KEY = "_original_request"
@@ -600,9 +611,9 @@ def execute_model_operation(
     """Execute a single model operation (create, modify, etc.).
 
     Returns the target diagram type on success, ``None`` if a confirmation
-    prompt was stored (existing-model guard or GUI-choice prompt) or on failure,
-    and :class:`Deferred` when that prompt must wait for another dialog of the
-    same parallel plan.
+    prompt was stored (existing-model guard or GUI-choice prompt),
+    :data:`FAILED` when the step built nothing, and :class:`Deferred` when that
+    prompt must wait for another dialog of the same parallel plan.
     """
     queued_reoffer = operation.get(_QUEUED_GUI_REOFFER)
     if isinstance(queued_reoffer, dict):
@@ -639,7 +650,7 @@ def execute_model_operation(
             "I don't have a description to build from. Please describe what you "
             "want, or send your earlier request again.",
         )
-        return None
+        return FAILED
 
     # ── Modify-without-target guard ──────────────────────────────────────
     # A modify_model op on a flow-style diagram only makes sense when that
@@ -818,7 +829,7 @@ def execute_model_operation(
             session,
             f"{target_diagram_type} is not supported by the modeling handler yet.",
         )
-        return None
+        return FAILED
 
     # Send progress feedback
     diagram_info = get_diagram_type_info(target_diagram_type)
@@ -973,7 +984,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 else:
                     logger.warning(
                         "[ModelOp] ObjectDiagram modify reference is missing or empty; output may drift."
@@ -1001,7 +1012,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 result = handler.generate_complete_system(
                     modeling_prompt,
                     reference_diagram=reference_diagram,
@@ -1093,7 +1104,7 @@ def execute_model_operation(
                 f"Something went wrong while processing your {diagram_label} request. "
                 "Please try again or rephrase.",
             )
-        return None
+        return FAILED
     finally:
         _progress_stop.set()
         if progress_thread is not None:
@@ -1107,7 +1118,7 @@ def execute_model_operation(
 
     if not isinstance(result, dict):
         reply_message(session, f"I could not create a valid {target_diagram_type} response.")
-        return None
+        return FAILED
 
     if result.get("action") == Action.ASSISTANT_MESSAGE:
         # Only the "rephrase" failures; a refusal or a handler's own guidance
@@ -1116,7 +1127,7 @@ def execute_model_operation(
             reply_message(session, AUTO_FIX_UNFIXED)
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
-        return None
+        return FAILED
 
     # When a modify_model op was silently promoted to a full complete_system
     # build (no existing diagram to edit), tell the user the scope changed so
