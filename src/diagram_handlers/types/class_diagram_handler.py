@@ -3635,7 +3635,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # and claimed success. When the request carries only this error class,
         # skip the LLM entirely; when it is mixed with other errors, run the
         # normal path and enforce uniqueness in a post-guard below.
-        _dup_errors, _dup_pure = self._detect_duplicate_end_errors(user_request)
+        # The user's own message: the enriched prompt adds history and '- ' workspace bullets.
+        _dup_errors, _dup_pure = self._detect_duplicate_end_errors(kwargs.get("raw_request") or user_request)
         if _dup_errors and _dup_pure:
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
         # Build impact context for modifications that affect relationships

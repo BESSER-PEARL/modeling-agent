@@ -311,3 +311,36 @@ class TestSchemaRoleName:
             }],
         })
         assert parsed.modifications[0].changes.roleName == "headedDepartment"
+
+
+# ---------------------------------------------------------------------------
+# Detection reads the user's own message, not the enriched modeling prompt
+# ---------------------------------------------------------------------------
+
+def _enriched(message, history=""):
+    """The modeling prompt model_operations builds: history + message + workspace block."""
+    from utilities.model_context import detailed_model_summary
+    return (
+        f"{history}{message}\n\n"
+        f"Target diagram type: ClassDiagram\n{detailed_model_summary(_model(), 'ClassDiagram')}"
+    )
+
+
+class TestDetectionOnRawRequest:
+    def test_auto_fix_turn_takes_the_deterministic_repair(self):
+        """The workspace block's '- Classes ...' bullets made the auto-fix
+        message look mixed, so every such repair paid for an LLM call."""
+        result = _handler().generate_modification(
+            _enriched(_AUTO_FIX_MSG), _model(), raw_request=_AUTO_FIX_MSG)
+        assert result["action"] == "modify_model"
+        assert result["modification"]["changes"]["roleName"] == "department_1"
+
+    def test_later_edit_does_not_inherit_the_error_from_history(self):
+        """With the auto-fix message still in history, an unrelated edit ended
+        with 'I couldn't locate two 'department' association ends ...'."""
+        request = "add an email attribute to Doctor"
+        history = f"Recent conversation context:\nUser: {_AUTO_FIX_MSG}\n\n"
+        prepared = _handler()._prepare_modification(
+            _enriched(request, history), _model(), raw_request=request)
+        dup_errors, _system, _user = prepared
+        assert dup_errors == []
