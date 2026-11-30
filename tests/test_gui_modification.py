@@ -6,8 +6,8 @@ Covers the bug where modifying an existing GUI always failed with
 rejected, breaking every ``generate_modification`` call.
 
 These tests exercise:
-- the deterministic fast-paths (rename page/section, recolor, reorder) which
-  apply without any LLM call,
+- simple edits (rename page/section, recolor, reorder) applied from the
+  LLM's batch, never from the user's wording,
 - LLM-spec application via ``_apply_modification_spec``,
 - the safety guarantee that a failed modification never empties the model.
 """
@@ -129,82 +129,92 @@ class TestSchemaStrictSafe:
 
 
 # ---------------------------------------------------------------------------
-# Deterministic fast-paths (no LLM)
+# Simple edits go through the batch spec, never through the user's wording
 # ---------------------------------------------------------------------------
 
 
-class TestDeterministicModify:
-    def test_rename_page_multiword(self, handler, model):
-        # The exact failing request.
-        res = handler._try_deterministic_modify(
-            model, "Rename Page Management to Page Management Test", _page_names(model)
+def _batch(*operations):
+    class _Parsed:
+        def model_dump(self):
+            return {"operations": list(operations)}
+
+    return lambda *a, **k: _Parsed()
+
+
+class TestEditsGoThroughTheBatch:
+    def test_compound_rename_applies_every_edit(self, handler, model):
+        """'rename Home to Overview and make the hero red' once renamed the page
+        to 'Overview and make the hero red' and never recolored the hero."""
+        request = "rename Home to Overview and make the hero red"
+        handler.predict_structured = _batch(
+            {"operation": "rename_page", "pageName": "Home", "newPageName": "Overview"},
+            {"operation": "recolor_section", "pageName": "Overview",
+             "sectionTitle": "Home Hero", "color": "red"},
         )
-        assert res is not None
-        applied, message = res
-        assert "Page Management Test" in _page_names(applied)
-        assert "Page Management" not in _page_names(applied)
+        result = handler.generate_modification(
+            request, copy.deepcopy(model), raw_request=request, class_metadata=None,
+        )
+        assert _page_names(result["model"]) == ["Page Management", "Overview"]
+        wrapper = _ensure_page_wrapper(result["model"]["pages"][1])
+        hero = next(c for _pl, _i, c in _iter_section_components(wrapper)
+                    if _section_label(c) == "Home Hero")
+        assert hero["style"]["background-color"] == "#e74c3c"
+
+    def test_negated_rename_is_not_applied_from_the_wording(self, handler, model):
+        """"Please don't rename Home to Start" once renamed the page."""
+        request = "Please don't rename Home to Start"
+        handler.predict_structured = _batch(
+            {"operation": "recolor_page", "pageName": "Home", "color": None},
+        )
+        result = handler.generate_modification(
+            request, copy.deepcopy(model), raw_request=request, class_metadata=None,
+        )
+        assert _page_names(result["model"]) == ["Page Management", "Home"]
+
+
+class TestSimpleEditSpecs:
+    def test_rename_page_multiword(self, handler, model):
+        spec = {"operation": "rename_page", "pageName": "Page Management",
+                "newPageName": "Page Management Test"}
+        applied, message = handler._apply_modification_spec(model, spec, _page_names(model), None)
+        assert _page_names(applied) == ["Page Management Test", "Home"]
         assert "renamed" in message.lower()
 
-    def test_recolor_whole_gui(self, handler, model):
-        # "change the GUI color to red".
-        res = handler._try_deterministic_modify(
-            model, "could you change the GUI color to red?", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+    def test_recolor_page(self, handler, model):
+        spec = {"operation": "recolor_page", "pageName": "Home", "color": "red"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         assert _page_bg(applied) == "#e74c3c"
 
     def test_recolor_specific_section(self, handler, model):
-        res = handler._try_deterministic_modify(
-            model, "change the hero color to blue", _page_names(model)
-        )
-        assert res is not None
-        applied, message = res
-        assert "hero" in message.lower()
-        # Hero section now has a solid background-color, gradient removed.
+        spec = {"operation": "recolor_section", "pageName": "Page Management",
+                "sectionTitle": "Welcome", "color": "blue"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         wrapper = _ensure_page_wrapper(applied["pages"][0])
         hero = next(
             c
             for _pl, _i, c in _iter_section_components(wrapper)
             if "assistant-hero" in c.get("attributes", {}).get("class", "")
         )
+        # Solid background-color, gradient removed.
         assert hero["style"].get("background-color") == "#2563eb"
         assert "background" not in hero["style"]
 
     def test_reorder_section_to_top(self, handler, model):
-        # Align the "Recent edits" card.
         before = _section_labels(model, "Page Management")
         assert before.index("Other card") < before.index("Recent edits")
-        res = handler._try_deterministic_modify(
-            model, "move the Recent edits card to the top", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+        spec = {"operation": "reorder_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits", "position": "top"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         after = _section_labels(applied, "Page Management")
         assert after.index("Recent edits") < after.index("Other card")
 
     def test_rename_section(self, handler, model):
-        res = handler._try_deterministic_modify(
-            model, "rename Recent edits to Latest changes", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+        spec = {"operation": "rename_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits", "newSectionTitle": "Latest changes"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         labels = _section_labels(applied, "Page Management")
         assert "Latest changes" in labels
         assert "Recent edits" not in labels
-
-    @pytest.mark.parametrize(
-        "request_text",
-        [
-            "please make the dashboard fancier somehow",
-            "add a table of users",
-            "make the page more modern",
-        ],
-    )
-    def test_open_ended_requests_fall_through_to_llm(self, handler, model, request_text):
-        # These must NOT be misread as a deterministic recolor/rename.
-        res = handler._try_deterministic_modify(model, request_text, _page_names(model))
-        assert res is None
 
 
 # ---------------------------------------------------------------------------
@@ -257,8 +267,6 @@ class TestModificationSafety:
         handler.predict_structured = boom
         original_labels = _section_labels(model, "Page Management")
 
-        # An open-ended request that the deterministic path won't handle, so
-        # it reaches the (now failing) LLM path.
         result = handler.generate_modification(
             "please make the dashboard fancier somehow",
             copy.deepcopy(model),

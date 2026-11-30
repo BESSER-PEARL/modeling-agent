@@ -14,7 +14,7 @@ from decimal import Decimal
 from html import escape as _html_escape
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core.base_handler import BaseDiagramHandler, ModelRefusal, ReplyNow
+from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
     html_to_components,
     lift_actions_from_text,
@@ -4023,7 +4023,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         )
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
-        """``(model, page_names, raw_request, prompt)``, or the deterministic edit as ``ReplyNow``.
+        """``(model, page_names, raw_request, prompt)``.
 
         ``model`` is edited in place, so every reply after the LLM call
         carries the model as far as the edit got.
@@ -4043,25 +4043,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if isinstance(page, dict) and _clean_text(page.get("name"))
         ]
 
-        # Prefer the user's raw message for deterministic parsing — the modeling
-        # prompt passed in ``user_request`` is enriched with workspace context.
         raw_request = _clean_text(kwargs.get("raw_request")) or user_request
-
-        # ── 1. Deterministic fast-path ──────────────────────────────────────
-        # Simple, unambiguous edits (rename / recolor / reorder) are applied
-        # directly without an LLM round-trip. This is fast AND robust: it can
-        # never fail the way a structured-output call can, and never destroys
-        # the existing model.
-        try:
-            fast = self._try_deterministic_modify(model, raw_request, page_names)
-            if fast is not None:
-                applied_model, message = fast
-                self._wire_model_safely(applied_model, class_metadata)
-                return ReplyNow(model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), applied_model, message))
-        except Exception:
-            logger.warning("[GUINoCode] deterministic modify fast-path failed", exc_info=True)
-
-        # ── 2. LLM-structured path ──────────────────────────────────────────
         outline = self._page_outline(model)
         prompt = gui_prompts.modification_prompt(outline, class_metadata, class_block)
         return model, page_names, raw_request, prompt
@@ -4148,131 +4130,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             _wire_model_actions(model, class_metadata)
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
-
-    def _try_deterministic_modify(
-        self,
-        model: Dict[str, Any],
-        request: str,
-        page_names: List[str],
-    ) -> Optional[tuple]:
-        """Apply common edits parsed directly from the request, no LLM needed.
-
-        Returns ``(model, message)`` when a rule fired, else ``None`` so the
-        caller falls through to the LLM path. Never deletes content.
-        """
-        text = _clean_text(request)
-        if not text:
-            return None
-        # Trailing punctuation ("...to red?") would otherwise fall outside the
-        # color/name char classes and break the end-anchored patterns.
-        text = text.rstrip("?.! ").strip()
-        low = text.lower()
-
-        # --- Rename a page: "rename X to Y" / "rename page X to Y" ---
-        # Capture everything between "rename [page]" and "to" as the source so
-        # multi-word names ("Page Management") survive, then resolve the source
-        # against existing page names (most robust) before falling back to a
-        # section rename.
-        m = re.search(
-            r"rename\s+(?:the\s+)?(?:page\s+)?['\"]?(.+?)['\"]?\s+to\s+['\"]?(.+?)['\"]?$",
-            text, re.IGNORECASE,
-        )
-        if m:
-            raw_old = _clean_text(m.group(1))
-            new_name = _sanitize_page_name(m.group(2))
-            # Prefer the existing page name that the source text matches, so a
-            # leading word ("page") swallowed by the regex doesn't break it.
-            matched_page = None
-            _old = raw_old.lower()
-            # Exact match across ALL pages first, so "Management" can't hijack
-            # "User Management" just because it's earlier in the list.
-            for page in model.get("pages", []):
-                if isinstance(page, dict) and _clean_text(page.get("name")).lower() == _old:
-                    matched_page = page
-                    break
-            if matched_page is None:
-                # Fall back to a suffix match only when it is UNAMBIGUOUS.
-                suffix_matches = [
-                    page for page in model.get("pages", [])
-                    if isinstance(page, dict)
-                    and _clean_text(page.get("name"))
-                    and _clean_text(page.get("name")).lower().endswith(_old)
-                ]
-                if len(suffix_matches) == 1:
-                    matched_page = suffix_matches[0]
-            if matched_page is not None:
-                old_name = _clean_text(matched_page.get("name"))
-                before = _route_table(model)
-                matched_page["name"] = new_name
-                matched_page["route_path"] = (
-                    f"/{re.sub(r'[^a-z0-9-]+', '-', new_name.lower()).strip('-') or 'page'}"
-                )
-                _retarget_links(model, before, matched_page, old_name)
-                return model, f"Renamed the **{old_name}** page to **{new_name}**."
-            # Otherwise it may be a section rename — try that.
-            if self._rename_section(model, raw_old, new_name):
-                return model, f"Renamed the **{raw_old}** section to **{new_name}**."
-
-        # --- Recolor: "change [the] [<target>] color to <color>" ---
-        # Require the word "colo(u)r" to be present so we don't misread an
-        # open-ended request ("make the dashboard fancier") as a recolor.
-        m = None
-        color_word = None
-        if re.search(r"\bcolou?r\b", low):
-            m = re.search(
-                r"(?:change|set|make|turn|paint)\b.*?\bcolou?r\b.*?\bto\b\s+([a-z#0-9(),.\s]+)$",
-                low,
-            )
-            if not m:
-                # "make the hero red" / "make it blue" — only when the trailing
-                # word is an actual named color.
-                m = re.search(r"\bmake\b\s+(?:it|the\s+.+?)\s+([a-z]+)$", low)
-                if m and m.group(1) not in _NAMED_COLORS:
-                    m = None
-        else:
-            # "make the hero red" without the word "color": accept only if the
-            # final token is a recognised color name.
-            trailing = re.search(r"\b(?:make|turn|paint)\b\s+(?:it|the\s+.+?)\s+([a-z]+)$", low)
-            if trailing and trailing.group(1) in _NAMED_COLORS:
-                m = trailing
-        if m:
-            color_word = m.group(1).strip()
-            color = _resolve_color(color_word)
-            if color and (color_word in _NAMED_COLORS or color.startswith(("#", "rgb", "hsl"))):
-                # Did the user name a specific section?
-                section_ref = self._extract_section_reference(low)
-                if section_ref:
-                    changed = self._recolor_section(model, page_names, section_ref, color)
-                    if changed:
-                        return model, f"Changed the **{section_ref}** section color to **{color_word}**."
-                # Otherwise recolor the page(s).
-                self._recolor_page(model, page_names, color)
-                return model, f"Changed the GUI color to **{color_word}**."
-
-        # --- Reorder / align: "move <section> to the top/bottom" ---
-        m = re.search(
-            r"(?:move|put|place|align)\s+(?:the\s+)?['\"]?(.+?)['\"]?\s+(?:card|section)?\s*(?:to|at|on)\s+(?:the\s+)?(top|bottom|first|last|start|end)\b",
-            low,
-        )
-        if m:
-            section_ref = _clean_text(m.group(1))
-            pos_raw = m.group(2)
-            position = "top" if pos_raw in ("top", "first", "start") else "bottom"
-            moved = self._reorder_section(model, page_names, section_ref, position)
-            if moved:
-                return model, f"Moved the **{section_ref}** section to the **{position}** of the page."
-
-        return None
-
-    @staticmethod
-    def _extract_section_reference(low_text: str) -> Optional[str]:
-        """Pull a section name/type out of a recolor request, if present."""
-        m = re.search(
-            r"\b(hero|footer|header|table|form|content|dashboard|feature[s]?|nav(?:igation)?|sidebar|"
-            r"card|stats?|chart|banner)\b",
-            low_text,
-        )
-        return m.group(1) if m else None
 
     def _rename_section(self, model: Dict[str, Any], query: str, new_title: str) -> bool:
         for page in model.get("pages", []):
