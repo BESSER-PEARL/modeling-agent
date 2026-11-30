@@ -277,18 +277,28 @@ class OracleProvider:
 
     def parse(self, **_kwargs):
         expect = self.row.value["expect"]
+        forbid = self.row.value.get("forbid") or {}
         fields = {key: values[0] for key, values in expect.items() if key != "plan"}
         plan = expect.get("plan") or []
         plan = plan[0] if plan and isinstance(plan[0], list) else plan
         models = [step.split(":")[1] for step in plan if step.startswith("model:")]
-        if models and "target_diagram_type" not in fields:  # what a correct verdict names
-            fields["target_diagram_type"] = models[0]
-            fields["also_diagram_types"] = models[1:]
         generators = [step.split(":")[1] for step in plan if step.startswith("generation:")]
+        if models and "target_diagram_type" not in fields:  # what a correct verdict names
+            if models == ["ClassDiagram", "GUINoCodeDiagram"] and "web_app" not in generators:
+                # a GUI request: the planner adds the class diagram it needs
+                fields["target_diagram_type"], fields["also_diagram_types"] = "GUINoCodeDiagram", []
+            else:
+                fields["target_diagram_type"] = models[0]
+                fields["also_diagram_types"] = models[1:]
         if models and generators and generators[0] != "web_app":
             fields["then_generate"] = generators[0]
+        if "web_app" in generators:
+            fields.setdefault("target_kind", "web_app")
+        if fields.get("intent") == "generation_intent" and generators and not models:
+            fields.setdefault("generator_type", None if generators[0] == "smart" else generators[0])
         if fields.get("intent") == "generation_intent" and "generation_route" not in fields:
-            fields["generation_route"] = "deterministic" if fields.get("generator_type") else "smart"
+            routes = ["deterministic", "smart"] if fields.get("generator_type") else ["smart", "deterministic"]
+            fields["generation_route"] = next(r for r in routes if r not in forbid.get("generation_route", []))
         if fields.get("generation_route") == "smart":
             fields.setdefault("generator_type", None)
             fields["refined_instructions"] = self.row.value["message"]
