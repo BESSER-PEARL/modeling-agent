@@ -14,7 +14,6 @@ from codegen.generation_handler import (
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing.generation_signals import GENERATOR_KEYWORDS, detect_generator_type
-from routing.guards import is_mixed_modeling_and_generation
 
 from tests.conftest import FakeSession
 from common import pending_dialogs
@@ -241,23 +240,6 @@ class TestBuildConfigPrompt:
     def test_smartdata_prompt(self):
         prompt = _build_config_prompt("smartdata", [])
         assert "format" in prompt.lower() or "smartdata" in prompt.lower()
-
-
-# ---------------------------------------------------------------------------
-# routing.guards.is_mixed_modeling_and_generation
-# ---------------------------------------------------------------------------
-
-class TestLooksMixedModelingAndGeneration:
-    def test_pure_generation(self):
-        assert not is_mixed_modeling_and_generation("generate django code")
-
-    def test_mixed(self):
-        assert is_mixed_modeling_and_generation(
-            "create a class diagram for a library and then generate django code"
-        )
-
-    def test_pure_modeling(self):
-        assert not is_mixed_modeling_and_generation("create a class diagram")
 
 
 # ---------------------------------------------------------------------------

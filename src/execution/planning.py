@@ -11,7 +11,6 @@ from typing import Dict, List, Optional, Tuple
 
 from baf.core.session import Session
 
-from conversation import agent_context as ctx
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
 from orchestrator import plan_assistant_operations
@@ -119,26 +118,27 @@ def execute_planned_operations(
     request: AssistantRequest,
     default_mode: str,
     matched_intent: Optional[str],
+    use_verdict: bool = True,
 ) -> None:
-    """Run the orchestrator planner and dispatch each resulting operation."""
-    # Consume the unified classifier's diagram-type verdict (it read the full
-    # message + workspace) as the PRIMARY diagram target; keyword lists are
-    # only the fallback.
-    _llm_target = None
-    _uc = None
-    try:
-        from common.session_keys import UNIFIED_CLASSIFICATION
-        _uc = session.get(UNIFIED_CLASSIFICATION)
-        _llm_target = getattr(_uc, "target_diagram_type", None) if _uc is not None else None
-    except Exception:
-        _llm_target = None
+    """Plan the request from the classifier's verdict and dispatch each operation.
+
+    ``use_verdict=False`` is for a request that is not the message the cached
+    verdict classified (a stashed rebuild prompt): its plan is the default one.
+    """
+    from common.session_keys import UNIFIED_CLASSIFICATION
+
+    _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
+    _targets = [
+        target for target in
+        [getattr(_uc, "target_diagram_type", None), *(getattr(_uc, "also_diagram_types", None) or [])]
+        if target
+    ]
     _app_target = current_target(session, request) or {}
     operations = plan_assistant_operations(
         request=request,
         default_mode=default_mode,
-        matched_intent=matched_intent,
-        llm_predict=ctx.gpt_predict_json,
-        llm_target_type=_llm_target,
+        targets=_targets,
+        then_generate=getattr(_uc, "then_generate", None),
         app_target_kind=_app_target.get("kind"),
     )
 

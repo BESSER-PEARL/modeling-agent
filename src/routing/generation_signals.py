@@ -118,12 +118,6 @@ _HOSTING_RE = re.compile(
 EXPORT_FORMATS = ["json", "buml"]
 
 
-def names_export_format(message: str) -> bool:
-    """True when *message* names a format of the project export ("export it as json")."""
-    lower = (message or "").lower()
-    return any(re.search(r"\b" + fmt + r"\b", lower) for fmt in EXPORT_FORMATS)
-
-
 def is_github_save_request(message: str) -> bool:
     """True when *message* asks to save or push the project or its code to GitHub."""
     lower = (message or "").lower()

@@ -111,180 +111,57 @@ class TestClassifyMessage:
         assert result.generation_route == "smart"
         assert result.refined_instructions == "do something"
 
-    def test_generation_intent_without_route_demoted_to_fallback(self):
-        bad = UnifiedClassification(
-            intent="generation_intent",
-            generation_route=None,
-            reason="bug",
-        )
-        result = classify_message(
-            _make_request("do something"), llm_provider=_FakeProvider(bad),
-        )
-        assert result.intent == "fallback_intent"
-
-    def test_unsupported_language_c_forced_to_smart(self):
-        # The LLM maps "c classes" to deterministic/java (no C generator exists);
-        # the guard must force the smart / from-scratch route instead.
-        bad = UnifiedClassification(
-            intent="generation_intent",
-            generation_route="deterministic",
-            generator_type="java",
-            reason="llm picked java for c",
-        )
-        result = classify_message(
-            _make_request("generate now a c classes from my spec"),
-            llm_provider=_FakeProvider(bad),
-        )
-        assert result.generation_route == "smart"
-        assert result.generator_type is None
-        assert (result.refined_instructions or "").strip()
-
-    def test_unsupported_language_cpp_forced_to_smart(self):
-        # "c++ classes" was mapped to deterministic/python — force smart.
-        bad = UnifiedClassification(
-            intent="generation_intent",
-            generation_route="deterministic",
-            generator_type="python",
-            reason="llm picked python for c++",
-        )
-        result = classify_message(
-            _make_request("generate c++ classes from my specs"),
-            llm_provider=_FakeProvider(bad),
-        )
-        assert result.generation_route == "smart"
-        assert result.generator_type is None
-
-    @pytest.mark.parametrize("message, generator", [
-        ("Generate the Django backend for my express delivery app", "django"),
-        ("generate SQL for the spring festival tickets", "sql"),
-        ("Generate python classes for my ruby and crystal jewellery shop", "python"),
-        ("Generate a JSON schema for the data of my Flutter app", "jsonschema"),
-        ("Generate the JSON Schema for my Express API payloads", "jsonschema"),
-        ("Generate SQL Alchemy models for my Kotlin service", "sqlalchemy"),
-        ("Generate JSON schemas for the data of my Flutter app", "jsonschema"),
-        ("Generate a BESSER agent for my Kotlin service", "agent"),
-        ("Generate the Qiskit code for my Rust host", "qiskit"),
+    @pytest.mark.parametrize("fields, route", [
+        ({"generator_type": "django"}, "deterministic"),
+        ({"refined_instructions": "Build a Rails 7 app."}, "smart"),
+        ({}, "deterministic"),
     ])
-    def test_a_generator_the_user_names_is_not_overridden_by_a_domain_word(self, message, generator):
-        """Stack names that were the app's domain words sent an explicit request
-        for a built-in generator to the paid from-scratch route."""
-        good = UnifiedClassification(
-            intent="generation_intent", generation_route="deterministic",
-            generator_type=generator, reason="named generator",
-        )
-        result = classify_message(_make_request(message), llm_provider=_FakeProvider(good))
-        assert (result.generation_route, result.generator_type) == ("deterministic", generator)
+    def test_a_missing_route_follows_from_the_filled_fields(self, fields, route):
+        """A generation verdict without generation_route is completed from the
+        fields the model did fill, never demoted to fallback."""
+        verdict = UnifiedClassification(intent="generation_intent", reason="no route", **fields)
+        result = classify_message(_make_request("do something"), llm_provider=_FakeProvider(verdict))
+        assert (result.intent, result.generation_route) == ("generation_intent", route)
+        assert result.generator_type == fields.get("generator_type")
 
-    @pytest.mark.parametrize("message, generator", [
-        ("Generate a Spring Boot backend for my library", "backend"),
-        ("Build a REST API with Express for my shop", "rest_api"),
-        ("create a web app with Angular", "web_app"),
-        ("build the backend in C#", "backend"),
-        ("generate the database layer in Kotlin", "sql"),
-        ("Create a Laravel app with a MySQL database", "sql"),
-        ("Generate a PostgreSQL database for my Rails app", "sql"),
-        ("build a Flutter app with a local database", "sql"),
-        ("Generate agents for my Kotlin service", "agent"),
-        ("Generate the quantum code in Q# for my Rust host", "qiskit"),
+    @pytest.mark.parametrize("message, fields", [
+        # Each message tripped a deleted text guard that rerouted the verdict.
+        ("how do I try the membership app?",
+         {"intent": "modeling_help_intent"}),
+        ("generate a rest api for Express Couriers",
+         {"intent": "generation_intent", "generation_route": "deterministic", "generator_type": "rest_api"}),
+        ("generate c++ classes from my specs",
+         {"intent": "generation_intent", "generation_route": "deterministic", "generator_type": "python"}),
+        ("create a smart data platform for my sensors",
+         {"intent": "generation_intent", "generation_route": "smart", "refined_instructions": "A sensor platform."}),
+        ("deploy this model",
+         {"intent": "generation_intent", "generation_route": "deterministic", "generator_type": "export"}),
+        ("save it to github",
+         {"intent": "generation_intent", "generation_route": "deterministic", "generator_type": "deploy"}),
+        ("create a class diagram like github.com/x/y and continue",
+         {"intent": "create_complete_system_intent", "target_diagram_type": "ClassDiagram"}),
+        ("continue from github.com/x/y",
+         {"intent": "fallback_intent"}),
+        ("I want a todo app",
+         {"intent": "create_complete_system_intent", "target_diagram_type": "GUINoCodeDiagram",
+          "model_disposition": "new_from_scratch"}),
+        ("generate the gui",
+         {"intent": "generation_intent", "generation_route": "deterministic", "generator_type": "web_app"}),
+        ("add a reports page",
+         {"intent": "generation_intent", "generation_route": "smart", "refined_instructions": "Add a reports page."}),
+        ("no, a native android app instead",
+         {"intent": "decline_intent", "target_kind": "other", "target_description": "native Android app"}),
     ])
-    def test_naming_a_kind_of_output_does_not_name_its_stack(self, message, generator):
-        """'a backend' or 'a web app' names what to build, not a built-in
-        generator: the stack the user names still wins over the nearest built-in."""
-        bad = UnifiedClassification(
-            intent="generation_intent", generation_route="deterministic",
-            generator_type=generator, reason="nearest built-in",
-        )
-        result = classify_message(_make_request(message), llm_provider=_FakeProvider(bad))
-        assert (result.generation_route, result.generator_type) == ("smart", None)
-
-    def test_a_generator_the_user_did_not_name_is_still_overridden(self):
-        bad = UnifiedClassification(
-            intent="generation_intent", generation_route="deterministic",
-            generator_type="java", reason="llm picked java",
-        )
-        result = classify_message(_make_request("generate kotlin classes"), llm_provider=_FakeProvider(bad))
-        assert (result.generation_route, result.generator_type) == ("smart", None)
-
-    def test_supported_language_java_left_deterministic(self):
-        # Java IS a BESSER generator — the guard must not hijack it.
-        good = UnifiedClassification(
-            intent="generation_intent",
-            generation_route="deterministic",
-            generator_type="java",
-            reason="java is supported",
-        )
-        result = classify_message(
-            _make_request("generate java classes"),
-            llm_provider=_FakeProvider(good),
-        )
-        assert result.generation_route == "deterministic"
-        assert result.generator_type == "java"
-
-    def test_model_x_from_scratch_retargets_to_class_diagram(self):
-        # Bug: "model a library system" on the GUI tab classifies as
-        # create_complete_system with target=GUINoCodeDiagram (inheriting the
-        # active tab) and jumps to the "how should I build your screens?"
-        # prompt. A from-scratch "model X" with no GUI/app vocabulary must
-        # build the data model (ClassDiagram) first.
-        gui = UnifiedClassification(
-            intent="create_complete_system_intent",
-            target_diagram_type="GUINoCodeDiagram",
-            model_disposition="new_from_scratch",
-            reason="llm inherited the active GUI tab",
-        )
-        result = classify_message(
-            _make_request("model a library system"),
-            llm_provider=_FakeProvider(gui),
-        )
-        assert result.intent == "create_complete_system_intent"
-        assert result.target_diagram_type == "ClassDiagram"
-
-    def test_app_request_builds_data_model_first(self):
-        # Regression: a from-scratch APPLICATION request ("todo app",
-        # "webapp", "dashboard", "a system to track X") was jumping straight to
-        # AI-generated screens on an empty data model — no specs, no class
-        # diagram, and no deterministic-vs-AI choice. An application is
-        # data-first: build the ClassDiagram (the specs) first; screens come as
-        # an explicit next step.
-        for msg in (
-            "I want a todo app",
-            "build me a library webapp",
-            "a dashboard to track my expenses",
-            "something cool to track my friends on google",
-            "create an application for managing orders",
-        ):
-            gui = UnifiedClassification(
-                intent="create_complete_system_intent",
-                target_diagram_type="GUINoCodeDiagram",
-                model_disposition="new_from_scratch",
-                generation_route="smart",
-                generator_type="web_app",
-                reason="llm read 'app' as screens",
-            )
-            result = classify_message(
-                _make_request(msg), llm_provider=_FakeProvider(gui),
-            )
-            assert result.target_diagram_type == "ClassDiagram", msg
-            assert result.intent == "create_complete_system_intent", msg
-
-    def test_explicit_screen_request_stays_gui(self):
-        # Only an EXPLICIT screen/GUI/UI/pages request goes straight to the GUI
-        # diagram — the user actually asked for screens, not a data model.
-        for msg in ("create screens for the library",
-                    "design the GUI for my app",
-                    "build the UI",
-                    "add pages for the user profile",
-                    "make a wireframe of the dashboard"):
-            gui = UnifiedClassification(
-                intent="create_complete_system_intent",
-                target_diagram_type="GUINoCodeDiagram",
-                model_disposition="new_from_scratch",
-                reason="explicit screens/gui",
-            )
-            result = classify_message(
-                _make_request(msg), llm_provider=_FakeProvider(gui),
-            )
-            assert result.target_diagram_type == "GUINoCodeDiagram", msg
+    def test_the_verdict_is_final_whatever_the_message_says(self, message, fields):
+        """_post_validate never re-reads the user's words: every routing field
+        comes back exactly as the classifier set it."""
+        verdict = UnifiedClassification(reason="classifier verdict", **fields)
+        before = verdict.model_dump()
+        result = classify_message(_make_request(message), llm_provider=_FakeProvider(verdict))
+        after = result.model_dump()
+        for key in ("intent", "generation_route", "generator_type", "target_diagram_type",
+                    "model_disposition", "pending_flow_action", "target_kind", "refined_instructions"):
+            assert after[key] == before[key], key
 
     def test_every_intent_name_accepted_by_schema(self):
         intents = [
@@ -423,8 +300,9 @@ class TestSchemaContracts:
         for v in ("lineage", "coverage", "timeline", None):
             cls = UnifiedClassification(intent="traceability_question_intent", trace_view=v, reason="test")
             assert cls.trace_view == v
-        with pytest.raises(ValueError):
-            UnifiedClassification(intent="traceability_question_intent", trace_view="graph", reason="test")
+        # An unknown view is read as no view; the verdict survives.
+        assert UnifiedClassification(
+            intent="traceability_question_intent", trace_view="graph", reason="test").trace_view is None
 
     @pytest.mark.parametrize("field", ["start_over", "states_requirements", "needs_clarification", "provider"])
     def test_a_null_flag_keeps_the_verdict(self, field):
@@ -440,6 +318,60 @@ class TestSchemaContracts:
         result = classify_message(_make_request("build a library app"), llm_provider=_JsonModeProvider())
         assert (result.intent, result.generation_route) == ("generation_intent", "smart")
         assert getattr(result, field) == UnifiedClassification.model_fields[field].default
+
+
+    def test_null_also_diagram_types_reads_as_empty(self):
+        """A JSON-mode answer with "also_diagram_types": null keeps its verdict
+        and reads as no further diagrams, so callers can iterate it."""
+        class _JsonModeProvider:
+            def parse(self, *, messages, schema, temperature, max_tokens):
+                return validate_llm_json(schema, json.dumps({
+                    "intent": "create_complete_system_intent", "target_diagram_type": "ClassDiagram",
+                    "also_diagram_types": None, "then_generate": None, "reason": "r",
+                }))
+
+        result = classify_message(_make_request("model a library"), llm_provider=_JsonModeProvider())
+        assert (result.intent, result.target_diagram_type) == ("create_complete_system_intent", "ClassDiagram")
+        assert result.also_diagram_types == []
+        assert result.then_generate is None
+
+    def test_an_invented_value_in_an_optional_field_keeps_the_verdict(self):
+        """Scoreboard run, 2026-11-30 (Claude Haiku, JSON mode): 'keep what i
+        have and add the new stuff' at the replace question came back with
+        model_disposition='keep_existing', and a smart request with
+        generator_type='spec_driven'. Each lost its whole verdict to a
+        validation error, so the answer to the open question was dropped."""
+        class _JsonModeProvider:
+            def parse(self, *, messages, schema, temperature, max_tokens):
+                return validate_llm_json(schema, json.dumps({
+                    "intent": "generation_intent", "generation_route": "smart",
+                    "generator_type": "spec_driven", "model_disposition": "keep_existing",
+                    "pending_flow_action": "answer", "pending_flow_answer": "keep", "reason": "r",
+                }))
+
+        result = classify_message(_make_request("keep what i have"), llm_provider=_JsonModeProvider())
+        assert (result.intent, result.generation_route) == ("generation_intent", "smart")
+        assert (result.generator_type, result.model_disposition) == (None, None)
+        assert (result.pending_flow_action, result.pending_flow_answer) == ("answer", "keep")
+
+    def test_an_unknown_intent_is_still_an_error(self):
+        """The intent decides the state: a verdict without a valid one is no verdict."""
+        with pytest.raises(ValueError):
+            UnifiedClassification.model_validate({"intent": "invented_intent", "reason": "r"})
+
+    def test_a_multi_diagram_verdict_with_a_follow_up_generator(self):
+        verdict = UnifiedClassification(
+            intent="create_complete_system_intent", target_diagram_type="ClassDiagram",
+            also_diagram_types=["StateMachineDiagram", "GUINoCodeDiagram"], then_generate="django",
+            reason="model, then generate",
+        )
+        assert verdict.also_diagram_types == ["StateMachineDiagram", "GUINoCodeDiagram"]
+        assert verdict.then_generate == "django"
+        # Unknown values never reach the planner: a list keeps its known items.
+        loose = UnifiedClassification(
+            intent="create_complete_system_intent", also_diagram_types=["Sketch", "BPMN"],
+            then_generate="rails", reason="r")
+        assert (loose.also_diagram_types, loose.then_generate) == (["BPMN"], None)
 
 
 class _RecordingProvider:
@@ -495,6 +427,39 @@ def test_bpmn_workspace_context_reaches_classifier():
     assert "Approve Request" in provider.messages[1]["content"]
 
 
+
+def _gui_page(name, components):
+    return {"name": name, "frames": [{"component": {"components": components}}]}
+
+
+def test_gui_pages_reach_the_classifier_and_an_empty_default_page_does_not():
+    """The GUI model holds pages, not elements: the workspace summary counts
+    the pages that have components, so the classifier can tell screens exist."""
+    request = _make_request("add a statistics page")
+    request.context.project_snapshot = {"diagrams": {"GUINoCodeDiagram": [{"model": {"pages": [
+        _gui_page("Home", [{"type": "text"}]),
+        _gui_page("Members", [{"type": "table"}]),
+        _gui_page("Page 1", []),
+    ]}}]}}
+    provider = _RecordingProvider(UnifiedClassification(intent="modify_model_intent", reason="r"))
+
+    classify_message(request, provider)
+
+    lines = provider.messages[1]["content"].splitlines()
+    assert "- GUINoCodeDiagram: 2 GUI page(s) (Home, Members)" in lines
+
+
+def test_a_gui_model_with_only_the_default_page_is_not_present():
+    request = _make_request("design the screens")
+    request.context.project_snapshot = {"diagrams": {"GUINoCodeDiagram": [{"model": {"pages": [
+        _gui_page("Page 1", []),
+    ]}}]}}
+    provider = _RecordingProvider(UnifiedClassification(intent="create_complete_system_intent", reason="r"))
+
+    classify_message(request, provider)
+
+    assert "- GUINoCodeDiagram: not present" in provider.messages[1]["content"].splitlines()
+
 TRACE_INTENT = "traceability_question_intent"
 
 
@@ -512,10 +477,10 @@ class TestTraceabilityQuestionVerdicts:
         assert result.trace_view == view
 
     @pytest.mark.parametrize("trace_view", ["graph", "LINEAGE", "", " lineage"])
-    def test_an_off_schema_trace_view_fails_the_parse_and_falls_back(self, trace_view):
+    def test_an_off_schema_trace_view_never_reaches_the_reply(self, trace_view):
         # The provider validates the model's JSON into the schema (as
-        # LLMProvider.parse does in JSON mode); an unknown view fails that
-        # validation and classify_message returns its safe fallback.
+        # LLMProvider.parse does in JSON mode); an unknown view is read as no
+        # view, and the question is still answered from the trace.
         class _JsonModeProvider:
             def parse(self, *, messages, schema, temperature, max_tokens):
                 return validate_llm_json(schema, json.dumps(
@@ -524,8 +489,7 @@ class TestTraceabilityQuestionVerdicts:
         result = classify_message(
             _make_request("which code came from Book?"), llm_provider=_JsonModeProvider(),
         )
-        assert result.intent == "fallback_intent"
-        assert result.reason.startswith("[classifier-error]")
+        assert result.intent == TRACE_INTENT
         assert result.trace_view is None
 
     @pytest.mark.parametrize("trace_digest,line", [
@@ -557,44 +521,8 @@ class TestTraceabilityQuestionVerdicts:
 
 
 class TestSmartGenFollowUpRouting:
-    """Guardrails for the smart-gen feature-follow-up routing fix.
-
-    After a smart / Spec-Driven generation, a follow-up like 'add a
-    authentification system to it' must route to generation_intent
-    (smart), not modify_model_intent (which used to add a class to the
-    diagram). These are deterministic checks on the prompt content and on
-    a mocked-classification pass-through (the routing decision itself is
-    LLM-based and not unit-testable here).
-    """
-
-    def test_system_prompt_documents_smart_gen_followup(self):
-        prompt = SYSTEM_PROMPT
-        # The dedicated rule block exists...
-        assert "SMART-GEN FOLLOW-UP" in prompt
-        # ...names the recency cues the classifier sees in history...
-        assert "Spec-Driven Agent" in prompt
-        assert "[smart-generation outcome]" in prompt
-        # ...pins the intended routing target...
-        assert "generation_route='smart'" in prompt
-        assert "reuse_for_generation" in prompt
-        # ...and calls out the exact production bug (UserAccountSystem class).
-        assert "UserAccountSystem" in prompt
-
-    def test_prompt_excludes_bare_builtins_from_smart_followup(self):
-        """A bare 'generate a rest api' must stay deterministic even right
-        after a smart run — the recency signal was pulling it to the smart
-        route (flip-flop: smart/deterministic/smart on three sends)."""
-        prompt = SYSTEM_PROMPT
-        assert "NAMES a BESSER built-in generator" in prompt
-        assert "even minutes after a smart run" in prompt
-        assert "NOT a follow-up to the smart app" in prompt
-
-    def test_prompt_keeps_genuine_model_edits_on_modify(self):
-        # The discriminator examples for real model edits must survive so
-        # 'add a Payment class' etc. stay on modify_model_intent.
-        prompt = SYSTEM_PROMPT
-        assert "add a Payment class" in prompt
-        assert "stays modify_model_intent EVEN right" in prompt
+    """After a smart (Spec-Driven) run, the classifier sees the run's outcome
+    in history, and a smart follow-up verdict passes through unchanged."""
 
     def test_recent_smart_gen_history_reaches_classifier(self):
         history = [

@@ -3,20 +3,14 @@ a ``trigger_github_import`` action (the frontend calls the backend import
 endpoint, loads the project, and arms the modify machinery — the agent only
 detects the intent and extracts owner/repo/branch).
 
-Two deterministic guards under test:
-  * codegen.generation_handler — extraction + the terminal payload, placed
-    BEFORE sub-route dispatch in handle_generation_request;
-  * unified_classifier._post_validate — reroutes a github-continuation
-    message that the LLM parked in fallback/modify back to
-    generation_intent so it reaches the handler guard at all.
+Under test: codegen.generation_handler — extraction + the terminal payload,
+placed BEFORE sub-route dispatch in handle_generation_request. Getting the
+message to the generation state is the classifier's verdict.
 """
-
-import pytest
 
 from codegen.generation_handler import handle_generation_request
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing.generation_signals import _extract_github_reference
-from routing.unified_classifier import UnifiedClassification, _post_validate
 
 from tests.conftest import FakeSession
 from common import pending_dialogs
@@ -189,69 +183,3 @@ class TestGithubImportGuard:
             session, _make_request("generate django code"),
         )
         assert result["action"] != "trigger_github_import"
-
-
-# ---------------------------------------------------------------------------
-# unified_classifier._post_validate — classifier-side reroute
-# ---------------------------------------------------------------------------
-
-def _uc(intent, **kw):
-    return UnifiedClassification(intent=intent, reason="test", **kw)
-
-
-class TestGithubContinuationReroute:
-    @pytest.mark.parametrize("wrong_intent", [
-        "fallback_intent",
-        "modify_model_intent",
-        "modeling_help_intent",
-    ])
-    def test_misrouted_continuation_reroutes_to_generation(self, wrong_intent):
-        out = _post_validate(
-            _uc(wrong_intent), "continue from github.com/armen/hotel-app",
-        )
-        assert out.intent == "generation_intent"
-        assert out.pending_flow_action == "new_request"
-
-    def test_french_continuation_reroutes(self):
-        out = _post_validate(
-            _uc("fallback_intent"),
-            "reprends depuis mon repo github.com/armen/hotel-app",
-        )
-        assert out.intent == "generation_intent"
-        assert out.pending_flow_action == "new_request"
-
-    def test_bare_repo_continuation_reroutes(self):
-        out = _post_validate(
-            _uc("modify_model_intent"),
-            "load my previous generation from my repo armen/hotel-app",
-        )
-        assert out.intent == "generation_intent"
-
-    def test_url_without_continuation_verb_keeps_classified_intent(self):
-        """A URL used as a design reference is NOT a continuation — the
-        reroute must not hijack a legitimate create."""
-        out = _post_validate(
-            _uc("create_complete_system_intent"),
-            "create a class diagram like the one in github.com/armen/hotel-app",
-        )
-        assert out.intent == "create_complete_system_intent"
-
-    def test_plain_modify_untouched(self):
-        out = _post_validate(
-            _uc("modify_model_intent"), "add a Payment class",
-        )
-        assert out.intent == "modify_model_intent"
-
-    def test_generation_verdict_passes_through_unchanged(self):
-        """Already generation_intent → the handler guard takes it from
-        there; the reroute must not rewrite the verdict."""
-        out = _post_validate(
-            _uc(
-                "generation_intent",
-                generation_route="deterministic",
-                generator_type="django",
-            ),
-            "continue from github.com/armen/hotel-app",
-        )
-        assert out.intent == "generation_intent"
-        assert out.generator_type == "django"

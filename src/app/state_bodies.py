@@ -52,7 +52,7 @@ from codegen.generation_handler import (
     handle_generation_request,
     should_route_to_generation,
 )
-from orchestrator import determine_target_diagram_type
+from orchestrator import default_diagram_type
 from prompts import describe_model as describe_prompts
 from prompts import fallback as fallback_prompts
 from prompts import modeling_help as help_prompts
@@ -463,8 +463,6 @@ _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 # state's empty-message prompt.
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
-    "outage_decline": ("Outage net: decline phrase — acknowledging", _DECLINE_ACK),
-    "outage_artifact": ("Outage net: non-software artifact — redirecting", _OUT_OF_SCOPE_REDIRECT),
     "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
     "self_contradictory": ("Self-contradictory create — asking what to include", _CONTRADICTORY_CREATE_CLARIFY),
     "too_vague": ("Create request too vague to model — asking for a domain", None),
@@ -500,10 +498,23 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         reply_message(session, empty_msg)
         return
 
-    # Deterministic guards (routing/guards.py): injection input, the
-    # classifier-outage net, and self-contradictory or contentless creates are
-    # answered in prose instead of being modeled.
-    _guard = guards.modeling_guard(request.message, intent_name, _uc)
+    # A message with no verdict (the classifier failed or found no fit) lands
+    # here as this state's fallback. Building or editing a model on a guess is
+    # never right: answer it instead.
+    # An injection attempt keeps its fixed decline: its text never reaches an LLM reply.
+    if getattr(_uc, "intent", None) == "fallback_intent" and not guards.is_non_modeling(request.message):
+        logger.info("[Modeling] No verdict for this message: answering, not modeling")
+        _quick = _check_quick_response(request.message)
+        if _quick:
+            reply_message(session, _quick)
+        else:
+            _fallback_llm_reply(session, request.message)
+        return
+
+    # Deterministic guards (routing/guards.py): injection input and
+    # self-contradictory or contentless creates are answered in prose instead
+    # of being modeled.
+    _guard = guards.modeling_guard(request.message, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
@@ -575,7 +586,11 @@ def modeling_help_body(session: Session):
         reply_message(session, quick)
         return
 
-    diagram_type = determine_target_diagram_type(request, last_intent='modeling_help_intent')
+    # The diagram the question is about: the classifier's, else the open one.
+    diagram_type = (
+        getattr(session.get(UNIFIED_CLASSIFICATION), "target_diagram_type", None)
+        or default_diagram_type(request)
+    )
     diagram_info = get_diagram_type_info(diagram_type)
 
     # Build context-aware help prompt depending on the diagram type
@@ -913,28 +928,6 @@ def generation_body(session: Session):
 
     session.set(LAST_MATCHED_INTENT, GENERATION_INTENT_NAME)
 
-    # If the request mixes modeling + generation ("create a class diagram and generate Django"),
-    # route through the modeling pipeline first — the orchestrator builds the model and then
-    # PAUSES for the user's go-ahead before generating (see execution/planning.py).
-    if guards.is_mixed_modeling_and_generation(request.message or ""):
-        logger.info("[GenerationBody] Mixed request detected — routing through modeling pipeline")
-        reply_message(
-            session,
-            "I'll **create the diagram first** — once it's ready, you can review it "
-            "or tell me to continue with **code generation**.",
-        )
-        try:
-            execute_planned_operations(
-                session=session,
-                request=request,
-                default_mode="complete_system",
-                matched_intent=GENERATION_INTENT_NAME,
-            )
-        except Exception as error:
-            logger.error(f"❌ Error in mixed request routing: {error}", exc_info=True)
-            reply_message(session, "Something went wrong while processing your multi-step request.")
-        return
-
     try:
         response_payload = handle_generation_request(session, request)
     except UserMessageTooLong as error:
@@ -1058,8 +1051,7 @@ def _uml_llm_reply(session: Session, prompt: str, *, note: str = "") -> None:
 def decline_body(session: Session):
     """The user declined / opted out (decline_intent) — acknowledge and build
     nothing. Detection is the unified classifier's (it handles novel phrasings
-    like "nah I'm good"); _modeling_state_body keeps only a classifier-OUTAGE
-    net for the bare phrases."""
+    like "nah I'm good")."""
     request = _common_preamble(session)
     if request is None:
         return
