@@ -722,35 +722,6 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         }
 
     # ------------------------------------------------------------------
-    # Fallbacks
-    # ------------------------------------------------------------------
-
-    def _fallback_system_spec(self) -> Dict[str, Any]:
-        """A minimal but metamodel-faithful starter: User -> Personal_Information."""
-        reference = self._reference()
-        elements = reference.get("elements", {})
-        classes, _ = self._extract_reference_catalog(reference)
-        seed = self._empty_box("Personal_Information", classes, elements)
-        profiles, links = self._assemble_structure([seed], classes, elements)
-        return {"systemName": "UserProfile", "profiles": profiles, "links": links}
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        return self.generate_fallback_system()
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        spec = self._fallback_system_spec()
-        self.apply_system_layout(spec)
-        return inject_complete_system(
-            spec,
-            DIAGRAM_TYPE,
-            (
-                "I created a starter user profile. Describe your target user in more detail "
-                "(e.g. *'a teenager who speaks Spanish at B2 and is studying engineering'*) "
-                "and I'll build a richer profile!"
-            ),
-        )
-
-    # ------------------------------------------------------------------
     # Message builders
     # ------------------------------------------------------------------
 

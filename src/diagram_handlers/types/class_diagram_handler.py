@@ -2634,52 +2634,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             f"{partial_result_reason(failure)}, so I created {built}. {offer}"
         )
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Generate a fallback class when AI generation fails"""
-        class_name = self.extract_name_from_request(request, "NewClass")
-
-        fallback_spec = {
-            "className": class_name,
-            "attributes": [
-                {"name": "name", "type": "String", "visibility": "private"}
-            ],
-            "methods": []
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_single_layout(fallback_spec)
-
-        return inject_element(
-            fallback_spec,
-            self.get_diagram_type(),
-            f"I created a starter **{class_name}** class with some default attributes. Feel free to describe it in more detail and I'll refine it!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Generate a fallback system"""
-        fallback_system = {
-            "systemName": "BasicSystem",
-            "classes": [
-                {
-                    "className": "Entity",
-                    "attributes": [
-                        {"name": "name", "type": "String", "visibility": "public"}
-                    ],
-                    "methods": []
-                }
-            ],
-            "relationships": []
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_system_layout(fallback_system)
-
-        return inject_complete_system(
-            fallback_system,
-            self.get_diagram_type(),
-            "I created a starter diagram with a basic **Entity** class. Describe your system in more detail (e.g. *'Create a library with books, authors, and members'*) and I'll build a richer model!",
-        )
-    
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
@@ -4547,4 +4501,3 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         spec[key] = el[key]
                 attrs.append(spec)
         return attrs, methods, class_id
-

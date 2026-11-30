@@ -59,31 +59,6 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
             f"Created a starter **{name}** component. Describe the full architecture and I'll build it out!",
         )
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        fallback = {
-            "systemName": "BasicSystem",
-            "subsystems": [
-                {"id": "backend", "name": "Backend", "owner": None, "stereotype": "subsystem"},
-                {"id": "frontend", "name": "Frontend", "owner": None, "stereotype": "subsystem"},
-            ],
-            "components": [
-                {"id": "api", "name": "API", "owner": "backend", "stereotype": "solution"},
-                {"id": "ui", "name": "UI", "owner": "frontend", "stereotype": "solution"},
-            ],
-            "dependencies": [
-                {"source": "ui", "target": "api", "stereotype": "uses"},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter component diagram. Describe your architecture "
-                "(e.g. *'a microservices system with user service, order service, and a database'*) "
-                "and I'll build a richer model!"
-            ),
-        )
-
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         name = spec.get("systemName") or "architecture"
         components = spec.get("components", [])

@@ -678,9 +678,6 @@ class BPMNDiagramHandler(BaseDiagramHandler):
     ) -> Dict[str, Any]:
         return self._starter_process(prepared)
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        return self._starter_process(self.extract_name_from_request(request, "Task"))
-
     def _starter_process(self, name: str) -> Dict[str, Any]:
         return inject_complete_system(
             {
@@ -697,29 +694,6 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             },
             self.get_diagram_type(),
             f"I created a starter process with a **{name}** task. Describe the full flow and I'll build it out!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        fallback = {
-            "systemName": "BasicProcess",
-            "nodes": [
-                {"id": "start", "name": "Start", "type": "startEvent"},
-                {"id": "task1", "name": "Do Work", "type": "task", "taskType": "default"},
-                {"id": "end", "name": "End", "type": "endEvent"},
-            ],
-            "flows": [
-                {"source": "start", "target": "task1", "name": ""},
-                {"source": "task1", "target": "end", "name": ""},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter process. Describe your workflow "
-                "(e.g. *'an order process: receive order, check stock, then ship "
-                "or back-order'*) and I'll build a richer model!"
-            ),
         )
 
     # ------------------------------------------------------------------

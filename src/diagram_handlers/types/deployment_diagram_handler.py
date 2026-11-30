@@ -63,35 +63,6 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
             f"Created a starter **{name}** node. Describe the full deployment topology and I'll build it out!",
         )
 
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        fallback = {
-            "systemName": "BasicDeployment",
-            "nodes": [
-                {"id": "web_server", "name": "Web Server", "stereotype": "server"},
-                {"id": "db_server", "name": "Database Server", "stereotype": "server"},
-            ],
-            "artifacts": [
-                {"id": "webapp_artifact", "name": "WebApp", "owner": "web_server"},
-                {"id": "db_artifact", "name": "PostgresDB", "owner": "db_server"},
-            ],
-            "deployComponents": [
-                {"id": "web_comp", "name": "WebApp", "stereotype": "solution", "manifestedBy": "webapp_artifact"},
-                {"id": "db_comp", "name": "PostgresDB", "stereotype": "db", "manifestedBy": "db_artifact"},
-            ],
-            "dependencies": [
-                {"source": "webapp_artifact", "target": "db_artifact", "name": "JDBC"},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter deployment diagram. Describe your infrastructure "
-                "(e.g. *'a three-tier deployment with load balancer, app servers, and database cluster'*) "
-                "and I'll build a richer model!"
-            ),
-        )
-
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         name = spec.get("systemName") or "deployment"
         nodes = spec.get("nodes", [])

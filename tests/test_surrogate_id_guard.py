@@ -247,18 +247,6 @@ class TestAnIdInUse:
         assert "I also added the rule you stated" in result["message"]
 
 
-class TestStarterClasses:
-    def test_fallback_class_has_no_id(self, handler):
-        spec = handler.generate_fallback_element("create a Product class")["element"]
-        assert "id" not in [a["name"] for a in spec["attributes"]]
-        assert spec["attributes"]
-
-    def test_fallback_system_has_no_id(self, handler):
-        classes = handler.generate_fallback_system()["systemSpec"]["classes"]
-        assert all(a["name"] != "id" for c in classes for a in c["attributes"])
-        assert all(c["attributes"] for c in classes)
-
-
 class TestPrompts:
     def test_single_class_examples_do_not_show_an_id(self):
         assert "→ id," not in class_prompts.SYSTEM_PROMPT

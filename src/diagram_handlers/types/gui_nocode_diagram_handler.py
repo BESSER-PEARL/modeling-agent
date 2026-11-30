@@ -4410,31 +4410,3 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             parent.pop(next(i for i, c in enumerate(parent) if c is comp))
             return True
         return False
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        model = _default_gui_model()
-        model = self._append_section(
-            model,
-            "Home",
-            _content_component("New Section", "Describe your content and I will refine it."),
-        )
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            "I created a basic GUI section as a starting point. Describe what you'd like (e.g. *'Create a dashboard for shoes with a bar chart and a table'*) and I'll build it!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        model = _default_gui_model()
-        model = self._append_section(
-            model,
-            "Home",
-            _hero_component("Welcome", "Start building your interface here.", "Get Started"),
-        )
-        return model_reply(
-            Action.INJECT_COMPLETE_SYSTEM,
-            self.get_diagram_type(),
-            model,
-            "I created a basic GUI with a welcome page. Describe your app's pages and features for a richer result!",
-        )

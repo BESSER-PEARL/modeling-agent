@@ -27,19 +27,6 @@ def test_deployment_modification_target_fields():
     assert t.elementName is None
 
 
-# ---------------------------------------------------------------------------
-# Fallback
-# ---------------------------------------------------------------------------
-
-def test_deployment_fallback_envelope():
-    from diagram_handlers.types.deployment_diagram_handler import DeploymentDiagramHandler
-    r = DeploymentDiagramHandler(None).generate_fallback_system()
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "DeploymentDiagram"
-    spec = r["systemSpec"]
-    assert len(spec["nodes"]) >= 1
-
-
 def test_deployment_single_element_envelope():
     from diagram_handlers.types.deployment_diagram_handler import DeploymentDiagramHandler
     r = DeploymentDiagramHandler(None).generate_single_element("ProductionServer")

@@ -62,11 +62,6 @@ Abstract Methods (must override)
      - LLM call, repair, layout and reply envelope for one element
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
      - The same for a complete diagram
-   * - ``generate_fallback_element(request) -> dict``
-     - Starter element when single-element generation crashes; must not call
-       ``generate_single_element``
-   * - ``generate_fallback_system() -> dict``
-     - Starter diagram when complete-system generation crashes
 
 Template Methods
 ~~~~~~~~~~~~~~~~
@@ -93,12 +88,12 @@ takes the entry point's arguments.
      - ``_prepare_system``, ``_build_system``
      - LLM failure: ``_system_failure_reply`` (``_SYSTEM_FAILURE_MESSAGE``,
        ``_LLM_FAILURE_CODE``); other exception: ``_system_crash_reply``
-       (``generate_fallback_system()``)
+       (``_SYSTEM_CRASH_MESSAGE``, ``generation_error``; nothing is applied)
    * - ``generate_single_element(request, model, **kw)``
      - ``_prepare_single_element``, ``_build_single_element``
      - LLM failure: ``_single_failure_reply`` (``_SINGLE_FAILURE_MESSAGE``,
        ``_LLM_FAILURE_CODE``); other exception: ``_single_crash_reply``
-       (``generate_fallback_element(request)``)
+       (``_SINGLE_CRASH_MESSAGE``, ``generation_error``; nothing is applied)
    * - ``generate_modification(request, model, **kw)``
      - ``_prepare_modification``, ``_build_modification``
      - LLM failure: ``_modification_failure_reply`` (``_MODIFY_FAILURE_MESSAGE``,
@@ -918,10 +913,9 @@ discoverability.
    complete-system spec, modification actions) and export them from
    ``src/schemas/__init__.py``.
 2. **Handler** — add ``src/diagram_handlers/types/<type>_diagram_handler.py``
-   extending ``BaseDiagramHandler`` and implementing the 6 abstract methods:
-   ``get_diagram_type``, ``get_system_prompt``, ``_build_single_element``,
-   ``_build_system``, ``generate_fallback_element`` and
-   ``generate_fallback_system``, with the ``_prepare_*`` hooks for the work
+   extending ``BaseDiagramHandler`` and implementing the 4 abstract methods:
+   ``get_diagram_type``, ``get_system_prompt``, ``_build_single_element`` and
+   ``_build_system``, with the ``_prepare_*`` hooks for the work
    before the LLM call. Implement ``_build_modification`` and
    ``generate_fallback_modification`` for edits, and set the failure texts
    (``_SYSTEM_FAILURE_MESSAGE`` …, see `Template Methods`_). Build replies with

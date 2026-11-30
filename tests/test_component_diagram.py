@@ -26,20 +26,6 @@ def test_component_modification_target_fields():
     assert t.elementName is None
 
 
-# ---------------------------------------------------------------------------
-# Fallback
-# ---------------------------------------------------------------------------
-
-def test_component_fallback_envelope():
-    from diagram_handlers.types.component_diagram_handler import ComponentDiagramHandler
-    r = ComponentDiagramHandler(None).generate_fallback_system()
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "ComponentDiagram"
-    spec = r["systemSpec"]
-    assert len(spec["components"]) >= 1
-    assert len(spec["subsystems"]) >= 1
-
-
 def test_component_single_element_envelope():
     from diagram_handlers.types.component_diagram_handler import ComponentDiagramHandler
     r = ComponentDiagramHandler(None).generate_single_element("OrderService")

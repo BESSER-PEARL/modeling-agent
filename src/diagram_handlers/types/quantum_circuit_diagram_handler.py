@@ -587,34 +587,3 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             prepared[0],
             "I couldn't parse the requested modification, so the current circuit is unchanged. Try rephrasing, e.g. *'Add an X gate to qubit 1'*.",
         )
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        model = self._apply_operations(
-            _default_quantum_model(qubit_count=2),
-            [{"column": 0, "row": 0, "gate": "H"}],
-            append=False,
-        )
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            "I created a basic Hadamard gate as a starting point. Describe your circuit (e.g. *'Create a Bell state circuit'* or *'Apply H to qubit 0 then CNOT on qubits 0,1'*) for a more complex result!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        model = self._apply_operations(
-            _default_quantum_model(qubit_count=2),
-            [
-                {"column": 0, "row": 0, "gate": "H"},
-                {"column": 1, "gate": "CNOT", "controlRow": 0, "targetRow": 1},
-                {"column": 2, "row": 0, "gate": "MEASURE"},
-                {"column": 2, "row": 1, "gate": "MEASURE"},
-            ],
-            append=False,
-        )
-        return model_reply(
-            Action.INJECT_COMPLETE_SYSTEM,
-            self.get_diagram_type(),
-            model,
-            "I created a basic Bell-state circuit as a starting point. Describe your quantum algorithm in more detail for a custom circuit!",
-        )

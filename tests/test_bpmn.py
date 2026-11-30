@@ -281,13 +281,6 @@ def test_bpmn_validation_infers_lane_owner_from_neighbors():
 
 
 
-def test_bpmn_fallback_envelope():
-    from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
-    r = BPMNDiagramHandler(None).generate_fallback_system()
-    assert r["action"] == "inject_complete_system" and r["diagramType"] == "BPMN"
-    assert "nodes" in r["systemSpec"] and "flows" in r["systemSpec"]
-
-
 def test_bpmn_model_summary_named_node():
     from utilities.model_context import detailed_model_summary
     model = {

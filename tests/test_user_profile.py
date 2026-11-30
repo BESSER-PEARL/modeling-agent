@@ -311,15 +311,6 @@ def test_modification_reuses_existing_ancestor(monkeypatch):
     assert link_pairs == {("Accessibility", "disability1")}
 
 
-def test_fallback_system_envelope():
-    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
-
-    r = UserProfileDiagramHandler(None).generate_fallback_system()
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "UserDiagram"
-    assert "profiles" in r["systemSpec"]
-
-
 # ---------------------------------------------------------------------------
 # Summaries & suggestions
 # ---------------------------------------------------------------------------
