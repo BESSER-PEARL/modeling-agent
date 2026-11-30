@@ -3472,7 +3472,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         * the nameable side then gets a unique ``changes.name`` when needed
           (same ``_1``/``_2`` convention as everywhere else).
 
-        Mutates *spec* in place; silent no-op when nothing would collide.
+        Mutates *spec* in place and appends a note per renamed end to its
+        message; no-op when nothing would collide.
         """
         if not isinstance(spec, dict) or spec.get("action") != Action.MODIFY_MODEL:
             return
@@ -3502,6 +3503,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         pending: Dict[str, set] = {}
         appended: List[Dict[str, Any]] = []
+        notes: List[str] = []
 
         def _taken(cls_name: str) -> set:
             return (
@@ -3597,6 +3599,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "changes": {"roleName": new_role},
                     })
                     pending.setdefault(tgt, set()).add(new_role)
+                    notes.append(
+                        f"Renamed the existing '{fixed_end}' end of "
+                        f"{existing['source_class']}–{existing['target_class']} "
+                        f"to '{new_role}' so end names stay unique."
+                    )
                     logger.info(
                         "[ClassDiagram] Renamed existing '%s' end on '%s' to "
                         "'%s' to make room for the new association",
@@ -3621,6 +3628,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if not isinstance(mod.get("changes"), dict):
                     mod["changes"] = changes
                 changes["name"] = nameable_end
+                notes.append(
+                    f"Named the new {src}–{tgt} association '{nameable_end}' "
+                    f"so end names stay unique."
+                )
                 logger.info(
                     "[ClassDiagram] Named the new %s–%s association '%s' to "
                     "keep '%s' end names unique", src, tgt, nameable_end, src,
@@ -3632,6 +3643,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
             all_mods = mods + appended
             spec.pop("modification", None)
             spec["modifications"] = all_mods
+        if notes:
+            existing_msg = spec.get("message") or ""
+            joined = " ".join(notes)
+            spec["message"] = f"{existing_msg}\n\n{joined}".strip() if existing_msg else joined
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
         """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``."""
