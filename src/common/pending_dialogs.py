@@ -35,6 +35,9 @@ from common.session_keys import PENDING_DIALOGS
 PENDING_COMPLETE_SYSTEM = "pending_complete_system"
 # Basic CRUD pages vs AI design, asked before a GUI build.
 PENDING_GUI_CHOICE = "pending_gui_choice"
+# Set on the open screen question once the AI design has failed: from then on
+# a typed "try again" means the AI design.
+AI_DESIGN_FAILED = "ai_design_failed"
 
 # Web-app pause: set when a "create a web app" plan builds a GUI.
 # The plan's auto-generation op is STRIPPED at the source so nothing can auto-run

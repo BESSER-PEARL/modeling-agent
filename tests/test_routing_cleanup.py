@@ -23,6 +23,8 @@ from typing import get_args
 
 from unittest.mock import patch, MagicMock
 
+import pytest
+
 from app import confirmation
 from app.confirmation import handle_pending_system_confirmation
 from conversation.session_helpers import json_intent_matches
@@ -290,6 +292,39 @@ class TestVerdictPrimaryConfirmation:
         handled, executed, _ = self._run("replace", None)
         assert handled is True
         assert executed.get("_replace_existing") is True
+
+    def test_classifier_error_falls_back_to_keywords(self):
+        error = UnifiedClassification(intent="fallback_intent", reason="[classifier-error] down")
+        handled, executed, _ = self._run("keep", error)
+        assert handled is True
+        assert executed.get("_replace_existing") is False
+
+    @pytest.mark.parametrize("message, uc", [
+        ("yes, but first tell me what happens to my Book class",
+         _uc("create_complete_system_intent", "answer", "other_answer")),
+        ("can I start fresh later instead?",
+         _uc("create_complete_system_intent", "answer", "other_answer")),
+        ("yes", _uc("create_complete_system_intent", "answer", "confirm")),
+        ("new tab", _uc("create_complete_system_intent", "answer", "new_tab")),  # no tab left
+        ("fresh one please", _uc("create_complete_system_intent")),
+    ])
+    def test_an_unusable_verdict_asks_again(self, message, uc):
+        """'yes, but first tell me what happens to my Book class' (verdict
+        other_answer) fell to the keywords, and 'yes' replaced the model."""
+        payloads = []
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, dict(_PENDING))
+        session.set(UNIFIED_CLASSIFICATION, uc)
+        execute = MagicMock()
+        with patch.object(confirmation, "parse_assistant_request", return_value=_req(message)), \
+             patch.object(confirmation, "reply_message"), \
+             patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)), \
+             patch.object(confirmation, "execute_model_operation", execute):
+            handled = handle_pending_system_confirmation(session)
+        assert handled is True
+        assert not execute.called
+        assert [a["prompt"] for a in payloads[0]["suggestedActions"]] == ["replace", "keep"]
+        assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
 
 
 # ---------------------------------------------------------------------
@@ -616,18 +651,17 @@ class TestBareAnswerTokensNeverPivot:
         assert handled is True
         assert executed.get("_replace_existing") is True
 
-    def test_bare_confirm_is_consumed_as_replace(self):
-        handled, executed, _ = self._run_with_verdict(
-            "confirm", _uc("modify_model_intent", "answer", "confirm"))
-        assert handled is True
-        assert executed.get("_replace_existing") is True
-
-    def test_confirm_button_label_is_consumed(self):
-        handled, executed, _ = self._run_with_verdict(
-            "Confirm — apply the change",
-            _uc("modify_model_intent", "answer", "confirm"))
-        assert handled is True
-        assert executed.get("_replace_existing") is True
+    def test_bare_confirm_applies_the_destructive_edit(self):
+        session = FakeSession()
+        plan = {"action": "modify_model"}
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+            "destructive_modify": True, "precomputed_payload": plan})
+        session.set(UNIFIED_CLASSIFICATION, _uc("modify_model_intent", "answer", "confirm"))
+        payloads = []
+        with patch.object(confirmation, "parse_assistant_request", return_value=_req("confirm")), \
+             patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)):
+            assert handle_pending_system_confirmation(session) is True
+        assert payloads == [plan]
 
     def test_real_modify_pivot_still_pivots(self):
         handled, executed, session = self._run_with_verdict(

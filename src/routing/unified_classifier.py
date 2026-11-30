@@ -381,6 +381,8 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                     "Answer 'auto' = option 1, basic CRUD pages; 'llm' = "
                     "option 2, experimental AI design (custom AI-designed "
                     "screens); 'cancel' = neither."
+                    + (" The AI design just failed: 'try again' = 'llm'."
+                       if (dialog.payload or {}).get(pending_dialogs.AI_DESIGN_FAILED) else "")
                 ),
                 "valid_answers": ["auto", "llm", "cancel"],
             }

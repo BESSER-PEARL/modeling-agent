@@ -374,14 +374,13 @@ def test_a_choice_button_is_an_answer_whatever_the_classifier_says(label):
     assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
 
 
-@pytest.mark.parametrize("verdict", [None, _new_request_verdict()])
 @pytest.mark.parametrize("answer", ["try again", "Retry", "again", "Try again."])
-def test_retry_words_after_a_failed_ai_design_run_it_again(answer, verdict):
+def test_retry_words_after_a_failed_ai_design_run_it_again_without_a_verdict(answer):
     session = _open_webapp_gui_choice()
     _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, emit, payloads, _ = _answer_gui_choice(session, answer, execute, verdict=verdict)
+    handled, emit, payloads, _ = _answer_gui_choice(session, answer, execute)
     assert handled
     assert execute.called and execute.call_args.kwargs.get("_skip_gui_choice") is True
     assert all(p.get("action") != "auto_generate_gui" for p in payloads)
@@ -402,7 +401,6 @@ def _choice_made(handled, execute, payloads, messages):
     return "other"
 
 
-@pytest.mark.parametrize("verdict", [_new_request_verdict(), None])
 @pytest.mark.parametrize("after_failed_ai_design", [False, True])
 @pytest.mark.parametrize("message, expected", [
     ("Experimental AI design please", "llm"),
@@ -419,28 +417,81 @@ def _choice_made(handled, execute, payloads, messages):
     ("cancel", "cancel"),
     ("never mind", "cancel"),
 ])
-def test_a_short_answer_is_an_answer_whatever_the_classifier_says(
-    message, expected, after_failed_ai_design, verdict,
-):
+def test_a_short_answer_is_an_answer_without_a_verdict(message, expected, after_failed_ai_design):
     session = _open_webapp_gui_choice()
     if after_failed_ai_design:
         _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute)
     assert _choice_made(handled, execute, payloads, messages) == expected
     assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
 
 
-@pytest.mark.parametrize("verdict", [_new_request_verdict(), None])
 @pytest.mark.parametrize("message", ["try again please", "retry the AI design"])
-def test_a_short_retry_after_a_failed_ai_design_runs_it_again(message, verdict):
+def test_a_short_retry_after_a_failed_ai_design_runs_it_again_without_a_verdict(message):
     session = _open_webapp_gui_choice()
     _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute)
     assert _choice_made(handled, execute, payloads, messages) == "llm"
+
+
+def test_the_classifier_is_told_that_try_again_means_the_ai_design_after_a_failure():
+    """With a verdict the retry keywords no longer decide, so the question the
+    classifier is shown must say what 'try again' means after a failed AI design."""
+    from routing.unified_classifier import _pending_flow_context
+
+    session = _open_webapp_gui_choice()
+    assert "try again" not in _pending_flow_context(session)["question"]
+    _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
+    assert "'try again' = 'llm'" in _pending_flow_context(session)["question"]
+
+
+def _answer_verdict(answer, intent="create_complete_system_intent"):
+    return SimpleNamespace(pending_flow_action="answer", pending_flow_answer=answer, intent=intent)
+
+
+@pytest.mark.parametrize("message, verdict", [
+    ("default currency euro", _new_request_verdict()),
+    ("2 more pages please", _new_request_verdict()),
+    ("crud", _new_request_verdict()),
+])
+def test_a_new_request_verdict_leaves_the_question_whatever_the_keywords(message, verdict):
+    """'default currency euro' (a new edit by the verdict) built Basic CRUD pages
+    and dropped the edit; '2 more pages please' ran the AI screen build."""
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    assert _choice_made(handled, execute, payloads, messages) is None
+    assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
+
+
+@pytest.mark.parametrize("verdict", [
+    _answer_verdict("other_answer"),
+    _answer_verdict("replace"),
+    SimpleNamespace(pending_flow_action=None, pending_flow_answer=None, intent="modeling_help_intent"),
+])
+def test_an_unusable_verdict_asks_the_screen_question_again(verdict):
+    """'what is ai design' (verdict other_answer) ran the AI screen build."""
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, emit, payloads, messages = _answer_gui_choice(session, "what is ai design", execute, verdict=verdict)
+    assert handled
+    assert not execute.called and not emit.called and messages == []
+    assert _choice_labels(payloads) == [["Basic CRUD pages", "Experimental AI design"]]
+    assert pending_dialogs.get(session, PENDING_GUI_CHOICE)
+    assert pending_dialogs.get(session, PENDING_WEBAPP_GENERATE)
+
+
+@pytest.mark.parametrize("answer, expected", [("auto", "auto"), ("llm", "llm"), ("cancel", "cancel")])
+def test_the_verdict_answer_decides_the_screen_question(answer, expected):
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, _emit, payloads, messages = _answer_gui_choice(
+        session, "whatever the user typed", execute, verdict=_answer_verdict(answer))
+    assert _choice_made(handled, execute, payloads, messages) == expected
 
 
 def test_retry_words_mean_nothing_before_a_failed_ai_design():
