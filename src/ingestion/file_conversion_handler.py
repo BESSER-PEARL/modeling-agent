@@ -23,10 +23,12 @@ Supported target diagram types:
 """
 
 import base64
+import codecs
 import io
 import json
 import logging
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.errors import ImagesNotSupported, ModelRefusal
 from conversation.session_helpers import user_key_reply
@@ -120,7 +122,7 @@ def detect_file_type(filename: str, content_text: Optional[str] = None) -> str:
                     first = parsed[0]
                     if isinstance(first, dict) and ("type" in first or "@type" in first):
                         return "knowledge_graph"
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # not JSON, or nested too deeply
                 pass
 
     # .json files that aren't KG could be many things
@@ -130,40 +132,23 @@ def detect_file_type(filename: str, content_text: Optional[str] = None) -> str:
     return "unknown"
 
 
-def detect_plantuml_diagram_type(content: str) -> str:
-    """Detect the target diagram type from PlantUML syntax keywords.
+_PLANTUML_CLASS = re.compile(r"^\s*(class|interface|abstract|enum)\s|<\|--|\*--", re.MULTILINE)
+_PLANTUML_STATE = re.compile(r"^\s*state\s|\[\*\]", re.MULTILINE)
+_PLANTUML_OBJECT = re.compile(r"^\s*object\s", re.MULTILINE)
 
-    Inspects the PlantUML text for diagram-type-specific keywords and returns
-    the best-fit diagram type string.
-    """
+
+def detect_plantuml_diagram_type(content: str) -> Optional[str]:
+    """The diagram type a PlantUML source declares unambiguously (class, state
+    or object declarations), or None to let the model pick among all types:
+    activity, sequence and use-case diagrams have no marker of their own."""
     lower = content.lower()
-
-    # State machine indicators (check before class — `state` keyword is specific)
-    state_keywords = ["[*]", "state ", "-->", "<<fork>>", "<<join>>", "<<choice>>"]
-    class_keywords = ["class ", "interface ", "abstract ", "enum ", "<|--", "*--", "o--"]
-    object_keywords = ["object ", ":"]
-
-    has_state = any(kw in lower for kw in state_keywords)
-    has_class = any(kw in lower for kw in class_keywords)
-    has_object = any(kw in lower for kw in object_keywords)
-
-    # If it has class keywords, it's most likely a class diagram
-    if has_class and not has_state:
+    if _PLANTUML_CLASS.search(lower):
         return "ClassDiagram"
-    # If it has state keywords but no class keywords
-    if has_state and not has_class:
+    if _PLANTUML_STATE.search(lower):
         return "StateMachineDiagram"
-    # If it has object keywords
-    if has_object and not has_class and not has_state:
+    if _PLANTUML_OBJECT.search(lower):
         return "ObjectDiagram"
-    # Both class and state → let LLM decide, but default to class
-    if has_class:
-        return "ClassDiagram"
-    if has_state:
-        return "StateMachineDiagram"
-
-    # No clear indicators — default to ClassDiagram
-    return "ClassDiagram"
+    return None
 
 
 def image_mime_type(filename: str) -> str:
@@ -174,6 +159,22 @@ def image_mime_type(filename: str) -> str:
         if dot_pos >= 0:
             ext = filename[dot_pos:].lower()
     return IMAGE_MIME_MAP.get(ext, "image/png")
+
+
+def _decode_text(raw_bytes: bytes, text_typed: bool) -> Optional[str]:
+    """The file's text: UTF-8, UTF-16 with a BOM, or, for an extension that
+    names a text format, cp1252 (Windows tools save PlantUML and XMI in it).
+    None for bytes that are not text."""
+    try:
+        return raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    if raw_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return raw_bytes.decode("utf-16")
+        except UnicodeDecodeError:
+            return None
+    return raw_bytes.decode("cp1252", errors="replace") if text_typed else None
 
 
 # ── LLM conversion prompts ────────────────────────────────────────────────────
@@ -191,7 +192,39 @@ def _build_image_prompt(
     return file_prompts.auto_detect_image_prompt(detect_mockup, _GUI_DIAGRAM_TYPE)
 
 
+def _text_prompt(source_label: str, requested_type: Optional[str], user_message: str) -> str:
+    """The requested type's conversion prompt, else the auto-detect one,
+    followed by the message the user sent with the file."""
+    if requested_type:
+        prompt = file_prompts.conversion_prompt(source_label, requested_type)
+    else:
+        prompt = file_prompts.auto_detect_prompt(source_label)
+    return prompt + file_prompts.user_instructions(user_message)
+
+
 # ── Conversion logic ──────────────────────────────────────────────────────────
+
+_MAX_TEXT_CHARS = 30_000
+
+
+def _cap_text(content: str) -> Tuple[str, List[str]]:
+    """The first ``_MAX_TEXT_CHARS`` of *content* for the prompt, and the
+    note for the reply when that is not all of it."""
+    if len(content) <= _MAX_TEXT_CHARS:
+        return content, []
+    note = f"Only the first {_MAX_TEXT_CHARS:,} of {len(content):,} characters were read."
+    return content[:_MAX_TEXT_CHARS] + "\n\n... [truncated — showing first 30KB]", [note]
+
+
+def _with_read_notes(result: Dict[str, Any], notes: List[str]) -> Dict[str, Any]:
+    """Tell the user which part of the file a converted diagram is based on."""
+    if notes and result.get("action") == Action.INJECT_COMPLETE_SYSTEM:
+        result["message"] += (
+            " " + " ".join(notes)
+            + " Split the file or attach the part you need to convert the rest."
+        )
+    return result
+
 
 def convert_file_to_diagram_spec(
     file_content_b64: str,
@@ -199,6 +232,7 @@ def convert_file_to_diagram_spec(
     llm_predict: callable,
     llm_vision_predict: Optional[callable] = None,
     target_diagram_type: Optional[str] = None,
+    user_message: str = "",
 ) -> Dict[str, Any]:
     """Convert an uploaded file to the best-fit diagram specification.
 
@@ -213,7 +247,9 @@ def convert_file_to_diagram_spec(
             for images and scanned PDFs (``LLMProvider.vision``), or None
             when no key can serve a vision call.
         target_diagram_type: The diagram type the user's message asked for,
-            if any; an image is then read as that type instead of detected.
+            if any; a type the converter can build is used instead of the
+            detected one.
+        user_message: What the user typed with the file, added to the prompt.
 
     Returns:
         A dict with action='inject_complete_system' and the system spec,
@@ -226,32 +262,34 @@ def convert_file_to_diagram_spec(
         logger.error(f"[FileConversion] Failed to decode base64 content: {e}")
         return _error_response("Could not decode the uploaded file. Please try again.")
 
-    # Attempt to decode as text for non-image files
-    content_text = None
-    try:
-        content_text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
+    content_text = _decode_text(
+        raw_bytes, detect_file_type(filename) in ("plantuml", "knowledge_graph", "xmi"),
+    )
 
     file_type = detect_file_type(filename, content_text)
     logger.info(f"[FileConversion] Detected file type: {file_type} for file: {filename}")
+    requested = target_diagram_type if target_diagram_type in CONVERTIBLE_DIAGRAM_TYPES else None
 
     if file_type == "plantuml":
-        return _convert_plantuml(content_text, filename, llm_predict)
+        return _convert_plantuml(content_text, filename, llm_predict, requested, user_message)
     elif file_type == "knowledge_graph":
-        return _convert_knowledge_graph(content_text, filename, llm_predict)
+        return _convert_knowledge_graph(content_text, filename, llm_predict, requested, user_message)
     elif file_type == "image":
         return _convert_image(
-            file_content_b64, filename, llm_vision_predict, target_diagram_type,
+            file_content_b64, filename, llm_vision_predict, requested, user_message,
         )
     elif file_type == "pdf":
-        return _convert_pdf(raw_bytes, filename, llm_predict, llm_vision_predict)
+        return _convert_pdf(
+            raw_bytes, filename, llm_predict, llm_vision_predict, requested, user_message,
+        )
     elif file_type == "xmi":
-        return _convert_xmi(content_text, filename, llm_predict)
+        return _convert_xmi(content_text, filename, llm_predict, requested, user_message)
     else:
         # Try to convert as text if we have text content
         if content_text:
-            return _convert_generic_text(content_text, filename, llm_predict)
+            return _convert_generic_text(
+                content_text, filename, llm_predict, requested, user_message,
+            )
         return _error_response(
             f"Could not determine the file type for '{filename}'. "
             "Supported formats: PlantUML (.puml), XMI/UML (.xmi, .uml, .ecore), "
@@ -262,56 +300,73 @@ def convert_file_to_diagram_spec(
 
 def _convert_plantuml(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
-    """Convert PlantUML text to the best-fit diagram spec via LLM."""
-    diagram_type = detect_plantuml_diagram_type(content)
-    prompt = file_prompts.conversion_prompt("PlantUML diagram", diagram_type)
+    """Convert PlantUML text to the requested or best-fit diagram spec via LLM."""
+    diagram_type = requested_type or detect_plantuml_diagram_type(content)
+    content, notes = _cap_text(content)
+    prompt = _text_prompt("PlantUML diagram", diagram_type, user_message)
     prompt += f"\n\nPlantUML Code:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "PlantUML", diagram_type, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "PlantUML", diagram_type, llm_predict), notes,
+    )
 
 
 def _convert_knowledge_graph(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Convert a Knowledge Graph file to the best-fit diagram spec via LLM.
 
     Knowledge graphs typically map to class diagrams, but the LLM may detect
     state/process patterns and choose a different type.
     """
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
-    prompt = file_prompts.auto_detect_prompt("Knowledge Graph data")
+    content, notes = _cap_text(content)
+    prompt = _text_prompt("Knowledge Graph data", requested_type, user_message)
     prompt += f"\n\nKnowledge Graph Data:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "Knowledge Graph", None, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "Knowledge Graph", requested_type, llm_predict), notes,
+    )
 
 
 def _convert_generic_text(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Attempt to convert any text file to the best-fit diagram via LLM."""
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated]"
-    prompt = file_prompts.auto_detect_prompt(f"text file ('{filename}')")
+    content, notes = _cap_text(content)
+    prompt = _text_prompt(f"text file ('{filename}')", requested_type, user_message)
     prompt += f"\n\nFile Content:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "text file", None, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "text file", requested_type, llm_predict), notes,
+    )
 
 
 def _convert_xmi(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Convert an XMI/UML interchange file to the best-fit diagram spec via LLM."""
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
-    prompt = file_prompts.auto_detect_prompt("XMI/UML interchange file")
+    content, notes = _cap_text(content)
+    prompt = _text_prompt("XMI/UML interchange file", requested_type, user_message)
     prompt += f"\n\n{file_prompts.XMI_NOTE}XMI Content:\n```xml\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "XMI", None, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "XMI", requested_type, llm_predict), notes,
+    )
+
+
+# Long side of a rendered page; keeps Letter and A4 at 200 dpi, and a page as
+# large as the PDF allows (14400 pt) from allocating gigabytes.
+_MAX_PAGE_PX = 2400
 
 
 def _page_png(doc, index: int) -> bytes:
-    """One page of an open document as a 200 dpi PNG (the caller holds PDFIUM_LOCK)."""
+    """One page of an open document as a PNG at 200 dpi, or smaller so that its
+    long side is at most ``_MAX_PAGE_PX`` (the caller holds PDFIUM_LOCK)."""
     page = doc[index]
     try:
-        bitmap = page.render(scale=200 / 72)
+        scale = min(200 / 72, _MAX_PAGE_PX / max(*page.get_size(), 1))
+        bitmap = page.render(scale=scale)
         try:
             png = io.BytesIO()
             bitmap.to_pil().save(png, format="PNG")
@@ -326,9 +381,11 @@ def _convert_pdf(
     pdf_bytes: bytes,
     filename: str,
     llm_predict: callable,
-    llm_vision_predict: Optional[callable] = None,
+    llm_vision_predict: Optional[callable],
+    requested_type: Optional[str],
+    user_message: str,
 ) -> Dict[str, Any]:
-    """Convert a PDF document to the best-fit diagram spec.
+    """Convert a PDF document to the requested or best-fit diagram spec.
 
     Strategy:
       1. Extract text from all pages using pypdfium2.
@@ -393,11 +450,16 @@ def _convert_pdf(
 
     # If we got meaningful text, use text-based conversion
     if len(full_text) > 50:
-        if len(full_text) > 30_000:
-            full_text = full_text[:30_000] + "\n\n... [truncated — showing first 30KB]"
-        prompt = file_prompts.auto_detect_prompt(f"PDF document ('{filename}', {page_count} page(s))")
+        full_text, notes = _cap_text(full_text)
+        if page_count > max_pages:
+            notes.insert(0, f"Only the first {max_pages} of {page_count} pages were read.")
+        prompt = _text_prompt(
+            f"PDF document ('{filename}', {page_count} page(s))", requested_type, user_message,
+        )
         prompt += f"\n\nExtracted PDF Content:\n```\n{full_text}\n```"
-        return _run_llm_conversion(prompt, filename, "PDF", None, llm_predict)
+        return _with_read_notes(
+            _run_llm_conversion(prompt, filename, "PDF", requested_type, llm_predict), notes,
+        )
 
     # Low text content — PDF likely contains diagrams/images.
     if not llm_vision_predict:
@@ -415,7 +477,7 @@ def _convert_pdf(
 
     try:
         raw_text = llm_vision_predict(
-            _build_image_prompt(),  # auto-detect from image
+            _build_image_prompt(requested_type) + file_prompts.user_instructions(user_message),
             [data_url("image/png", img_b64) for img_b64 in images_b64],
             timeout=90,
         )
@@ -429,7 +491,12 @@ def _convert_pdf(
             "Please make sure the PDF contains clear UML diagrams."
         )
 
-    return _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=None)
+    result = _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=requested_type)
+    if page_count > len(images_b64):
+        return _with_read_notes(
+            result, [f"Only the first {len(images_b64)} of {page_count} pages were read."],
+        )
+    return result
 
 
 def _vision_model() -> str:
@@ -446,8 +513,9 @@ def _vision_user_key_reply(error: Exception) -> Optional[Dict[str, Any]]:
 def _convert_image(
     image_b64: str,
     filename: str,
-    llm_vision_predict: Optional[callable] = None,
-    target_diagram_type: Optional[str] = None,
+    llm_vision_predict: Optional[callable],
+    target_diagram_type: Optional[str],
+    user_message: str,
 ) -> Dict[str, Any]:
     """Convert an image of a UML diagram to the best-fit diagram spec.
 
@@ -460,7 +528,10 @@ def _convert_image(
             "available: add an OpenAI, Anthropic or Mistral API key in the assistant settings."
         )
 
-    vision_prompt = _build_image_prompt(target_diagram_type, detect_mockup=True)
+    vision_prompt = (
+        _build_image_prompt(target_diagram_type, detect_mockup=True)
+        + file_prompts.user_instructions(user_message)
+    )
     image = data_url(image_mime_type(filename), image_b64)
 
     # The vision model intermittently returns null content (a transient empty
@@ -663,10 +734,18 @@ def _validate_class_diagram_spec(
         class_name = cls.get("className")
         if not isinstance(class_name, str) or not class_name.strip():
             continue
+        methods = cls.get("methods") if isinstance(cls.get("methods"), list) else []
         validated_classes.append({
             "className": class_name.strip(),
             "attributes": cls.get("attributes", []) if isinstance(cls.get("attributes"), list) else [],
-            "methods": cls.get("methods", []) if isinstance(cls.get("methods"), list) else [],
+            # Method bodies would come from the file's text; the file schema never asks for them.
+            "methods": [
+                {k: v for k, v in m.items() if k not in ("code", "implementationType")}
+                if isinstance(m, dict) else m
+                for m in methods
+            ],
+            "isAbstract": cls.get("isAbstract") is True,
+            "isEnumeration": cls.get("isEnumeration") is True,
         })
 
     if not validated_classes:
@@ -693,7 +772,18 @@ def _validate_class_diagram_spec(
                 f"class not found in extracted classes"
             )
 
+    # The class handler's guards that need only the spec: valid names, no
+    # relationship to an enumeration, unique association ends, member types
+    # BUML accepts.
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
     system_spec = {"classes": validated_classes, "relationships": validated_rels}
+    handler = ClassDiagramHandler(None)
+    handler._sanitize_identifier_names(system_spec)
+    handler._rewrite_enum_relationships(system_spec)
+    handler._ensure_unique_association_ends(system_spec)
+    handler._sanitize_member_types(system_spec)
+    validated_classes = system_spec["classes"]
+    validated_rels = system_spec["relationships"]
     attr_count = sum(len(c.get("attributes", [])) for c in validated_classes)
 
     return _success_response(
@@ -867,17 +957,23 @@ def _validate_agent_diagram_spec(
             "replies": state.get("replies", []) if isinstance(state.get("replies"), list) else [],
         })
 
-    system_spec = {
+    # The agent handler's own normalisation: transitions to known states with
+    # a usable condition, and an initial transition.
+    from diagram_handlers.types.agent_diagram_handler import AgentDiagramHandler
+    system_spec = AgentDiagramHandler(None)._normalize_system_spec({
         "intents": validated_intents,
         "states": validated_states,
-        "transitions": transitions,  # Pass through — handler will validate
-    }
+        "transitions": [t for t in transitions if isinstance(t, dict)],
+    }, filename)
+    intents, states, transitions = (
+        system_spec["intents"], system_spec["states"], system_spec["transitions"],
+    )
 
     parts = []
-    if validated_intents:
-        parts.append(f"{len(validated_intents)} intent(s)")
-    if validated_states:
-        parts.append(f"{len(validated_states)} state(s)")
+    if intents:
+        parts.append(f"{len(intents)} intent(s)")
+    if states:
+        parts.append(f"{len(states)} state(s)")
     if transitions:
         parts.append(f"{len(transitions)} transition(s)")
 

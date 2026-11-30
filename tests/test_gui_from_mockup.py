@@ -269,6 +269,15 @@ def test_a_diagram_image_still_converts_with_the_requested_type(attach):
     assert operations == []
 
 
+def test_the_typed_message_reaches_the_conversion(attach):
+    """What the user typed with a file never reached the conversion prompt."""
+    converted = {"action": "inject_complete_system", "diagramType": "BPMN"}
+    _, _, conversions = attach("Only model the billing part", "BPMN", converted, "spec.pdf")
+
+    assert conversions[0]["user_message"] == "Only model the billing part"
+    assert conversions[0]["target_diagram_type"] == "BPMN"
+
+
 def test_a_pdf_is_never_treated_as_a_mockup(attach):
     converted = {"action": "inject_complete_system", "diagramType": "ClassDiagram"}
     replies, operations, _ = attach("Make the GUI from this", "GUINoCodeDiagram", converted, "spec.pdf")

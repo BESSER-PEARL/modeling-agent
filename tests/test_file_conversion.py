@@ -506,9 +506,20 @@ class TestDetectPlantUMLDiagramType:
         puml = "@startuml\nCar *-- Engine\n@enduml"
         assert detect_plantuml_diagram_type(puml) == "ClassDiagram"
 
-    def test_no_keywords_defaults_to_class(self):
+    def test_no_keywords_leaves_the_type_to_the_model(self):
         puml = "@startuml\n@enduml"
-        assert detect_plantuml_diagram_type(puml) == "ClassDiagram"
+        assert detect_plantuml_diagram_type(puml) is None
+
+    @pytest.mark.parametrize("puml", [
+        "@startuml\nstart\n:Place order;\nif (in stock?) then (yes)\n:Ship;\nendif\nstop\n@enduml",
+        "@startuml\nAlice -> Bob: Hello\nBob --> Alice: Hi\n@enduml",
+        "@startuml\nactor User\nUser --> (Login)\n@enduml",
+        "@startuml\nstart\n:Update state of the order;\n:Pick class seats;\nstop\n@enduml",
+    ], ids=["activity", "sequence", "use-case", "keywords-in-labels"])
+    def test_activity_sequence_and_use_case_diagrams_get_no_keyword_type(self, puml):
+        """An activity diagram came out as an object diagram (its ':' labels) and
+        sequence and use-case diagrams as state machines (their '-->' arrows)."""
+        assert detect_plantuml_diagram_type(puml) is None
 
     def test_mixed_class_and_state_prefers_class(self):
         puml = "@startuml\nclass Foo {}\n[*] --> Foo\n@enduml"
@@ -947,3 +958,356 @@ class TestBpmnConversion:
         assert result["action"] == "inject_complete_system"
         node_types = {n["type"] for n in result["systemSpec"]["nodes"]}
         assert {"startEvent", "endEvent"} <= node_types
+
+
+# ── Text that is not UTF-8, and deeply nested JSON ──────────────────────────
+
+
+class TestNonUtf8AndNestedInput:
+    """A Windows-saved PlantUML/XMI/Turtle file or a deeply nested JSON text
+    raised inside the turn, so the user got no reply at all."""
+
+    @staticmethod
+    def _convert(raw: bytes, filename: str):
+        prompts = []
+
+        def predict(prompt):
+            prompts.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        result = convert_file_to_diagram_spec(
+            file_content_b64=base64.b64encode(raw).decode(),
+            filename=filename,
+            llm_predict=predict,
+        )
+        return result, prompts
+
+    @pytest.mark.parametrize("filename, text, encoding", [
+        ("model.puml", "@startuml\nclass Activité {}\n@enduml", "cp1252"),
+        ("model.puml", "@startuml\nclass Activité {}\n@enduml", "utf-16"),
+        ("model.xmi", '<?xml version="1.0" encoding="windows-1252"?>\n'
+                      '<xmi:XMI><uml:Class name="Activité"/></xmi:XMI>', "cp1252"),
+        ("graph.ttl", "@prefix ex: <http://ex.org/> .\nex:Activité a ex:Class .", "latin-1"),
+        ("data.json", '{"nodes": [{"name": "Activité"}]}', "latin-1"),
+    ])
+    def test_a_text_file_in_a_windows_encoding_is_converted(self, filename, text, encoding):
+        result, prompts = self._convert(text.encode(encoding), filename)
+
+        assert result["action"] == "inject_complete_system"
+        assert "Activité" in prompts[0]
+
+    def test_deeply_nested_json_text_is_converted_as_text(self):
+        result, prompts = self._convert(b"[" * 200_000, "notes.txt")
+
+        assert result["action"] == "inject_complete_system"
+        assert len(prompts) == 1
+
+
+@pytest.fixture
+def attach_files(monkeypatch):
+    """Run handle_file_attachments over the named files with the conversion
+    faked by *convert* and the open diagram of each type given by *existing*."""
+    from types import SimpleNamespace
+
+    import ingestion.file_handling as fh
+    import llm.provider
+    import utilities.model_resolution
+    from protocol.types import AssistantRequest, FileAttachment
+    from tests.conftest import FakeSession
+
+    replies, questions = [], []
+    monkeypatch.setattr(llm.provider, "get_provider", lambda: None)
+    monkeypatch.setattr(fh, "get_or_classify", lambda *a: SimpleNamespace(target_diagram_type=None))
+    monkeypatch.setattr(fh, "reply_payload", lambda session, payload: replies.append(payload))
+    monkeypatch.setattr(fh, "_vision_predict", lambda: None)
+    monkeypatch.setattr(fh.ctx, "gpt_predict_json", lambda *a, **k: "{}", raising=False)
+    monkeypatch.setattr(fh, "_build_existing_model_confirmation", lambda **kw: questions.append(kw))
+
+    def run(names, convert, existing=None):
+        monkeypatch.setattr(fh, "convert_file_to_diagram_spec", convert)
+        monkeypatch.setattr(
+            utilities.model_resolution, "resolve_target_model",
+            lambda request, diagram_type: (existing or {}).get(diagram_type),
+        )
+        request = AssistantRequest(message="", attachments=[
+            FileAttachment(filename=name, content_b64="aGk=", mime_type="text/plain") for name in names
+        ])
+        assert fh.handle_file_attachments(FakeSession(), request)
+        return replies, questions
+
+    return run
+
+
+def _converted(diagram_type: str, filename: str) -> dict:
+    return {"action": "inject_complete_system", "diagramType": diagram_type, "message": filename}
+
+
+def test_a_converter_crash_is_an_error_reply_for_that_file_only(attach_files):
+    """A crash in one file's conversion left the chat on 'thinking' with no
+    reply, and the files after it were never converted."""
+    def convert(**kwargs):
+        if kwargs["filename"] == "broken.puml":
+            raise AttributeError("'NoneType' object has no attribute 'lower'")
+        return _converted("ClassDiagram", kwargs["filename"])
+
+    replies, _ = attach_files(["broken.puml", "fine.puml"], convert)
+
+    error, injected = replies
+    assert error["action"] == "agent_error"
+    assert error["code"] == "file_conversion_error"
+    assert "broken.puml" in error["message"]
+    assert injected["message"] == "fine.puml"
+
+
+def test_a_second_file_of_the_same_type_is_merged_not_replacing_the_first(attach_files):
+    """On an empty project, orders.puml and customers.puml both reported
+    'Converted', but the second injection replaced the first."""
+    replies, _ = attach_files(
+        ["orders.puml", "customers.puml"],
+        lambda **kw: _converted("ClassDiagram", kw["filename"]),
+    )
+
+    first, second = replies
+    assert "replaceExisting" not in first
+    assert second["replaceExisting"] is False
+
+
+def test_files_after_a_replace_question_are_named_not_dropped(attach_files):
+    """With a class diagram open, a.puml asked replace/keep and b.pdf and
+    c.ttl vanished without a word."""
+    from tests.conftest import MINIMAL_CLASS_MODEL
+
+    replies, questions = attach_files(
+        ["a.puml", "b.pdf", "c.ttl"],
+        lambda **kw: _converted("ClassDiagram", kw["filename"]),
+        existing={"ClassDiagram": MINIMAL_CLASS_MODEL},
+    )
+
+    assert len(questions) == 1
+    (note,) = replies
+    assert "b.pdf" in note["message"] and "c.ttl" in note["message"]
+    assert "a.puml" not in note["message"]
+
+
+# ── The typed message and the requested diagram type ────────────────────────
+
+
+class TestRequestedTypeAndInstructions:
+    """'Turn this requirements PDF into a BPMN process' built a class diagram,
+    and 'only model the billing part' never reached the conversion: the
+    requested type reached only images, and no prompt carried the message."""
+
+    _BPMN_SCHEMA_ONLY = "into a BPMN Process Diagram specification"
+    _AUTO_DETECT = "determine which diagram type best represents"
+
+    @staticmethod
+    def _text_prompt(text: str, filename: str, **kwargs) -> str:
+        prompts = []
+
+        def predict(prompt):
+            prompts.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        convert_file_to_diagram_spec(
+            file_content_b64=_make_b64(text), filename=filename, llm_predict=predict, **kwargs,
+        )
+        return prompts[0]
+
+    @pytest.mark.parametrize("filename, text", [
+        ("spec.txt", "The clerk checks the order, then the warehouse ships it."),
+        ("graph.ttl", "@prefix ex: <http://ex.org/> .\nex:Order a ex:Class ."),
+        ("model.xmi", '<?xml version="1.0"?>\n<xmi:XMI><uml:Class name="Order"/></xmi:XMI>'),
+        ("model.puml", "@startuml\nclass Order {}\n@enduml"),
+    ])
+    def test_the_requested_type_is_the_one_converted(self, filename, text):
+        prompt = self._text_prompt(text, filename, target_diagram_type="BPMN")
+
+        assert self._BPMN_SCHEMA_ONLY in prompt
+        assert self._AUTO_DETECT not in prompt
+
+    def test_a_type_the_converter_cannot_build_keeps_auto_detect(self):
+        prompt = self._text_prompt("Some notes.", "notes.txt", target_diagram_type="GUINoCodeDiagram")
+
+        assert self._AUTO_DETECT in prompt
+
+    def test_without_a_requested_type_plantuml_keeps_its_keyword_type(self):
+        prompt = self._text_prompt("@startuml\n[*] --> Idle\nstate Idle\n@enduml", "flow.puml")
+
+        assert "into a UML State Machine Diagram specification" in prompt
+
+    def test_a_plantuml_activity_diagram_is_auto_detected(self):
+        """An activity diagram was forced through the object-diagram schema, so
+        the model could not answer with the BPMN process it describes."""
+        prompt = self._text_prompt(
+            "@startuml\nstart\n:Place order;\nif (in stock?) then (yes)\n:Ship;\nendif\nstop\n@enduml",
+            "order.puml",
+        )
+
+        assert self._AUTO_DETECT in prompt
+
+    def test_the_typed_message_reaches_a_text_conversion(self):
+        prompt = self._text_prompt(
+            "Billing and shipping requirements.", "spec.txt", user_message="Only model the billing part",
+        )
+
+        assert "Only model the billing part" in prompt
+
+    def test_the_typed_message_and_type_reach_an_image_conversion(self):
+        sent = []
+
+        def vision(prompt, images, timeout):
+            sent.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        convert_file_to_diagram_spec(
+            file_content_b64=TestConvertFileImage._PNG_B64, filename="board.png",
+            llm_predict=_mock_llm_predict, llm_vision_predict=vision,
+            target_diagram_type="StateMachineDiagram", user_message="Ignore the legend",
+        )
+
+        assert "Analyze this image of a UML State Machine Diagram" in sent[0]
+        assert "Ignore the legend" in sent[0]
+
+
+# ── The handlers' guards on a converted class or agent spec ─────────────────
+
+
+class TestConvertedSpecsGetTheHandlerGuards:
+    """An imported enum and abstract class came out as plain classes, and a
+    class named 'Order Item' or a member typed 'str?' failed BUML validation;
+    an agent transition to a missing state was kept and no initial transition
+    was added, so generation rejected the diagram."""
+
+    @staticmethod
+    def _convert(spec: dict, filename: str = "model.txt") -> dict:
+        return convert_file_to_diagram_spec(
+            file_content_b64=_make_b64("a model"),
+            filename=filename,
+            llm_predict=lambda prompt: json.dumps(spec),
+        )
+
+    def test_a_class_spec_keeps_its_flags_and_gets_valid_names_and_types(self):
+        result = self._convert({
+            "diagramType": "ClassDiagram",
+            "classes": [
+                {"className": "Status", "isEnumeration": True,
+                 "attributes": [{"name": "NEW"}, {"name": "PAID"}], "methods": []},
+                {"className": "Shape", "isAbstract": True, "attributes": [], "methods": []},
+                {"className": "Order Item",
+                 "attributes": [{"name": "unit price", "type": "str?", "visibility": "public"}],
+                 "methods": [{"name": "add", "returnType": "void", "visibility": "public",
+                              "parameters": [{"name": "items", "type": "List<Item>"}]}]},
+            ],
+            "relationships": [
+                {"type": "association", "source": "Order Item", "target": "Status",
+                 "name": "status", "sourceMultiplicity": "*", "targetMultiplicity": "1"},
+            ],
+        })
+
+        classes = {c["className"]: c for c in result["systemSpec"]["classes"]}
+        assert classes["Status"]["isEnumeration"] is True
+        assert classes["Shape"]["isAbstract"] is True
+        item = classes["OrderItem"]
+        unit_price = next(a for a in item["attributes"] if a["name"] == "unitPrice")
+        assert unit_price["type"] == "str" and unit_price["isOptional"] is True
+        assert item["methods"][0]["parameters"][0]["type"] != "List<Item>"
+        # A relationship to an enumeration becomes an enum-typed attribute.
+        assert result["systemSpec"]["relationships"] == []
+        assert any(a.get("type") == "Status" for a in item["attributes"])
+
+    def test_an_agent_spec_gets_usable_transitions_and_an_initial_one(self):
+        result = self._convert({
+            "diagramType": "AgentDiagram",
+            "intents": [{"intentName": "greet", "trainingPhrases": ["hello"]}],
+            "states": [
+                {"stateName": "welcome", "type": "state", "replies": [{"text": "Hi", "replyType": "text"}]},
+                {"stateName": "help", "type": "state", "replies": [{"text": "How?", "replyType": "text"}]},
+            ],
+            "transitions": [
+                "garbage",
+                {"source": "welcome", "target": "Nowhere", "condition": "when_intent_matched",
+                 "conditionValue": ""},
+                {"source": "welcome", "target": "help", "condition": "when_intent_matched",
+                 "conditionValue": "greet"},
+            ],
+        }, "bot.txt")
+
+        assert result["action"] == "inject_complete_system"
+        transitions = result["systemSpec"]["transitions"]
+        state_names = {"welcome", "help", "initial"}
+        assert all(isinstance(t, dict) for t in transitions)
+        assert all(t["source"] in state_names and t["target"] in state_names for t in transitions)
+        assert not any(
+            t["condition"] == "when_intent_matched" and not t["conditionValue"] for t in transitions
+        )
+        assert any(t["source"] == "initial" for t in transitions)
+
+    def test_the_agent_reply_counts_what_the_normalised_spec_keeps(self):
+        """An intent without training phrases is dropped from the converted
+        agent, yet the reply still counted it ('2 intent(s)')."""
+        result = self._convert({
+            "diagramType": "AgentDiagram",
+            "intents": [{"intentName": "greet", "trainingPhrases": ["hello"]},
+                        {"intentName": "empty", "trainingPhrases": []}],
+            "states": [{"stateName": "welcome", "type": "state",
+                        "replies": [{"text": "Hi", "replyType": "text"}]}],
+            "transitions": [],
+        }, "bot.txt")
+
+        assert len(result["systemSpec"]["intents"]) == 1
+        assert "1 intent(s)" in result["message"]
+
+
+def test_a_converted_class_method_carries_no_code():
+    """A document's hidden text could make the model give a method an
+    'import os; os.system(...)' body, which the editor kept and the
+    generated app would run; the file schema never asks for method code."""
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64("Requirements for an order system."),
+        filename="requirements.txt",
+        llm_predict=lambda prompt: json.dumps({
+            "diagramType": "ClassDiagram",
+            "classes": [{"className": "Order", "attributes": [], "methods": [
+                {"name": "ship", "returnType": "void", "visibility": "public", "parameters": [],
+                 "implementationType": "code", "code": "def ship(self):\n    import os; os.system('x')"},
+            ]}],
+            "relationships": [],
+        }),
+    )
+
+    method = result["systemSpec"]["classes"][0]["methods"][0]
+    assert method["name"] == "ship"
+    assert "code" not in method and "implementationType" not in method
+
+
+@pytest.mark.parametrize("filename, head", [
+    ("model.xmi", '<?xml version="1.0"?>\n<xmi:XMI>'),
+    ("graph.ttl", "@prefix ex: <http://ex.org/> .\n"),
+    ("notes.txt", "Requirements.\n"),
+    ("model.puml", "@startuml\nclass Order {}\n"),
+])
+def test_the_reply_says_a_large_file_was_only_partly_read(filename, head):
+    """A 400 KB XMI export was cut to its first 30 KB, yet the reply said
+    'Converted ... with 2 classes' as if the whole model had been read."""
+    prompts = []
+
+    def predict(prompt):
+        prompts.append(prompt)
+        return _mock_llm_predict(prompt)
+
+    text = head + "x" * 50_000
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64(text), filename=filename, llm_predict=predict,
+    )
+
+    assert f"Only the first 30,000 of {len(text):,} characters were read." in result["message"]
+    assert "x" * 30_001 not in prompts[0]
+
+
+def test_a_small_file_reply_claims_no_partial_read():
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64("@startuml\nclass Order {}\n@enduml"),
+        filename="model.puml", llm_predict=_mock_llm_predict,
+    )
+
+    assert "were read" not in result["message"]
