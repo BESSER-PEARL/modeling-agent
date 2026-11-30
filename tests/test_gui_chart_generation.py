@@ -221,6 +221,24 @@ class TestAbstractBaseClass:
         assert "extends Person" in employee
         assert "salary (float)" in employee and "email (str)" in employee
 
+    def test_interface_realization_is_not_a_related_class(self):
+        """Collecting Interface made Invoice's realization of Payable read as an
+        association ('Relationships → Payable') and listed Payable as a class
+        for screens, which the editor's own class list leaves out."""
+        model = {
+            "elements": {
+                "i": {"id": "i", "name": "Payable", "type": "Interface", "owner": None},
+                "c": {"id": "c", "name": "Invoice", "type": "Class", "owner": None},
+            },
+            "relationships": {
+                "r": {"id": "r", "type": "ClassRealization",
+                      "source": {"element": "c"}, "target": {"element": "i"}},
+            },
+        }
+        metadata = extract_class_metadata(model)
+        assert [c["name"] for c in metadata] == ["Invoice"]
+        assert metadata[0]["associationEnds"] == []
+
 
 # ---------------------------------------------------------------------------
 # _resolve_class_binding

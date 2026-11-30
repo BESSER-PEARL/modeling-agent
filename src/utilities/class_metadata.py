@@ -14,7 +14,9 @@ from .model_context import _clean_attr_name as _clean_attribute_name
 
 _NUMERIC_TYPES = {"int", "float", "double", "decimal", "number", "long", "short"}
 _STRING_TYPES = {"str", "string", "text", "char", "varchar"}
-_ABSTRACT_TYPES = {"AbstractClass", "Interface"}
+# Collected beside Class, as the editor's getClassMetadata does; an Interface is
+# left out (its realization links are not associations).
+_ABSTRACT_TYPES = {"AbstractClass"}
 
 
 def _parse_attribute_type(element: Dict[str, Any]) -> str:
@@ -89,7 +91,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
         {
             "id": "<class element id>",
             "name": "ClassName",
-            "isAbstract": False,  # True for an AbstractClass or Interface
+            "isAbstract": False,  # True for an AbstractClass
             "attributes": [
                 {"id": "<attr id>", "name": "attrName", "type": "int", "isNumeric": True, "isString": False},
                 ...
