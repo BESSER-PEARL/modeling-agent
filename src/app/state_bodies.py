@@ -61,7 +61,7 @@ from prompts import traceability as trace_prompts
 from prompts import uml_rag as uml_prompts
 from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
 from utilities.trace_digest import pick_focus_artifact, render_trace_digest
-from utilities.user_metamodel import format_user_metamodel_guide, is_user_profile_help
+from utilities.user_metamodel import format_user_metamodel_guide
 from routing import guards
 from routing.intents import GENERATION_INTENT_NAME
 from common.session_keys import (
@@ -832,13 +832,10 @@ def _answer_model_question(session: Session, request: AssistantRequest) -> None:
     # can explain what the boxes on the canvas (Accessibility, Disability, …)
     # actually mean — the model itself carries only names and criteria.
     active_dt = request.context.active_diagram_type or request.diagram_type
-    include_user_guide = active_dt == "UserDiagram" or is_user_profile_help(request.message)
-    if not include_user_guide:
-        snapshot = request.context.project_snapshot
-        if isinstance(snapshot, dict):
-            diagrams = snapshot.get("diagrams")
-            if isinstance(diagrams, dict) and "UserDiagram" in diagrams:
-                include_user_guide = True
+    include_user_guide = active_dt == "UserDiagram" or any(
+        is_diagram_nontrivial(tab.get("model"), "UserDiagram")
+        for tab in request.context.get_all_diagrams_of_type("UserDiagram")
+    )
     user_guide_block = (
         describe_prompts.user_guide_block(format_user_metamodel_guide())
         if include_user_guide

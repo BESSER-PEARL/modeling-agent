@@ -389,18 +389,6 @@ def test_metamodel_guide_lists_elements_enums_and_semantics():
     assert "CRITERION" in guide
 
 
-def test_is_user_profile_help_detection():
-    from utilities.user_metamodel import is_user_profile_help
-
-    assert is_user_profile_help("in user profile modeling, what is Accessibility?")
-    assert is_user_profile_help("explain the user metamodel")
-    assert is_user_profile_help("build a persona for an elderly user")
-    # Not user-profile help — must not hijack class-diagram questions.
-    assert not is_user_profile_help("what is a class?")
-    assert not is_user_profile_help("explain composition in UML")
-    assert not is_user_profile_help(None)
-
-
 def test_user_profile_help_prompt_embeds_question_and_guide():
     from prompts.modeling_help import user_profile_help_prompt
     from utilities.user_metamodel import format_user_metamodel_guide

@@ -1230,6 +1230,8 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
     - StateMachineDiagram / AgentDiagram / ObjectDiagram: at least one
       element the user added (any element is enough).
     - GUINoCodeDiagram: at least one page.
+    - UserDiagram: at least one profile box (``UserModelName``); the editor
+      seeds an empty one in every project.
     - QuantumCircuitDiagram: see :func:`_quantum_circuit_is_nontrivial` —
       filters out the 0-gate / sparse-default circuits the editor seeds.
     - Unknown types: True if the model dict is non-empty.
@@ -1281,6 +1283,12 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
             }:
                 return True
         return False
+
+    if diagram_type == "UserDiagram":
+        elements = model_data.get("elements")
+        return isinstance(elements, dict) and any(
+            isinstance(el, dict) and el.get("type") == "UserModelName" for el in elements.values()
+        )
 
     if diagram_type == "GUINoCodeDiagram":
         pages = model_data.get("pages")
