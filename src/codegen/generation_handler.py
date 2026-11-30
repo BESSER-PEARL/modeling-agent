@@ -1552,14 +1552,16 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "message": f"{_recap}\n\nTell me what to change and I'll update the app.",
             }
 
-    # Continue-from-GitHub guard: "continue from github.com/x/y" (or
-    # "continue from my repo x/y") means resuming a PAST generation that was
-    # pushed to GitHub. Deterministic and terminal: extract owner/repo/branch
-    # and hand the frontend a trigger_github_import action — it calls the
-    # backend import endpoint, loads the project, and arms the modify
-    # machinery. Runs BEFORE sub-route dispatch so no LLM verdict (smart /
-    # deterministic / modeling) can swallow the import into a fresh run.
-    _gh_ref = _extract_github_reference(_msg)
+    # Continue from GitHub: the verdict (generation_intent, route other) asks
+    # to import; the message only supplies owner/repo/branch. A save, a
+    # generate-and-push or a repo cited as an example keeps its own verdict.
+    _uc_gh = session.get(UNIFIED_CLASSIFICATION)
+    _gh_ref = (
+        _extract_github_reference(_msg)
+        if getattr(_uc_gh, "intent", None) == "generation_intent"
+        and getattr(_uc_gh, "generation_route", None) == "other"
+        else None
+    )
     if _gh_ref is not None:
         _gh_owner, _gh_repo, _gh_branch = _gh_ref
         # An import loads a DIFFERENT project: abandon any pending generator

@@ -123,8 +123,9 @@ WebSocket message
   classifier failed or found no fit) gets a quick response or the fallback LLM reply. Building or editing a model
   on a guess is never right.
 - **Continue from GitHub**: the classifier routes "continue from github.com/x/y" to `generation_intent` (route
-  `other`); the generation handler then reads owner, repo and branch with `_extract_github_reference()`
-  (`routing/generation_signals.py`) and emits `trigger_github_import` before any sub-route dispatch.
+  `other`); only for that verdict does the generation handler read owner, repo and branch with
+  `_extract_github_reference()` (`routing/generation_signals.py`) and emit `trigger_github_import` before any
+  sub-route dispatch. A URL in any other verdict (a save, a generate-and-push, a cited example) imports nothing.
 - **Intent `description=` strings in `modeling_agent.py` stay one-liners.** They document the intents and do not
   drive routing.
 - **BAF's own intent classifier is not used.** No state has an intent (no `when_intent_matched` anywhere), so BAF
