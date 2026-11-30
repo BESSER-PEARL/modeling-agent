@@ -127,6 +127,21 @@ class TestParseInlineConfig:
         config = parse_inline_generator_config("django", request.message, request)
         assert config["project_name"] == "hotel_app"
 
+    @pytest.mark.parametrize("message, expected", [
+        ("generate django without docker", False),
+        ("generate django, no docker", False),
+        ("generate django containerization=false", False),
+        ("generate django containerization: no", False),
+        ("generate django with docker", True),
+        ("generate django containerization=true", True),
+    ])
+    def test_django_containerization(self, message, expected):
+        """'generate django without docker' (or the key=value form) gave a
+        project with Docker files: the positive substring test won."""
+        request = _make_request(message)
+        config = parse_inline_generator_config("django", request.message, request)
+        assert config["containerization"] is expected
+
     def test_sql_dialect(self):
         request = _make_request("generate sql with postgresql")
         config = parse_inline_generator_config("sql", request.message, request)

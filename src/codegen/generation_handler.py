@@ -908,10 +908,13 @@ def parse_inline_generator_config(
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
         if "containerization" not in config:
-            if "docker" in lower or "container" in lower:
-                config["containerization"] = True
-            elif "no docker" in lower or "without docker" in lower:
+            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+            if match_container:
+                config["containerization"] = match_container.group(1) in ("true", "yes")
+            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
                 config["containerization"] = False
+            elif "docker" in lower or "container" in lower:
+                config["containerization"] = True
 
     elif generator_type == "sql":
         dialect = _resolve_dialect(lower)
