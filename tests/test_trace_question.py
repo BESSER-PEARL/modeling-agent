@@ -15,7 +15,7 @@ from app import state_bodies
 from common.session_keys import UNIFIED_CLASSIFICATION
 from conversation import session_helpers
 from conversation.session_helpers import StreamedReply
-from conversation.reply_copy import TRACE_NOT_AVAILABLE, show_trace_label
+from conversation.reply_copy import TRACE_NOT_AVAILABLE, TRACE_NOTHING_RECORDED, show_trace_label
 from prompts import traceability as trace_prompts
 from protocol.actions import Action, show_trace
 from protocol.adapters import parse_assistant_request
@@ -28,9 +28,12 @@ INTENT = "traceability_question_intent"
 MODEL = {"elements": {"c1": {"id": "c1", "type": "Class", "name": "Book", "attributes": []}}, "relationships": {}}
 
 
-def _session(message="which code was generated from Book?", digest=DIGEST, turn_id=None) -> FakeSession:
+def _session(message="which code was generated from Book?", digest=DIGEST, turn_id=None,
+             recording=None) -> FakeSession:
     context = {"activeDiagramType": "ClassDiagram",
                "projectSnapshot": {"name": "Library", "diagrams": {"ClassDiagram": [{"model": MODEL}]}}}
+    if recording is not None:
+        context["traceabilityEnabled"] = recording
     if digest is not None:
         context["traceDigest"] = digest
     payload = {"action": "user_message", "protocolVersion": "2.0", "message": message, "context": context,
@@ -144,6 +147,18 @@ def test_the_fixed_reply_does_not_claim_recording_is_off():
     assert "nothing has been recorded yet" in text and "hasn't loaded" in text
     assert "recording is off for this project or" not in text
     assert "either trace recording is off" in text
+
+
+def test_recording_on_without_a_record_does_not_say_to_turn_it_on(streamed):
+    """The editor leaves the record out while recording is on and nothing is
+    recorded yet, and says recording is on in ``traceabilityEnabled``."""
+    session = _session(digest=None, recording=True)
+    state_bodies.trace_question_body(session)
+    assert streamed == []
+    message = _frames(session)[0]["message"]
+    assert message == TRACE_NOTHING_RECORDED
+    assert "turn recording on" not in message.lower()
+    assert "recording is on" in message.lower()
 
 
 def test_a_malformed_digest_counts_as_none(streamed):

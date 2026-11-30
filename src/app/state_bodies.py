@@ -77,6 +77,7 @@ from conversation.reply_copy import (
     META_ANSWER as _META_ANSWER,
     OUT_OF_SCOPE_REDIRECT as _OUT_OF_SCOPE_REDIRECT,
     TRACE_NOT_AVAILABLE as _TRACE_NOT_AVAILABLE,
+    TRACE_NOTHING_RECORDED as _TRACE_NOTHING_RECORDED,
     TRACE_QUESTION_EMPTY as _TRACE_QUESTION_EMPTY,
 )
 from routing.unified_classifier import get_or_classify
@@ -878,7 +879,9 @@ def trace_question_body(session: Session):
     # No record, nothing to answer from: a fixed reply (no LLM call).
     if guards.trace_question_guard(request) == "no_trace":
         logger.info("[Trace] Trace question without a trace record — explaining how to record")
-        reply_message(session, _TRACE_NOT_AVAILABLE)
+        # An editor that does not send traceabilityEnabled gets the hedged copy.
+        enabled = request.context.traceability_enabled
+        reply_message(session, _TRACE_NOTHING_RECORDED if enabled else _TRACE_NOT_AVAILABLE)
         return
 
     digest = request.context.trace_digest

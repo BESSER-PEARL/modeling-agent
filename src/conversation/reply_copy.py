@@ -95,6 +95,19 @@ TRACE_NOT_AVAILABLE = (
     "it, what is out of date or which requirements the model does not cover."
 )
 
+# The same reply when the editor says recording is on (``traceabilityEnabled``):
+# nothing is recorded yet, or the record is still loading.
+TRACE_NOTHING_RECORDED = (
+    "I can't answer that from the project's history yet: trace recording is "
+    "on for this project, but I didn't receive a trace record with your "
+    "message. Nothing has been recorded yet, or the editor hasn't loaded the "
+    "record yet.\n\n"
+    "Build or edit the model, or generate code, and ask me again. From then "
+    "on you can ask where an element comes from, which code was generated "
+    "from it, what is out of date or which requirements the model does not "
+    "cover."
+)
+
 TRACE_QUESTION_EMPTY = (
     "What would you like to know about the project's history? For example: "
     "*\"which code was generated from Book?\"*, *\"which requirement does this "

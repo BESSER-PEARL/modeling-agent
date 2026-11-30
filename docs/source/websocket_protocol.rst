@@ -1130,11 +1130,12 @@ Not sent when the answer failed (the provider raised, refused, was cut off or re
 nothing; the stream then carries the error text) or when the request carried no
 ``traceDigest``. Without a ``traceDigest``, an explicit trace question (generated
 code, out of date, requirement coverage, who / when, the project's history) gets
-a fixed ``assistant_message`` (no trace record arrived: recording is off, nothing
-is recorded yet or the record is not loaded yet; check or turn it on in the
-Traceability page; no LLM call), and a design-rationale or summary question
-about the model ("why does Book have an Author association?") the describe-model
-answer, from the current model.
+a fixed ``assistant_message`` with no LLM call. With ``traceabilityEnabled: true``
+it says recording is on but nothing is recorded or loaded yet; otherwise it says
+recording is off, nothing is recorded yet or the record is not loaded yet, and to
+check or turn it on in the Traceability page. A design-rationale or summary
+question about the model ("why does Book have an Author association?") gets the
+describe-model answer, from the current model.
 
 Message Flow Examples
 ---------------------
