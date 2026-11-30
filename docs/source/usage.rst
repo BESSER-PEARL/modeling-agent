@@ -316,10 +316,10 @@ Attachments are converted into diagram specifications:
    * - Knowledge Graph
      - ``.ttl``, ``.rdf``, ``.owl``, ``.n3``, ``.nt``, ``.nq``, ``.trig``,
        ``.jsonld``
-     - ClassDiagram
+     - Detected by the model (usually a ClassDiagram)
    * - XMI / Ecore
      - ``.xmi``, ``.uml``, ``.ecore``
-     - ClassDiagram
+     - Detected by the model (usually a ClassDiagram)
    * - PDF
      - ``.pdf``
      - Converted via the vision model
@@ -329,13 +329,15 @@ Attachments are converted into diagram specifications:
        GUINoCodeDiagram (see below)
    * - Generic text
      - any other
-     - ClassDiagram (via LLM interpretation)
+     - Detected by the model
 
 Upload a file alongside your message and the agent converts it automatically.
 Conversion can target any of ``ClassDiagram``, ``StateMachineDiagram``,
 ``ObjectDiagram``, ``AgentDiagram`` or ``BPMN``
-(``CONVERTIBLE_DIAGRAM_TYPES``); the target is auto-detected when you do not
-name one. If the resulting diagram would overwrite something already on the
+(``CONVERTIBLE_DIAGRAM_TYPES``); a type you name applies to every format, and
+the table above is what each becomes when you name none. What you type with the
+file reaches the conversion as instructions ("only the billing part"). If the
+resulting diagram would overwrite something already on the
 canvas, the agent asks whether to replace, keep, or use a new tab first.
 
 From a screenshot or mockup to a GUI
