@@ -437,11 +437,9 @@ _PRE_LLM_CRASHES: List[tuple] = [
     ("state.single", "StateMachineDiagram", "generate_single_element", "Add a Paid state", {}, "get_system_prompt"),
     ("state.modify", "StateMachineDiagram", "generate_modification", "add a Cancelled state",
      {"current_model": _STATE_MODEL}, _H + "state_machine_handler:detailed_model_summary"),
-    ("agent.system", "AgentDiagram", "generate_complete_system", "Create a pizza ordering bot",
-     {"raw_request": 5}, None),
     ("agent.single", "AgentDiagram", "generate_single_element", "Add a farewell state", {}, "get_system_prompt"),
     ("agent.modify", "AgentDiagram", "generate_modification", "add a farewell state after greeting",
-     {"current_model": _AGENT_MODEL}, "_looks_like_actionable_request"),
+     {"current_model": _AGENT_MODEL}, _H + "agent_diagram_handler:detailed_model_summary"),
     ("bpmn.system", "BPMN", "generate_complete_system", "Model an order process", {}, "get_system_prompt"),
     ("bpmn.system_agentic", "BPMN", "generate_complete_system", "Model an agentic order process with AI agent lanes",
      {}, _H + "bpmn_diagram_handler:format_agent_diagram_refs"),
@@ -484,12 +482,12 @@ def _crash(*args, **kwargs):
 def test_pre_llm_crash_propagates(case_id, dtype, entry, request_text, kwargs, patch, monkeypatch):
     handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
     monkeypatch.setattr(BaseDiagramHandler, "llm_provider", property(lambda self: _UnreachableProvider()))
-    if patch and ":" in patch:
+    if ":" in patch:
         module, name = patch.split(":")
         monkeypatch.setattr(importlib.import_module(module), name, _crash)
-    elif patch:
+    else:
         monkeypatch.setattr(handler, patch, _crash)
-    with pytest.raises(_PreLLMCrash if patch else TypeError):
+    with pytest.raises(_PreLLMCrash):
         getattr(handler, entry)(request_text, **kwargs)
 
 

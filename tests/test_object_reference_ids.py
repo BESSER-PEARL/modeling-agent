@@ -130,3 +130,23 @@ def test_both_paths_resolve_a_duplicated_class_name_to_the_same_id(monkeypatch):
     mods = result.get("modifications") or [result["modification"]]
 
     assert single_id == mods[0]["changes"]["classId"]
+
+
+def test_objects_of_unknown_classes_fall_back_to_one_object_per_reference_class(monkeypatch):
+    """The LLM named its objects after classes not in the class diagram (synonyms,
+    plurals); the user got a single 'instance1 : Entity' instead of real objects."""
+    from schemas.object_diagram import SystemObjectSpec
+
+    spec = SystemObjectSpec.model_validate({
+        "systemName": "Library",
+        "objects": [{"objectName": "n1", "className": "Novel", "attributes": []}],
+        "links": [],
+    })
+    monkeypatch.setattr(ObjectDiagramHandler, "predict_structured", lambda self, *a, **k: spec)
+
+    result = ObjectDiagramHandler(None).generate_complete_system(
+        "create a library scenario", existing_model=None, reference_diagram=REFERENCE,
+    )
+
+    objects = result["systemSpec"]["objects"]
+    assert sorted(o["className"] for o in objects) == ["Author", "Book"]

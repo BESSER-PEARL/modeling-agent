@@ -79,9 +79,19 @@ handler only writes the part that differs. An exception raised by
 ``_prepare_*`` is not caught: it propagates to ``model_operations``, whose
 error reply answers it. ``_prepare_*`` returns what ``_build_*`` needs, which
 every later hook receives as ``prepared``, or a ``ReplyNow(reply)`` to answer
+<<<<<<< HEAD
 without an LLM call (the agent multi-agent guard, the class
 duplicate-association-end repair). Every hook takes the entry point's
 arguments.
+||||||| 894331f
+without an LLM call (the agent multi-agent guard, the class
+duplicate-association-end repair, the GUI deterministic edit). Every hook takes
+the entry point's arguments.
+=======
+without an LLM call (the class duplicate-association-end repair, the GUI
+deterministic edit). Every hook takes
+the entry point's arguments.
+>>>>>>> r2/handlers
 
 .. list-table::
    :header-rows: 1
@@ -307,8 +317,8 @@ Features
 
 - **State Pattern Injection:** 8 behavioral patterns (order processing,
   authentication, task management, etc.)
-- **Specialized Validation:** Checks for initial state, final state, and orphan
-  states (no incoming or outgoing transitions).
+- **Specialized Validation:** Checks for initial state and final state; orphan
+  states (no incoming or outgoing transitions) are named in the reply, not wired.
 - **Fallback:** Generates a minimal 3-state machine (initial -> active -> final).
 
 State Patterns
@@ -683,8 +693,9 @@ Features
   manual test.
 - **Deterministic post-generation repair** (``_validate_and_refine``): pure
   Python fixes for structural invariants the LLM violates despite the system
-  prompt — ``_connect_orphaned_nodes`` reattaches nodes with no incoming
-  flow, ``_normalize_pool_refs`` and ``_infer_missing_lane_owners`` fix
+  prompt — ``_connect_orphaned_nodes`` reattaches a node with no incoming
+  flow from a split gateway or the previous node in its pool (never into a
+  start event or out of an end event), ``_normalize_pool_refs`` and ``_infer_missing_lane_owners`` fix
   pool/lane membership, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
   modification naming a node that does not exist is rejected rather than

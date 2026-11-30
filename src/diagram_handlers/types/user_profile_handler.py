@@ -28,7 +28,8 @@ from schemas import (
 )
 from utilities.model_context import detailed_model_summary
 from utilities.user_metamodel import load_user_metamodel
-from protocol.actions import Action, inject_complete_system
+from common.errors import ErrorCode
+from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -289,27 +290,35 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     @staticmethod
     def _model_class_index(
         current_model: Optional[Dict[str, Any]],
-    ) -> Tuple[Dict[str, str], set]:
+    ) -> Tuple[Dict[str, str], set, Dict[str, set]]:
         """Index an existing UserDiagram model.
 
-        Returns ``(existing_by_class, existing_links)`` where
+        Returns ``(existing_by_class, existing_links, filled_by_class)`` where
         ``existing_by_class`` maps a lowercased className to the box's display
-        name, and ``existing_links`` is a set of ``(sourceClassLower,
-        targetClassLower)`` pairs already connected.
+        name, ``existing_links`` is a set of ``(sourceClassLower,
+        targetClassLower)`` pairs already connected, and ``filled_by_class``
+        holds the attribute names that already have a value on that box.
         """
         existing_by_class: Dict[str, str] = {}
         existing_links: set = set()
+        filled_by_class: Dict[str, set] = {}
         if not isinstance(current_model, dict):
-            return existing_by_class, existing_links
+            return existing_by_class, existing_links, filled_by_class
         elements = current_model.get("elements")
         if not isinstance(elements, dict):
-            return existing_by_class, existing_links
+            return existing_by_class, existing_links, filled_by_class
 
         for el in elements.values():
             if isinstance(el, dict) and el.get("type") == "UserModelName":
                 cls = (el.get("className") or "").strip().lower()
-                if cls:
-                    existing_by_class.setdefault(cls, el.get("name") or cls)
+                if cls and cls not in existing_by_class:
+                    existing_by_class[cls] = el.get("name") or cls
+                    # An attribute row is named "<attr> <op> <value>".
+                    rows = [elements.get(a) for a in el.get("attributes") or []]
+                    filled_by_class[cls] = {
+                        parts[0] for parts in (str(r.get("name") or "").split(None, 2) for r in rows if isinstance(r, dict))
+                        if len(parts) == 3
+                    }
 
         relationships = current_model.get("relationships")
         if isinstance(relationships, dict):
@@ -323,7 +332,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
                     tc = (t.get("className") or "").strip().lower()
                     if sc and tc:
                         existing_links.add((sc, tc))
-        return existing_by_class, existing_links
+        return existing_by_class, existing_links, filled_by_class
 
     def _structural_add_object(
         self,
@@ -333,6 +342,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         existing_by_class: Dict[str, str],
         existing_links: set,
         ensured: set,
+        filled_by_class: Dict[str, set],
     ) -> List[Dict[str, Any]]:
         """Expand a single ``add_object`` into a metamodel-faithful sequence.
 
@@ -385,6 +395,19 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         if self._is_singleton(class_name) and leaf_l in ensured:
             # Singleton already present — reuse it, don't add a duplicate box.
             ref[class_name] = class_name
+            if leaf_l in existing_by_class:
+                # Its criteria fill the box's empty rows. Rows with a value stay:
+                # the prompt makes the LLM invent values for every attribute.
+                filled = filled_by_class.get(leaf_l, set())
+                out.extend(
+                    {
+                        "action": "modify_attribute_value",
+                        "target": {"profileName": existing_by_class[leaf_l], "attributeName": attr["name"]},
+                        "changes": {"operator": attr["operator"], "value": attr["value"]},
+                    }
+                    for attr in changes["attributes"]
+                    if attr["value"] and attr["name"] not in filled
+                )
         else:
             leaf_name = self._sanitize_profile_name(
                 str((mod.get("target") or {}).get("profileName")
@@ -770,7 +793,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None,
                               **kwargs) -> tuple:
-        """``(user_prompt, elements, reference_classes, existing_by_class, existing_links)``."""
+        """``(user_prompt, elements, reference_classes, existing_by_class, existing_links, filled_by_class)``."""
         reference = self._reference()
         elements = reference.get("elements", {})
         reference_classes, _ = self._extract_reference_catalog(reference)
@@ -784,12 +807,12 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         reference_context = "\n\nMETAMODEL (use these classes and attributes):\n" + self._format_reference_classes(elements)
         user_prompt = f"Modify the user-profile model: {user_request}{context_block}{reference_context}"
 
-        existing_by_class, existing_links = self._model_class_index(current_model)
-        return user_prompt, elements, reference_classes, existing_by_class, existing_links
+        existing_by_class, existing_links, filled_by_class = self._model_class_index(current_model)
+        return user_prompt, elements, reference_classes, existing_by_class, existing_links, filled_by_class
 
     def _build_modification(self, user_request: str, current_model: Dict[str, Any] = None,
                             *, prepared=None, **kwargs) -> Dict[str, Any]:
-        user_prompt, elements, reference_classes, existing_by_class, existing_links = prepared
+        user_prompt, elements, reference_classes, existing_by_class, existing_links, filled_by_class = prepared
 
         def _resolve_class_references(mod_list: list) -> list:
             """Expand add_object mods so the new box is wired into the metamodel.
@@ -804,7 +827,7 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
                 if isinstance(mod, dict) and mod.get("action") == "add_object":
                     out.extend(self._structural_add_object(
                         mod, reference_classes, elements,
-                        existing_by_class, existing_links, ensured,
+                        existing_by_class, existing_links, ensured, filled_by_class,
                     ))
                 else:
                     out.append(mod)
@@ -816,10 +839,11 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
         return self._error_response(
             "I couldn't apply that modification automatically. Could you rephrase it? "
             "For example: *'set the age criterion to >= 21'* or *'add a Language box for French at C1'*.",
-            code="generation_error", retryable=False,
+            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
         )
 
     def _build_mod_target_name(

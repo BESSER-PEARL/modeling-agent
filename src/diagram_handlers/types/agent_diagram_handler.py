@@ -7,12 +7,12 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 import logging
 import re
 
-from ..core.base_handler import BaseDiagramHandler, ModelRefusal, ReplyNow
+from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from schemas import AgentSingleElementSpec, SystemAgentSpec, AgentModificationResponse
 from prompts import agent_diagram as agent_prompts
 from utilities.model_context import agent_model_elements, detailed_model_summary
-from protocol.actions import Action, assistant_message, inject_complete_system, inject_element
+from protocol.actions import Action, inject_complete_system, inject_element
 
 # Get logger
 logger = logging.getLogger(__name__)
@@ -105,30 +105,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_element(normalized_spec, self.get_diagram_type(), message)
 
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Any:
-        # Multi-agent guard: the editor models ONE agent per Agent diagram, so
-        # a "multi-agent system" request must not be silently flattened. Detect
-        # it on the RAW user message (not the context-enriched prompt, which
-        # mentions existing AgentDiagrams) and explain instead of misleading.
-        import re as _re
-        _raw = kwargs.get("raw_request") or user_request or ""
-        if _re.search(
-            r"\bmulti[\s-]?agents?\b|\bmultiple\s+agents?\b|\bseveral\s+agents?\b"
-            r"|\b(?:two|three|four|five|\d+)\s+(?:separate\s+|different\s+|distinct\s+)?agents?\b"
-            r"|\bagents?\s+that\s+(?:delegate|coordinate|communicate|hand\s*off|talk)\b",
-            _raw, _re.IGNORECASE,
-        ):
-            return ReplyNow(assistant_message(
-                "BESSER's editor models **one agent per Agent diagram**, so I can't build "
-                "a true multi-agent system (agents delegating to each other) inside a single "
-                "diagram yet. I can either:\n\n"
-                "1. Build **one agent** that handles all those responsibilities as separate "
-                "conversation flows, or\n"
-                "2. Create **separate Agent diagrams** (one per agent) in their own tabs.\n\n"
-                "Which would you prefer? (For real agent-to-agent orchestration you'd wire "
-                "them together in Python with the BESSER Agentic Framework.)",
-            ))
-
+    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
         return agent_prompts.COMPLETE_SYSTEM_PROMPT, f"{user_request}"
 
     def _build_system(
@@ -688,56 +665,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         "add_gui": "AgentGUI",
     }
 
-    # Verbs/keywords that signal a genuine modeling instruction. A modify
-    # request that contains none of these (and is just a stray word or two) is
-    # treated as ambiguous: we ask for clarification rather than letting the
-    # LLM invent an arbitrary add/remove.
-    _MODIFY_INTENT_KEYWORDS = (
-        "add", "create", "new", "make", "insert", "append",
-        "remove", "delete", "drop", "erase",
-        "rename", "change", "update", "modify", "edit", "set", "replace",
-        "connect", "link", "transition", "branch", "route", "flow",
-        "state", "intent", "reply", "response", "phrase", "training",
-        "between", "from", "to", "rag", "knowledge", "fallback",
-        "llm", "tool", "skill", "workspace", "gui",
-    )
-
-    @classmethod
-    def _looks_like_actionable_request(cls, raw_request: Optional[str]) -> bool:
-        """Heuristic: does *raw_request* read like a real modeling instruction?
-
-        Returns ``False`` for empty input, a single stray token, or a short
-        phrase with no recognizable modeling verb/keyword (e.g. "ggg",
-        "gggIntent", "dfdf"). Such inputs must NOT mutate the model — the
-        caller turns a ``False`` here into a clarification prompt.
-
-        Conservative by design: anything with a real keyword, or any
-        multi-word request long enough to carry intent, passes through to the
-        LLM so we don't block legitimate edits.
-        """
-        if not isinstance(raw_request, str):
-            return False
-        text = raw_request.strip()
-        if not text:
-            return False
-
-        # Tokenise on word boundaries so a keyword must appear as a whole word.
-        # This is deliberate: "gggIntent" must NOT match the keyword "intent"
-        # (a stray-word case), while "add intent" does.
-        import re
-        tokens = {t for t in re.split(r"[^a-z0-9]+", text.lower()) if t}
-        if tokens & set(cls._MODIFY_INTENT_KEYWORDS):
-            return True
-
-        # No keyword matched. A single token (or a very short, verbless blurt)
-        # is treated as ambiguous. Longer free-text descriptions are allowed
-        # through — they may describe a flow without using our keyword list.
-        word_count = len(text.split())
-        if word_count <= 2:
-            return False
-        # 3+ words with no keyword and short overall → still ambiguous.
-        return len(text) >= 25
-
     @staticmethod
     def _index_existing_agent_model(current_model: Dict[str, Any]) -> Dict[str, set]:
         """Extract the names of existing states / intents / components.
@@ -1086,28 +1013,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         parsed or safely applied, we return a clarifying ``assistant_message``
         and leave the diagram unchanged.
         """
-
-        # ── Ambiguity guard ──────────────────────────────────────────────
-        # A stray word ("ggg", "gggIntent", "dfdf") is not an instruction.
-        # Don't let the LLM invent an add/remove for it — ask what they mean.
-        # Use the raw user message (not the context-enriched ``user_request``).
-        raw_request = kwargs.get("raw_request")
-        if raw_request is None:
-            raw_request = user_request
-        if not self._looks_like_actionable_request(raw_request):
-            logger.info(
-                "[AgentDiagram] Modify request looks ambiguous/non-actionable "
-                "(%r) — asking for clarification, diagram left unchanged.",
-                (raw_request or "")[:60],
-            )
-            return ReplyNow(self._clarify_response(
-                "I'm not sure what change you'd like me to make to the agent diagram. "
-                f"\"{(raw_request or '').strip()[:60]}\" doesn't map to a specific edit, so "
-                "I left the diagram unchanged. Try something like *'Add an intent called "
-                "Greeting'*, *'Rename the welcome state to start'*, or *'Add a transition "
-                "from greeting to support'*."
-            ))
-
         system_prompt = agent_prompts.MODIFY_SYSTEM_PROMPT_AGENT
 
         # Build context from current model using centralized summariser

@@ -13,7 +13,8 @@ from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import object_diagram as object_prompts
 from schemas import SingleObjectSpec, SystemObjectSpec, ObjectModificationResponse
 from utilities.model_context import detailed_model_summary
-from protocol.actions import Action, inject_complete_system, inject_element
+from common.errors import ErrorCode
+from protocol.actions import inject_complete_system, inject_element
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             }
 
         if not normalized_objects:
-            return self._build_reference_fallback_system(classes, relationships)
+            return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
         known_class_pairs = {
             (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
@@ -747,7 +748,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
         return self._error_response(
             "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*.",
-            code="generation_error", retryable=False,
+            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
         )
