@@ -494,3 +494,41 @@ class TestAppendPlacement:
         assert wrapper["style"]["background-color"] == "#101820"
         assert wrapper["style"]["font-family"] == "'Lora', serif"
         assert [c.get("tagName") for c in wrapper["components"]] == ["main"]
+
+
+# ---------------------------------------------------------------------------
+# The edit call sees the conversation, and its system prompt is static
+# ---------------------------------------------------------------------------
+
+
+class TestModificationCall:
+    def _capture(self, handler, model, **kwargs):
+        seen = {}
+
+        def predict(user_prompt, schema, system_prompt=None, **kw):
+            seen["user"], seen["system"] = user_prompt, system_prompt
+            return _batch({"operation": "recolor_page", "pageName": "Home", "color": "red"})()
+
+        handler.predict_structured = predict
+        handler.generate_modification("ignored", copy.deepcopy(model), class_metadata=None, **kwargs)
+        return seen
+
+    def test_edit_sees_the_earlier_turns(self, handler, model):
+        """'add the same chart to the Reports page too' reached the edit LLM
+        without the turn that added the chart."""
+        context = ("Recent conversation context:\nRecent messages (oldest first):\n"
+                   "  user: add a revenue chart to Home\n\n")
+        seen = self._capture(handler, model, raw_request="add the same chart to Reports too",
+                             conversation_context=context)
+        assert "add a revenue chart to Home" in seen["user"]
+        assert "add the same chart to Reports too" in seen["user"]
+
+    def test_system_prompt_does_not_carry_the_outline(self, handler, model):
+        """The per-request page outline led the system prompt, so its static rules
+        could never be served from the prompt cache."""
+        first = self._capture(handler, model, raw_request="make it red")
+        other = copy.deepcopy(model)
+        other["pages"][0]["name"] = "Dashboard"
+        second = self._capture(handler, other, raw_request="make it red")
+        assert first["system"] == second["system"]
+        assert "Dashboard" in second["user"]

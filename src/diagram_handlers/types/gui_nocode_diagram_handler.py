@@ -4067,7 +4067,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         )
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
-        """``(model, page_names, raw_request, prompt)``.
+        """``(model, page_names, user_prompt, system_prompt)``.
 
         ``model`` is edited in place, so every reply after the LLM call
         carries the model as far as the edit got.
@@ -4088,16 +4088,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         ]
 
         raw_request = _clean_text(kwargs.get("raw_request")) or user_request
-        outline = self._page_outline(model)
-        prompt = gui_prompts.modification_prompt(outline, class_metadata, class_block)
-        return model, page_names, raw_request, prompt
+        user_prompt = gui_prompts.modification_request(
+            kwargs.get("conversation_context") or "", self._page_outline(model), raw_request,
+        )
+        prompt = gui_prompts.modification_prompt(class_metadata, class_block)
+        return model, page_names, user_prompt, prompt
 
     def _build_modification(
         self, user_request: str, current_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
     ) -> Dict[str, Any]:
         class_metadata: Optional[List[Dict[str, Any]]] = kwargs.get("class_metadata")
-        model, _, raw_request, prompt = prepared
-        user_prompt = f"User Request: {raw_request}"
+        model, _, user_prompt, prompt = prepared
         # Modification → SMALL generation tier (latency-sensitive); the
         # batch schema rides the LARGE token budget for authored HTML.
         parsed = self.predict_structured(
