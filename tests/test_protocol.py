@@ -109,6 +109,33 @@ class TestUnwrapV2Envelope:
     def test_handles_non_dict(self):
         assert _unwrap_v2_envelope("not a dict") == {}  # type: ignore[arg-type]
 
+    def test_pasted_json_in_an_unwrapped_payload_stays_the_message(self):
+        """BAF hands over the inner v2 dict; a pasted JSON spec with a ``context``
+        key was unwrapped again and replaced the workspace, sessionId and action."""
+        pasted = json.dumps({
+            "context": {"domain": "library"},
+            "classes": ["Book"],
+            "sessionId": "other-conv",
+            "action": "replay_last_response",
+        })
+        snapshot = {"diagrams": {"StateMachineDiagram": [{"id": "sm-1", "title": "Flow"}]}}
+        inner = {
+            "action": "user_message",
+            "protocolVersion": "2.0",
+            "clientMode": "workspace",
+            "sessionId": "tab-1",
+            "message": pasted,
+            "context": {"activeDiagramType": "StateMachineDiagram", "projectSnapshot": snapshot},
+        }
+
+        request = parse_v2_payload(inner)
+
+        assert request.message == pasted
+        assert request.session_id == "tab-1"
+        assert request.action == "user_message"
+        assert request.diagram_type == "StateMachineDiagram"
+        assert request.context.project_snapshot == snapshot
+
 
 # ---------------------------------------------------------------------------
 # _derive_diagram_summaries_from_snapshot

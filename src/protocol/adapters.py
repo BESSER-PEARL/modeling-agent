@@ -350,6 +350,9 @@ def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     if not isinstance(raw_payload, dict):
         return {}
+    # Already the v2 payload (BAF unwraps the frame once): its message is the user's text.
+    if raw_payload.get("protocolVersion") == "2.0":
+        return raw_payload
 
     nested_message = raw_payload.get("message")
     nested_payload = safe_json_loads(nested_message)
