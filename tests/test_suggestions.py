@@ -388,3 +388,28 @@ class TestEveryChipActs:
         actions = get_suggested_actions("GUINoCodeDiagram", "complete_system", available_diagrams=available)
         [see_gui] = [a for a in actions if a["label"] == "See GUI"]
         assert see_gui["action"] == "open-gui"
+
+
+# ------------------------------------------------------------------
+# Summaries of real handler replies
+# ------------------------------------------------------------------
+
+def _envelope(name):
+    import json
+    from pathlib import Path
+    fixture = Path(__file__).parent / "fixtures" / "handler_envelopes.json"
+    return json.loads(json.loads(fixture.read_text(encoding="utf-8"))[name])
+
+
+@pytest.mark.parametrize("envelope, diagram_type, label", [
+    ("class.system.ok", "ClassDiagram", "Add attributes to Book"),
+    ("state.system.ok", "StateMachineDiagram", "Add transitions from Initial"),
+])
+def test_suggestions_name_the_elements_of_a_real_reply(envelope, diagram_type, label):
+    """After 'create a library system' the drawer offered generic suggestions:
+    the summary read a top-level 'elements' key that no handler reply has."""
+    from execution.model_operations import _get_model_summary
+
+    summary = _get_model_summary(_envelope(envelope))
+    actions = get_suggested_actions(diagram_type, "complete_system", model_summary=summary)
+    assert label in [a["label"] for a in actions]

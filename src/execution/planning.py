@@ -32,7 +32,7 @@ from common.pending_dialogs import (
 )
 
 from .model_operations import (
-    SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
+    FAILED, SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
 )
 from .progress import _report_progress
 
@@ -80,6 +80,13 @@ def _clear_paused_plan_generation(session: Session) -> None:
 # Parallel operation dispatch helpers
 # ------------------------------------------------------------------
 
+# A diagram built from another one: it waits for it, and is skipped when it failed.
+_DIAGRAM_DEPENDENCIES: Dict[str, set] = {
+    "GUINoCodeDiagram": {"ClassDiagram"},
+    "ObjectDiagram": {"ClassDiagram"},
+}
+
+
 def _can_run_parallel(operations: List[dict]) -> Tuple[List[List[dict]], List[dict]]:
     """Split operations into parallel-safe groups.
 
@@ -88,11 +95,6 @@ def _can_run_parallel(operations: List[dict]) -> Tuple[List[List[dict]], List[di
     """
     model_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "model"]
     gen_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "generation"]
-
-    _DIAGRAM_DEPENDENCIES: Dict[str, set] = {
-        "GUINoCodeDiagram": {"ClassDiagram"},
-        "ObjectDiagram": {"ClassDiagram"},
-    }
 
     independent_model_groups: Dict[str, List[dict]] = {}
     for op in model_ops:
@@ -158,10 +160,11 @@ def execute_planned_operations(
     # then drives the "generate the web app?" prompt once the GUI is built; the
     # user triggers generation explicitly afterwards. Explicit non-GUI plans
     # ("create X and generate django") have no GUINoCodeDiagram op, so their
-    # generation is untouched and still runs.
+    # generation is untouched and still runs. Screens plus another generator
+    # (django, sql, ...) take the general pause below.
     _webapp_build = (
         any(isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram" for op in operations)
-        and any(isinstance(op, dict) and op.get("type") == "generation" for op in operations)
+        and any(op.get("generatorType") == "web_app" for op in gen_ops)
     )
     # The flag belongs to this plan: one left by an earlier web-app plan that
     # failed or was abandoned must not announce screens for this one.
@@ -224,6 +227,13 @@ def execute_planned_operations(
     working_request = request
     step_counter = 0
     screens_built = False  # a GUINoCodeDiagram step of this plan produced its diagram
+    failed_types = set()  # diagram types this plan failed to build
+
+    def _step_failed(operation: dict) -> None:
+        failed_types.add(operation.get("diagramType"))
+        _clear_paused_plan_generation(session)
+        if operation.get("diagramType") == "GUINoCodeDiagram":
+            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
 
     # ── Phase 1: Model operations ────────────────────────────────────
     if len(model_groups) > 1:
@@ -247,6 +257,13 @@ def execute_planned_operations(
                     results.append((op, None, exc))
             return results
 
+        # Steps are announced before they run: a line sent after a result would
+        # end the turn on a progress frame.
+        for op in operations:
+            if isinstance(op, dict) and op.get("type") == "model":
+                step_counter += 1
+                _report_progress(session, step_counter - 1, total_steps, op)
+
         with pending_dialogs.one_per_plan() as plan_dialog, concurrent.futures.ThreadPoolExecutor(
             max_workers=min(len(model_groups), 4),
         ) as executor:
@@ -262,24 +279,19 @@ def execute_planned_operations(
                     group_results = future.result()
                 except Exception as exc:
                     for op in group:
-                        step_counter += 1
-                        _report_progress(session, step_counter - 1, total_steps, op)
                         error_code = _classify_error(exc)
                         error_payload = _build_error_payload(op, exc, error_code)
                         reply_payload(session, error_payload)
                         logger.error(f"❌ [PlannedOps] Parallel group error: {exc}")
-                    _clear_paused_plan_generation(session)
+                        _step_failed(op)
                     continue
 
                 for op, executed_target, error in group_results:
-                    step_counter += 1
-                    _report_progress(session, step_counter - 1, total_steps, op)
-
                     if error is not None:
                         error_code = _classify_error(error)
                         error_payload = _build_error_payload(op, error, error_code)
                         reply_payload(session, error_payload)
-                        _clear_paused_plan_generation(session)
+                        _step_failed(op)
                         logger.error(f"❌ [PlannedOps] Model op error: {error}")
                         continue
 
@@ -289,6 +301,10 @@ def execute_planned_operations(
                             "[PlannedOps] %s waits for the plan's open dialog",
                             op.get("diagramType"),
                         )
+                        continue
+
+                    if executed_target is FAILED:
+                        _step_failed(op)
                         continue
 
                     if executed_target is None:
@@ -326,12 +342,20 @@ def execute_planned_operations(
     if flat_model_ops:
         for idx, operation in enumerate(flat_model_ops):
             step_counter += 1
+            if _DIAGRAM_DEPENDENCIES.get(operation.get("diagramType"), set()) & failed_types:
+                logger.info("[PlannedOps] Skipping %s: the diagram it is built from failed",
+                            operation.get("diagramType"))
+                _step_failed(operation)
+                continue
             _report_progress(session, step_counter - 1, total_steps, operation)
 
             try:
                 executed_target = execute_model_operation(
                     session, working_request, operation, default_mode=default_mode,
                 )
+                if executed_target is FAILED:
+                    _step_failed(operation)
+                    continue
                 if executed_target is None:
                     remaining = (
                         [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
@@ -350,7 +374,7 @@ def execute_planned_operations(
                 for key in (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
                     if pending_dialogs.get(session, key):
                         pending_dialogs.put(session, key, None)
-                _clear_paused_plan_generation(session)
+                _step_failed(operation)
                 logger.error(f"❌ [PlannedOps] Model op error ({error_code}): {error}")
             continue
 

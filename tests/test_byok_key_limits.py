@@ -20,7 +20,7 @@ from app import state_bodies
 from conversation import agent_context as ctx
 from conversation.session_helpers import stream_llm_response
 from diagram_handlers.registry.factory import DiagramHandlerFactory, HANDLER_CLASSES
-from execution.model_operations import execute_model_operation
+from execution.model_operations import FAILED, execute_model_operation
 from ingestion import file_conversion_handler as conversion
 from llm import byok
 from protocol.adapters import parse_assistant_request
@@ -255,7 +255,7 @@ def test_a_generation_turn_names_the_key(limited_key, monkeypatch, mode):
         default_mode=mode,
     )
 
-    assert result is None
+    assert result is FAILED
     terminal = [r for r in _replies(session) if r["action"] != "progress"]
     assert len(terminal) == 1
     limited_key(terminal[0])

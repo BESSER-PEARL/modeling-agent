@@ -6,6 +6,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 
 import logging
 import threading
+import uuid
 from typing import Any, Dict, NamedTuple, Optional
 
 from baf.core.session import Session
@@ -70,6 +71,17 @@ class Deferred(NamedTuple):
     change under :data:`_QUEUED_DESTRUCTIVE` so asking later costs no LLM call.
     """
     operation: Dict[str, Any]
+
+
+class Failed:
+    """execute_model_operation's result when the step built nothing; its
+    failure reply is already sent and no question is open."""
+
+    def __repr__(self) -> str:
+        return "FAILED"
+
+
+FAILED = Failed()
 
 
 _QUEUED_DESTRUCTIVE = "_queued_destructive_confirmation"
@@ -241,7 +253,39 @@ def _elements_from_result(
                 if not isinstance(cls, dict):
                     continue
                 name = cls.get("className") or cls.get("name") or f"class_{i}"
-                elements[f"created-{i}-{name}"] = {"type": "Class", "name": str(name)}
+                class_id = cls.get("id") or f"created-{i}-{name}"
+                # The element types the editor gives the spec's classes.
+                class_type = (
+                    "Interface" if cls.get("isInterface")
+                    else "Enumeration" if cls.get("isEnumeration")
+                    else "AbstractClass" if cls.get("isAbstract")
+                    else "Class"
+                )
+                elements[class_id] = {"id": class_id, "type": class_type, "name": str(name), "owner": None}
+                for j, attr in enumerate(cls.get("attributes") or []):
+                    if isinstance(attr, dict) and attr.get("name"):
+                        attr_id = attr.get("id") or f"{class_id}-attr-{j}"
+                        element = {
+                            "id": attr_id, "type": "ClassAttribute", "owner": class_id,
+                            "name": str(attr["name"]), "attributeType": str(attr.get("type") or ""),
+                        }
+                        for flag in ("isOptional", "isDerived", "isExternalId"):
+                            if attr.get(flag):
+                                element[flag] = True
+                        if attr.get("defaultValue") is not None:
+                            element["defaultValue"] = attr["defaultValue"]
+                        elements[attr_id] = element
+                for j, method in enumerate(cls.get("methods") or []):
+                    if isinstance(method, dict) and method.get("name"):
+                        method_id = method.get("id") or f"{class_id}-method-{j}"
+                        params = ", ".join(
+                            str(p.get("name")) for p in method.get("parameters") or []
+                            if isinstance(p, dict) and p.get("name")
+                        )
+                        elements[method_id] = {
+                            "id": method_id, "type": "ClassMethod", "owner": class_id,
+                            "name": f"{method['name']}({params})",
+                        }
         # May be {} when the spec had no classes → guard should still fire.
         return elements
 
@@ -254,6 +298,63 @@ def _elements_from_result(
     # Unrecognized but successful create → mark non-empty with a placeholder so
     # a later generate step doesn't think the workspace is empty.
     return {"created-marker": {"type": "Element"}}
+
+
+_SPEC_RELATIONSHIP_TYPES = {
+    "inheritance": "ClassInheritance",
+    "generalization": "ClassInheritance",
+    "realization": "ClassRealization",
+    "dependency": "ClassDependency",
+    "composition": "ClassComposition",
+    "aggregation": "ClassAggregation",
+}
+
+
+def _relationships_from_spec(spec: Any, elements: Dict[str, Any]) -> Dict[str, Any]:
+    """The class systemSpec's relationships between the classes in *elements*,
+    with the editor's relationship types (anything else is an association)."""
+    if not isinstance(spec, dict):
+        return {}
+    class_ids = {
+        el["name"]: eid for eid, el in elements.items()
+        if isinstance(el, dict) and el.get("owner") is None and el.get("name")
+    }
+    relationships: Dict[str, Any] = {}
+    for i, rel in enumerate(spec.get("relationships") or []):
+        if not isinstance(rel, dict):
+            continue
+        source = class_ids.get(rel.get("sourceClass") or rel.get("source"))
+        target = class_ids.get(rel.get("targetClass") or rel.get("target"))
+        if not (source and target):
+            continue
+        rel_id = rel.get("id") or f"created-rel-{i}"
+        kind = str(rel.get("type") or "").strip().lower().removeprefix("class")
+        relationships[rel_id] = {
+            "id": rel_id,
+            "type": _SPEC_RELATIONSHIP_TYPES.get(kind, "ClassBidirectional"),
+            "name": str(rel.get("name") or ""),
+            "source": {"element": source},
+            "target": {"element": target},
+        }
+    return relationships
+
+
+def _stamp_class_spec_ids(spec: Any) -> None:
+    """Give each class, member and relationship of a class systemSpec an id.
+
+    The editor keeps a spec's ids when it builds the system onto an empty
+    diagram, so a later step of the same turn (the screens) binds to the ids
+    the canvas will have.
+    """
+    if not isinstance(spec, dict):
+        return
+    items = list(spec.get("relationships") or [])
+    for cls in spec.get("classes") or []:
+        if isinstance(cls, dict):
+            items += [cls, *(cls.get("attributes") or []), *(cls.get("methods") or [])]
+    for item in items:
+        if isinstance(item, dict) and not item.get("id"):
+            item["id"] = str(uuid.uuid4())
 
 
 def _record_created_model_in_snapshot(
@@ -312,7 +413,10 @@ def _record_created_model_in_snapshot(
         if not elements:
             # The create genuinely produced nothing — leave the guard to fire.
             return False
-        bridged_model = {"elements": elements}
+        bridged_model = {
+            "elements": elements,
+            "relationships": _relationships_from_spec(result_payload.get("systemSpec"), elements),
+        }
 
     if not is_diagram_nontrivial(bridged_model, diagram_type):
         # Do not let a generic placeholder satisfy a typed prerequisite (for
@@ -603,9 +707,9 @@ def execute_model_operation(
     """Execute a single model operation (create, modify, etc.).
 
     Returns the target diagram type on success, ``None`` if a confirmation
-    prompt was stored (existing-model guard or GUI-choice prompt) or on failure,
-    and :class:`Deferred` when that prompt must wait for another dialog of the
-    same parallel plan.
+    prompt was stored (existing-model guard or GUI-choice prompt),
+    :data:`FAILED` when the step built nothing, and :class:`Deferred` when that
+    prompt must wait for another dialog of the same parallel plan.
     """
     queued_reoffer = operation.get(_QUEUED_GUI_REOFFER)
     if isinstance(queued_reoffer, dict):
@@ -642,7 +746,7 @@ def execute_model_operation(
             "I don't have a description to build from. Please describe what you "
             "want, or send your earlier request again.",
         )
-        return None
+        return FAILED
 
     # ── Modify-without-target guard ──────────────────────────────────────
     # A modify_model op on a flow-style diagram only makes sense when that
@@ -681,7 +785,9 @@ def execute_model_operation(
         f"request={operation_request[:120]!r}"
     )
 
-    spec_to_stash = original_request_to_stash(
+    # A queued operation carries the user's own words: when it resumes, the
+    # request holds the prompt of the step that asked first.
+    spec_to_stash = operation.get(_ORIGINAL_REQUEST_KEY) or original_request_to_stash(
         request, operation_mode, target_diagram_type,
     )
     resuming_spec = _skip_existing_check or _matches_regen_prompt(session, request)
@@ -719,7 +825,10 @@ def execute_model_operation(
                 from utilities.model_context import compact_model_summary
 
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
-                    return Deferred(operation)
+                    return Deferred(
+                        {**operation, _ORIGINAL_REQUEST_KEY: remember_request}
+                        if remember_request else operation
+                    )
                 summary = compact_model_summary(existing_model, target_diagram_type)
                 stored_operation = {**operation, 'mode': operation_mode}
                 if remember_request:
@@ -816,7 +925,7 @@ def execute_model_operation(
             session,
             f"{target_diagram_type} is not supported by the modeling handler yet.",
         )
-        return None
+        return FAILED
 
     # Send progress feedback
     diagram_info = get_diagram_type_info(target_diagram_type)
@@ -971,7 +1080,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 else:
                     logger.warning(
                         "[ModelOp] ObjectDiagram modify reference is missing or empty; output may drift."
@@ -999,7 +1108,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 result = handler.generate_complete_system(
                     modeling_prompt,
                     reference_diagram=reference_diagram,
@@ -1091,7 +1200,7 @@ def execute_model_operation(
                 f"Something went wrong while processing your {diagram_label} request. "
                 "Please try again or rephrase.",
             )
-        return None
+        return FAILED
     finally:
         _progress_stop.set()
         if progress_thread is not None:
@@ -1105,7 +1214,7 @@ def execute_model_operation(
 
     if not isinstance(result, dict):
         reply_message(session, f"I could not create a valid {target_diagram_type} response.")
-        return None
+        return FAILED
 
     if result.get("action") == Action.ASSISTANT_MESSAGE:
         # Only the "rephrase" failures; a refusal or a handler's own guidance
@@ -1114,7 +1223,7 @@ def execute_model_operation(
             reply_message(session, AUTO_FIX_UNFIXED)
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
-        return None
+        return FAILED
 
     # When a modify_model op was silently promoted to a full complete_system
     # build (no existing diagram to edit), tell the user the scope changed so
@@ -1207,6 +1316,13 @@ def execute_model_operation(
                 _build_destructive_modify_confirmation(session=session, **confirmation)
                 return None
 
+    if (
+        result.get("action") == Action.INJECT_COMPLETE_SYSTEM
+        and target_diagram_type == "ClassDiagram"
+        and not model_has_elements(target_model)
+    ):
+        _stamp_class_spec_ids(result.get("systemSpec"))
+
     logger.info(
         f"📤 [ModelOp] Sending result: action={result.get('action')}, "
         f"replaceExisting={result.get('replaceExisting', 'NOT SET')}, "
@@ -1297,23 +1413,22 @@ def _get_model_summary(result: dict) -> dict:
     summary: Dict[str, Any] = {
         "action": result.get("action", "unknown"),
     }
-    elements = result.get("elements")
-    if isinstance(elements, dict):
+    # A class reply's systemSpec has classes + relationships, a state
+    # machine's has states + transitions.
+    spec = result.get("systemSpec")
+    if not isinstance(spec, dict):
+        return summary
+    for elements_key, name_key, links_key in (
+        ("classes", "className", "relationships"),
+        ("states", "stateName", "transitions"),
+    ):
+        elements = spec.get(elements_key)
+        if not isinstance(elements, list):
+            continue
+        names = [el.get(name_key) or el.get("name") for el in elements if isinstance(el, dict)]
         summary["element_count"] = len(elements)
-        names = [
-            el.get("name") or el.get("id", "")
-            for el in elements.values()
-            if isinstance(el, dict)
-        ]
-        summary["element_names"] = names[:20]
-    elif isinstance(elements, list):
-        summary["element_count"] = len(elements)
-
-    relationships = result.get("relationships")
-    if isinstance(relationships, (list, dict)):
-        summary["relationship_count"] = (
-            len(relationships) if isinstance(relationships, list)
-            else len(relationships.keys()) if isinstance(relationships, dict)
-            else 0
-        )
+        summary["element_names"] = [n for n in names if n][:20]
+        links = spec.get(links_key)
+        summary["relationship_count"] = len(links) if isinstance(links, list) else 0
+        break
     return summary

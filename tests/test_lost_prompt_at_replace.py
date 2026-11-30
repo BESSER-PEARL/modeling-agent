@@ -93,6 +93,6 @@ def test_bare_answer_is_never_built_as_a_system():
             operation={"diagramType": "ClassDiagram", "mode": "complete_system", "request": "replace"},
             default_mode="complete_system",
         )
-    assert result is None
+    assert result is mo.FAILED
     assert len(replies) == 1 and "describe" in replies[0].lower()
     assert original_request_for_project(session, "p1") == ""

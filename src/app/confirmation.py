@@ -33,12 +33,14 @@ from common.pending_dialogs import (
 )
 from execution import execute_model_operation
 from execution.model_operations import (
+    FAILED,
     destructive_confirm_actions,
     existing_model_actions,
     gui_choice_actions,
     gui_choice_from_label,
     reoffer_gui_choice,
 )
+from execution.planning import _clear_paused_plan_generation
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
@@ -729,6 +731,11 @@ def _resume_remaining_ops(
                     operation=remaining_op,
                     default_mode=stored_default_mode,
                 )
+                if result is FAILED:
+                    # Its failure is already said; the steps after it still run.
+                    all_built = False
+                    _clear_paused_plan_generation(session)
+                    continue
                 if result is None:
                     all_built = False
                     # This operation stored a new pending confirmation.
@@ -759,6 +766,7 @@ def _resume_remaining_ops(
                     resume_request = build_request_for_target(resume_request, result)
             except Exception as exc:
                 all_built = False
+                _clear_paused_plan_generation(session)
                 logger.error(
                     f"[PendingConfirm] Error executing remaining operation "
                     f"{remaining_op}: {exc}",
