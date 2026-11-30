@@ -212,10 +212,12 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
         message = spec_prompts.with_later_request(previous, message)
         if states_nothing_new:
             return message, True
-    pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, {
+    replaced = {
         "request": session.get(ORIGINAL_APP_REQUEST), "project": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID),
-    })
+    }
     remember_original_request(session, message, project_id)
+    # Only once remembered: a too-long request opens no card to clear the slot.
+    pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, replaced)
     return message, False
 
 

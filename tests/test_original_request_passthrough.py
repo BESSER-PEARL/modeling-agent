@@ -960,3 +960,30 @@ def test_a_part_scoped_redo_keeps_its_scope(message):
     original = generation._original_for_smart_generation(session, message)
     assert original.startswith(_ORDER_SPEC)
     assert original.endswith(message)
+
+
+def test_a_rejected_follow_up_leaves_no_request_for_a_new_chat_to_restore(monkeypatch):
+    """A follow-up rejected as too long stashed the project's request with no
+    card to clear it; a later new chat put that stale request back."""
+    from app import confirmation
+    from codegen import generation_handler as generation
+    from common.agent_config import MAX_USER_MESSAGE_CHARS
+    from common.pending_dialogs import PENDING_SMART_GEN_REPLACED_REQUEST
+    from common.session_keys import ORIGINAL_APP_REQUEST
+    from protocol.message_limits import UserMessageTooLong
+    from protocol.types import AssistantRequest
+    from tests.conftest import FakeSession
+    from utilities.original_request import remember_original_request
+
+    monkeypatch.setattr(generation, "_active_project_id", lambda s: "p1")
+    session = FakeSession()
+    pending_dialogs.follow_conversation(session, "chat-1")
+    remember_original_request(session, "x" * (MAX_USER_MESSAGE_CHARS - 10), "p1")
+    with pytest.raises(UserMessageTooLong):
+        generation._request_for_run(session, "Also add a Payment class with an amount.")
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST) is None
+
+    newer = "A small hotel booking app with rooms and guests."
+    remember_original_request(session, newer, "p1")
+    confirmation.follow_conversation(session, AssistantRequest(message="hi", session_id="chat-2"))
+    assert session.get(ORIGINAL_APP_REQUEST) == newer
