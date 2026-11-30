@@ -250,7 +250,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_component_deployment_routing.py` | 14 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
 | `test_component_diagram.py` | 9 | Tests for ComponentDiagramHandler. |
 | `test_composition_direction.py` | 34 | The whole of a composition is its target end, as the editor and BESSER read it. |
-| `test_container_config.py` | 5 | The container's config.yaml is byte-identical to what the old Dockerfile heredoc wrote, and its log copy redacts the key the way the old ``sed`` did. |
+| `test_container_config.py` | 5 | The container's config.yaml is the old Dockerfile heredoc's output without the NLP and Streamlit keys BAF never reads here, and its log copy redacts the key the way the old ``sed`` did. |
 | `test_cost_accounting.py` | 14 | Token/cost accounting matches what the providers bill. |
 | `test_delete_reconnects_orphans.py` | 5 | Deleting a class must not silently orphan the ones it connected. |
 | `test_deployment_diagram.py` | 9 | Tests for DeploymentDiagramHandler. |

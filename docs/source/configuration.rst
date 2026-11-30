@@ -28,10 +28,6 @@ all supported keys.
 
    nlp:
      language: en
-     region: US
-     timezone: Europe/Madrid
-     pre_processing: True
-     intent_threshold: 0.55
      openai:
        api_key: your-api-key
 
@@ -45,9 +41,6 @@ all supported keys.
          - "http://localhost:3000"
          - "http://localhost:5173"
          - "http://localhost:8080"
-       streamlit:
-         host: localhost
-         port: 5000
 
 Agent
 ~~~~~
@@ -86,12 +79,6 @@ WebSocket Platform
        origin is accepted. The Docker entrypoint writes it, so containers
        are restricted by default; override the two production entries with
        ``BESSER_AGENT_WS_ORIGIN`` and ``BESSER_AGENT_WS_ORIGIN_ALT``.
-   * - ``platforms.websocket.streamlit.host``
-     - ``localhost``
-     - Streamlit UI host (the agent runs with ``use_ui=False``)
-   * - ``platforms.websocket.streamlit.port``
-     - ``5000``
-     - Streamlit UI port
 
 NLP / LLM
 ~~~~~~~~~~
@@ -106,20 +93,6 @@ NLP / LLM
    * - ``nlp.language``
      - ``en``
      - Language code for NLP processing
-   * - ``nlp.region``
-     - ``US``
-     - Region for locale-specific processing
-   * - ``nlp.timezone``
-     - ``Europe/Madrid``
-     - Timezone for timestamp handling
-   * - ``nlp.pre_processing``
-     - ``True``
-     - Enable input pre-processing
-   * - ``nlp.intent_threshold``
-     - ``0.55``
-     - Minimum confidence for BAF's local intent classifier. Note this
-       does **not** gate the unified classifier, which is authoritative —
-       see :doc:`intent_recognition`.
    * - ``nlp.openai.api_key``
      - (required)
      - The **server** OpenAI key. A user's own key (BYOK) is routed

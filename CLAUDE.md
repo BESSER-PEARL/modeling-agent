@@ -130,8 +130,7 @@ WebSocket message
   (a JSON event) and a spoken one (BAF transcribes it to a plain-text event; `parse_assistant_request` rebuilds the
   request from the `_voice_context` the editor sent) both match `ReceiveMessageEvent`, which is what the transitions
   listen for. Never add `when_intent_matched` to a state: it would make BAF train a classifier for that state.
-  If the unified call fails (`fallback_intent`), the message goes to the state's fallback. `config.yaml`'s
-  `nlp.intent_threshold` has no effect.
+  If the unified call fails (`fallback_intent`), the message goes to the state's fallback.
 - **Transition priority** (`state_bodies.add_unified_transitions`): 0 `_ensure_unified_classification` (side
   effect, always False) → 1 `json_intent_matches` (cached verdict) → 2 `route_to_generation` (`frontend_event` and
   pending generator flows only; `should_route_to_generation()` makes no LLM call and runs no text heuristics) →
