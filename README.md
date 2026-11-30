@@ -145,7 +145,7 @@ docker run -p 8765:8765 -e OPENAI_API_KEY=sk-... modeling-agent
 ```
 
 The image's entrypoint writes `config.yaml` from the environment (redacting the API key in
-its debug output). The healthcheck allows a 300 s `start-period` for the slow boot.
+its debug output). The healthcheck allows a 60 s `start-period`; the socket opens a few seconds after start.
 
 ## Configuration
 
@@ -158,7 +158,6 @@ environment overrides are below; the full list is in
 | `BESSER_AGENT_MODEL_*` | Re-point one model tier (`CLASSIFIER`, `GENERATION_LARGE`, `GENERATION_GUI`, `GENERATION_SMALL`, `REASONING`, `VISION`, `EMBEDDINGS`), plus `REASONING_EFFORT` |
 | `BESSER_BACKEND_URL` | BESSER backend base URL (diagram validation and telemetry) |
 | `BESSER_AGENT_ALLOW_CUSTOM_BASE_URL` | Whether a BYOK request may supply its own API base URL (required for PIA, Ollama and other OpenAI-compatible endpoints) |
-| `BESSER_AGENT_STT_LANGUAGE` | Pin speech-to-text to a language instead of auto-detect |
 | `BESSER_AGENT_COST_LOG_INTERVAL` | Seconds between INFO log lines with the token and cost totals (default 600, `0` disables) |
 | `LOG_PROMPTS` | Log full LLM prompts (local debugging only) |
 

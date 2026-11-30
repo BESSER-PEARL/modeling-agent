@@ -4,8 +4,8 @@ Troubleshooting
 The socket is not listening yet
 -------------------------------
 
-Wait for classifier preparation to finish and read the startup log. Training
-can take several minutes. If startup exits, check the first exception and the
+The socket opens a few seconds after start; if it does not, read the startup
+log. If startup exits, check the first exception and the
 provider configuration. A successful TCP check establishes only that the port
 is open; use a real request to verify the complete service.
 

@@ -89,9 +89,6 @@ class AgentSettings(BaseSettings):
     compact_spec: Annotated[bool, BeforeValidator(lambda v: v != "0")] = Field(
         True, validation_alias="BESSER_AGENT_COMPACT_SPEC",
         description="Compact class-diagram spec schema; off only for exactly '0'. Read at import.")
-    stt_language: Annotated[Optional[str], BeforeValidator(lambda v: str(v).strip() or None)] = Field(
-        None, validation_alias="BESSER_AGENT_STT_LANGUAGE",
-        description="Pins speech-to-text to a language (blank: auto-detect). Read at startup.")
     backend_url: str = Field(
         "http://localhost:3001", validation_alias="BESSER_BACKEND_URL",
         description="BESSER backend base URL for the opt-in study telemetry. Read per event.")
