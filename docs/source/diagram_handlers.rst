@@ -186,7 +186,6 @@ Features
 - **Two-Pass Generation:** Pass 1 produces free-text reasoning; Pass 2 produces
   structured JSON.
 - **Validation Loop:** LLM self-critique to catch structural issues.
-- **Impact Analysis:** For modifications, analyzes which elements are affected.
 - **Incremental Fallback:** If full generation fails, generates class-by-class.
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``

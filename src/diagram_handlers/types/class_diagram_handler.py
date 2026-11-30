@@ -3634,12 +3634,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec["modifications"] = all_mods
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
-        """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``.
-
-        Enhanced with impact analysis: when renaming or removing a class,
-        the LLM is informed of dependent relationships so it can cascade
-        changes appropriately.
-        """
+        """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``."""
         # Duplicate association-end repair: the metamodel's "two association
         # ends with the same name" error is repaired DETERMINISTICALLY — the
         # LLM historically renamed the relationship label (a validation no-op)
@@ -3650,21 +3645,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
         _dup_errors, _dup_pure = self._detect_duplicate_end_errors(kwargs.get("raw_request") or user_request)
         if _dup_errors and _dup_pure:
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
-        # Build impact context for modifications that affect relationships
-        impact_context = self._build_impact_context(current_model)
 
         system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
 
-        # Build context from current model using centralized helper
+        # The workspace block already carries the open class diagram's summary.
         context_block = ''
         if current_model and isinstance(current_model, dict):
             summary = detailed_model_summary(current_model, 'ClassDiagram')
-            if summary:
+            if summary and summary not in user_request:
                 context_block = f"\n\n{summary}"
-
-        # Add impact context (relationship dependencies per class)
-        if impact_context:
-            context_block += f"\n\n{impact_context}"
 
         user_prompt = f"Modify the class diagram: {user_request}{context_block}"
 
@@ -4540,61 +4529,3 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 attrs.append(spec)
         return attrs, methods, class_id
 
-    # ------------------------------------------------------------------
-    # Impact Analysis Helpers
-    # ------------------------------------------------------------------
-
-    def _build_impact_context(self, model: Optional[Dict[str, Any]]) -> str:
-        """Build a relationship dependency map for modification impact analysis.
-
-        For each class, lists all relationships it participates in so the LLM
-        knows which relationships to remove when deleting a class.
-        """
-        if not isinstance(model, dict):
-            return ""
-
-        elements = model.get("elements")
-        relationships = model.get("relationships")
-        if not isinstance(elements, dict) or not isinstance(relationships, dict):
-            return ""
-
-        # Build class ID -> name mapping
-        class_names: Dict[str, str] = {}
-        for eid, el in elements.items():
-            if isinstance(el, dict) and el.get("type") == "Class":
-                name = el.get("name", "")
-                if name:
-                    class_names[eid] = name
-
-        if not class_names or not relationships:
-            return ""
-
-        # Build dependency map: class_name -> list of relationship descriptions
-        deps: Dict[str, List[str]] = {name: [] for name in class_names.values()}
-        for rel in relationships.values():
-            if not isinstance(rel, dict):
-                continue
-            source = rel.get("source")
-            target = rel.get("target")
-            if not isinstance(source, dict) or not isinstance(target, dict):
-                continue
-            src_id = source.get("element", "")
-            tgt_id = target.get("element", "")
-            src_name = class_names.get(src_id, "")
-            tgt_name = class_names.get(tgt_id, "")
-            rel_type = rel.get("type", "Association")
-            if src_name and tgt_name:
-                deps.setdefault(src_name, []).append(
-                    f"{rel_type} -> {tgt_name}"
-                )
-                deps.setdefault(tgt_name, []).append(
-                    f"{rel_type} <- {src_name}"
-                )
-
-        # Format as context block
-        lines = ["Relationship dependencies (only relevant when REMOVING a class — renames cascade automatically):"]
-        for class_name, dep_list in deps.items():
-            if dep_list:
-                lines.append(f"  {class_name}: {', '.join(dep_list)}")
-
-        return "\n".join(lines) if len(lines) > 1 else ""
