@@ -336,3 +336,27 @@ class TestConversationScope:
 
         assert seen == [None]
         assert not session.get(LAST_SUGGESTED_PROMPTS)
+
+    def test_a_card_left_in_another_conversation_gives_back_the_request_it_replaced(self, monkeypatch):
+        """'also add a spa module' stayed remembered for the project after the user
+        switched projects with its Spec-Driven card still open, so the next run
+        there built a spa the user never confirmed."""
+        import codegen.generation_handler as gen_mod
+        from protocol.types import AssistantRequest
+        from utilities.original_request import original_request_for_project, remember_original_request
+
+        hotel = "A hotel booking app where guests reserve rooms."
+        monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+        session = FakeSession()
+        remember_original_request(session, hotel, "proj-1")
+        confirmation.follow_conversation(session, AssistantRequest(message="hi", session_id="conv-project-1"))
+        gen_mod._build_smart_gen_confirmation(
+            session, "Add a spa booking module.", "anthropic",
+            user_message="also add a spa booking module with therapists",
+        )
+        assert "spa booking" in original_request_for_project(session, "proj-1")
+
+        confirmation.follow_conversation(session, AssistantRequest(message="hi", session_id="conv-project-2"))
+
+        assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+        assert original_request_for_project(session, "proj-1") == hotel

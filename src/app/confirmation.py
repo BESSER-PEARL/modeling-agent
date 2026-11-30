@@ -28,6 +28,7 @@ from common.pending_dialogs import (
     AI_DESIGN_FAILED,
     PENDING_COMPLETE_SYSTEM,
     PENDING_GUI_CHOICE,
+    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_WEBAPP_GENERATE,
 )
 from execution import execute_model_operation
@@ -44,6 +45,7 @@ from codegen.generation_handler import (
     handle_pending_smart_gen_confirmation,
 )
 from protocol.actions import Action, assistant_message
+from utilities.original_request import remember_original_request
 
 logger = logging.getLogger(__name__)
 
@@ -838,9 +840,13 @@ RESUME_HANDLERS = {
 
 def follow_conversation(session: Session, request: Any) -> None:
     """A message from another editor conversation (a project switch, a new chat)
-    closes the dialogs the previous one opened, and their quick actions."""
+    closes the dialogs the previous one opened, and their quick actions. An open
+    Spec-Driven card gives back the request it replaced, as a cancel does."""
+    replaced = pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST)
     if pending_dialogs.follow_conversation(session, getattr(request, "session_id", None)):
         session.set(LAST_SUGGESTED_PROMPTS, None)
+        if isinstance(replaced, dict):
+            remember_original_request(session, replaced.get("request") or "", replaced.get("project"))
 
 
 def resume_pending(session: Session) -> bool:
