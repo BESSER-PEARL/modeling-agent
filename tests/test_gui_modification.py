@@ -281,6 +281,24 @@ class TestModificationSafety:
         # Message is informative, not the old generic "rephrase".
         assert "unchanged" in result["message"].lower()
 
+    def test_an_outage_does_not_ask_to_rephrase(self, handler, model):
+        """During an LLM outage the reply asked for the example wording
+        ('rename the Page Management page to Overview') that had just failed."""
+        def down(*args, **kwargs):
+            raise LLMPredictionError("timeout after retries")
+
+        handler.predict_structured = down
+        request = "rename the Page Management page to Overview"
+        result = handler.generate_modification(
+            request, copy.deepcopy(model), raw_request=request, class_metadata=None,
+        )
+
+        assert result["action"] == "modify_model"
+        assert "unchanged" in result["message"].lower()
+        assert "try again" in result["message"].lower()
+        assert "specific" not in result["message"]
+        assert "Overview" not in result["message"]
+
     def test_llm_spec_path_applies_change(self, handler, model):
         class _Parsed:
             def model_dump(self):

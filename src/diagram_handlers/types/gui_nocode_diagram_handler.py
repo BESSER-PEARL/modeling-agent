@@ -3850,23 +3850,19 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         return model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, combined)
 
     def _modification_failure_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:
-        model, page_names = prepared[0], prepared[1]
+        model = prepared[0]
         if isinstance(exc, ModelRefusal):
             logger.warning("[GUINoCode] generate_modification declined: %s", exc)
             return model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, exc.user_message())
-        # SAFETY: never destroy the existing GUI on failure. Return the
-        # original model unchanged with a clarification asking the user to
-        # be specific, rather than an empty/error payload.
+        # SAFETY: never destroy the existing GUI on failure. The model gave no
+        # usable answer (an outage, a malformed reply), so other wording would not help.
         return model_reply(
             Action.MODIFY_MODEL,
             self.get_diagram_type(),
             model,
             (
-                "I couldn't apply that change automatically, and I've left your GUI "
-                "unchanged. Could you be more specific? For example: *'rename the "
-                f"{(page_names[0] if page_names else 'Home')} page to Overview'*, "
-                "*'change the hero section color to red'*, or *'move the Recent edits "
-                "card to the top'*."
+                "I couldn't get an answer from the AI model, so I've left your GUI "
+                "unchanged. Please try again in a moment."
             ),
         )
 
