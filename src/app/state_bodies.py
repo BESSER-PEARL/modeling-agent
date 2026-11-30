@@ -452,22 +452,13 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-_CONTRADICTORY_CREATE_CLARIFY = (
-    "A diagram needs at least something to show, so I can't build an empty one. "
-    "What would you like it to include? For example: *a Library with Book, "
-    "Member and Loan classes*."
-)
-
 # The diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
-# guards.modeling_guard decision -> (log line, reply); None replies with the
-# state's empty-message prompt.
+# guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
     "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
-    "self_contradictory": ("Self-contradictory create — asking what to include", _CONTRADICTORY_CREATE_CLARIFY),
-    "too_vague": ("Create request too vague to model — asking for a domain", None),
 }
 
 
@@ -521,14 +512,13 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and
-    # self-contradictory or contentless creates are answered in prose instead
-    # of being modeled.
+    # Deterministic guards (routing/guards.py): injection input and a bare
+    # undo are answered in prose instead of being modeled.
     _guard = guards.modeling_guard(request.message, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
-        reply_message(session, _reply or empty_msg)
+        reply_message(session, _reply)
         return
 
     try:

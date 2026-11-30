@@ -496,8 +496,8 @@ only maps the decision to a reply. The tables in
      - First match wins: ``non_modeling`` (prompt injection, persona
        hijack, shell commands; both states), then ``undo`` (modify only: a
        message that only asks to undo or revert is pointed to the editor's
-       undo), then ``self_contradictory`` and ``too_vague`` (create only: no
-       word is left once filler words are removed)
+       undo). An empty or contentless create is the classifier's
+       ``needs_clarification``
    * - ``quick_response_key()``
      - global fallback, greetings, modeling help, and a ``fallback_intent``
        verdict in the create / modify states

@@ -118,49 +118,6 @@ def is_non_modeling(message: str) -> bool:
     return any(p.search(text) for p in _NON_MODELING_PATTERNS)
 
 
-# A create request that negates the very content it asks to create. Only
-# STRUCTURAL self-negation (classes/elements/nodes/entities/attributes), so
-# "a shop with no online payments" is never caught.
-_SELF_CONTRADICTORY_CREATE_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
-    r"\b(?:with|having|contain(?:s|ing)?)\s+(?:absolutely\s+|exactly\s+)?"
-    r"(?:no|zero|0)\s+(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
-    r"\bwithout\s+(?:any\s+)?(?:class(?:es)?|element(?:s)?|node(?:s)?|entit(?:y|ies)|attribute(?:s)?)\b",
-    # "don't model anything" / "model nothing at all" — verb-anchored and
-    # requiring "anything"/"nothing at all" so "add nothing fancy" is NOT caught.
-    r"\b(?:don'?t|do\s+not|never)\s+(?:model|add|include|create|design)\s+"
-    r"(?:anything|any\s+(?:class|element|node|entit))",
-    r"\bmodel\s+nothing\b(?!\s+(?:fancy|special|extra|too|but))",
-    r"\bempty\s+(?:class\s+|object\s+|state\s+(?:machine\s+)?|agent\s+)?diagram\b",
-))
-
-
-def is_self_contradictory_create(message: str) -> bool:
-    """True when a CREATE request negates the content it asks to create
-    ("a class diagram with no classes", "model nothing", "an empty diagram")."""
-    text = message or ""
-    return any(p.search(text) for p in _SELF_CONTRADICTORY_CREATE_PATTERNS)
-
-
-# Filler words stripped when checking whether a "create …" request names a
-# domain. Conservative: any real domain noun ("hospital", "task") survives.
-_CREATE_FILLER = frozenset({
-    "create", "make", "build", "design", "generate", "add", "new", "start",
-    "a", "an", "the", "some", "any", "please", "for", "me", "us", "my", "our",
-    "app", "application", "web", "webapp", "site", "website", "system", "software",
-    "program", "project", "thing", "something", "stuff", "model", "diagram",
-    "can", "you", "could", "would", "will", "i", "we", "want", "need", "like",
-    "to", "of", "with", "and", "it", "this", "that", "help",
-})
-
-
-def is_too_vague_create(message: str) -> bool:
-    """True when a create request has NO domain content after stripping filler."""
-    words = re.findall(r"[^\W\d_]+", (message or "").lower())
-    # Nothing substantive to model (e.g. "create", "make an app", "build a system");
-    # a short domain word ("an HR app") is content.
-    return not [w for w in words if w not in _CREATE_FILLER]
-
-
 # A message that only asks to undo ("revert", "undo my last change"): the
 # editor's own undo restores the diagram exactly; a modeled inverse may not.
 # The tail is possessive: adjacent "\s*" were quadratic on a long run of spaces.
@@ -180,17 +137,11 @@ def modeling_guard(message: str, intent_name: str) -> Optional[str]:
     """The first guard that stops a create / modify state from modeling the
     message, or None to model it. ``intent_name`` is the reconciled intent.
 
-    Order: ``non_modeling`` (both states), then ``undo`` (modify only), then
-    ``self_contradictory`` and ``too_vague`` (create only)."""
+    Order: ``non_modeling`` (both states), then ``undo`` (modify only)."""
     if is_non_modeling(message):
         return "non_modeling"
     if intent_name == "modify_model_intent" and is_bare_undo(message):
         return "undo"
-    if intent_name == "create_complete_system_intent":
-        if is_self_contradictory_create(message):
-            return "self_contradictory"
-        if is_too_vague_create(message):
-            return "too_vague"
     return None
 
 
