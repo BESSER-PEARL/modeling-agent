@@ -3418,6 +3418,16 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         tgt_mult, src_mult,
                     )
                     src, tgt = tgt, src
+                    if label:
+                        # The editor writes the name to the target end, now the other class's.
+                        changes["name"] = changes["roleName"] = None
+                        target.pop("relationshipName", None)
+                        notes.append(
+                            f"Added the new {tgt}–{src} association from {src} to {tgt} "
+                            f"so end names stay unique, which leaves {tgt}'s end toward "
+                            f"{src} named '{src.lower()}' instead of '{label}'."
+                        )
+                        label = ""
                     logger.info(
                         "[ClassDiagram] Reoriented new %s–%s association to "
                         "avoid a duplicate association end", tgt, src,
