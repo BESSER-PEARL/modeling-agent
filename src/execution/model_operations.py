@@ -19,7 +19,7 @@ from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
 from utilities.model_utils import model_has_elements
 from diagram_handlers.registry.metadata import get_diagram_type_info
-from orchestrator import default_diagram_type, resolve_diagram_id
+from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
 from prompts import model_operations as operation_prompts
 from routing.guards import auto_fix_verdict
 from utilities.model_resolution import (
@@ -1256,7 +1256,7 @@ def execute_model_operation(
     if _create_new_tab:
         result["createNewTab"] = True
 
-    available_diagrams = _collect_available_diagrams(request)
+    available_diagrams = sorted(workspace_diagram_types(request))
     model_summary = _get_model_summary(result)
     suggestions = get_suggested_actions(
         diagram_type=target_diagram_type,
@@ -1361,18 +1361,11 @@ def execute_model_operation(
     # over-promises). Gated on the incoming message EQUALLING the exact rebuild
     # prompt stashed in MISMATCH_REGEN_PENDING, so a different create typed
     # after a mismatch never triggers this. Skipped on an explicit "keep".
-    _regen_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
-    _regen_msg = " ".join((getattr(request, "message", "") or "").strip().lower().split())
-    _regen_expect = (
-        " ".join(_regen_prompt.strip().lower().split())
-        if isinstance(_regen_prompt, str) else None
-    )
     if (
         operation_mode == "complete_system"
         and result.get("action") == Action.INJECT_COMPLETE_SYSTEM
         and _replace_existing is not False
-        and _regen_expect is not None
-        and _regen_msg == _regen_expect
+        and _matches_regen_prompt(session, request)
     ):
         pending_dialogs.clear(session, MISMATCH_REGEN_PENDING)  # consume once
         try:
@@ -1397,24 +1390,6 @@ def execute_model_operation(
             logger.exception("[ModelOp] mismatch smart-gen resume failed")
 
     return target_diagram_type
-
-
-def _collect_available_diagrams(request: AssistantRequest) -> list:
-    """Collect diagram types that have at least one non-empty diagram."""
-    snapshot = request.context.project_snapshot
-    if not isinstance(snapshot, dict):
-        return []
-    diagrams = snapshot.get("diagrams")
-    if not isinstance(diagrams, dict):
-        return []
-    available = []
-    for dtype, value in diagrams.items():
-        if isinstance(value, list):
-            if any(isinstance(d, dict) and d.get("model") for d in value):
-                available.append(dtype)
-        elif isinstance(value, dict) and value.get("model"):
-            available.append(dtype)
-    return available
 
 
 def _get_model_summary(result: dict) -> dict:
