@@ -809,17 +809,25 @@ def _log_classification(
 # scoped to "right after a build" also moved the hand-drawn and no-model
 # readings of the same words, so the scope is checked here instead.
 _GENERATE_BUTTON_PROMPT = "generate the application"
+# The same request in the user's own words ("can you generate the app"). Live
+# on prod 2026-11-30 the free model sent it to the generator menu; only the
+# menu verdict (no generator picked) is overridden for these.
+_GENERATE_APP_RE = re.compile(
+    r"\b(?:generate|build|create|make|code)\b[^.?!\n]{0,30}\b(?:app|application|code)\b", re.I
+)
 
 
 def _generate_button_guard(
     result: UnifiedClassification, request: AssistantRequest, session: Any
 ) -> UnifiedClassification:
-    """Route the post-build button prompt to the Spec-Driven confirmation when
-    the agent built this project's class diagram from the user's own request.
-    Any other context keeps the classifier's verdict."""
+    """Route the post-build button prompt, or the same request in the user's
+    own words when the classifier picked no generator, to the Spec-Driven
+    confirmation when the agent built this project's class diagram from the
+    user's own request. Any other context keeps the classifier's verdict."""
     message = re.sub(r"[\s.!]+$", "", (request.message or "").strip().lower())
+    is_menu = result.generation_route == "deterministic" and result.generator_type is None
     if (
-        message != _GENERATE_BUTTON_PROMPT
+        not (message == _GENERATE_BUTTON_PROMPT or (is_menu and _GENERATE_APP_RE.search(message)))
         or result.intent != "generation_intent"
         or result.generation_route == "smart"
     ):

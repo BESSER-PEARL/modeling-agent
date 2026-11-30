@@ -101,6 +101,23 @@ def test_other_phrasings_keep_the_classifier_verdict():
     assert menu.generation_route == "deterministic"
 
 
+def test_own_words_menu_verdict_goes_to_smart():
+    # Live on prod 2026-11-30 (free model) after the agent built the model:
+    # this message got the generator menu instead of the Spec-Driven flow.
+    for text in ("i ll trust you bro, can you generate the app`", "build my app please",
+                 "Generate the code"):
+        result = get_or_classify(_agent_built_session(), _request(text), _Provider(_MENU))
+        assert result.generation_route == "smart", text
+
+
+def test_own_words_keep_a_picked_generator_and_hand_drawn_models():
+    result = get_or_classify(_agent_built_session(), _request("can you generate the app"),
+                             _Provider(_WEB_APP))
+    assert result.generator_type == "web_app"
+    result = get_or_classify(FakeSession(), _request("can you generate the app"), _Provider(_MENU))
+    assert result.generation_route == "deterministic"
+
+
 def test_non_generation_intent_is_left_alone():
     modify = UnifiedClassification(intent="modify_model_intent", reason="answer")
     result = get_or_classify(_agent_built_session(), _request(), _Provider(modify))
