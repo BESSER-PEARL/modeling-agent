@@ -23,6 +23,7 @@ from common.session_keys import (
     LAST_SMART_GEN_AT,
     LAST_SMART_GEN_PROJECT_ID,
     LAST_SMART_GEN_SUMMARY,
+    RUNNING_SMART_GEN_PROJECT_ID,
     SMART_GEN_ARMED_PROJECT_ID,
     UNIFIED_CLASSIFICATION,
 )
@@ -124,8 +125,8 @@ def _stash_smart_gen(
     from a confirmation built on top of this stash, so this is the single
     choke point where the project behind a future run is observable — the
     completion callback (``_handle_smart_generator_result``) arrives as a
-    context-free ``frontend_event`` and promotes this id once the run
-    succeeds.
+    context-free ``frontend_event``; the confirm that emits the run records
+    this id for it.
     """
     pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, instructions)
     pending_dialogs.put(session, PENDING_SMART_GEN_PROVIDER, provider)
@@ -1171,6 +1172,7 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
             return True
         _clear_pending_smart_gen(session)
         if stashed_instructions.strip():
+            session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
             payload = build_trigger_smart_generator_payload(
                 GenerationClassification(
                     route="smart",
@@ -1496,12 +1498,10 @@ def _handle_smart_generator_result(
             session.set(LAST_SMART_GEN_AT, time.time())
             # Attribute the run to its project. This callback is a
             # ``frontend_event`` and carries NO workspace context, so the id
-            # comes from where the run was armed (_stash_smart_gen). Without
-            # it the timestamp is project-blind and leaks into the next
-            # project the user opens in the same session.
+            # is the one recorded when the run was emitted.
             session.set(
                 LAST_SMART_GEN_PROJECT_ID,
-                session.get(SMART_GEN_ARMED_PROJECT_ID),
+                session.get(RUNNING_SMART_GEN_PROJECT_ID),
             )
         # Stash the outcome (success OR failure) so a follow-up QUESTION
         # about the finished run ("what we generated?") can be answered
@@ -1586,7 +1586,8 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     if is_past_generation_question(_msg):
         _summary = session.get(LAST_SMART_GEN_SUMMARY)
         _at = session.get(LAST_SMART_GEN_AT) or 0
-        if _summary and (time.time() - float(_at)) < 1800:
+        _same_project = session.get(LAST_SMART_GEN_PROJECT_ID) == _active_project_id(session)
+        if _summary and _same_project and (time.time() - float(_at)) < 1800:
             logger.info(
                 "Past-generation question answered from stashed outcome "
                 "(no new run armed): %r", _msg[:80],
@@ -1693,6 +1694,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             }
         _clear_pending_smart_gen(session)
         if stashed_instructions.strip():
+            session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
             return build_trigger_smart_generator_payload(
                 GenerationClassification(
                     route="smart",

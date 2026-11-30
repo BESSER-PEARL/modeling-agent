@@ -264,21 +264,6 @@ def _smart_gen_project_has_app(session: Session, project_id: Optional[str]) -> b
     (an armed run is not a finished one).
     """
     recorded = session.get(LAST_SMART_GEN_PROJECT_ID)
-
-    # MIGRATION ALLOWANCE. Runs that finished before project attribution existed
-    # recorded only LAST_SMART_GEN_AT, with no project id at all. Failing closed
-    # on those is a regression, not safety: "fix my app" would lose the
-    # SMART-GEN FOLLOW-UP signal and be answered as a help question instead of
-    # arming a fix.
-    #
-    # Deliberately narrow and self-healing: it applies ONLY when no project was
-    # ever recorded, and the very next run writes one, after which strict pairing
-    # resumes permanently. The caller's recency window bounds it further. A
-    # recorded id that MISMATCHES still fails closed — that is the actual bug
-    # this gate exists to prevent.
-    if recorded is None and session.get(LAST_SMART_GEN_AT) is not None:
-        return True
-
     if not project_id:
         return False
     return recorded == project_id
