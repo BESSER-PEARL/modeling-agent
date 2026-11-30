@@ -2018,6 +2018,47 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             ),
         }
 
+    # Validate the diagrams this specific generator consumes, before asking
+    # for its settings. An unrelated model must not satisfy a ClassDiagram
+    # prerequisite, and canonical GUI models carry ``pages``, not ``elements``.
+    request_context = getattr(request, "context", None)
+    missing_prerequisites = _missing_generator_prerequisites(
+        request_context, generator_type,
+    )
+    if missing_prerequisites:
+        _clear_pending_state(session)
+        pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
+        labels = {
+            "ClassDiagram": "Class Diagram",
+            "GUINoCodeDiagram": "GUI Diagram",
+            "AgentDiagram": "Agent Diagram",
+            "QuantumCircuitDiagram": "Quantum Circuit Diagram",
+        }
+        examples = {
+            "GUINoCodeDiagram": "create the screens for my app",
+            "AgentDiagram": "create an agent that answers customer questions",
+            "QuantumCircuitDiagram": "create a quantum circuit for Grover's search",
+        }
+        example = examples.get(
+            missing_prerequisites[0], "create a library management system",
+        )
+        missing_text = " and ".join(
+            f"**{labels.get(dtype, dtype)}**" for dtype in missing_prerequisites
+        )
+        if not _project_has_any_model(request_context):
+            lead = "Your workspace looks empty"
+        else:
+            lead = f"Your workspace is missing a usable {missing_text}"
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                f"{lead} — **{generator_type}** generation requires {missing_text}. "
+                f"Describe what you want first "
+                f"(e.g. *\"{example}\"*), then ask me to "
+                f"generate the code."
+            ),
+        }
+
     config = parse_inline_generator_config(
         generator_type=generator_type,
         message=request.message,
@@ -2097,37 +2138,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "then fill in the repository details and hit **Publish**."
             ),
         }
-    # Validate the diagrams this specific generator consumes. An unrelated
-    # model must not satisfy a ClassDiagram prerequisite, and canonical GUI
-    # models carry ``pages`` rather than an ``elements`` map.
-    request_context = getattr(request, "context", None)
-    missing_prerequisites = _missing_generator_prerequisites(
-        request_context, generator_type,
-    )
-    if missing_prerequisites:
-        labels = {
-            "ClassDiagram": "Class Diagram",
-            "GUINoCodeDiagram": "GUI Diagram",
-            "AgentDiagram": "Agent Diagram",
-            "QuantumCircuitDiagram": "Quantum Circuit Diagram",
-        }
-        missing_text = " and ".join(
-            f"**{labels.get(dtype, dtype)}**" for dtype in missing_prerequisites
-        )
-        if not _project_has_any_model(request_context):
-            lead = "Your workspace looks empty"
-        else:
-            lead = f"Your workspace is missing a usable {missing_text}"
-        return {
-            "action": Action.ASSISTANT_MESSAGE,
-            "message": (
-                f"{lead} — **{generator_type}** generation requires {missing_text}. "
-                f"Describe what you want first "
-                f"(e.g. *\"create a library management system\"*), then ask me to "
-                f"generate the code."
-            ),
-        }
-
     return {
         "action": Action.TRIGGER_GENERATOR,
         "generatorType": generator_type,

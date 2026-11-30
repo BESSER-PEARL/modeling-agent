@@ -496,6 +496,31 @@ class TestHandleGenerationRequest:
         assert result["action"] == "assistant_message"
         assert "Class Diagram" in result["message"]
 
+    @pytest.mark.parametrize("generator_type, missing_label, example", [
+        ("qiskit", "Quantum Circuit Diagram", "quantum circuit"),
+        ("web_app", "GUI Diagram", "screens"),
+        ("agent", "Agent Diagram", "agent"),
+    ])
+    def test_missing_prerequisite_is_reported_before_settings_with_a_matching_example(
+        self, monkeypatch, generator_type, missing_label, example,
+    ):
+        """With only a class diagram, 'generate qiskit' first asked for backend and
+        shots, then told the user to 'create a library management system', which
+        builds another class diagram and never satisfies the prerequisite."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=generator_type, reason="named",
+        ))
+        session = FakeSession()
+        result = handle_generation_request(
+            session, _make_request(f"generate {generator_type}"),
+        )
+
+        assert result["action"] == "assistant_message"
+        assert missing_label in result["message"]
+        assert example in result["message"]
+        assert "library management" not in result["message"]
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
 
 # ---------------------------------------------------------------------------
 # detect_generator_type — word boundary fixes
