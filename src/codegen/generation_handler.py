@@ -858,16 +858,6 @@ def _sanitize_identifier(value: str, fallback: str) -> str:
     return cleaned
 
 
-# Diagram-type tokens used to detect "generate a <diagram>" requests that
-# should be treated as modeling (creation), not code generation.
-_DIAGRAM_TYPE_TOKENS = [
-    "class diagram", "object diagram", "state machine", "state diagram",
-    "agent diagram", "gui diagram", "quantum circuit", "quantum diagram",
-    "structural diagram", "domain model", "structural model",
-    "bpmn", "business process", "process diagram",
-    "component diagram", "deployment diagram",
-]
-
 def _extract_project_name_from_context(request: AssistantRequest) -> str:
     snapshot = request.context.project_snapshot
     if isinstance(snapshot, dict) and isinstance(snapshot.get("name"), str):
@@ -2011,46 +2001,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         generator_type = classification.generator_type
 
     if not generator_type:
-        _lower_msg = (request.message or "").lower()
-
-        # If the message is really about creating a diagram (class diagram,
-        # state diagram, etc.) rather than generating code, redirect the user
-        # back to the modeling intent instead of showing the generator menu.
-        _non_gui_diagram_tokens = [
-            "class diagram", "object diagram", "state machine",
-            "state diagram", "structural diagram", "domain model",
-            "quantum circuit", "quantum diagram", "agent diagram",
-            "bpmn", "business process", "process diagram",
-            "component diagram", "deployment diagram",
-        ]
-        if any(token in _lower_msg for token in _non_gui_diagram_tokens):
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "It sounds like you want to **create a diagram**, not "
-                    "generate source code. Try rephrasing as: "
-                    '**"create a class diagram for a library system"** or '
-                    '**"design a state machine for order processing"**.'
-                ),
-            }
-
-        # Check if the user actually wants a GUI/frontend diagram, not code
-        _gui_hints = [
-            "gui", "frontend", "no-code", "nocode", "grapesjs",
-            "ui diagram", "gui diagram", "create the gui",
-        ]
-        if any(hint in _lower_msg for hint in _gui_hints):
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "It sounds like you want to create a GUI diagram rather "
-                    "than generate source code. Try saying something like: "
-                    '**"create a GUI for the shoe store"** or '
-                    '**"create the frontend diagram"**.'
-                ),
-            }
         _set_pending_state(session, _AWAITING_SELECTION, {})
         return {
             "action": Action.ASSISTANT_MESSAGE,

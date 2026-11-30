@@ -322,6 +322,21 @@ class TestHandleGenerationRequest:
         msg = result["message"].lower()
         assert "available" in msg or "options" in msg or "supported" in msg or "tell me" in msg
 
+    @pytest.mark.parametrize("message", [
+        "generate the application following our style guide",
+        "generate the code for my frontend",
+        "generate the application using the BPMN naming conventions",
+    ])
+    def test_no_generator_in_the_verdict_shows_the_menu(self, monkeypatch, message):
+        """A code request with no generator named was told 'you want to create
+        a diagram' because its wording held 'gui' (in 'guide'), 'frontend' or 'bpmn'."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=None, reason="no generator named",
+        ))
+        result = handle_generation_request(FakeSession(), _make_request(message))
+        assert result["action"] == "assistant_message"
+        assert result["message"].startswith("What would you like me to generate?")
+
     def test_frontend_event_result(self):
         """A successful generator_result yields a clean 'generated and ready'
         confirmation — the frontend's raw message is not echoed (the download
