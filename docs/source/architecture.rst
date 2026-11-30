@@ -391,7 +391,9 @@ Session Identity
 
 Conversation memory is keyed on ``memory_session_key()``
 (``src/memory/__init__.py``), which prefers the v2 payload's ``sessionId``
-(``AssistantRequest.session_id``) because it survives WebSocket reconnects.
+(``AssistantRequest.session_id``) because it survives WebSocket reconnects,
+namespaced by the BAF session it arrives on (the stable ``?user_id=``), so a
+``sessionId`` sent on another user's socket reaches a different conversation.
 It falls back to the BAF session id only when no parsed request is available
 — the BAF id changes on every reconnect without a stable user query param,
 which would silently drop all conversation context.
