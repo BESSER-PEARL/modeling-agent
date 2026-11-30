@@ -262,9 +262,7 @@ def _modeling_suggestions(
 
     # --- Post-generation suggestions ---
     if operation_mode == "generation" or generator_type:
-        return _suggestions_after_generation(
-            generator_type, available_diagrams,
-        )
+        return _suggestions_after_generation(generator_type)
 
     # --- Context-aware suggestions using model content ---
     if model_summary:
@@ -383,10 +381,7 @@ _DIAGRAM_SUGGESTION_HANDLERS = {
 # Post-generation suggestions
 # ------------------------------------------------------------------
 
-def _suggestions_after_generation(
-    generator_type: Optional[str],
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+def _suggestions_after_generation(generator_type: Optional[str]) -> List[Dict[str, str]]:
     """Suggestions shown after a code-generation step."""
     candidates: List[tuple] = []
 
@@ -403,7 +398,7 @@ def _suggestions_after_generation(
     gen_key = (generator_type or "").lower()
     alt = alt_generators.get(gen_key)
     if alt:
-        candidates.append(("Generate another format", alt[1]))
+        candidates.append(alt)
     else:
         candidates.append(("Generate another format", "generate sql"))
 

@@ -202,7 +202,7 @@ def test_context_aware_suggestions_do_not_propose_generation(diagram_type, mode)
 def test_after_a_requested_generation_the_suggestions_may_still_mention_it():
     """Post-generation chips follow a generation the user ran; out of scope."""
     actions = get_suggested_actions("ClassDiagram", "generation", generator_type="python")
-    assert actions[0]["label"] == "Generate another format"
+    assert actions[0] == {"label": "Generate SQL", "prompt": "generate sql"}
 
 
 # ----------------------------------------------------------------------

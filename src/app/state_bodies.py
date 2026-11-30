@@ -46,7 +46,6 @@ from app.confirmation import dialog_answer_verdict, handle_pending_gui_choice, r
 from execution import execute_planned_operations
 from execution.model_operations import GUI_CHOICE_IN_REQUEST
 from ingestion.file_handling import handle_file_attachments
-from conversation.suggestions import get_suggested_actions
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from codegen.generation_handler import (
     handle_generation_request,
@@ -963,27 +962,6 @@ def _generation_reply(session: Session, request: AssistantRequest) -> None:
     if not isinstance(response_payload, dict):
         reply_message(session, "I could not process your generation request.")
         return
-
-    # Attach contextual suggestions after code generation
-    snapshot = request.context.project_snapshot
-    avail_diagrams: list = []
-    if isinstance(snapshot, dict):
-        diagrams = snapshot.get("diagrams")
-        if isinstance(diagrams, dict):
-            for dtype, value in diagrams.items():
-                if isinstance(value, list):
-                    # Multi-tab: only include type when at least one tab has a model
-                    if any(isinstance(d, dict) and d.get("model") for d in value):
-                        avail_diagrams.append(dtype)
-                elif isinstance(value, dict) and value.get("model"):
-                    avail_diagrams.append(dtype)
-    gen_suggestions = get_suggested_actions(
-        diagram_type="",
-        operation_mode="generation",
-        available_diagrams=avail_diagrams,
-    )
-    if gen_suggestions:
-        response_payload["suggestedActions"] = gen_suggestions
 
     reply_payload(session, response_payload)
 

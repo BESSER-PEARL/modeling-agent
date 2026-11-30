@@ -193,8 +193,8 @@ class TestGenerationMode:
         assert len(actions) > 0
         _assert_valid_actions(actions)
         labels = [a["label"] for a in actions]
-        # Should offer to generate another format or modify
-        assert any("another" in l.lower() or "modify" in l.lower() for l in labels)
+        # Offers a different generator than the one just used
+        assert "Generate SQL" in labels
 
     def test_generation_mode_via_generator_type_only(self):
         """Even without explicit operation_mode='generation', setting generator_type triggers post-gen."""
@@ -203,7 +203,7 @@ class TestGenerationMode:
         )
         assert len(actions) > 0
         labels = [a["label"] for a in actions]
-        assert any("another" in l.lower() or "modify" in l.lower() for l in labels)
+        assert "Generate SQL" in labels
 
 
 # ------------------------------------------------------------------
