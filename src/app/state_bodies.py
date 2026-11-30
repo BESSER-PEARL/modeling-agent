@@ -218,8 +218,9 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
         return None
 
     # Record user message in conversation memory. Keyed on the stable
-    # payload sessionId so memory survives WebSocket reconnects.
-    if request.message:
+    # payload sessionId so memory survives WebSocket reconnects. A
+    # frontend_event's message is the editor's text, not the user's.
+    if request.message and getattr(request, "action", None) != Action.FRONTEND_EVENT:
         try:
             _conversation_memory(session, request).add_user(request.message)
         except Exception as exc:
