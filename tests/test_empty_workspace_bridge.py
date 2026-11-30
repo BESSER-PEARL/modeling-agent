@@ -217,8 +217,8 @@ _LIBRARY_SPEC_REPLY = {
              "methods": [{"name": "borrow", "returnType": "bool", "parameters": []}]},
             {"className": "Member", "attributes": [{"name": "email", "type": "str"}]},
         ],
-        "relationships": [{"type": "Association", "sourceClass": "Book",
-                           "targetClass": "Member", "name": "borrowedBy"}],
+        "relationships": [{"type": "Association", "source": "Book",
+                           "target": "Member", "name": "borrowedBy"}],
     },
 }
 
