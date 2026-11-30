@@ -28,7 +28,8 @@ from schemas import (
 )
 from utilities.model_context import detailed_model_summary
 from utilities.user_metamodel import load_user_metamodel
-from protocol.actions import Action, inject_complete_system
+from common.errors import ErrorCode
+from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -816,19 +817,12 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_object",
-                "target": {"profileName": "Unknown"},
-                "changes": {"profileName": "ModifiedProfile"},
-            },
-            "diagramType": DIAGRAM_TYPE,
-            "message": (
-                "I couldn't apply that modification automatically. Could you rephrase it? "
-                "For example: *'set the age criterion to >= 21'* or *'add a Language box for French at C1'*."
-            ),
-        }
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? "
+            "For example: *'set the age criterion to >= 21'* or *'add a Language box for French at C1'*.",
+            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
+        )
 
     def _build_mod_target_name(
         self, action: str, target: dict, mod: dict = None, elements: Optional[Dict[str, Any]] = None,

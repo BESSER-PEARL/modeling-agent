@@ -18,7 +18,8 @@ from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MOD
 from prompts import state_machine as state_machine_prompts
 from schemas import SingleStateSpec as SingleStateSchema, SystemStateMachineSpec, StateMachineModificationResponse
 from utilities.model_context import detailed_model_summary
-from protocol.actions import Action, inject_complete_system, inject_element
+from common.errors import ErrorCode
+from protocol.actions import inject_complete_system, inject_element
 
 
 logger = logging.getLogger(__name__)
@@ -400,13 +401,8 @@ class StateMachineHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_state",
-                "target": {"stateName": "Unknown"},
-                "changes": {"name": "ModifiedState"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*."
-        }
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*.",
+            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
+        )
