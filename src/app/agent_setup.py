@@ -24,7 +24,6 @@ from common.agent_config import (
     LLM_MAX_TOKENS_TEXT,
     CONVERSATION_HISTORY_DEPTH,
 )
-from common.settings import AgentSettings
 from llm.model_config import MODEL_CLASSIFIER, MODEL_EMBEDDINGS, sampling_params
 from llm.provider import LLMProvider
 from prompts import uml_rag as uml_prompts
@@ -246,20 +245,11 @@ def _index_uml_specs_in_background(uml_rag) -> Optional[threading.Thread]:
 def init_stt(agent: Agent) -> OpenAISpeech2Text:
     """Initialize and return OpenAI speech-to-text for voice messages.
 
-    Language is auto-detected by default (a hard-pin to English
-    mis-transcribes non-English voice). Set ``BESSER_AGENT_STT_LANGUAGE`` (e.g. ``en``, ``fr``, ``de``) to
-    pin a specific language.
+    Whisper auto-detects the language. BAF looks the transcriber up under
+    ``en`` (no session sets ``user_language``), so it is registered with no language.
     """
-    language = AgentSettings().stt_language
-    stt = OpenAISpeech2Text(
-        agent=agent,
-        model_name='whisper-1',
-        language=language,
-    )
-    logger.info(
-        "Speech-to-text initialized: whisper-1 (language=%s)",
-        language or "auto-detect",
-    )
+    stt = OpenAISpeech2Text(agent=agent, model_name='whisper-1')
+    logger.info("Speech-to-text initialized: whisper-1 (language auto-detect)")
     return stt
 
 

@@ -364,8 +364,7 @@ Voice Input
 -----------
 
 Voice messages are transcribed with OpenAI speech-to-text and then handled
-exactly like typed messages. The language is auto-detected by default; a
-deployment can pin one with ``BESSER_AGENT_STT_LANGUAGE``. Because a
+exactly like typed messages. The language is auto-detected. Because a
 transcript arrives as plain text with no JSON context, the frontend sends the
 workspace context separately just before the audio.
 

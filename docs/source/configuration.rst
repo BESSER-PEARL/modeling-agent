@@ -286,11 +286,6 @@ use.
        a request to the Spec-Driven Agent (``trigger_smart_generator``), so
        without a pick in the editor the run uses the catalog's default for the
        provider.
-   * - ``BESSER_AGENT_STT_LANGUAGE``
-     - auto-detect
-     - Pins speech-to-text to a language (``en``, ``fr``, ``de``, …).
-       Unset means Whisper auto-detects — a hard pin to English
-       mis-transcribed non-English voice.
    * - ``BESSER_AGENT_COMPACT_SPEC``
      - ``1`` (on)
      - Use the compact class-diagram spec schema for generation (at
