@@ -137,9 +137,9 @@ def test_removing_the_key_on_a_live_socket_takes_effect(platform):
 
 
 def test_other_variables_stay_on_the_session(platform):
-    _run_socket(platform, _set_variable({**ARM, "_voice_context": "kept"}))
+    _run_socket(platform, _set_variable({**ARM, "_voice_context": {"activeDiagramType": "ClassDiagram"}}))
 
-    assert platform._agent.session.get("_voice_context") == "kept"
+    assert platform._agent.session.get("_voice_context") == {"activeDiagramType": "ClassDiagram"}
 
 
 def test_a_heartbeat_keeps_the_tabs_conversation_in_use(platform):
