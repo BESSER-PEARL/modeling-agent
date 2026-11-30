@@ -11,7 +11,6 @@ and intents have been created.
 import functools
 import json
 import logging
-import re
 from typing import Any, Optional
 
 from baf.core.session import Session
@@ -1099,10 +1098,7 @@ def meta_question_body(session: Session):
     if request is None:
         return
     session.set(LAST_MATCHED_INTENT, 'meta_question_intent')
-    # A direct "do you …?" capability question deserves an explicit yes before
-    # the pitch (presentation only — routing stays with the classifier).
-    _prefix = "Yes. " if re.search(r"\bdo\s+you\b", request.message or "", re.IGNORECASE) else ""
-    reply_message(session, _prefix + _META_ANSWER)
+    reply_message(session, _META_ANSWER)
 
 
 def route_to_generation(session: Session) -> bool:

@@ -448,3 +448,18 @@ def test_a_failed_classification_leaves_no_verdict_behind():
          patch.object(sb, "get_or_classify", side_effect=RuntimeError("boom")):
         assert sb._ensure_unified_classification(session) is False
     assert session.get(UNIFIED_CLASSIFICATION) is None
+
+
+# ---------------------------------------------------------------------------
+# Meta-question state
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message", ["Do you support sequence diagrams?", "What do you do?"])
+def test_a_meta_question_gets_the_pitch_without_a_yes_read_from_the_wording(message):
+    """"Do you support sequence diagrams?" was answered "Yes." although they are
+    not supported: the prefix came from the words "do you", not from the answer."""
+    replies = []
+    with patch.object(sb, "_common_preamble", return_value=_req(message)), \
+         patch.object(sb, "reply_message", side_effect=lambda _s, m: replies.append(m)):
+        sb.meta_question_body(FakeSession())
+    assert replies == [sb._META_ANSWER]
