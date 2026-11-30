@@ -24,6 +24,7 @@ from common.settings import AgentSettings
 from llm.byok import is_active as byok_is_active, user_key_fault
 from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
+from llm.retry import is_transient
 from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
@@ -132,6 +133,19 @@ def _raise_if_provider_fault(error: Exception) -> None:
         or type(cause).__name__ == "RateLimitError"
     ):
         raise cause from None
+
+
+def _after_transport_retries(error: Optional[BaseException]) -> bool:
+    """Whether *error* or its cause is a timeout, connection error or 5xx: the
+    client's own retries (``llm.retry`` on the shared key, the SDK's on a
+    user's key) already gave up on it, so another attempt only adds waiting."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if is_transient(error):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class ReplyNow(NamedTuple):
@@ -1054,6 +1068,8 @@ class BaseDiagramHandler(ABC):
                     ) from exc
                 if non_recoverable_cause(exc) is not None:
                     raise LLMPredictionError(f"LLM call failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"LLM call failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(str(exc))
                 last_error_type = "llm_failure"
                 logger.warning(
@@ -1241,6 +1257,8 @@ class BaseDiagramHandler(ABC):
                 exc_name = type(exc).__name__
                 if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"Structured parse failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
                 logger.warning(
                     f"[{self.get_diagram_type()}] Structured parse attempt "
@@ -1369,7 +1387,7 @@ class BaseDiagramHandler(ABC):
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
+            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
                 raise  # the single-pass call would fail the same way
             logger.warning(
                 f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
@@ -1597,7 +1615,7 @@ class BaseDiagramHandler(ABC):
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
+            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
                 raise  # the single-pass call would fail the same way
             logger.warning(
                 f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "

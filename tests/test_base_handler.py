@@ -329,3 +329,69 @@ class TestExtractNameFromRequest:
     def test_new_keyword(self, handler):
         """'new Item' extracts 'Item'."""
         assert handler.extract_name_from_request("new Item") == "Item"
+
+
+# =========================================================================
+# Transport failures are retried once, by the client
+# =========================================================================
+
+def test_an_upstream_outage_costs_one_round_of_client_retries(monkeypatch):
+    """During a 503 outage one two-pass generation made 16 HTTP calls and slept
+    about 24 s: the handler retried, and fell back to a single pass, on top of
+    the shared client's own retries."""
+    from types import SimpleNamespace
+
+    import httpx
+    import openai
+
+    from diagram_handlers.types.state_machine_handler import StateMachineHandler
+    from llm import retry
+    from schemas.state_machine import SystemStateMachineSpec
+
+    calls = []
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+
+    def outage(**_kwargs):
+        calls.append(1)
+        raise openai.InternalServerError("upstream 503", response=httpx.Response(503, request=request), body=None)
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=outage)),
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=outage))),
+    )
+    retry.patch_openai_client_for_retry(client, label="test")
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    handler = StateMachineHandler(SimpleNamespace(name="gpt-x", client=client, predict=lambda *a, **k: outage()))
+
+    with pytest.raises(LLMPredictionError):
+        handler.predict_two_pass_structured(
+            "x" * 300, "SYS", "REASON", SystemStateMachineSpec,
+            raw_request="x" * 300, model="gpt-x", reasoning_model="gpt-x",
+        )
+
+    assert len(calls) == retry.MAX_ATTEMPTS
+
+
+def test_a_transport_failure_of_a_structured_call_is_not_retried_by_the_handler(monkeypatch):
+    """The structured call retried a timeout the client had already retried."""
+    from types import SimpleNamespace
+
+    import httpx
+    import openai
+
+    from schemas.state_machine import SystemStateMachineSpec
+
+    calls = []
+
+    def timeout(**_kwargs):
+        calls.append(1)
+        raise openai.APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1"))
+
+    client = SimpleNamespace(beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=timeout))))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    handler = _TestHandler(SimpleNamespace(name="gpt-x", client=client))
+
+    with pytest.raises(LLMPredictionError):
+        handler.predict_structured("make it", SystemStateMachineSpec, max_retries=1)
+
+    assert len(calls) == 1
