@@ -13,13 +13,10 @@ Covers the composition-level behaviors the per-guard unit tests never did:
   * Structured smart-gen recency: a completed smart generation sets
     LAST_SMART_GEN_AT, and the classifier renders a structured
     'RECENT SMART GENERATION' line from it (no reply-copy grepping).
-  * Registry sync: the two _DETERMINISTIC_GENERATOR_TYPES Literals (unified
-    classifier vs dispatch schema) must stay identical.
 """
 import time
 import types
 from dataclasses import replace as _dc_replace  # noqa: F401
-from typing import get_args
 
 from unittest.mock import patch, MagicMock
 
@@ -354,25 +351,6 @@ class TestSmartGenRecencySignal:
     def test_user_block_omits_line_without_signal(self):
         block = _build_user_block(_req("add auth to it"), None)
         assert "RECENT SMART GENERATION" not in block
-
-
-# ---------------------------------------------------------------------
-# Generator-registry sync
-# ---------------------------------------------------------------------
-
-class TestGeneratorRegistrySync:
-    def test_deterministic_generator_literals_identical(self):
-        from routing.unified_classifier import (
-            _DETERMINISTIC_GENERATOR_TYPES as unified_lit,
-        )
-        from codegen.smart_generation_handler import (
-            _DETERMINISTIC_GENERATOR_TYPES as dispatch_lit,
-        )
-        assert set(get_args(unified_lit)) == set(get_args(dispatch_lit)), (
-            "the classifier's generator list and the dispatch schema's list "
-            "have drifted — update both (they carry 'must stay in sync' "
-            "comments) or extract a shared registry"
-        )
 
 
 # ---------------------------------------------------------------------

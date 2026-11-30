@@ -130,8 +130,10 @@ Code Generation (``src/codegen/``)
 ``src/codegen/smart_generation_handler.py``
   Smart (LLM-authored) generation dispatch:
 
-  - ``GenerationClassification`` — the sub-routing schema
-  - ``build_trigger_smart_generator_payload(classification, reason_prefix)``
+  - ``GenerationClassification`` — a generation verdict in the shape the
+    dispatch code reads (built from the unified verdict; no LLM fills it)
+  - ``build_trigger_smart_generator_payload(classification, original_request,
+    mode, previous_result_gone, remember_newest)``
 
 Orchestration (``src/orchestrator/``)
 -------------------------------------

@@ -136,9 +136,8 @@ How to Add a New Generator
 5. **Add config prompt** in ``_build_config_prompt()`` and defaults in
    ``_normalize_defaults()``
 
-6. **Mirror the name** in the two ``_DETERMINISTIC_GENERATOR_TYPES``
-   ``Literal`` lists (``src/routing/unified_classifier.py`` and
-   ``src/codegen/smart_generation_handler.py``) and in the list of built-in
+6. **Mirror the name** in the ``_DETERMINISTIC_GENERATOR_TYPES``
+   ``Literal`` (``src/routing/unified_classifier.py``) and in the list of built-in
    generators in section 2 of ``SYSTEM_PROMPT``
    (``src/prompts/classifier.py``). A generator the classifier cannot name is
    a generator it will never route to. Add scoreboard rows for it.

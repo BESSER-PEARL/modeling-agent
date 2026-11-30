@@ -1175,7 +1175,6 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
             provider=stashed_provider,
             reason="user confirmed the run",
         ),
-        reason_prefix="generating with current model",
         original_request=stashed_original,
         mode=stashed_mode,
         previous_result_gone=_run_starts_from_the_model(session),
