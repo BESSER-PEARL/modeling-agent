@@ -225,7 +225,7 @@ def get_suggested_actions(
       - ``prompt``: Message the chip sends (empty only with ``action``)
       - ``action`` (optional): what the editor does instead of sending, e.g. ``"open-gui"``
 
-    Returns 2-4 of the most relevant suggestions based on the diagram
+    Returns up to 4 of the most relevant suggestions based on the diagram
     type, what operation just completed, and which diagrams already
     exist in the project.
 
