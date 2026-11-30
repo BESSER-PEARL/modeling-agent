@@ -518,7 +518,16 @@ class WebSocketPlatform(Platform):
             self._use_ui = False
         logger.info(f'{self._agent.name}\'s WebSocketPlatform starting at ws://{self._host}:{self._port}')
         self.running = True
-        self._websocket_server.serve_forever()
+        # serve_forever returns on any OSError from accept() (EMFILE, ECONNABORTED)
+        # and leaves the socket open, so serve again until stop().
+        while self.running:
+            try:
+                self._websocket_server.serve_forever()
+            except OSError as exc:  # its selector can fail under EMFILE too
+                logger.error(f"WebSocket server error: {exc}")
+            if self.running:
+                logger.error("WebSocket server stopped accepting connections; serving again in 1 s")
+                time.sleep(1)
 
     def stop(self):
         self.running = False

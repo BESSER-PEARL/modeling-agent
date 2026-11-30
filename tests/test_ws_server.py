@@ -1,4 +1,6 @@
 """The patched platform's real WebSocket server, on a free local port."""
+import errno
+import socket
 import threading
 import types
 
@@ -19,8 +21,8 @@ class _Session(FakeSession):
 class _Agent:
     name = "test-agent"
 
-    def __init__(self, config):
-        self._config = {"platforms.websocket.host": "localhost", "platforms.websocket.port": 0, **config}
+    def __init__(self):
+        self._config = {"platforms.websocket.host": "localhost", "platforms.websocket.port": 0}
         self.session = _Session()
 
     def get_property(self, prop):
@@ -38,18 +40,22 @@ class _Agent:
 def serve():
     started = []
 
-    def _serve(config=None):
-        platform = wp.WebSocketPlatform(_Agent(config or {}), use_ui=False)
+    def _serve(wrap_socket=None):
+        platform = wp.WebSocketPlatform(_Agent(), use_ui=False)
         platform.initialize()
+        if wrap_socket:
+            platform._websocket_server.socket = wrap_socket(platform._websocket_server.socket)
         thread = threading.Thread(target=platform.start, daemon=True)
         thread.start()
-        started.append(platform)
+        started.append((platform, thread))
         port = platform._websocket_server.socket.getsockname()[1]
-        return types.SimpleNamespace(platform=platform, thread=thread, url=f"ws://localhost:{port}/?user_id=u1")
+        return types.SimpleNamespace(url=f"ws://localhost:{port}/?user_id=u1", address=("localhost", port))
 
     yield _serve
-    for platform in started:
+    for platform, thread in started:
         platform.stop()
+        thread.join(timeout=5)
+        assert not thread.is_alive(), "stop() must end the serving loop"
 
 
 def test_a_frame_over_the_default_size_cap_is_refused(serve, monkeypatch):
@@ -65,3 +71,32 @@ def test_a_frame_over_the_default_size_cap_is_refused(serve, monkeypatch):
             client.recv(timeout=5)
 
     assert closed.value.rcvd.code == 1009  # message too big
+
+
+class _OneEmfile:
+    """The listening socket, whose second accept() fails with EMFILE."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._accepts = 0
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def accept(self):
+        self._accepts += 1
+        if self._accepts == 2:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return self._inner.accept()
+
+
+def test_the_server_keeps_accepting_after_an_accept_error(serve):
+    """websockets' serve_forever returns on any OSError from accept(): after one
+    EMFILE no handshake ever completed while the process and its port stayed up."""
+    server = serve(wrap_socket=_OneEmfile)
+    with connect(server.url, open_timeout=5):
+        pass
+    socket.create_connection(server.address, timeout=5).close()  # the failing accept
+
+    with connect(server.url, open_timeout=5) as client:
+        assert client.protocol.state.name == "OPEN"
