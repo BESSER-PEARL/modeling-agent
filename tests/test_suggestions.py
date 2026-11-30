@@ -1,7 +1,7 @@
 """Tests for the contextual suggestion engine."""
 import pytest
 
-from conversation.suggestions import get_suggested_actions, format_suggestions_as_text
+from conversation.suggestions import get_suggested_actions
 
 
 # ------------------------------------------------------------------
@@ -256,33 +256,6 @@ class TestContextAwareNoRelationships:
         )
         all_text = " ".join(a["label"] + " " + a["prompt"] for a in actions)
         assert "relationship" in all_text.lower()
-
-
-# ------------------------------------------------------------------
-# 15. format_suggestions_as_text
-# ------------------------------------------------------------------
-
-class TestFormatSuggestionsAsText:
-    def test_formats_into_markdown(self):
-        actions = [
-            {"label": "Generate Python code", "prompt": "generate python"},
-            {"label": "Modify the model", "prompt": ""},
-        ]
-        text = format_suggestions_as_text(actions)
-        assert "**What's next?**" in text
-        assert "Generate Python code" in text
-        assert "generate python" in text
-        assert "Modify the model" in text
-
-
-# ------------------------------------------------------------------
-# 16. format_suggestions_as_text with empty list
-# ------------------------------------------------------------------
-
-class TestFormatSuggestionsEmpty:
-    def test_returns_empty_string(self):
-        text = format_suggestions_as_text([])
-        assert text == ""
 
 
 # ------------------------------------------------------------------

@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,301** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,260.
+collects per file, each parametrized case counted: **5,294** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,253.
 
 ### Routing, classification & planning
 
@@ -187,7 +187,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_webapp_generation_gate.py` | 89 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
 | `test_empty_workspace_bridge.py` | 11 | Same-turn create→generate bridging — an in-turn create is written back into the snapshot so a later generate step isn't wrongly refused as "empty workspace". |
 | `test_confirmation.py` | 64 | `confirmation.py` — `keyword_matches` (whole-word `\b`-bounded), `utilities.model_utils.model_has_elements`, and the REPLACE/KEEP/CANCEL/NEW_TAB keyword lists. |
-| `test_suggestions.py` | 111 | `suggestions.get_suggested_actions` per diagram type/mode + `format_suggestions_as_text`, with `{label,prompt}`-only and ≤4-suggestions invariants. |
+| `test_suggestions.py` | 109 | `suggestions.get_suggested_actions` per diagram type/mode, with `{label,prompt}`-only and ≤4-suggestions invariants. |
 | `test_post_generation_chips.py` | 2 | The chips offered after a generation: one that edits the model is not labelled as a generation. |
 
 ### Protocol, memory, LLM & tracking
@@ -197,7 +197,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_protocol.py` | 59 | — | v2 wire-payload parsing (`protocol/adapters.py`). |
 | `test_trace_digest.py` | 83 | — | `context.traceDigest`: validated, capped (absurd counts dropped) and stripped of unknown keys, malformed input dropped without raising; the rendered record (content, every angle bracket defused after entities, NFKC and invisible characters, fuzzed; the header charged to the budget; the editor's cut order with the focus last and trimmed before it is dropped) and `pick_focus_artifact`. |
 | `test_llm_usage.py` | 26 | — | `llmUsage`: the turn's LLM totals (per-event turn matched by identity, never `id()`: id reuse and two interleaving session threads; pool threads, BYOK provider; the UML RAG answer counted as an estimate on the server key; stamped on terminal replies only, running totals, absent without a call or a turn, kept on replay. |
-| `test_conversation_memory.py` | 19 | — | `ConversationMemory` sliding window, summarizer trigger, `build_context`, the global registry, and thread safety. |
+| `test_conversation_memory.py` | 14 | — | `ConversationMemory` sliding window, summarizer trigger, the global registry and its reaper, seeding, and thread safety. |
 | `test_memory_session_key.py` | 8 | — | `memory_session_key` derivation chain — `request.session_id` → payload `sessionId` → BAF `session.id` → `id(session)`. |
 | `test_llm_provider.py` | 16 | — | `LLMProvider` — construction, `complete`/`parse`/`stream` delegation, token recording, error propagation, no-client fallbacks. |
 | `test_llm_provider_calls.py` | 42 | — | Every migrated call site sends the request it sent before (vision, `gpt_predict_json`, handler free text, stream, structured); a call without a model runs on the instance's model, with real usage and the refusal check; images (vision and GUI mockups) keep the user's OpenAI / Anthropic model, go to Mistral's image model, and to the server key for Nebius / gateway keys, a 400 about the image says the model can't read it, any other 400 keeps its own error, the provider's reason is logged, and images moved to the server key log a warning; one usage record per call; no LLM host outside `llm/`. |

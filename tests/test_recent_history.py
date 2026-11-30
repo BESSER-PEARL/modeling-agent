@@ -11,13 +11,12 @@ import pytest
 
 from app import state_bodies
 from memory import get_memory
-from memory.conversation_memory import remove_memory
 from protocol.adapters import (
     MAX_RECENT_HISTORY_CHARS,
     MAX_RECENT_HISTORY_TURNS,
     parse_assistant_request,
 )
-from tests.conftest import FakeSession
+from tests.conftest import FakeSession, forget_memory
 
 SPEC = {"role": "user", "content": "A car rental system: Brand, Car, Customer, Rental ..."}
 REPLY = {"role": "assistant", "content": "Created 4 classes: Brand, Car, Customer, Rental."}
@@ -38,7 +37,7 @@ def _session(history, message="now add a Payment class", session_id=None) -> Fak
 def chat():
     key = uuid.uuid4().hex
     yield key
-    remove_memory(key)
+    forget_memory(key)
 
 
 # ── Parsing: the client is not trusted to keep to the contract ──────────────

@@ -85,6 +85,14 @@ class FakeLLM:
         return result
 
 
+def forget_memory(key: str) -> None:
+    """Drop the conversation memory under *key*, as the idle reaper does."""
+    from memory.conversation_memory import _memories, _memories_lock
+
+    with _memories_lock:
+        _memories.pop(key, None)
+
+
 # ---------------------------------------------------------------------------
 # Protocol / workspace context helpers
 # ---------------------------------------------------------------------------

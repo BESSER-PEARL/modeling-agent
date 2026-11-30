@@ -186,7 +186,6 @@ Conversation (``src/conversation/``)
     model_summary=None, generator_type=None, client_mode=None)`` — returns 2–4
     ``{label, prompt}`` dicts; ``client_mode="workspace"`` (the drawer) puts
     *Generate the code* first after a complete class diagram
-  - ``format_suggestions_as_text(actions)``
   - ``get_post_spec_suggestions(detected_generator)`` /
     ``get_artifact_label(detected_generator)``
   - ``_DIAGRAM_SUGGESTION_HANDLERS`` — per-diagram-type suggestion builders,
@@ -258,7 +257,7 @@ Conversation Memory
 
   - ``memory_session_key(session, request)`` — prefers the v2 ``sessionId``,
     which survives reconnects
-  - ``get_memory(session_id, ...)`` / ``remove_memory(session_id)``
+  - ``get_memory(session_id, ...)``
   - ``cleanup_stale_memories(max_age_seconds)`` — the reaper runs it through
     ``common.session_store.sessions.expire``; it drops memories with no new
     message and no heartbeat for ``max_age_seconds``

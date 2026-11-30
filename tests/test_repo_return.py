@@ -21,14 +21,13 @@ from common.session_keys import (
     UNIFIED_CLASSIFICATION,
 )
 from memory import get_memory, memory_session_key
-from memory.conversation_memory import remove_memory
 from protocol.actions import Action
 from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing import unified_classifier
 from routing.generation_signals import linked_repo_recap, remember_repo_recap, repo_holds_app
 from routing.unified_classifier import UnifiedClassification, get_or_classify
-from tests.conftest import FakeSession
+from tests.conftest import FakeSession, forget_memory
 
 RECAP = "**Recent work**\n- 2026-11-01: `add a search bar`"
 REPO = {"fullName": "ana/library", "hasCode": True, "recap": RECAP}
@@ -177,7 +176,7 @@ def test_memory_cleared_with_the_session_kept_gets_the_recap_again():
     chat = uuid.uuid4().hex
     session = _session(REPO, session_id=chat)
     remember_repo_recap(session)
-    remove_memory(chat)
+    forget_memory(chat)
     remember_repo_recap(session)
     assert _recorded(chat) == 1
 
@@ -198,7 +197,7 @@ def test_a_user_message_quoting_the_recap_does_not_count_as_the_record():
     session = _session(REPO, session_id=chat)
     remember_repo_recap(session)
     record = get_memory(chat).get_last_n(1)[0]["content"]
-    remove_memory(chat)
+    forget_memory(chat)
     get_memory(chat).add_user(record)
     remember_repo_recap(session)
     assert _recorded(chat) == 2

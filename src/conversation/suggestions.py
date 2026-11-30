@@ -449,22 +449,3 @@ def _context_aware_suggestions(
         return []
 
     return _build_actions(candidates, limit=4)
-
-
-def format_suggestions_as_text(actions: List[Dict[str, str]]) -> str:
-    """Format a list of suggested actions into a Markdown-friendly string.
-
-    Used when the suggestions need to be embedded in a chat message
-    alongside quality tips.
-    """
-    if not actions:
-        return ""
-    lines = ["**What's next?**"]
-    for action in actions:
-        label = action.get("label", "")
-        prompt = action.get("prompt", "")
-        if prompt:
-            lines.append(f'- {label} \u2014 *"{prompt}"*')
-        else:
-            lines.append(f"- {label}")
-    return "\n".join(lines)
