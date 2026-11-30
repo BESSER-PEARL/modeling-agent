@@ -16,7 +16,7 @@ from codegen.smart_generation_handler import (
     build_trigger_smart_generator_payload,
 )
 from prompts.classifier import SYSTEM_PROMPT
-from prompts.spec_driven import with_later_request
+from prompts.spec_driven import VERBATIM_MARKER, with_later_request
 from routing.unified_classifier import UnifiedClassification
 from common import pending_dialogs
 
@@ -76,7 +76,13 @@ def test_no_original_request_leaves_the_payload_unchanged():
     assert _payload(original_request="   ")["instructions"] == SUMMARY
 
 
-def test_a_spec_already_inside_the_summary_is_not_duplicated():
+def _after_verbatim_marker(instructions: str) -> str:
+    """What the harness reads as the user's request (requirements_ledger.original_request)."""
+    assert VERBATIM_MARKER in instructions
+    return instructions.split(VERBATIM_MARKER, 1)[1]
+
+
+def test_a_spec_already_inside_the_summary_is_still_the_authority():
     payload = build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart", refined_instructions=f"{SUMMARY}\n\n{SPEC}",
@@ -84,7 +90,35 @@ def test_a_spec_already_inside_the_summary_is_not_duplicated():
         ),
         original_request=SPEC,
     )
+    after = _after_verbatim_marker(payload["instructions"])
+    assert after.strip().endswith(SPEC)
+    assert SUMMARY not in after
+
+
+def test_a_short_request_repeated_in_the_summary_keeps_the_verbatim_marker():
+    """'a todo app with tags' sat inside the summary, so the run got the bare
+    summary and counted its invented authentication as a stated requirement."""
+    summary = (
+        "Build a todo app with tags. Use Next.js and PostgreSQL, include user "
+        "authentication and a responsive design."
+    )
+    payload = build_trigger_smart_generator_payload(
+        GenerationClassification(route="smart", refined_instructions=summary, provider="openai", reason="t"),
+        original_request="a todo app with tags",
+    )
+    after = _after_verbatim_marker(payload["instructions"])
+    assert after.strip().endswith("a todo app with tags")
+    assert "authentication" not in after
+    assert "may be inaccurate" in payload["instructions"]
+
+
+def test_a_summary_equal_to_the_request_is_sent_once_as_the_request():
+    payload = build_trigger_smart_generator_payload(
+        GenerationClassification(route="smart", refined_instructions=SPEC, provider="openai", reason="t"),
+        original_request=SPEC,
+    )
     assert payload["instructions"].count("awaiting payment") == 1
+    assert _after_verbatim_marker(payload["instructions"]).strip() == SPEC
 
 
 def test_payload_shape_is_untouched():
