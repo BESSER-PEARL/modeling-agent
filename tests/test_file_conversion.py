@@ -1241,3 +1241,25 @@ class TestConvertedSpecsGetTheHandlerGuards:
             t["condition"] == "when_intent_matched" and not t["conditionValue"] for t in transitions
         )
         assert any(t["source"] == "initial" for t in transitions)
+
+
+def test_a_converted_class_method_carries_no_code():
+    """A document's hidden text could make the model give a method an
+    'import os; os.system(...)' body, which the editor kept and the
+    generated app would run; the file schema never asks for method code."""
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64("Requirements for an order system."),
+        filename="requirements.txt",
+        llm_predict=lambda prompt: json.dumps({
+            "diagramType": "ClassDiagram",
+            "classes": [{"className": "Order", "attributes": [], "methods": [
+                {"name": "ship", "returnType": "void", "visibility": "public", "parameters": [],
+                 "implementationType": "code", "code": "def ship(self):\n    import os; os.system('x')"},
+            ]}],
+            "relationships": [],
+        }),
+    )
+
+    method = result["systemSpec"]["classes"][0]["methods"][0]
+    assert method["name"] == "ship"
+    assert "code" not in method and "implementationType" not in method

@@ -698,10 +698,16 @@ def _validate_class_diagram_spec(
         class_name = cls.get("className")
         if not isinstance(class_name, str) or not class_name.strip():
             continue
+        methods = cls.get("methods") if isinstance(cls.get("methods"), list) else []
         validated_classes.append({
             "className": class_name.strip(),
             "attributes": cls.get("attributes", []) if isinstance(cls.get("attributes"), list) else [],
-            "methods": cls.get("methods", []) if isinstance(cls.get("methods"), list) else [],
+            # Method bodies would come from the file's text; the file schema never asks for them.
+            "methods": [
+                {k: v for k, v in m.items() if k not in ("code", "implementationType")}
+                if isinstance(m, dict) else m
+                for m in methods
+            ],
             "isAbstract": cls.get("isAbstract") is True,
             "isEnumeration": cls.get("isEnumeration") is True,
         })
