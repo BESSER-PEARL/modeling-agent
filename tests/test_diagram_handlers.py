@@ -127,13 +127,18 @@ def _crashing(handler_class, monkeypatch, hook):
     return handler
 
 
+@pytest.mark.parametrize("request_text", [
+    "rebuild it",
+    # Names its entities: ClassDiagram used to inject one name-only stub class per entity.
+    "Create a library system with members, books, loans, and authors",
+])
 @pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
-def test_a_crash_building_a_diagram_injects_no_starter(handler_class, monkeypatch):
+def test_a_crash_building_a_diagram_injects_no_starter(handler_class, request_text, monkeypatch):
     """A bug in post-processing replaced the user's diagram with a generic
     starter ("I created a starter state machine") instead of reporting an error."""
     handler = _crashing(handler_class, monkeypatch, "_build_system")
 
-    reply = handler.generate_complete_system("rebuild it", _EXISTING)
+    reply = handler.generate_complete_system(request_text, _EXISTING, raw_request=request_text)
 
     assert reply["action"] == "assistant_message"
     assert reply["errorCode"] == "generation_error"

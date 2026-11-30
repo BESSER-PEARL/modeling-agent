@@ -1006,6 +1006,7 @@ class BaseDiagramHandler(ABC):
                 if is_transient(exc):
                     raise LLMPredictionError(f"LLM call failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(str(exc))
+                last_error.__cause__ = exc  # the reply reads the provider's status from it
                 last_error_type = "llm_failure"
                 logger.warning(
                     f"[{self.get_diagram_type()}] LLM call failed "
@@ -1192,6 +1193,7 @@ class BaseDiagramHandler(ABC):
                 if is_transient(exc):
                     raise LLMPredictionError(f"Structured parse failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
+                last_error.__cause__ = exc
                 logger.warning(
                     f"[{self.get_diagram_type()}] Structured parse attempt "
                     f"{attempt + 1}/{total_attempts} failed: {exc}"

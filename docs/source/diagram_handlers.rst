@@ -167,7 +167,8 @@ Features
 - **Two-Pass Generation:** Pass 1 produces free-text reasoning; Pass 2 produces
   structured JSON.
 - **Validation Loop:** LLM self-critique to catch structural issues.
-- **Incremental Fallback:** If full generation fails, generates class-by-class.
+- **Incremental Fallback:** If the model's answer for the full diagram is unusable, generates
+  class-by-class. A crash, a provider outage or a rejected request (4xx) applies nothing.
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.

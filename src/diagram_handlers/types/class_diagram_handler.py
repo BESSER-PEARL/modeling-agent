@@ -86,6 +86,18 @@ _CLASS_ELEMENT_TYPES = frozenset({"Class", "AbstractClass", "Interface"})
 _VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+def _provider_rejected(error: Optional[BaseException]) -> bool:
+    """Whether *error*'s cause chain holds a 4xx provider response (an unknown model id, an unprocessable request)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        status = getattr(error, "status_code", None)
+        if isinstance(status, int) and 400 <= status < 500:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 class ClassDiagramHandler(BaseDiagramHandler):
     """Handler for Class Diagram generation"""
 
@@ -349,21 +361,25 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if isinstance(exc, ModelRefusal):
             # The incremental fallback would re-send the same request.
             return self._error_response(exc.user_message(), code="model_refusal", retryable=False)
-        return self._system_crash_reply(exc, user_request, existing_model, **kwargs)
-
-    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
         # Rate-limit / auth / bad-request / truncation: the per-class
         # fallback would repeat the failing call up to 11 times and hide
         # the error the caller turns into the "add your API key" prompt.
         provider_error = non_recoverable_cause(exc)
         if provider_error is not None:
             raise provider_error from None
-        # The client already retried this outage: per-class calls fail the same way.
-        if _after_transport_retries(exc):
+        # An outage the client already retried, or a request the provider
+        # rejected (4xx): per-class calls fail the same way.
+        if _after_transport_retries(exc) or _provider_rejected(exc):
             return super()._system_failure_reply(exc, user_request, existing_model, **kwargs)
         return self._incremental_system_fallback(
             user_request, existing_model, raw_request=kwargs.get("raw_request"), failure=exc,
         )
+
+    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
+        provider_error = non_recoverable_cause(exc)
+        if provider_error is not None:
+            raise provider_error from None
+        return super()._system_crash_reply(exc, user_request, existing_model, **kwargs)
 
     # ------------------------------------------------------------------
     # Enum-relationship guard
