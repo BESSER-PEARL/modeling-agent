@@ -400,3 +400,20 @@ class TestRealRoutingFunnel:
         assert reply["action"] == "assistant_message"
         assert "won't run code generation" in reply["message"]
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
+    def test_a_new_request_elsewhere_abandons_the_pause(self):
+        """After 'design X and generate pydantic', the user edited the model
+        (routed to modify) and a later bare 'ok' downloaded the generated code."""
+        from app import state_bodies
+        from app.confirmation import resume_pending
+        from tests.conftest import _FakeEvent, make_v2_payload
+
+        session = self._funnel_session("add a Review class with a rating")
+        _cache_verdict(session, "modify_model_intent", flow_action="new_request")
+        assert resume_pending(session) is False
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
+        session.event = _FakeEvent(make_v2_payload("ok"))
+        _cache_verdict(session, "decline_intent", flow_action="answer")
+        state_bodies.decline_body(session)
+        assert all('"trigger_generator"' not in reply for reply in session.replies)

@@ -1076,6 +1076,21 @@ def _clear_pending_smart_gen(session: Session) -> None:
     )
 
 
+def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
+    """True when the verdict calls the message a new request, other than an
+    off-topic interjection or the mismatch card's "Update model + generate"
+    (its rebuild prompt or typed label), which keep the prepared run."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    if (getattr(verdict, "pending_flow_action", None) != "new_request"
+            or getattr(verdict, "intent", None) == "out_of_scope_intent"):
+        return False
+    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
+    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
+        return True
+    normalized = _norm_prompt(message)
+    return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
+
+
 def handle_pending_smart_gen_confirmation(session: Session) -> bool:
     """Intercept a pending smart-gen confirm/cancel before intent routing.
 
@@ -1106,6 +1121,14 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         if (getattr(_uc, "pending_flow_action", None) == "answer"
                 and getattr(_uc, "pending_flow_answer", None) == "cancel"):
             decision = "cancel"
+
+    if decision is None and (
+        not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP))
+        or _abandons_prepared_run(session, request.message)
+    ):
+        # Closed so a later bare "ok" cannot start it and the classifier stops being asked about it.
+        _clear_pending_smart_gen(session)
+        return False
 
     if decision == "cancel":
         _clear_pending_smart_gen(session)
@@ -1186,6 +1209,12 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     if getattr(request, "action", None) == Action.FRONTEND_EVENT:
         return False
     if _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
+        verdict = session.get(UNIFIED_CLASSIFICATION)
+        if (getattr(verdict, "pending_flow_action", None) == "new_request"
+                and getattr(verdict, "intent", None) not in ("generation_intent", "decline_intent")):
+            # Routed elsewhere, it never reaches the pause gate in handle_generation_request.
+            _clear_pending_state(session)
+            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the

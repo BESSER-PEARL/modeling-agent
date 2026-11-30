@@ -289,11 +289,13 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
      - ``handle_pending_system_confirmation``
    * - ``SMART_GEN``
      - Run the Spec-Driven Agent? (exact phrases confirm; the classifier may
-       only cancel)
+       only cancel; a new request, except the mismatch card's rebuild or an
+       off-topic aside, and an expired run close it)
      - ``handle_pending_smart_gen_confirmation``
    * - ``GENERATOR``
      - Continue with the paused generator? (exact yes/ok/generate/no only,
-       because the classifier has stamped a bare "ok" as ``decline_intent``)
+       because the classifier has stamped a bare "ok" as ``decline_intent``; a
+       new request routed outside generation closes it)
      - ``handle_pending_plan_generation_confirmation``
 
 A handler returns ``True`` when it consumed the message and ``False`` when the

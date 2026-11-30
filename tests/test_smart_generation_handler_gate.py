@@ -303,3 +303,83 @@ def test_stash_freshness_helper():
     assert gen_mod._smart_gen_stash_is_fresh(None) is False
     assert gen_mod._smart_gen_stash_is_fresh("yesterday") is False
     assert gen_mod._smart_gen_stash_is_fresh(True) is False
+
+
+# ---------------------------------------------------------------------
+# A prepared run the user walked away from
+# ---------------------------------------------------------------------
+
+
+def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
+    """A new message with its verdict, then the preamble's resume_pending."""
+    from app.confirmation import resume_pending
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    from tests.conftest import _FakeEvent, make_v2_payload
+
+    session.event = _FakeEvent(make_v2_payload(message))
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent=intent, pending_flow_action=flow_action, pending_flow_answer=flow_answer, reason="t",
+    ))
+    return resume_pending(session)
+
+
+def _armed_session(rebuild_prompt=None):
+    gen_mod = _gen_handler()
+    from common.pending_dialogs import MISMATCH_REGEN_PENDING
+
+    session = FakeSession()
+    gen_mod._stash_smart_gen(session, "Build a Rails API for the Library.", "anthropic",
+                             original_request="build me a rails app")
+    if rebuild_prompt:
+        pending_dialogs.put(session, MISMATCH_REGEN_PENDING, rebuild_prompt)
+    return session
+
+
+def _fired(session):
+    return any('"trigger_smart_generator"' in reply for reply in session.replies)
+
+
+def test_a_new_request_abandons_the_prepared_run():
+    """The user ignored the Continue card, edited the model, and a later bare
+    'ok' started a Spec-Driven run on their key with the old instructions."""
+    session = _armed_session()
+
+    assert _turn(session, "add a Payment class with amount", "modify_model_intent",
+                 flow_action="new_request") is False
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+    _turn(session, "ok", "generation_intent", flow_action="answer", flow_answer="confirm")
+    assert not _fired(session)
+
+
+@pytest.mark.parametrize("message", ["create a class diagram for a recipe app", "Update model + generate"])
+def test_the_mismatch_rebuild_keeps_the_prepared_run(message):
+    """'Update model + generate' rebuilds the model first; the run it prepared
+    must survive that create so it is offered right after."""
+    session = _armed_session(rebuild_prompt="create a class diagram for a recipe app")
+
+    assert _turn(session, message, "create_complete_system_intent", flow_action="new_request") is False
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_an_off_topic_interjection_keeps_the_prepared_run():
+    session = _armed_session()
+
+    _turn(session, "draw me a cat", "out_of_scope_intent", flow_action="new_request")
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_an_expired_run_stops_being_the_open_question(monkeypatch):
+    """Past its 30 minutes the run can no longer start, but the classifier was
+    still shown 'run the Spec-Driven generator?' on every later message."""
+    gen_mod = _gen_handler()
+    from common.pending_dialogs import PENDING_SMART_GEN_TIMESTAMP
+
+    session = _armed_session()
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    monkeypatch.setattr(gen_mod.time, "time", lambda: stashed_ts + gen_mod._SMART_GEN_STASH_TTL_SECONDS + 1)
+
+    assert _turn(session, "what does the Book class hold?", "describe_model_intent",
+                 flow_action="answer", flow_answer="other_answer") is False
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
