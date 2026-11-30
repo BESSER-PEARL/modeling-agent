@@ -23,6 +23,7 @@ Supported target diagram types:
 """
 
 import base64
+import codecs
 import io
 import json
 import logging
@@ -120,7 +121,7 @@ def detect_file_type(filename: str, content_text: Optional[str] = None) -> str:
                     first = parsed[0]
                     if isinstance(first, dict) and ("type" in first or "@type" in first):
                         return "knowledge_graph"
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # not JSON, or nested too deeply
                 pass
 
     # .json files that aren't KG could be many things
@@ -176,6 +177,22 @@ def image_mime_type(filename: str) -> str:
     return IMAGE_MIME_MAP.get(ext, "image/png")
 
 
+def _decode_text(raw_bytes: bytes, text_typed: bool) -> Optional[str]:
+    """The file's text: UTF-8, UTF-16 with a BOM, or, for an extension that
+    names a text format, cp1252 (Windows tools save PlantUML and XMI in it).
+    None for bytes that are not text."""
+    try:
+        return raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    if raw_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return raw_bytes.decode("utf-16")
+        except UnicodeDecodeError:
+            return None
+    return raw_bytes.decode("cp1252", errors="replace") if text_typed else None
+
+
 # ── LLM conversion prompts ────────────────────────────────────────────────────
 
 def _build_image_prompt(
@@ -226,12 +243,9 @@ def convert_file_to_diagram_spec(
         logger.error(f"[FileConversion] Failed to decode base64 content: {e}")
         return _error_response("Could not decode the uploaded file. Please try again.")
 
-    # Attempt to decode as text for non-image files
-    content_text = None
-    try:
-        content_text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        pass
+    content_text = _decode_text(
+        raw_bytes, detect_file_type(filename) in ("plantuml", "knowledge_graph", "xmi"),
+    )
 
     file_type = detect_file_type(filename, content_text)
     logger.info(f"[FileConversion] Detected file type: {file_type} for file: {filename}")

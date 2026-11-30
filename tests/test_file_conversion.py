@@ -947,3 +947,86 @@ class TestBpmnConversion:
         assert result["action"] == "inject_complete_system"
         node_types = {n["type"] for n in result["systemSpec"]["nodes"]}
         assert {"startEvent", "endEvent"} <= node_types
+
+
+# ── Text that is not UTF-8, and deeply nested JSON ──────────────────────────
+
+
+class TestNonUtf8AndNestedInput:
+    """A Windows-saved PlantUML/XMI/Turtle file or a deeply nested JSON text
+    raised inside the turn, so the user got no reply at all."""
+
+    @staticmethod
+    def _convert(raw: bytes, filename: str):
+        prompts = []
+
+        def predict(prompt):
+            prompts.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        result = convert_file_to_diagram_spec(
+            file_content_b64=base64.b64encode(raw).decode(),
+            filename=filename,
+            llm_predict=predict,
+        )
+        return result, prompts
+
+    @pytest.mark.parametrize("filename, text, encoding", [
+        ("model.puml", "@startuml\nclass Activité {}\n@enduml", "cp1252"),
+        ("model.puml", "@startuml\nclass Activité {}\n@enduml", "utf-16"),
+        ("model.xmi", '<?xml version="1.0" encoding="windows-1252"?>\n'
+                      '<xmi:XMI><uml:Class name="Activité"/></xmi:XMI>', "cp1252"),
+        ("graph.ttl", "@prefix ex: <http://ex.org/> .\nex:Activité a ex:Class .", "latin-1"),
+        ("data.json", '{"nodes": [{"name": "Activité"}]}', "latin-1"),
+    ])
+    def test_a_text_file_in_a_windows_encoding_is_converted(self, filename, text, encoding):
+        result, prompts = self._convert(text.encode(encoding), filename)
+
+        assert result["action"] == "inject_complete_system"
+        assert "Activité" in prompts[0]
+
+    def test_deeply_nested_json_text_is_converted_as_text(self):
+        result, prompts = self._convert(b"[" * 200_000, "notes.txt")
+
+        assert result["action"] == "inject_complete_system"
+        assert len(prompts) == 1
+
+
+def test_a_converter_crash_is_an_error_reply_for_that_file_only(monkeypatch):
+    """A crash in one file's conversion left the chat on 'thinking' with no
+    reply, and the files after it were never converted."""
+    from types import SimpleNamespace
+
+    import ingestion.file_handling as fh
+    import llm.provider
+    import utilities.model_resolution
+    from protocol.types import AssistantRequest, FileAttachment
+    from tests.conftest import FakeSession
+
+    replies = []
+    converted = {"action": "inject_complete_system", "diagramType": "ClassDiagram"}
+
+    def convert(**kwargs):
+        if kwargs["filename"] == "broken.puml":
+            raise AttributeError("'NoneType' object has no attribute 'lower'")
+        return converted
+
+    monkeypatch.setattr(llm.provider, "get_provider", lambda: None)
+    monkeypatch.setattr(fh, "get_or_classify", lambda *a: SimpleNamespace(target_diagram_type=None))
+    monkeypatch.setattr(fh, "reply_payload", lambda session, payload: replies.append(payload))
+    monkeypatch.setattr(fh, "_vision_predict", lambda: None)
+    monkeypatch.setattr(fh.ctx, "gpt_predict_json", lambda *a, **k: "{}", raising=False)
+    monkeypatch.setattr(fh, "convert_file_to_diagram_spec", convert)
+    monkeypatch.setattr(utilities.model_resolution, "resolve_target_model", lambda *a: None)
+    request = AssistantRequest(message="", attachments=[
+        FileAttachment(filename=name, content_b64="aGk=", mime_type="text/plain")
+        for name in ("broken.puml", "fine.puml")
+    ])
+
+    assert fh.handle_file_attachments(FakeSession(), request)
+
+    error, injected = replies
+    assert error["action"] == "agent_error"
+    assert error["code"] == "file_conversion_error"
+    assert "broken.puml" in error["message"]
+    assert injected == converted

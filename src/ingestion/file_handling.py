@@ -23,6 +23,7 @@ from ingestion.file_conversion_handler import (
     GUI_MOCKUP_ACTION,
     convert_file_to_diagram_spec,
     detect_file_type,
+    _error_response,
     image_mime_type,
 )
 
@@ -121,13 +122,20 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
         # Text-path conversions produce a full diagram model → SMALL
         # generation tier instead of the classifier default (model_config).
         _predict_json = ctx.gpt_predict_json
-        result = convert_file_to_diagram_spec(
-            file_content_b64=attachment.content_b64,
-            filename=attachment.filename,
-            llm_predict=lambda prompt: _predict_json(prompt, model=MODEL_GENERATION_SMALL),
-            llm_vision_predict=vision_predict,
-            target_diagram_type=requested_type,
-        )
+        try:
+            result = convert_file_to_diagram_spec(
+                file_content_b64=attachment.content_b64,
+                filename=attachment.filename,
+                llm_predict=lambda prompt: _predict_json(prompt, model=MODEL_GENERATION_SMALL),
+                llm_vision_predict=vision_predict,
+                target_diagram_type=requested_type,
+            )
+        except Exception:
+            logger.exception("[FileConversion] Converting %s failed", attachment.filename)
+            reply_payload(session, _error_response(
+                f"I couldn't convert **{attachment.filename}**. Please check the file and try again.",
+            ))
+            continue
         if is_image and result.get("action") == GUI_MOCKUP_ACTION:
             mockups.append(_image_data_url(attachment))
             continue
