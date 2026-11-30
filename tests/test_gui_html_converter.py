@@ -3,7 +3,7 @@
 Verifies the invariants the GUI editor depends on: tag identity is preserved
 (never collapsed to div), inline ``style`` becomes a css dict, text content is
 preserved and NOT ``type``-stamped, markup is sanitised (script/style/on*/
-external href+src stripped while ``data:``/``#`` survive), data-bound-widget
+external href+src stripped while ``data:image/`` and ``#`` survive), data-bound-widget
 spoofing is rejected, unknown tags drop but keep their children, nesting is
 correct, and ``<!--WIDGET:x-->`` / ``data-widget-slot`` slots are locatable and
 replaceable.
