@@ -223,6 +223,7 @@ EXPECTED = {
     "state_machine.SYSTEM_PROMPT": "1a9c0817932ef035",
     "state_machine.reasoning_prompt": "e5137fe7402ad8f2",
     "traceability.SYSTEM_PROMPT": "36625e303ad04056",
+    "traceability.SUMMARY_CUT_NOTE": "b64c0d6655638593",
     "traceability.history_section": "8109e79da690b772",
     "traceability.trace_qa_prompt": "65371e201295e21f",
     "traceability.trace_qa_prompt[full_summary='']": "6b7dcf5d2f54e1b4",

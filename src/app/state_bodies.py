@@ -885,7 +885,10 @@ def trace_question_body(session: Session):
     history_block = _recent_conversation_block(session, request)
     history_section = trace_prompts.history_section(history_block) if history_block else ""
     # The current model, for coverage questions; cut so the record stays the subject.
-    project_summary = _build_full_project_summary(request)[:TRACE_QA_PROJECT_SUMMARY_MAX_CHARS]
+    project_summary = _build_full_project_summary(request)
+    if len(project_summary) > TRACE_QA_PROJECT_SUMMARY_MAX_CHARS:
+        kept = project_summary[:TRACE_QA_PROJECT_SUMMARY_MAX_CHARS].rsplit("\n", 1)[0]
+        project_summary = f"{kept}\n{trace_prompts.SUMMARY_CUT_NOTE}"
     prompt = trace_prompts.trace_qa_prompt(
         render_trace_digest(digest), project_summary, history_section, request.message,
     )

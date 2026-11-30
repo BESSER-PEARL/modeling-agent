@@ -99,6 +99,23 @@ def test_a_huge_project_summary_is_cut(streamed, monkeypatch):
     assert "x" * 6_001 not in streamed[0]["prompt"]
 
 
+def test_a_cut_summary_ends_on_a_whole_line_and_says_it_was_cut(streamed, monkeypatch):
+    """A summary cut mid-line with no marker made a class past the cut look
+    deleted, so a coverage answer said its requirement was no longer realized."""
+    lines = [f"- Class{i}: attr_a, attr_b, attr_c" for i in range(400)]
+    monkeypatch.setattr(state_bodies, "_build_full_project_summary", lambda r: "\n".join(lines))
+    state_bodies.trace_question_body(_session())
+    summary = streamed[0]["prompt"].split("CURRENT PROJECT SUMMARY")[1]
+    shown = [line for line in summary.splitlines() if line.startswith("- Class")]
+    assert shown and all(line in lines for line in shown)
+    assert trace_prompts.SUMMARY_CUT_NOTE in summary
+
+
+def test_a_summary_under_the_cap_has_no_cut_note(streamed):
+    state_bodies.trace_question_body(_session())
+    assert trace_prompts.SUMMARY_CUT_NOTE not in streamed[0]["prompt"]
+
+
 # --- No record: a fixed reply, no LLM ----------------------------------------
 
 @pytest.mark.parametrize("message", [
