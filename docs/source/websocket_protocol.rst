@@ -284,7 +284,7 @@ is optional):
 .. code-block:: json
 
    {"schemaVersion": 1, "recording": true,
-    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2,
+    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2, "requirements": 1,
                "operations": {"ModelingSession": 3, "CodeGeneration": 1,
                               "RequirementExtraction": 1, "Conversation": 4}},
     "recentOperations": [{"id": "op1", "type": "CodeGeneration", "status": "COMPLETED",
@@ -339,7 +339,9 @@ from their end in the editor's ``fitDigest`` order: recent operations,
 generations, requirements, out-of-date links, and last the focus, whose own
 lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
-are not shown.
+are not shown. ``counts.requirements`` is the project's current requirement
+rows: when it is larger than the list sent (the editor caps and trims it), the
+missing rows count as not shown too.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~

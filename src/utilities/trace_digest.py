@@ -91,7 +91,7 @@ def _header(digest: Dict[str, Any]) -> str:
     totals = [
         f"{label} {counts[key]}"
         for key, label in (("artifacts", "artifacts"), ("links", "trace links"),
-                           ("outOfDateLinks", "out-of-date links"))
+                           ("outOfDateLinks", "out-of-date links"), ("requirements", "requirements"))
         if key in counts
     ]
     if totals:
@@ -223,11 +223,11 @@ _CUT_ORDER = ("recentOperations", "generations", "requirements", "outOfDate")
 _FOCUS_LISTS = ("derived", "derivedFrom", "history")
 
 
-def _title(key: str, total: int) -> str:
+def _title(key: str, shown: int, total: int) -> str:
     return {
         "focus": _FOCUS_TITLE,
         "outOfDate": "OUT-OF-DATE TRACE LINKS (source -> target)",
-        "requirements": f"REQUIREMENTS ({total} listed)",
+        "requirements": f"REQUIREMENTS ({total if shown == total else f'{shown} of {total}'} listed)",
         "generations": "CODE GENERATIONS",
         "recentOperations": "RECENT OPERATIONS (newest first)",
     }[key]
@@ -280,6 +280,9 @@ def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     """
     header = _header(digest)[:max_chars]
     totals = {key: len(digest.get(key) or []) for key, _ in _SECTIONS}
+    # The editor sends at most 40 requirements and trims more to fit; its count
+    # makes the rows it left out "not shown" too.
+    totals["requirements"] = max(totals["requirements"], (digest.get("counts") or {}).get("requirements", 0))
     rendered = {
         key: [render(item) for item in digest.get(key) or []]
         for key, render in _SECTIONS if render is not None
@@ -292,7 +295,7 @@ def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PR
             if not totals[key]:
                 continue
             entries = [entry.text for entry in focus] if key == "focus" else rendered[key]
-            parts.append("\n" + _block(_title(key, totals[key]), entries, totals[key] - len(entries)))
+            parts.append("\n" + _block(_title(key, len(entries), totals[key]), entries, totals[key] - len(entries)))
         return "\n".join(parts)
 
     out = text()
