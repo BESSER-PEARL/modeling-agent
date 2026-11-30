@@ -253,7 +253,7 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   unwrap treats every response as unknown and hangs.
 - **`user_id` is a URL query param** (`wss://host/agent?user_id=…`), read by `_extract_user_id_from_request` in
   `patches/websocket_platform.py`. It keys the BAF session; conversation memory keys on the inner `sessionId`
-  (`memory.memory_session_key`).
+  under that BAF session id (`memory.memory_session_key`: `<user_id>:<sessionId>`).
 - Other inbound actions: `user_voice` (base64 audio → whisper-1), `user_set_variable` (arms BYOK via
   `user_api_key` / `user_api_provider` / `user_api_model` / `user_api_base`, passes `_voice_context`, carries the
   keep-alive heartbeat), `frontend_event` (generator result echo, routed deterministically, never classified),

@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 
 from baf.core.session import Session
 
+from protocol.actions import Action
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
 from orchestrator import plan_assistant_operations, verdict_targets
@@ -31,7 +32,7 @@ from common.pending_dialogs import (
 )
 
 from .model_operations import (
-    SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation, _collect_available_diagrams,
+    SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
 )
 from .progress import _report_progress
 
@@ -391,14 +392,11 @@ def execute_planned_operations(
             logger.error(f"❌ [PlannedOps] Generation error ({error_code}): {error}")
 
         if isinstance(response_payload, dict):
-            gen_suggestions = get_suggested_actions(
-                diagram_type="",
-                operation_mode="generation",
-                available_diagrams=_collect_available_diagrams(working_request),
-                generator_type=generator_type,
-            )
-            if gen_suggestions:
-                response_payload["suggestedActions"] = gen_suggestions
+            # Only a generation that ran gets the post-generation chips, not a question or an error.
+            if response_payload.get("action") in (Action.TRIGGER_GENERATOR, Action.TRIGGER_SMART_GENERATOR):
+                response_payload["suggestedActions"] = get_suggested_actions(
+                    diagram_type="", operation_mode="generation", generator_type=generator_type,
+                )
             reply_payload(session, response_payload)
         elif isinstance(response_payload, str):
             reply_message(session, response_payload)

@@ -143,11 +143,13 @@ def test_other_variables_stay_on_the_session(platform):
 
 
 def test_a_heartbeat_keeps_the_tabs_conversation_in_use(platform):
-    """Issue #745: the heartbeat's ``user_id`` is the tab's memory key."""
+    """Issue #745: the heartbeat's ``user_id`` is the tab's ``sessionId``, which keys its memory."""
+    from memory import conversation_key
     from memory.conversation_memory import cleanup_stale_memories, get_memory, remove_memory
 
     tab = "tab-session-745"
-    mem = get_memory(tab)
+    key = conversation_key(KEY, tab)
+    mem = get_memory(key)
     mem.add_user("my specification")
     with mem._lock:
         mem._messages[-1].timestamp -= 2 * 3600
@@ -158,6 +160,6 @@ def test_a_heartbeat_keeps_the_tabs_conversation_in_use(platform):
             "message": {"__heartbeat": 1},
         })
         cleanup_stale_memories(3600)
-        assert get_memory(tab) is mem
+        assert get_memory(key) is mem
     finally:
-        remove_memory(tab)
+        remove_memory(key)
