@@ -612,7 +612,7 @@ def modeling_help_body(session: Session):
         help_prompt = help_prompts.deployment_help_prompt(request.message)
     elif diagram_type == "QuantumCircuitDiagram":
         help_prompt = help_prompts.quantum_help_prompt(request.message)
-    elif diagram_type == "UserDiagram" or is_user_profile_help(request.message):
+    elif diagram_type == "UserDiagram":
         # Explain the user-profile modeling environment (elements, attributes,
         # enum values, how they connect) grounded in the bundled metamodel.
         help_prompt = help_prompts.user_profile_help_prompt(request.message, format_user_metamodel_guide())
