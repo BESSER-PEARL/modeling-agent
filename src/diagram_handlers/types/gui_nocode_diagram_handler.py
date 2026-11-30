@@ -128,6 +128,41 @@ def _main_container(children: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+_FULL_WIDTH_CLASSES = {
+    "assistant-hero", "assistant-footer", "assistant-nav-header",
+    "ds-hero", "ds-footer", "ds-nav",
+}
+
+
+def _is_full_width(comp: Dict[str, Any]) -> bool:
+    """Hero, nav and footer bands span the page; other sections sit in <main>."""
+    return bool(set(_classes_of(comp)) & _FULL_WIDTH_CLASSES) or comp.get("tagName") in ("nav", "footer")
+
+
+def _is_main(comp: Any) -> bool:
+    return isinstance(comp, dict) and (comp.get("tagName") == "main" or "assistant-main" in _classes_of(comp))
+
+
+def _is_footer(comp: Any) -> bool:
+    return isinstance(comp, dict) and (
+        comp.get("tagName") == "footer"
+        or bool({"assistant-footer", "ds-footer"} & set(_classes_of(comp)))
+    )
+
+
+def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
+    """An empty page canvas with the style of the model's first page, so a new
+    page wears the app's theme."""
+    wrapper = _default_wrapper_component()
+    for page in model.get("pages") or []:
+        frames = page.get("frames") if isinstance(page, dict) else None
+        component = frames[0].get("component") if isinstance(frames, list) and frames and isinstance(frames[0], dict) else None
+        if isinstance(component, dict) and isinstance(component.get("style"), dict):
+            wrapper["style"] = copy.deepcopy(component["style"])
+            break
+    return wrapper
+
+
 _CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 # One top-level block: a single-level @media block, or a plain rule.
 _CSS_TOP_LEVEL_RE = re.compile(
@@ -351,7 +386,7 @@ def _iter_section_components(wrapper: Dict[str, Any]):
     for comp in list(top):
         if not isinstance(comp, dict):
             continue
-        if comp.get("tagName") == "main" or "assistant-main" in _classes_of(comp):
+        if _is_main(comp):
             inner = comp.get("components")
             if isinstance(inner, list):
                 for child in list(inner):
@@ -3718,18 +3753,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # may carry several classes, so match on any token.
         final_components: List[Dict[str, Any]] = []
         main_children: List[Dict[str, Any]] = []
-        _FULL_WIDTH_CLASSES = {
-            "assistant-hero", "assistant-footer", "assistant-nav-header",
-            "ds-hero", "ds-footer", "ds-nav",
-        }
-
-        def _is_full_width(comp: Dict[str, Any]) -> bool:
-            attrs = comp.get("attributes")
-            cls = attrs.get("class", "") if isinstance(attrs, dict) else ""
-            classes = set(cls.split()) if isinstance(cls, str) else set()
-            tag = comp.get("tagName", "")
-            return bool(classes & _FULL_WIDTH_CLASSES) or tag in ("nav", "footer")
-
         for comp in page_components:
             if _is_full_width(comp):
                 # Flush accumulated main children first
@@ -3771,16 +3794,20 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             target_page = {
                 "name": _sanitize_page_name(page_name, fallback="Page"),
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', page_name.lower()).strip('-') or 'page'}",
-                "frames": [{"component": _default_wrapper_component()}],
+                "frames": [{"component": _new_page_wrapper(model)}],
             }
             pages.append(target_page)
 
-        wrapper = _ensure_page_wrapper(target_page)
-        components = wrapper.get("components")
-        if not isinstance(components, list):
-            components = []
-            wrapper["components"] = components
-        components.append(section_component)
+        components = _ensure_page_wrapper(target_page)["components"]
+        mains = [c for c in components if _is_main(c)]
+        if mains and not _is_full_width(section_component):
+            mains[-1].setdefault("components", []).append(section_component)
+            return model
+        if not _is_full_width(section_component):
+            section_component = _main_container([section_component])
+        # Before a trailing footer, not below it.
+        at = len(components) - 1 if components and _is_footer(components[-1]) else len(components)
+        components.insert(at, section_component)
         return model
 
     # ------------------------------------------------------------------
@@ -4278,7 +4305,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             new_page = {
                 "name": new_page_name,
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}",
-                "frames": [{"component": _default_wrapper_component()}],
+                "frames": [{"component": _new_page_wrapper(model)}],
             }
             model.setdefault("pages", []).append(new_page)
             section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None

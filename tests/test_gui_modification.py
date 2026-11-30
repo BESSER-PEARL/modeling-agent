@@ -445,3 +445,52 @@ class TestSectionOpsOnTheNamedPage:
                 "newSectionTitle": "Account"}
         applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
         assert "Account" in _section_labels(applied, "Users")
+
+
+# ---------------------------------------------------------------------------
+# Appended sections land in the page's centred <main>, new pages wear the theme
+# ---------------------------------------------------------------------------
+
+
+def _top_level(m, page_name):
+    page = next(p for p in m["pages"] if p["name"] == page_name)
+    return _ensure_page_wrapper(page)["components"]
+
+
+class TestAppendPlacement:
+    def test_append_section_lands_inside_main(self, handler, model):
+        """'Add an FAQ section' once put the FAQ below the footer, at full width."""
+        spec = {"operation": "append_section", "pageName": "Page Management",
+                "section": {"html": "<section class='ds-section'><h2>FAQ</h2><p>Q</p></section>"}}
+        footer = _top_level(model, "Page Management")[-1]
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
+        top = _top_level(applied, "Page Management")
+        assert top[-1] is footer
+        main = [c for c in top if c.get("tagName") == "main"][-1]
+        assert _section_label(main["components"][-1]) == "FAQ"
+
+    def test_append_on_an_editor_saved_page_lands_inside_main(self, handler, model):
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "append_section", "pageName": "Page Management",
+                "section": {"html": "<section class='ds-section'><h2>FAQ</h2><p>Q</p></section>"}}
+        applied, _ = handler._apply_modification_spec(saved, spec, _page_names(saved), None)
+        main = [c for c in _top_level(applied, "Page Management") if c.get("tagName") == "main"][-1]
+        assert _section_label(main["components"][-1]) == "FAQ"
+
+    def test_added_page_wears_the_app_theme(self, handler):
+        """'Add a Reports page' once built a page on the default #f8fafc/Inter canvas
+        and left its section outside any <main>."""
+        tokens = {"palette": {"background": "#101820", "text": "#f2f2f2"}, "font": "'Lora', serif"}
+        home = handler._parse_page_spec(
+            {"name": "Home", "sections": [{"type": "content", "title": "Hi", "body": "x"}]},
+            None, all_page_names=["Home"], project_name="App", tokens=tokens,
+        )
+        m = {"pages": [home], "styles": [], "assets": [], "symbols": [], "version": "0.21.13"}
+        spec = {"operation": "add_page", "pageName": "Reports", "newPageName": "Reports",
+                "section": {"html": "<section class='ds-section'><h2>Report</h2><p>r</p></section>"}}
+        applied, _ = handler._apply_modification_spec(m, spec, ["Home"], None)
+        reports = next(p for p in applied["pages"] if p["name"] == "Reports")
+        wrapper = _ensure_page_wrapper(reports)
+        assert wrapper["style"]["background-color"] == "#101820"
+        assert wrapper["style"]["font-family"] == "'Lora', serif"
+        assert [c.get("tagName") for c in wrapper["components"]] == ["main"]
