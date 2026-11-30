@@ -314,7 +314,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             }
 
         if not normalized_objects:
-            return self._build_reference_fallback_system(classes, relationships)
+            return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
         known_class_pairs = {
             (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
