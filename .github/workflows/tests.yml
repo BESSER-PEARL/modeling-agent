@@ -32,22 +32,36 @@ jobs:
           python -m pip install -r requirements-dev.txt
           python -m pip install --no-deps -e .
       # BESSER's price file and model catalog, which tests/test_token_tracker.py
-      # pins the agent's copies to (it skips without them).
-      - name: Check out BESSER's LLM data
+      # pins the agent's copies to (it skips without them), and the packages
+      # tests/test_followup_contract.py imports the Spec-Driven Agent's
+      # requirements ledger through (it skips when besser is not importable).
+      - name: Check out BESSER
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: BESSER-PEARL/BESSER
           ref: development
           path: .besser
           persist-credentials: false
-          # The old directory until BESSER moves the files to besser/llm/data.
           sparse-checkout: |
-            besser/llm/data
-            besser/spec_driven_agent/providers/data
+            besser/BUML
+            besser/generators
+            besser/llm
+            besser/utilities
+            besser/spec_driven_agent
       - name: Run the unit tests
         env:
           BESSER_CHECKOUT: ${{ github.workspace }}/.besser
+          PYTHONPATH: ${{ github.workspace }}/.besser
         run: python -m pytest tests -q --tb=short --ignore=tests/live
+      # A skip here means the agent no longer checks the follow-up headings it
+      # shares with BESSER, so it fails the job instead.
+      - name: The BESSER follow-up contract ran
+        shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.besser
+        run: |
+          python -m pytest tests/test_followup_contract.py -q -rs | tee contract.log
+          ! grep -q SKIPPED contract.log
 
   lint:
     runs-on: ubuntu-latest

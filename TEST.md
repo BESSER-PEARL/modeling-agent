@@ -67,6 +67,16 @@ on Python 3.11, `ruff check src patches modeling_agent.py` (rules in `ruff.toml`
 PR and on pushes to `develop` and `main`. `docs.yml` builds the documentation. The live
 harnesses in `tests/live/` are never run in CI.
 
+The job also checks out BESSER's `development` branch to `.besser` (the packages
+`besser/BUML`, `generators`, `llm`, `utilities` and `spec_driven_agent`) and puts it on
+`PYTHONPATH`, so `test_followup_contract.py` checks the follow-up headings against
+BESSER's real requirements ledger. A skip there fails the job. Locally the same tests
+skip unless BESSER is importable (`PYTHONPATH=src:../BESSER`).
+`test_hotel_model_contract.py` is a local-only check: its probe needs BESSER's own
+dependencies (`rdflib` and the editor backend's converters), which CI does not install,
+so it skips there. Run it with a BESSER checkout at `../BESSER` and its requirements
+installed.
+
 ### Running the live sweeps
 
 The `tests/live/` harnesses are **run by hand** (usually before a release) and print a
