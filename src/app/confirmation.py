@@ -836,6 +836,13 @@ RESUME_HANDLERS = {
 }
 
 
+def follow_conversation(session: Session, request: Any) -> None:
+    """A message from another editor conversation (a project switch, a new chat)
+    closes the dialogs the previous one opened, and their quick actions."""
+    if pending_dialogs.follow_conversation(session, getattr(request, "session_id", None)):
+        session.set(LAST_SUGGESTED_PROMPTS, None)
+
+
 def resume_pending(session: Session) -> bool:
     """Hand the message to the open dialogs in precedence order.
 

@@ -239,3 +239,100 @@ def test_a_replace_answer_does_not_revive_an_old_spec_driven_card(answer, can_ad
         assert confirmation.handle_pending_system_confirmation(session) is True
     assert payloads == []
     assert pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP) == stale
+
+
+# ── A dialog belongs to the conversation that opened it ───────────────
+
+_DELETING_PLAN = {"action": "modify_model", "modifications": [{"action": "remove_class"}]}
+
+
+def _turn_request(message, conversation):
+    from protocol.types import AssistantRequest, WorkspaceContext
+
+    return AssistantRequest(
+        message=message, session_id=conversation,
+        context=WorkspaceContext(active_diagram_type="ClassDiagram"),
+    )
+
+
+def _preamble(session, request, verdict):
+    from app import state_bodies as sb
+    from common.session_keys import UNIFIED_CLASSIFICATION
+
+    payloads = []
+    session.set(UNIFIED_CLASSIFICATION, verdict)
+    with patch.object(sb, "parse_assistant_request", return_value=request), \
+         patch.object(confirmation, "parse_assistant_request", return_value=request), \
+         patch.object(sb, "remember_repo_recap"), \
+         patch.object(sb, "handle_file_attachments", return_value=False), \
+         patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)), \
+         patch.object(confirmation, "reply_message", lambda _s, m: payloads.append(m)), \
+         patch.object(sb, "reply_message", lambda _s, m: payloads.append(m)):
+        result = sb._common_preamble(session)
+    return result, payloads
+
+
+def _confirm_verdict():
+    from routing.unified_classifier import UnifiedClassification
+
+    return UnifiedClassification(
+        intent="modify_model_intent", reason="stub",
+        pending_flow_action="answer", pending_flow_answer="confirm",
+    )
+
+
+class TestConversationScope:
+    def _open_destructive_edit(self, conversation):
+        session = FakeSession()
+        _preamble(session, _turn_request("delete most classes", conversation), _confirm_verdict())
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+            "destructive_modify": True, "diagram_type": "ClassDiagram",
+            "precomputed_payload": _DELETING_PLAN,
+        })
+        return session
+
+    def test_a_yes_in_another_project_does_not_apply_the_stored_edit(self):
+        """A destructive edit asked in project 1 was applied to project 2's canvas
+        when the user switched projects (new sessionId) and typed 'yes'."""
+        session = self._open_destructive_edit("conv-project-1")
+        result, payloads = _preamble(session, _turn_request("yes", "conv-project-2"), _confirm_verdict())
+
+        assert _DELETING_PLAN not in payloads
+        assert result is not None  # handled as a message of the new conversation
+        assert pending_dialogs.current(session) is None
+
+    def test_the_same_conversation_still_answers_its_dialog(self):
+        session = self._open_destructive_edit("conv-project-1")
+        result, payloads = _preamble(session, _turn_request("yes", "conv-project-1"), _confirm_verdict())
+
+        assert result is None
+        assert payloads == [_DELETING_PLAN]
+
+    def test_a_turn_without_a_session_id_keeps_the_dialog(self):
+        """A spoken turn carries no sessionId; it must not drop the question it answers."""
+        session = self._open_destructive_edit("conv-project-1")
+        result, payloads = _preamble(session, _turn_request("yes", None), _confirm_verdict())
+
+        assert result is None
+        assert payloads == [_DELETING_PLAN]
+
+    def test_the_classifier_is_not_shown_the_other_conversations_question(self):
+        """The classifier judged a new chat's first 'ok' against a question
+        the user never saw there."""
+        from app import state_bodies as sb
+        from common.session_keys import LAST_SUGGESTED_PROMPTS
+
+        session = self._open_destructive_edit("conv-project-1")
+        session.set(LAST_SUGGESTED_PROMPTS, ["confirm", "cancel"])
+        seen = []
+
+        def _classify(s, request, provider, preset):
+            seen.append(pending_dialogs.current(s))
+            return _confirm_verdict()
+
+        with patch.object(sb, "parse_assistant_request", return_value=_turn_request("ok", "conv-new-chat")), \
+             patch.object(sb, "get_or_classify", side_effect=_classify):
+            sb._ensure_unified_classification(session)
+
+        assert seen == [None]
+        assert not session.get(LAST_SUGGESTED_PROMPTS)

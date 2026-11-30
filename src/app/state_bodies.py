@@ -42,7 +42,9 @@ from conversation.session_helpers import (
     json_intent_matches,
     json_no_intent_matched,
 )
-from app.confirmation import dialog_answer_verdict, handle_pending_gui_choice, resume_pending
+from app.confirmation import (
+    dialog_answer_verdict, follow_conversation, handle_pending_gui_choice, resume_pending,
+)
 from execution import execute_planned_operations
 from execution.model_operations import GUI_CHOICE_IN_REQUEST
 from ingestion.file_handling import handle_file_attachments
@@ -147,6 +149,7 @@ def _ensure_unified_classification(session: Session) -> bool:
     begin_turn_usage(session)
     try:
         request = parse_assistant_request(session)
+        follow_conversation(session, request)
         if request.recent_history:
             # Before the classifier reads the conversation history.
             try:
@@ -197,6 +200,7 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
     if getattr(_replay_req, "action", None) == Action.REPLAY_LAST_RESPONSE:
         replay_last_reply(session, _replay_req)
         return None
+    follow_conversation(session, _replay_req)
     remember_repo_recap(session)
 
     # The answer to an open question (replace/keep, GUI mode, a run

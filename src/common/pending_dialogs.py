@@ -13,6 +13,8 @@ chain keeps the Spec-Driven stash while the rebuild asks replace-or-keep; a
 asks the same). :data:`PRECEDENCE` decides which one a message is checked
 against first: ``app.confirmation.resume_pending`` resumes them in this order
 and the classifier is shown the first open one (``_pending_flow_context``).
+A message from another editor conversation closes them all
+(:func:`follow_conversation`).
 
 Like every BAF session variable, the slots live in process memory only (BAF's
 monitoring database is not enabled) and are freed by ``Agent.close_session``.
@@ -146,6 +148,31 @@ def clear(session: Any, *slots: str) -> None:
         for slot in slots:
             current.pop(slot, None)
         session.set(PENDING_DIALOGS, current)
+
+
+# Kept in the same dict, not a slot: the editor conversation (payload
+# ``sessionId``) of the last turn that carried one.
+_CONVERSATION = "_conversation"
+
+
+def follow_conversation(session: Any, conversation_id: Optional[str]) -> bool:
+    """Close every dialog when *conversation_id* is not the last turn's: the BAF
+    session outlives a project switch or a new chat, their questions do not.
+    A turn without an id (a spoken one) changes nothing. True when dialogs
+    were dropped."""
+    if not conversation_id:
+        return False
+    with _lock:
+        slots = dict(session.get(PENDING_DIALOGS) or {})
+        previous = slots.get(_CONVERSATION)
+        if previous == conversation_id:
+            return False
+        dropped = previous is not None and any(key != _CONVERSATION for key in slots)
+        if previous is not None:
+            slots = {}
+        slots[_CONVERSATION] = conversation_id
+        session.set(PENDING_DIALOGS, slots)
+    return dropped
 
 
 def is_open(session: Any, kind: str) -> bool:
