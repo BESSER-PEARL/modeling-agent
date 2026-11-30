@@ -12,7 +12,6 @@ from codegen.generation_handler import (
 )
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.types import AssistantRequest, WorkspaceContext
-from routing.generation_signals import GENERATOR_KEYWORDS, detect_generator_type
 
 from tests.conftest import FakeSession
 from common import pending_dialogs
@@ -76,44 +75,6 @@ def _patch_classifier(monkeypatch, decision: GenerationClassification):
         lambda: _FakeLLMProvider(decision),
         raising=False,
     )
-
-
-# ---------------------------------------------------------------------------
-# detect_generator_type
-# ---------------------------------------------------------------------------
-
-class TestDetectGeneratorType:
-    def test_detects_django(self):
-        assert detect_generator_type("generate django code") == "django"
-
-    def test_detects_sql(self):
-        assert detect_generator_type("generate sql schema") == "sql"
-
-    def test_sqlalchemy_before_sql(self):
-        """sqlalchemy keywords must be matched before plain sql."""
-        assert detect_generator_type("generate sqlalchemy models") == "sqlalchemy"
-
-    def test_web_app(self):
-        assert detect_generator_type("generate a web app") == "web_app"
-
-    def test_qiskit(self):
-        assert detect_generator_type("generate qiskit code") == "qiskit"
-
-    def test_rest_api_and_rdf(self):
-        assert detect_generator_type("generate rest api") == "rest_api"
-        assert detect_generator_type("generate rdf") == "rdf"
-
-    def test_none_for_unrelated(self):
-        assert detect_generator_type("create a User class") is None
-
-    def test_empty_string(self):
-        assert detect_generator_type("") is None
-
-    def test_backend(self):
-        assert detect_generator_type("generate a full backend") == "backend"
-
-    def test_smartdata(self):
-        assert detect_generator_type("generate smart data output") == "smartdata"
 
 
 # ---------------------------------------------------------------------------
@@ -501,26 +462,6 @@ class TestHandleGenerationRequest:
         assert example in result["message"]
         assert "library management" not in result["message"]
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
-
-
-# ---------------------------------------------------------------------------
-# detect_generator_type — word boundary fixes
-# ---------------------------------------------------------------------------
-
-class TestDetectGeneratorTypeBoundary:
-    def test_sql_does_not_match_sqlalchemy(self):
-        """'sql' keyword with boundary check must not match inside 'sqlalchemy'."""
-        # sqlalchemy should be detected as sqlalchemy, not sql
-        assert detect_generator_type("generate sqlalchemy") == "sqlalchemy"
-
-    def test_sql_standalone(self):
-        assert detect_generator_type("generate sql") == "sql"
-
-    def test_backend_standalone(self):
-        assert detect_generator_type("generate backend code") == "backend"
-
-    def test_full_backend(self):
-        assert detect_generator_type("generate a full backend") == "backend"
 
 
 # ---------------------------------------------------------------------------

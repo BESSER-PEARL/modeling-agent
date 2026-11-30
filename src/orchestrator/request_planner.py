@@ -8,10 +8,11 @@ reads the user's wording.
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, get_args
 
 from protocol.types import AssistantRequest, SUPPORTED_DIAGRAM_TYPES
-from routing.generation_signals import GENERATOR_KEYWORDS, GENERATOR_PREREQUISITES
+from routing.generation_signals import GENERATOR_PREREQUISITES
+from routing.unified_classifier import _PLAN_GENERATOR_TYPES
 
 from .workspace_orchestrator import default_diagram_type
 
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Generators that run on diagrams: a plan step. Export, deploy and the GitHub
 # save are actions of their own, never a step after a build.
-ALLOWED_GENERATORS: Set[str] = set(GENERATOR_KEYWORDS) & set(GENERATOR_PREREQUISITES)
+ALLOWED_GENERATORS: Set[str] = set(get_args(_PLAN_GENERATOR_TYPES))
 
 # Diagrams the from-scratch web-app route builds.
 _WEB_APP_ROUTE_DIAGRAMS = {"ClassDiagram", "GUINoCodeDiagram"}

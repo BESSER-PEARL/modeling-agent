@@ -294,7 +294,7 @@ src/
                                   suggestions.py ("What's next?"), telemetry.py, agent_context.py (runtime handles
                                   the entrypoint fills in)
   routing/                        unified_classifier.py (the router), guards.py (deterministic routing
-                                  rules), generation_signals.py (generator vocabulary + signals), intents.py
+                                  rules), generation_signals.py (generator prerequisites + signals), intents.py
   memory/                         Verbatim window + rolling LLM summary per session
   diagram_handlers/               core/ (base_handler, layout_engine), types/ (one handler per
                                   type + gui_design_system.py, gui_html_converter.py), registry/ (factory, metadata)

@@ -105,7 +105,7 @@ token is `BPMN` (not `BPMNDiagram`) and the user-profile token is `UserDiagram`.
 
 ## Code generation
 
-Deterministic BESSER generators (`GENERATOR_KEYWORDS` in `src/routing/generation_signals.py`):
+Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routing/unified_classifier.py`):
 `django`, `backend`, `web_app`, `sql`, `sqlalchemy`, `python`, `java`, `pydantic`,
 `jsonschema`, `smartdata`, `agent`, `qiskit`, `rest_api`, `rdf`, plus the `export` and
 `deploy` actions.

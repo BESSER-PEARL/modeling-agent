@@ -54,26 +54,6 @@ def test_a_named_second_diagram_is_kept():
     ]
 
 
-# ---------------------------------------------------------------------------
-# Example / suggestion wording must not look like a code-generation request
-# ---------------------------------------------------------------------------
-
-def test_deploy_wording_would_trigger_the_deploy_generator():
-    """Why the wording below matters: the deploy fuzzy pattern fires on this."""
-    from routing.generation_signals import detect_generator_type
-
-    assert detect_generator_type("deploy a component to a cloud node") == "deploy"
-
-
-@pytest.mark.parametrize("diagram_type", ["ComponentDiagram", "DeploymentDiagram"])
-def test_suggestion_chips_are_not_generator_requests(diagram_type):
-    from routing.generation_signals import detect_generator_type
-    from conversation.suggestions import get_suggested_actions
-
-    for action in get_suggested_actions(diagram_type, "complete_system", []):
-        assert detect_generator_type(action["prompt"]) is None, action
-
-
 def test_classifier_prompt_does_not_map_architecture_words_to_component_diagram():
     """The classifier, which now names the diagrams, carries the same rule."""
     from prompts.classifier import SYSTEM_PROMPT

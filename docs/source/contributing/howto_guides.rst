@@ -100,51 +100,36 @@ the new diagram's own tab never exercises routing or discoverability, because
 How to Add a New Generator
 --------------------------
 
-1. **Add keywords** to ``GENERATOR_KEYWORDS`` in
-   ``src/routing/generation_signals.py``:
-
-   .. code-block:: python
-
-      GENERATOR_KEYWORDS: Dict[str, List[str]] = {
-          ...
-          "my_gen": ["my generator", "generate my_gen"],
-      }
-
-   .. warning::
-
-      Dict ordering matters. If your keyword is a substring of another
-      (e.g. ``"sql"`` vs ``"sqlalchemy"``), place the longer keyword first.
-
-2. **Add required fields** (if any) to ``GENERATOR_REQUIRED_FIELDS`` in
+1. **Add required fields** (if any) to ``GENERATOR_REQUIRED_FIELDS`` in
    ``src/codegen/generation_handler.py``:
 
    .. code-block:: python
 
       GENERATOR_REQUIRED_FIELDS["my_gen"] = ["setting1", "setting2"]
 
-3. **Add inline config parsing** in ``parse_inline_generator_config()``
+2. **Add inline config parsing** in ``parse_inline_generator_config()``
 
-4. **Add prerequisites** to ``GENERATOR_PREREQUISITES`` in
+3. **Add prerequisites** to ``GENERATOR_PREREQUISITES`` in
    ``src/routing/generation_signals.py``. The request planner and the
-   generation handler both read it, and a generator with prerequisites can
-   be a plan step (``then_generate``):
+   generation handler both read it:
 
    .. code-block:: python
 
       GENERATOR_PREREQUISITES["my_gen"] = ["ClassDiagram"]
 
-5. **Add config prompt** in ``_build_config_prompt()`` and defaults in
+4. **Add config prompt** in ``_build_config_prompt()`` and defaults in
    ``_normalize_defaults()``
 
-6. **Mirror the name** in the ``_DETERMINISTIC_GENERATOR_TYPES``
+5. **Mirror the name** in the ``_DETERMINISTIC_GENERATOR_TYPES``
    ``Literal`` (``src/routing/unified_classifier.py``) and in the list of built-in
    generators in section 2 of ``SYSTEM_PROMPT``
    (``src/prompts/classifier.py``). A generator the classifier cannot name is
-   a generator it will never route to. Add scoreboard rows for it.
+   a generator it will never route to. Add scoreboard rows for it. A plan
+   step also needs it in ``_PLAN_GENERATOR_TYPES`` (same file).
 
-7. **Add tests** in ``tests/test_generation_handler.py``
+6. **Add tests** in ``tests/test_generation_handler.py``
 
-8. **Update docs** in ``docs/source/usage.rst``
+7. **Update docs** in ``docs/source/usage.rst``
 
 
 How to Add a New Intent
@@ -248,21 +233,6 @@ injection guard, the create-vagueness check, quick replies) goes into
 ``tests/test_routing_guards.py``; the state body only maps the decision to
 its reply. Such a rule never sends the message to another intent.
 
-Adding a Generator Keyword
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``GENERATOR_KEYWORDS`` in ``src/routing/generation_signals.py`` feeds
-``detect_generator_type()``, which the generation handler, the pending flows
-and some reply copy use once a message is already routed. It does not route
-messages: teach the classifier in section 2 of ``SYSTEM_PROMPT``.
-
-If the keyword is short or ambiguous (≤6 chars), add it to
-``_BOUNDARY_KEYWORDS`` for word-boundary matching to avoid substring collisions:
-
-.. code-block:: python
-
-   _BOUNDARY_KEYWORDS = {"sql", "backend", "your_short_keyword"}
-
 Changing Transition Routing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -271,5 +241,4 @@ Modify ``add_unified_transitions()`` in ``src/app/state_bodies.py``.
 .. warning::
 
    Always test with both the intended phrase AND similar phrases that should
-   NOT match. For example, when adding "backend" as a generator keyword,
-   verify that "go back to the backend concept" does NOT trigger generation.
+   NOT match.

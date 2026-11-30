@@ -118,12 +118,7 @@ Common Pitfalls
    ``"generate django"`` = code generation, but ``"generate a class diagram"`` =
    diagram creation. Always test both when changing generation-related code.
 
-2. **Substring matching**
-
-   ``"sql"`` matches inside ``"sqlalchemy"``. Use ``_BOUNDARY_KEYWORDS`` for
-   short keywords that might be substrings of other keywords.
-
-3. **A pending flow can suppress intent matching**
+2. **A pending flow can suppress intent matching**
 
    When the assistant is awaiting an answer, ``json_intent_matches()`` returns
    ``False`` for ALL intents *unless* the classifier labelled the message
@@ -131,19 +126,14 @@ Common Pitfalls
    state for ``_common_preamble`` to handle, while an unrelated instruction
    still routes normally.
 
-4. **Frontend context can be stale**
+3. **Frontend context can be stale**
 
    After injecting a diagram, the next message from the frontend may carry the
    pre-injection model snapshot. The agent resolves the model from
    ``projectSnapshot`` (``activeModel`` is ignored), but the snapshot itself
    can still lag an injection.
 
-5. **Dict ordering in GENERATOR_KEYWORDS matters**
-
-   Keywords are checked in insertion order. ``"sqlalchemy"`` must come before
-   ``"sql"`` to avoid the shorter keyword matching first.
-
-6. **Routing rules live in one place**
+4. **Routing rules live in one place**
 
    The classifier's verdict is final. A routing change belongs in
    ``prompts.classifier.SYSTEM_PROMPT``, with rows in
@@ -151,7 +141,7 @@ Common Pitfalls
    may read facts (workspace content, protocol fields, the open dialog), never
    the user's wording, and it goes in ``src/routing/guards.py``.
 
-7. **No layer rescues a misclassification**
+5. **No layer rescues a misclassification**
 
    Nothing after the classifier turns, say, a ``create_complete_system_intent``
    back into ``modify_model_intent``, or picks a different diagram from the

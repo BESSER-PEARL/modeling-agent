@@ -196,9 +196,8 @@ def get_post_spec_suggestions(
     generate Y" plan, a web-app build): a plain modeling reply never offers
     generation (BESSER-PEARL/BESSER#747) and uses :func:`get_suggested_actions`.
 
-    When the original prompt signals a specific generator (e.g. 'database' → sql),
-    the primary button names that artifact. Falls back to 'application' when no
-    generator was detected. ``label`` names a non-web target instead
+    The primary button names the generator's artifact (sql → 'database'), or
+    'application' without a generator. ``label`` names a non-web target instead
     ("native mobile app"); the prompt stays the generic one.
     """
     label = label or get_artifact_label(detected_generator)

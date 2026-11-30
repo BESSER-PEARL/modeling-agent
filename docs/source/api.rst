@@ -236,11 +236,9 @@ Routing (``src/routing/``)
     to another intent
 
 ``src/routing/generation_signals.py``
-  Generation vocabulary and session signals shared by the classifier, the
+  Generator prerequisites and session signals shared by the classifier, the
   planner and the generation handler:
 
-  - ``detect_generator_type(message)`` — pure keyword/regex detection
-  - ``GENERATOR_KEYWORDS`` — Keyword-to-generator mappings
   - ``GENERATOR_PREREQUISITES`` — Diagrams each generator consumes
   - ``recent_smart_gen_for_project(session, window_seconds)``
   - ``_extract_github_reference(message)`` with ``_GITHUB_URL_RE`` /

@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,574** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,533.
+collects per file, each parametrized case counted: **5,536** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,495.
 
 ### Routing, classification & planning
 
@@ -177,7 +177,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
-| `test_generation_handler.py` | 76 | `generation_handler` — `detect_generator_type`, config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
+| `test_generation_handler.py` | 62 | `generation_handler` — config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
 | `test_smart_generation_handler.py` | 21 | Generation sub-routing via the unified classifier (fallback safety, dispatch) and `build_trigger_smart_generator_payload`. |
 | `test_pending_dialogs.py` | 20 | `common.pending_dialogs`: every slot under one session key, `PRECEDENCE` shared by `resume_pending` and the classifier's pending question, resume fall-through, thread-safe puts, and no slot read as a session key in `src/`. |
 | `test_routing_cleanup.py` | 46 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, structured smart-gen recency. |
@@ -247,7 +247,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_claude_sampling_params.py` | 23 | Claude models that reject sampling params never receive them. |
 | `test_compact_spec.py` | 27 | Compact structured-output spec: string decoding + expansion + handler wiring. |
 | `test_component_deployment_registration.py` | 14 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
-| `test_component_deployment_routing.py` | 17 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
+| `test_component_deployment_routing.py` | 14 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
 | `test_component_diagram.py` | 10 | Tests for ComponentDiagramHandler. |
 | `test_composition_direction.py` | 34 | The whole of a composition is its target end, as the editor and BESSER read it. |
 | `test_container_config.py` | 5 | The container's config.yaml is byte-identical to what the old Dockerfile heredoc wrote, and its log copy redacts the key the way the old ``sed`` did. |
@@ -261,7 +261,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_foreign_key_attribute_guard.py` | 61 | An attribute restating an association as a foreign key (`Order.customerId`) is removed only when exactly matched. |
 | `test_generate_button_guard.py` | 9 | The post-build "Generate the code" button must reach the Spec-Driven flow. |
 | `test_github_import_route.py` | 23 | Continue-from-GitHub chat path: "continue from github.com/x/y" must emit a ``trigger_github_import`` action (the frontend calls the backend import endpoint, loads the project, and arms the modify machinery — the agent only detects the intent and extracts owner/repo/branch). |
-| `test_github_save_route.py` | 22 | 'Save to GitHub' in the chat opens the editor's GitHub save (`trigger_github_save`), not Render. |
+| `test_github_save_route.py` | 1 | 'Save to GitHub' in the chat opens the editor's GitHub save (`trigger_github_save`), not Render. |
 | `test_gui_actions.py` | 15 | 'Experimental AI design' GUIs must have working links and buttons. |
 | `test_gui_agent_overhaul.py` | 20 | GUI agent overhaul: structured generation, custom themes, non-destructive failure, and the Studio-grade modification path (outline + batch + edit_section). |
 | `test_gui_aggregation.py` | 22 | AI-designed charts and metric cards use BESSER's aggregation. |

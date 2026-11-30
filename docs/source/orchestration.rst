@@ -52,8 +52,8 @@ What the planner adds
   the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
   ``web_app`` step and asks the user once the screens are built.
 - **The follow-up generator.** ``then_generate`` becomes a generation step
-  when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``:
-  ``GENERATOR_KEYWORDS`` keys that also have ``GENERATOR_PREREQUISITES``).
+  when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``: the
+  classifier's ``_PLAN_GENERATOR_TYPES``).
   ``export``, ``deploy`` and ``github`` are never a plan step. The step
   pauses for the user's go-ahead after the model is built.
 - **Prerequisites** (``_with_prerequisites()``): a diagram a step needs and
@@ -154,9 +154,9 @@ source of truth for the planner and the generation handler.
 
 .. note::
 
-   ``react`` appears in ``GENERATOR_PREREQUISITES`` but is not a key of
-   ``GENERATOR_KEYWORDS``, so it is not in ``ALLOWED_GENERATORS`` and no route
-   can currently produce it. Treat that row as reserved, not reachable.
+   ``react`` appears in ``GENERATOR_PREREQUISITES`` but the classifier cannot
+   name it, so it is not in ``ALLOWED_GENERATORS`` and no route can currently
+   produce it. Treat that row as reserved, not reachable.
 
 Example
 ~~~~~~~

@@ -101,8 +101,8 @@ _INTENT_NAMES = Literal[
 ]
 
 
-# Deterministic generators BESSER has built-in. Must stay in sync with
-# ``routing.generation_signals.GENERATOR_KEYWORDS`` and the TypeScript frontend.
+# Deterministic generators BESSER has built-in. Must stay in sync with the
+# TypeScript frontend.
 _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "django",
     "backend",

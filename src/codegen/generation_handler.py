@@ -1229,28 +1229,20 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     (NO LLM call, NO text heuristics) and defer all intent
     classification to the two places that already do that job:
 
-      1. The unified classifier (one classifier-tier call per message,
-         with BAF's local Simple classifier as fallback) decides whether
-         this is a generation request. Its ``json_intent_matches``
+      1. The unified classifier (one classifier-tier call per message)
+         decides whether this is a generation request. Its ``json_intent_matches``
          transition routes to ``generation_state`` on its own.
       2. Inside ``generation_state``, ``handle_generation_request`` calls
          the unified classifier's cached verdict (no extra LLM
          call) for the smart-vs-deterministic sub-routing.
 
-    The only jobs of this function are the two non-intent signals BAF's
-    classifier can't see:
+    The only jobs of this function are the two non-intent signals the
+    classifier's intent does not carry:
 
       * ``frontend_event`` callbacks (``generator_result``, etc.) —
         ``raw_payload`` events, not conversational messages.
       * pending generator/config or smart-generation confirmation state —
         the next message belongs to the in-progress flow, not a new intent.
-
-    Older versions of this function ran text-content heuristics
-    (``detect_generator_type``, ``_is_modeling_request``, phrase lists,
-    etc.) as a safety net for BAF misclassifications. That net is
-    removed — BAF's ``generation_intent`` description was strengthened
-    to cover non-BESSER stacks (rails, rust, kotlin, …) so it routes
-    correctly on its own.
     """
     if request.action == Action.FRONTEND_EVENT:
         return True

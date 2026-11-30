@@ -1057,15 +1057,6 @@ Supported Type Constants
        "UserDiagram",
    }
 
-   # src/routing/generation_signals.py — keys only; each maps to a
-   # keyword list. "export", "deploy" and "github" are actions, not
-   # generators ("github" has no keywords: ``is_github_save_request``).
-   GENERATOR_KEYWORDS.keys() == {
-       "django", "web_app", "backend", "sqlalchemy", "sql", "python",
-       "java", "pydantic", "jsonschema", "smartdata", "agent", "qiskit",
-       "github", "rest_api", "rdf", "export", "deploy",
-   }
-
    # Required config fields, asked for before trigger_generator is emitted.
    GENERATOR_REQUIRED_FIELDS = {
        "django": [], "backend": [], "sql": ["dialect"],

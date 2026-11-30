@@ -135,8 +135,7 @@ Key Module Responsibilities
        and ``[auto-fix]`` verdicts, the modeling-state guards, quick replies,
        the generation route). State bodies only map their decisions to replies.
    * - ``src/routing/generation_signals.py``
-     - Generation vocabulary shared below the handlers: ``detect_generator_type()``,
-       ``GENERATOR_KEYWORDS`` / ``GENERATOR_PREREQUISITES``, the GitHub-continue
+     - Shared below the handlers: ``GENERATOR_PREREQUISITES``, the GitHub-continue
        regexes and the recent-smart-gen signal the classifier reads.
    * - ``src/orchestrator/``
      - The request planner (``request_planner.py``) turns the classifier's

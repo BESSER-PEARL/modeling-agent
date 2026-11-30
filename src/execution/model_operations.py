@@ -21,7 +21,6 @@ from utilities.model_utils import model_has_elements
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from orchestrator import default_diagram_type, resolve_diagram_id
 from prompts import model_operations as operation_prompts
-from routing.generation_signals import detect_generator_type
 from routing.guards import auto_fix_verdict
 from utilities.model_resolution import (
     resolve_target_model,
@@ -1279,8 +1278,9 @@ def execute_model_operation(
     # web_app is left to the GUI-choice flow's own prompt.
     if operation_mode in ("complete_system", "modify_model") and isinstance(result.get("message"), str):
         _paused_gen = _paused_generator(session, operation)
-        # The paused generator names the artifact and the button, not a guess from the wording.
-        _detected_gen = _paused_gen or detect_generator_type(request.message)
+        # The paused generator (web_app for a web-app plan) names the artifact
+        # and the button, never a guess from the wording.
+        _detected_gen = _paused_gen or ("web_app" if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE) else None)
         if _detected_gen != "web_app":
             if _paused_gen:
                 _artifact = _non_web_target_label(session, request) or get_artifact_label(_detected_gen)
