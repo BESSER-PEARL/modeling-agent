@@ -338,8 +338,12 @@ _QUICK_RESPONSES = {
     ),
 }
 
-def _check_quick_response(message: str) -> Optional[str]:
-    """Check if the message matches a quick-response pattern. Returns the response or None."""
+def _check_quick_response(session: Session, message: str) -> Optional[str]:
+    """The canned reply for a message with no verdict (the classifier failed
+    or found no fit) that matches a quick-response pattern, else None. A
+    verdict is final: its state answers it."""
+    if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) not in (None, "fallback_intent"):
+        return None
     key = guards.quick_response_key(message)
     return _QUICK_RESPONSES[key] if key else None
 
@@ -372,7 +376,7 @@ def global_fallback_body(session: Session):
     user_message = request.message or "your message"
 
     # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(user_message)
+    quick = _check_quick_response(session, user_message)
     if quick:
         reply_message(session, quick)
         return
@@ -410,9 +414,9 @@ def greetings_body(session: Session):
     if request is None:
         return
 
-    # "What can you do?"-style questions get the rich capability answer
-    # (mirrors global_fallback_body's ordering).
-    quick = _check_quick_response(request.message or "")
+    # Without a verdict, "What can you do?"-style questions get the rich
+    # capability answer (mirrors global_fallback_body's ordering).
+    quick = _check_quick_response(session, request.message or "")
     if quick:
         reply_message(session, quick)
         session.set(HAS_GREETED, True)
@@ -505,7 +509,7 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
     # An injection attempt keeps its fixed decline: its text never reaches an LLM reply.
     if getattr(_uc, "intent", None) == "fallback_intent" and not guards.is_non_modeling(request.message):
         logger.info("[Modeling] No verdict for this message: answering, not modeling")
-        _quick = _check_quick_response(request.message)
+        _quick = _check_quick_response(session, request.message)
         if _quick:
             reply_message(session, _quick)
         else:
@@ -580,8 +584,8 @@ def modeling_help_body(session: Session):
         )
         return
 
-    # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(request.message)
+    # Without a verdict (this state is also a fallback), a quick info response first
+    quick = _check_quick_response(session, request.message)
     if quick:
         reply_message(session, quick)
         return

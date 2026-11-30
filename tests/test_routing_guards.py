@@ -200,7 +200,7 @@ def test_a_fallback_verdict_with_a_quick_question_gets_the_quick_answer():
     with patch.object(sb, "_fallback_llm_reply", side_effect=AssertionError("no LLM for a quick answer")):
         replies, executed = _run_modeling_body("what can you do", CREATE, "fallback")
     assert executed == []
-    assert replies == [sb._check_quick_response("what can you do")]
+    assert replies == [sb._QUICK_RESPONSES["what_can_you_do"]]
 
 
 # ---------------------------------------------------------------------------
@@ -446,3 +446,63 @@ def test_a_guard_stays_fast_on_a_maximum_size_whitespace_message(check, message,
     started = time.perf_counter()
     assert check(message) is decision
     assert time.perf_counter() - started < 0.1
+
+
+# ---------------------------------------------------------------------------
+# Canned quick replies: only for a message with no verdict
+# ---------------------------------------------------------------------------
+
+def _run_text_body(body, message, verdict, greeted=True):
+    """Run a greetings / modeling-help / global-fallback body; return the canned
+    replies and the prompts it streamed to the LLM."""
+    session = FakeSession()
+    session.event = object()
+    session.set(sb.HAS_GREETED, greeted)
+    if verdict is not None:
+        session.set(UNIFIED_CLASSIFICATION, verdict)
+    replies, prompts = [], []
+    with patch.object(sb, "_common_preamble", return_value=_req(message)), \
+         patch.object(sb, "reply_message", side_effect=lambda _s, m: replies.append(m)), \
+         patch.object(sb, "stream_llm_response", side_effect=lambda _s, _llm, p, **_k: prompts.append(p)):
+        body(session)
+    return replies, prompts
+
+
+HELP = UnifiedClassification(intent="modeling_help_intent", reason="r")
+
+
+@pytest.mark.parametrize("message", [
+    "Can you help me model inheritance between Car and Vehicle?",
+    "What diagrams should I use for an order workflow?",
+    "How do I start modeling a state machine for orders?",
+    "what is besser's approach to OCL constraints?",
+])
+def test_a_modeling_help_verdict_is_answered_not_given_a_canned_reply(message):
+    """"Can you help me model inheritance…?" got the generic Quick Start Guide and
+    "How do I start modeling a state machine?" got Docker instructions: a
+    substring in the wording overrode the classifier's modeling-help verdict."""
+    replies, prompts = _run_text_body(sb.modeling_help_body, message, HELP)
+    assert replies == []
+    assert len(prompts) == 1 and message in prompts[0]
+
+
+def test_how_to_run_downloaded_code_is_still_answered_by_the_help_prompt():
+    """The classifier sends "I downloaded the zip, how do I start it" to modeling
+    help; the run instructions the canned reply gave now come from its prompt."""
+    replies, prompts = _run_text_body(sb.modeling_help_body, "I downloaded the zip, how do I start it", HELP)
+    assert replies == []
+    assert "docker compose up --build" in prompts[0] and "npm run dev" in prompts[0]
+
+
+def test_a_hello_verdict_is_greeted_not_given_a_canned_reply():
+    replies, _ = _run_text_body(
+        sb.greetings_body, "hi, can you help me", UnifiedClassification(intent="hello_intent", reason="r"))
+    assert replies == ["Welcome back! What would you like to work on?"]
+
+
+@pytest.mark.parametrize("body", [sb.modeling_help_body, sb.greetings_body, sb.global_fallback_body])
+@pytest.mark.parametrize("verdict", ["fallback", "no_fit", "none"])
+def test_a_message_without_a_verdict_gets_the_canned_reply(body, verdict):
+    replies, prompts = _run_text_body(body, "what can you do", _VERDICTS[verdict])
+    assert replies == [sb._QUICK_RESPONSES["what_can_you_do"]]
+    assert prompts == []

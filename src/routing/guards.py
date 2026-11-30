@@ -14,7 +14,7 @@ Before the classifier (``unified_classifier``):
 After routing, in the state that received the message:
   reconcile_intent       create vs modify: the verdict over the state default
   modeling_guard         create / modify states, first match in the order below
-  quick_response_key     fallback, greetings and modeling-help states
+  quick_response_key     a message with no verdict, in the states that answer it
   is_past_generation_question        generation handler
   trace_question_guard   trace-question state
   generation_route       the dispatch route of a verdict in the generation handler

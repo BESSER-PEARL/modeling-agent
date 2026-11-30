@@ -499,8 +499,8 @@ only maps the decision to a reply. The tables in
        undo). An empty or contentless create is the classifier's
        ``needs_clarification``
    * - ``quick_response_key()``
-     - global fallback, greetings, modeling help, and a ``fallback_intent``
-       verdict in the create / modify states
+     - a message with no verdict (``fallback_intent``) in the global
+       fallback, greetings, modeling-help and create / modify states
      - A canned capability / help / how-to-run reply, no LLM call
    * - ``is_past_generation_question()``
      - generation handler
