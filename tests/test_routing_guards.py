@@ -463,3 +463,20 @@ def test_a_meta_question_gets_the_pitch_without_a_yes_read_from_the_wording(mess
          patch.object(sb, "reply_message", side_effect=lambda _s, m: replies.append(m)):
         sb.meta_question_body(FakeSession())
     assert replies == [sb._META_ANSWER]
+
+
+# ---------------------------------------------------------------------------
+# Cost on a maximum-size message
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("check,message,decision", [
+    (guards.is_past_generation_question, "what did you generate", True),
+    (guards.is_bare_undo, "undo ", False),
+])
+def test_a_guard_stays_fast_on_a_maximum_size_whitespace_message(check, message, decision):
+    """A 64k message of spaces after "what did you generate" took about 21 s in
+    the second-clause regex (6 s for "undo "), and froze every session meanwhile."""
+    message = message + " " * (MAX_USER_MESSAGE_CHARS - len(message) - 1) + "x"
+    started = time.perf_counter()
+    assert check(message) is decision
+    assert time.perf_counter() - started < 0.1

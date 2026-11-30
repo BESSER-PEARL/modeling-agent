@@ -163,9 +163,10 @@ def is_too_vague_create(message: str) -> bool:
 
 # A message that only asks to undo ("revert", "undo my last change"): the
 # editor's own undo restores the diagram exactly; a modeled inverse may not.
+# The tail is possessive: adjacent "\s*" were quadratic on a long run of spaces.
 _BARE_UNDO_RE = re.compile(
     r"^\s*(?:please\s+)?(?:undo|revert)(?:\s+(?:it|that|this|(?:my|the)\s+(?:last\s+)?"
-    r"(?:changes?|edits?|steps?)))?(?:\s+please)?\s*[.!]*\s*$",
+    r"(?:changes?|edits?|steps?)))?(?:\s+please)?\s*+[.!]*+\s*+$",
     re.IGNORECASE,
 )
 
@@ -328,8 +329,9 @@ _FUTURE_GEN_WORDS_RE = re.compile(
     re.IGNORECASE,
 )
 # What follows the finished run in "show what we built and add a logout button".
+# A match starts only at the first space of a run (else quadratic on a long one).
 _SECOND_CLAUSE_RE = re.compile(
-    r"(?P<break>[,;.!?]\s+|\s+(?:and|then|but)\s+)(?:(?:and|then|but|also|please)\s+)*(?P<clause>\S.*)",
+    r"(?P<break>[,;.!?]\s+|(?<!\s)\s+(?:and|then|but)\s+)(?:(?:and|then|but|also|please)\s+)*(?P<clause>\S.*)",
     re.IGNORECASE | re.DOTALL,
 )
 # A second clause opening like this only asks more about the run, or is courtesy.
