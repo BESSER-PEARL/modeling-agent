@@ -138,6 +138,23 @@ def test_merge_into_existing_class_keeps_every_member_and_link():
     assert mods[-1]["action"] == "remove_element"
 
 
+def test_merge_carries_only_class_links_and_keeps_the_end_name():
+    """'merge Client into Customer' re-created Client's OCL link as an association
+    from a class named 'OCL' (the editor then drew that class), and renamed the
+    'orders' end to the label 'places', breaking OCL rules reading self.orders."""
+    model = _model()
+    model["elements"]["ocl-1"] = {
+        "id": "ocl-1", "name": "OCL", "type": "ClassOCLConstraint", "owner": None,
+        "constraint": "context Client inv: self.loyaltyPoints >= 0"}
+    model["relationships"]["l-1"] = {
+        "id": "l-1", "type": "ClassOCLLink",
+        "source": {"element": "ocl-1"}, "target": {"element": "c-client"}}
+    mods = _run(MERGE, model)
+    [rel] = _of(mods, "add_relationship")
+    assert (rel["target"]["sourceClass"], rel["target"]["targetClass"]) == ("Customer", "Order")
+    assert rel["changes"]["name"] == "orders"
+
+
 def test_merge_two_classes_into_a_new_class():
     mods = _run({"modifications": [
         {"action": "merge_classes", "target": {"className": "Customer"},

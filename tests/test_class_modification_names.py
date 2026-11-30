@@ -194,65 +194,70 @@ class TestAddClassNameResolution:
 # ---------------------------------------------------------------------------
 
 class TestModificationMessage:
-    def test_association_class_message_names_endpoints(self, handler):
-        spec = {
-            "action": "modify_model",
-            "modifications": [
-                {"action": "add_class", "target": {"className": None},
-                 "changes": {"className": "RolePermission",
-                             "attributes": [{"name": "roleId", "type": "String"},
-                                            {"name": "permissionId", "type": "String"}]}},
-                {"action": "add_relationship",
-                 "target": {"sourceClass": "Role", "targetClass": "RolePermission"},
-                 "changes": {"relationshipType": "Association"}},
-                {"action": "add_relationship",
-                 "target": {"sourceClass": "RolePermission", "targetClass": "Permission"},
-                 "changes": {"relationshipType": "Association"}},
-            ],
-            "message": "Applied 3 changes:\n- Added **element**.",
-        }
-        handler._apply_clean_modification_message(
-            spec, "create an association class between Role and Permission")
-        msg = spec["message"]
-        assert "RolePermission" in msg
-        assert "Role" in msg and "Permission" in msg
-        assert "linking class" in msg.lower()
-        assert "placeholder" not in msg.lower()
+    """The reply describes every op of the batch, add_class by its real name."""
+
+    _ADD_PAYMENT = {"action": "add_class", "target": {"className": None},
+                    "changes": {"className": "Payment",
+                                "attributes": [{"name": "amount", "type": "float"}]}}
 
     def test_plain_add_class_message_uses_real_name(self, handler):
-        spec = {
-            "action": "modify_model",
-            "modification": {"action": "add_class", "target": {"className": None},
-                             "changes": {"className": "Invoice",
-                                         "attributes": [{"name": "total", "type": "float"}]}},
-            "message": "Added **element**.",
-        }
-        handler._apply_clean_modification_message(spec, "add an Invoice class")
-        assert "Invoice" in spec["message"]
-        assert "placeholder" not in spec["message"].lower()
+        result = _modify_with(handler, [
+            {"action": "add_class", "target": {"className": None},
+             "changes": {"className": "Invoice", "attributes": [{"name": "total", "type": "float"}]}},
+        ], _shop_model(), "add an Invoice class")
+        assert result["message"] == "Added the **Invoice** class with attributes: `total`."
 
-    def test_message_never_contains_placeholder_even_if_one_slips_through(self, handler):
-        """Defensive: a placeholder name in changes must not reach the message."""
-        spec = {
-            "action": "modify_model",
-            "modification": {"action": "add_class", "target": {"className": None},
-                             "changes": {"className": "FooClassNamePlaceholder"}},
-            "message": "Added **element**.",
-        }
-        handler._apply_clean_modification_message(spec, "add a Foo class")
-        # The placeholder name is rejected → message left as-is (no junk injected).
-        assert "placeholder" not in spec["message"].lower()
+    def test_batch_reply_names_every_change(self, handler):
+        """Adding Payment and deleting Product replied only 'Added the **Payment**
+        class ... (applied 3 changes total).': the deletion went unmentioned."""
+        result = _modify_with(handler, [
+            self._ADD_PAYMENT,
+            {"action": "remove_element", "target": {"className": "Product"}},
+            {"action": "modify_class", "target": {"className": "Order"},
+             "changes": {"name": "Purchase"}},
+        ], _shop_model(), "add a Payment class, delete Product and rename Order to Purchase")
+        msg = result["message"]
+        assert "**Payment**" in msg
+        assert "Removed **Product**" in msg
+        assert "**Order**" in msg
 
-    def test_non_add_class_message_untouched(self, handler):
-        spec = {
-            "action": "modify_model",
-            "modification": {"action": "add_attribute",
-                             "target": {"className": "User", "attributeName": "email"},
-                             "changes": {"type": "String"}},
-            "message": "Added attribute to **User**.",
-        }
-        handler._apply_clean_modification_message(spec, "add email to User")
-        assert spec["message"] == "Added attribute to **User**."
+    def test_extract_reply_is_kept(self, handler):
+        """extract_class replied 'Added the **Address** class ...', hiding that
+        street and city were removed from Customer."""
+        model = _shop_model()
+        model["elements"].update({
+            "a-street": {"id": "a-street", "name": "street", "type": "ClassAttribute",
+                         "owner": "c-cust", "attributeType": "str"},
+            "a-city": {"id": "a-city", "name": "city", "type": "ClassAttribute",
+                       "owner": "c-cust", "attributeType": "str"},
+        })
+        result = _modify_with(handler, [
+            {"action": "extract_class", "target": {"className": "Customer", "attributeName": "street, city"},
+             "changes": {"className": "Address", "attributes": [
+                 {"name": "street", "type": "str"}, {"name": "city", "type": "str"}]}},
+        ], model, "extract the address of Customer")
+        assert result["message"].startswith("Extracted **Address** out of **Customer**")
+
+    def test_earlier_association_class_question_does_not_change_the_reply(self, handler):
+        """After 'what is an association class?' in the history, adding Invoice
+        replied 'Created a linking class **Invoice** ... with foreign-key attributes'."""
+        request = "add an Invoice class"
+        enriched = f"Recent conversation context:\nUser: what is an association class?\n\n{request}"
+        parsed = ClassModificationResponse.model_validate({"modifications": [
+            {"action": "add_class", "target": {"className": None}, "changes": {"className": "Invoice"}},
+        ]})
+        handler.predict_structured = lambda *a, **k: parsed
+        result = handler.generate_modification(enriched, _shop_model(), raw_request=request)
+        assert "linking class" not in result["message"].lower()
+        assert "**Invoice**" in result["message"]
+
+    def test_message_never_contains_placeholder(self, handler):
+        result = _modify_with(handler, [
+            {"action": "add_class", "target": {"className": "FooClassNamePlaceholderHere"},
+             "changes": {"className": "FooClassNamePlaceholder"}},
+            self._ADD_PAYMENT,
+        ], _shop_model(), "add a Foo class")
+        assert "placeholder" not in result["message"].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -279,3 +284,71 @@ class TestAssociationClassRequest:
         assert add_cls.changes.className == "RolePermission"
         assert not _is_placeholder(add_cls.changes.className)
         assert _no_placeholder_anywhere(resp.model_dump())
+
+
+# ---------------------------------------------------------------------------
+# A class rename drops only its own relationship echoes
+# ---------------------------------------------------------------------------
+
+def _shop_model():
+    return {
+        "elements": {
+            "c-cust": {"id": "c-cust", "name": "Customer", "type": "Class", "owner": None},
+            "c-order": {"id": "c-order", "name": "Order", "type": "Class", "owner": None},
+            "c-prod": {"id": "c-prod", "name": "Product", "type": "Class", "owner": None},
+        },
+        "relationships": {
+            "r-places": {"id": "r-places", "type": "ClassBidirectional", "name": "places",
+                         "source": {"element": "c-cust", "role": "customer", "multiplicity": "1"},
+                         "target": {"element": "c-order", "role": "orders", "multiplicity": "*"}},
+            "r-items": {"id": "r-items", "type": "ClassBidirectional", "name": "contains",
+                        "source": {"element": "c-order", "role": "order", "multiplicity": "*"},
+                        "target": {"element": "c-prod", "role": "products", "multiplicity": "1"}},
+        },
+    }
+
+
+def _modify_with(handler, ops, model, request):
+    parsed = ClassModificationResponse.model_validate({"modifications": ops})
+    handler.predict_structured = lambda *a, **k: parsed
+    return handler.generate_modification(request, model)
+
+
+def _mods(result):
+    return result.get("modifications") or [result["modification"]]
+
+
+class TestRenameKeepsRelationshipEdits:
+    _RENAME = {"action": "modify_class", "target": {"className": "Customer"},
+               "changes": {"name": "Client"}}
+
+    def test_unrelated_multiplicity_edit_survives_a_rename(self, handler):
+        """'rename Customer to Client and make Order-Product 0..*' applied the
+        rename, silently dropped the multiplicity change and replied 'Updated **Customer**.'"""
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Order", "targetClass": "Product"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], _shop_model(), "rename Customer to Client and make Order-Product 0..*")
+        rel_mods = [m for m in _mods(result) if m["action"] == "modify_relationship"]
+        assert len(rel_mods) == 1
+        assert rel_mods[0]["changes"]["targetMultiplicity"] == "0..*"
+
+    def test_relationship_echo_of_the_rename_is_dropped(self, handler):
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Customer", "targetClass": "Order"},
+             "changes": {"name": "ClientOrder"}},
+        ], _shop_model(), "rename Customer to Client")
+        assert [m["action"] for m in _mods(result)] == ["modify_class"]
+
+    def test_multiplicity_edit_on_the_renamed_class_survives(self, handler):
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Customer", "targetClass": "Order"},
+             "changes": {"targetMultiplicity": "1..*"}},
+        ], _shop_model(), "rename Customer to Client; a client places at least one order")
+        assert "modify_relationship" in [m["action"] for m in _mods(result)]

@@ -425,8 +425,6 @@ _H = "diagram_handlers.types."
 _PRE_LLM_CRASHES: List[tuple] = [
     ("class.system", "ClassDiagram", "generate_complete_system", "Create a library", {}, "_get_system_generation_prompt"),
     ("class.single", "ClassDiagram", "generate_single_element", "Create a Book class", {}, "get_system_prompt"),
-    ("class.modify", "ClassDiagram", "generate_modification", "add isbn to Book",
-     {"current_model": _CLASS_MODEL}, "_build_impact_context"),
     ("class.modify_dup_check", "ClassDiagram", "generate_modification", "add isbn to Book",
      {"current_model": _CLASS_MODEL}, "_detect_duplicate_end_errors"),
     ("object.system", "ObjectDiagram", "generate_complete_system", "Create two library objects",
