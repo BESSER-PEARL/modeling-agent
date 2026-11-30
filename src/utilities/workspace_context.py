@@ -14,9 +14,10 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from baf.core.session import Session
 
-from protocol.types import AssistantRequest
+from protocol.types import AssistantRequest, WorkspaceContext
 from common.session_keys import SESSION_ACTION_HISTORY
 from .model_context import compact_model_summary, detailed_model_summary
+from .model_resolution import referenced_class_diagram_tab
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +48,7 @@ def build_workspace_context_block(
     if isinstance(snapshot, dict):
         diagrams = snapshot.get("diagrams")
         if isinstance(diagrams, dict):
-            cross_ref = _build_cross_diagram_reference(
-                target_diagram_type, diagrams, request.context,
-            )
+            cross_ref = _build_cross_diagram_reference(target_diagram_type, request.context)
             if cross_ref:
                 lines.append(cross_ref)
 
@@ -76,8 +75,7 @@ def build_workspace_context_block(
 
 def _build_cross_diagram_reference(
     target_diagram_type: str,
-    diagrams: Dict[str, Any],
-    context: Optional[Any] = None,
+    context: WorkspaceContext,
 ) -> str:
     """Build cross-diagram reference context.
 
@@ -95,20 +93,8 @@ def _build_cross_diagram_reference(
     if target_diagram_type not in _NEEDS_CLASS_CONTEXT:
         return ""
 
-    class_payload = diagrams.get("ClassDiagram")
-
-    # New format: array of tabs — pick the active one via context
-    if isinstance(class_payload, list):
-        if not class_payload:
-            return ""
-        active_idx = context.get_active_index("ClassDiagram") if context is not None else 0
-        tab = class_payload[active_idx] if 0 <= active_idx < len(class_payload) else class_payload[0]
-        class_model = tab.get("model") if isinstance(tab, dict) else None
-    elif isinstance(class_payload, dict):
-        class_model = class_payload.get("model")
-    else:
-        return ""
-
+    tab = referenced_class_diagram_tab(context, target_diagram_type)
+    class_model = tab.get("model") if isinstance(tab, dict) else None
     if not isinstance(class_model, dict):
         return ""
 

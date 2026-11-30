@@ -8,7 +8,7 @@ workspace-context builder.
 
 from typing import Any, Dict, Optional
 
-from protocol.types import AssistantRequest
+from protocol.types import AssistantRequest, WorkspaceContext
 
 
 def resolve_target_model(
@@ -65,7 +65,7 @@ def resolve_object_reference_diagram(
         if isinstance(request.current_model.get("elements"), dict):
             return request.current_model
 
-    cd = request.context.get_diagram_from_snapshot("ClassDiagram")
+    cd = referenced_class_diagram_tab(request.context, "ObjectDiagram")
     if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
         return cd["model"]
 
@@ -98,14 +98,31 @@ def count_reference_classes(reference_diagram: Optional[Dict[str, Any]]) -> int:
     )
 
 
-def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]:
-    """Return the ClassDiagram model from the workspace context, if available.
+def referenced_class_diagram_tab(
+    context: WorkspaceContext, from_diagram_type: str,
+) -> Optional[Dict[str, Any]]:
+    """Return the ClassDiagram tab the open *from_diagram_type* tab is bound to.
 
-    Checks the project snapshot first (handling both array/multi-tab and legacy
-    single-dict shapes), then falls back to the active/current model when the
-    active diagram type is ``ClassDiagram``.
+    Mirrors the editor's ``getReferencedDiagram``: the tab's
+    ``references.ClassDiagram`` id, else the active ClassDiagram tab.
     """
-    cd = request.context.get_diagram_from_snapshot("ClassDiagram")
+    source = context.get_diagram_from_snapshot(from_diagram_type)
+    references = source.get("references") if isinstance(source, dict) else None
+    ref_id = references.get("ClassDiagram") if isinstance(references, dict) else None
+    if ref_id:
+        for tab in context.get_all_diagrams_of_type("ClassDiagram"):
+            if tab.get("id") == ref_id:
+                return tab
+    return context.get_diagram_from_snapshot("ClassDiagram")
+
+
+def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]:
+    """Return the model of the ClassDiagram the GUI tab is bound to, if available.
+
+    Checks the project snapshot first, then falls back to the current model
+    when the active diagram type is ``ClassDiagram``.
+    """
+    cd = referenced_class_diagram_tab(request.context, "GUINoCodeDiagram")
     if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
         return cd["model"]
     if request.context.active_diagram_type == "ClassDiagram" and isinstance(request.current_model, dict):
