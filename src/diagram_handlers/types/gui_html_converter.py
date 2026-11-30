@@ -22,8 +22,10 @@ Design constraints baked in here:
   ``type:"text"`` ourselves — that is the frontend's job and stamping it here
   would break editability.
 * **Sanitised** — ``<script>``/``<style>`` dropped, ``on*`` handlers stripped,
-  external ``href``/``src`` values dropped (CSP blocks them), only ``data:``
-  URIs and ``#`` anchors survive, plus in-app ``/route`` hrefs on links.
+  external URL attributes (``href``, ``src``, ``xlink:href``, ``srcset``,
+  ``poster``, ``background``) dropped, only ``data:`` URIs and ``#`` anchors
+  survive, plus in-app ``/route`` hrefs on links. Form ``action`` and
+  ``formaction`` are always dropped.
   Raw button-action attributes are dropped too: the handler wires actions.
 * **Widget-spoof guarded** — LLM markup can never masquerade as a data-bound
   widget: ``data-gjs-type``/``data-source``/``series``/``columns`` attributes
@@ -91,6 +93,12 @@ _ACTION_ATTR_BLOCKLIST = frozenset({
     "instance-method", "data-instance-method",
 })
 
+#: Other attributes that load a URL: kept only under the ``src`` rule.
+_URL_ATTRS = frozenset({"src", "xlink:href", "srcset", "poster", "background"})
+
+#: Form targets: forms are wired by the handler, never by markup.
+_FORM_TARGET_ATTRS = frozenset({"action", "formaction"})
+
 #: html.parser lowercases attribute names; restore the few camelCase SVG
 #: attributes that are case-sensitive so icons still render correctly.
 _SVG_ATTR_CASE = {
@@ -123,7 +131,8 @@ def _is_safe_url(value: str) -> bool:
 def _is_page_route(value: str) -> bool:
     """An in-app route (``/tasks``) for a link ``href`` — not protocol-relative."""
     v = (value or "").strip()
-    return v.startswith("/") and not v.startswith("//")
+    # Browsers read '/\host' like '//host'.
+    return v.startswith("/") and v[1:2] not in ("/", "\\")
 
 
 def _split_declarations(style_str: str) -> List[str]:
@@ -233,12 +242,12 @@ class _ComponentTreeBuilder(HTMLParser):
 
             if name.startswith("on"):
                 continue  # strip event handlers (onclick, onerror, ...)
-            if name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST:
+            if name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST or name in _FORM_TARGET_ATTRS:
                 continue  # never let markup spoof a data-bound widget or action
             if name == "style":
                 style.update(_parse_style(value))
                 continue
-            if name in ("href", "src"):
+            if name == "href" or name in _URL_ATTRS:
                 if _is_safe_url(value) or (name == "href" and _is_page_route(value)):
                     attributes[name] = value.strip()
                 continue  # external asset → drop the attribute, keep the element
