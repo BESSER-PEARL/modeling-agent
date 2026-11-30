@@ -293,9 +293,8 @@ class _FakeState:
 
 
 def test_transitions_serve_typed_and_spoken_messages_through_the_unified_classifier():
-    intents = [type("I", (), {"name": n})() for n in ("hello_intent", CREATE)]
     state = _FakeState()
-    sb.add_unified_transitions(state, {i: object() for i in intents}, object(), object())
+    sb.add_unified_transitions(state, {n: object() for n in ("hello_intent", CREATE)}, object(), object())
     assert state.log == [
         ("ReceiveMessageEvent", "_ensure_unified_classification", None),
         ("ReceiveMessageEvent", "json_intent_matches", "hello_intent"),
@@ -319,8 +318,7 @@ def test_a_real_state_gets_no_intents_so_baf_builds_and_trains_no_classifier():
     agent = Agent("probe")
     state = agent.new_state("s", initial=True)
     target, fallback, generation = (agent.new_state(n) for n in ("t", "f", "g"))
-    intent = agent.new_intent("hello_intent", ["hi"])
-    sb.add_unified_transitions(state, {intent: target}, fallback, generation)
+    sb.add_unified_transitions(state, {"hello_intent": target}, fallback, generation)
     # BAF creates (and trains) an intent classifier only for states that have intents
     assert state.intents == []
     assert len(state.transitions) == 4

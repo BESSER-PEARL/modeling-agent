@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,588** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,547.
+collects per file, each parametrized case counted: **5,586** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,545.
 
 ### Routing, classification & planning
 
@@ -123,7 +123,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | --- | --- | --- |
 | `test_non_modeling_guard.py` | 2 | `routing.guards.is_non_modeling` — injection / persona-hijack / shell-command text is declined; real (even non-English) modeling requests pass. |
 | `test_routing_guards.py` | 110 | `routing.guards` tables: classification skips and the `frontend_event` / `[auto-fix]` verdicts, `modeling_guard` precedence (and the reply each decision gets in the modeling state), a `fallback_intent` verdict in a modeling state answered instead of modelled, quick-response keys, the trace-question guard, `generation_route`, and transitions that route typed and spoken messages through the unified classifier with no BAF classifier trained. |
-| `test_unified_classifier.py` | 59 | `unified_classifier`: `classify_message`, the error fallback, `_post_validate` filling missing fields and never overriding the verdict, `get_or_classify` event-id caching, schema literals (`also_diagram_types`, `then_generate`), the workspace context (GUI pages included), trace verdicts and smart-gen follow-up routing. |
+| `test_unified_classifier.py` | 58 | `unified_classifier`: `classify_message`, the error fallback, `_post_validate` filling missing fields and never overriding the verdict, `get_or_classify` event-id caching, schema literals (`also_diagram_types`, `then_generate`), the workspace context (GUI pages included), trace verdicts and smart-gen follow-up routing. |
 | `test_orchestrator.py` | 24 | `orchestrator/workspace_orchestrator.py`: `default_diagram_type` (create starts with the class diagram, modify stays on the open one, snapshot order) and `resolve_diagram_id`. |
 | `test_request_planner.py` | 109 | `orchestrator/request_planner.py`: the plan built from the verdict: targets, `then_generate`, the web-app route, non-web targets, step requests, prerequisites, workspace content, that the planner never reads the wording, and that `execute_planned_operations` reads the verdict. |
 | `test_two_pass_fast_path.py` | 4 | `base_handler.predict_two_pass_structured` fast-path — trivial (<250-char) requests skip the reasoning pass (one LLM call), keyed on `raw_request`. |
@@ -246,7 +246,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_class_reply_guard_changes.py` | 7 | The reply to a generated class diagram says what the guards changed. |
 | `test_claude_sampling_params.py` | 23 | Claude models that reject sampling params never receive them. |
 | `test_compact_spec.py` | 27 | Compact structured-output spec: string decoding + expansion + handler wiring. |
-| `test_component_deployment_registration.py` | 15 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
+| `test_component_deployment_registration.py` | 14 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
 | `test_component_deployment_routing.py` | 17 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
 | `test_component_diagram.py` | 10 | Tests for ComponentDiagramHandler. |
 | `test_composition_direction.py` | 34 | The whole of a composition is its target end, as the editor and BESSER read it. |

@@ -31,9 +31,10 @@ Application (``src/app/``)
 ``src/app/state_bodies.py``
   All state body functions and transition wiring:
 
-  - ``register_all(*, agent, states, intents)`` — Wires state bodies and
+  - ``register_all(*, agent, states)`` — Wires state bodies and
     transitions (keyword-only)
   - ``add_unified_transitions(state, intents_map, fallback_state, generation_state)``
+    — ``intents_map`` maps an intent name to its state
   - ``route_to_generation(session)`` — priority-2 condition; frontend events
     and pending generator flows only, no LLM call
   - ``greetings_body(session)`` — Welcome message handler

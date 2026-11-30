@@ -125,15 +125,13 @@ WebSocket message
   `other`); only for that verdict does the generation handler read owner, repo and branch with
   `_extract_github_reference()` (`routing/generation_signals.py`) and emit `trigger_github_import` before any
   sub-route dispatch. A URL in any other verdict (a save, a generate-and-push, a cited example) imports nothing.
-- **Intent `description=` strings in `modeling_agent.py` stay one-liners.** They document the intents and do not
-  drive routing.
 - **BAF's own intent classifier is not used.** No state has an intent (no `when_intent_matched` anywhere), so BAF
   builds and trains no classifier at startup. Every message is routed by the unified classifier: a typed message
   (a JSON event) and a spoken one (BAF transcribes it to a plain-text event; `parse_assistant_request` rebuilds the
   request from the `_voice_context` the editor sent) both match `ReceiveMessageEvent`, which is what the transitions
   listen for. Never add `when_intent_matched` to a state: it would make BAF train a classifier for that state.
-  If the unified call fails (`fallback_intent`), the message goes to the state's fallback. `training_sentences` on the
-  intents are no longer used by routing, and `config.yaml`'s `nlp.intent_threshold` has no effect.
+  If the unified call fails (`fallback_intent`), the message goes to the state's fallback. `config.yaml`'s
+  `nlp.intent_threshold` has no effect.
 - **Transition priority** (`state_bodies.add_unified_transitions`): 0 `_ensure_unified_classification` (side
   effect, always False) → 1 `json_intent_matches` (cached verdict) → 2 `route_to_generation` (`frontend_event` and
   pending generator flows only; `should_route_to_generation()` makes no LLM call and runs no text heuristics) →
@@ -168,8 +166,7 @@ in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
 4. `src/routing/unified_classifier.py`: token in `_TARGET_DIAGRAM_TYPES` **and** vocabulary in section 3 of
    `SYSTEM_PROMPT` (`src/prompts/classifier.py`), plus a unit for it in `_RELEVANT_DIAGRAM_TYPES` (the WORKSPACE
    CONTEXT lines). This is what makes the type reachable: the classifier is the only thing that picks a diagram
-   from the user's words. Add rows for it to `tests/routing_eval/cases/` and run the scoreboard. Add one
-   representative `training_sentence` in `modeling_agent.py`, but no vocabulary in its `description=`
+   from the user's words. Add rows for it to `tests/routing_eval/cases/` and run the scoreboard.
 5. `src/orchestrator/workspace_orchestrator.py`: `FALLBACK_PRIORITY` (the order in which `default_diagram_type()`
    looks through the project snapshot when nothing names a diagram), and `_DIAGRAM_LABELS` in
    `src/orchestrator/request_planner.py` (the name a multi-diagram plan gives the step). There are no keyword
@@ -274,7 +271,7 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
 ## Where Things Live
 
 ```text
-modeling_agent.py                 Entrypoint: BAF agent, 11 states/intents, wiring
+modeling_agent.py                 Entrypoint: BAF agent, 11 states, wiring
 pyproject.toml                    Package (src/ as import root, editable install), version, import-linter contracts
 config_example.yaml               Template for the gitignored config.yaml
 Dockerfile                        Image; its entrypoint is app.container_config (config.yaml from env)

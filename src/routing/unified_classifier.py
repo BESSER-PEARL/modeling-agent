@@ -69,8 +69,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------
 
 
-# Top-level intent — mirrors the ``new_intent`` declarations in
-# ``modeling_agent.py``. If a new state is added there, mirror it here.
+# Top-level intent; ``register_all`` in ``app/state_bodies.py`` maps each one
+# to its state. A new intent goes in both.
 _INTENT_NAMES = Literal[
     "hello_intent",
     "create_complete_system_intent",

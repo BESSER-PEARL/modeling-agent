@@ -459,11 +459,8 @@ def test_the_state_is_wired_like_the_others():
 
     names = ["greetings", "create_complete_system", "modify_model", "modeling_help", "describe_model",
              "uml_rag", "generation", "decline", "out_of_scope", "meta_question", "trace_question"]
-    intent_names = ["hello", "decline", "out_of_scope", "meta_question", "create_complete_system", "modify_model",
-                    "modeling_help", "describe_model", "uml_spec", "generation", "traceability_question"]
     states = {n: _State(n) for n in names}
-    intents = {n: type("I", (), {"name": f"{n}_intent"})() for n in intent_names}
-    state_bodies.register_all(agent=_Agent(), states=states, intents=intents)
+    state_bodies.register_all(agent=_Agent(), states=states)
     assert states["trace_question"].body is state_bodies.trace_question_body
     assert states["trace_question"].transitions == states["describe_model"].transitions > 0
 

@@ -172,8 +172,7 @@ Entry Point
 2. Calls the ``init_*`` functions from ``agent_setup`` — ``init_llm``,
    ``init_stt``, ``init_rag``, ``init_diagram_factory``
 3. Populates ``agent_context`` module-level globals
-4. Defines all 11 states and 11 intents (each intent with training sentences,
-   required by the local Simple classifier)
+4. Defines the 11 states (no state has a BAF intent, so BAF trains no classifier)
 5. Calls ``state_bodies.register_all()`` to wire state bodies and transitions
 6. Starts the session reaper thread
 7. Calls ``agent.run()``

@@ -16,7 +16,6 @@ class _FakeEvent:
         self.json = payload
         self.data = payload
         self.message = payload.get("message", "")
-        self.predicted_intent = None
 
 
 class FakeSession:

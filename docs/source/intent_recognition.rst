@@ -184,9 +184,9 @@ without ever causing a transition itself.
 The 12 intents
 ~~~~~~~~~~~~~~
 
-``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` mirrors the
-``new_intent`` declarations in ``modeling_agent.py``. Adding a state there
-means mirroring it here.
+``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` lists them, and
+``register_all()`` in ``src/app/state_bodies.py`` maps each one to its state.
+A new intent goes in both.
 
 .. list-table::
    :header-rows: 1
@@ -243,10 +243,8 @@ means mirroring it here.
      - (state's own fallback)
      - Nothing fits; BAF's fallback body runs
 
-**Intent declarations:** ``modeling_agent.py``.
-**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT``. The
-one-line ``description=`` strings on each ``new_intent`` document the
-intents; they are not the rules the router follows.
+**Intent → state map:** ``register_all()`` in ``src/app/state_bodies.py``.
+**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT``.
 
 Sub-routing fields
 ~~~~~~~~~~~~~~~~~~
@@ -459,9 +457,8 @@ BAF's Own Classifier Is Not Used
 
 No state has an intent (``add_unified_transitions`` never calls
 ``when_intent_matched``), so BAF builds and trains **no** intent classifier at
-startup. The intents declared in ``modeling_agent.py`` are only referenced by
-name in the ``json_intent_matches`` conditions; their training sentences are
-not used by routing.
+startup. Each transition names its intent as a string in its
+``json_intent_matches`` condition.
 
 Voice messages take the same path as typed ones. The editor sends the
 workspace context as a ``user_set_variable`` right before the audio; after
@@ -587,9 +584,8 @@ When routing goes wrong, check in this order:
    keeps the message in the current state by design; a ``new_request``
    verdict lets it route away.
 
-4. **Check the rulebook, not the intent descriptions.** Routing rules live
-   in ``prompts.classifier.SYSTEM_PROMPT``. The ``description=`` strings on
-   ``new_intent`` are one-line documentation and do not drive routing.
+4. **Check the rulebook.** Routing rules live in
+   ``prompts.classifier.SYSTEM_PROMPT``.
 
 5. **Check the guards.** In a create / modify state,
    ``guards.modeling_guard()`` may answer instead of modelling.

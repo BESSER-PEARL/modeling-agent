@@ -118,10 +118,8 @@ Key Module Responsibilities
    * - Module
      - Responsibility
    * - ``modeling_agent.py``
-     - Entry point. Defines all 10 states and 10 intents (each with the
-       ``training_sentences`` the local classifier needs), calls
-       ``register_all()`` to wire bodies and transitions, and starts the
-       session reaper.
+     - Entry point. Defines the 11 states, calls ``register_all()`` to wire
+       bodies and transitions, and starts the session reaper.
    * - ``src/protocol/``
      - Parses the v2 WebSocket protocol. Unwraps the BESSER framework envelope,
        extracts ``AssistantRequest`` and ``WorkspaceContext``.

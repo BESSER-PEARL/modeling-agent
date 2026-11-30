@@ -68,18 +68,10 @@ def get_current_model(session: Session) -> Optional[Dict[str, Any]]:
 # ------------------------------------------------------------------
 
 def json_intent_matches(session: Session, params: Dict[str, Any]) -> bool:
-    """Check if the predicted intent matches the target intent for JSON events.
+    """Check if the unified classifier's verdict is the target intent.
 
-    Priority:
-      1. Unified classifier's non-fallback verdict
-         (``UNIFIED_CLASSIFICATION`` in session) — our own LLM call,
-         authoritative when it reached a decision.
-      2. BAF's built-in ``session.event.predicted_intent`` — fallback
-         when the unified classifier wasn't called (e.g. tests, or
-         if the ensure-classification hook is ever disabled).
-
-    Skips intent matching when a pending confirmation or selection flow
-    is active — the user's reply (e.g. "replace", "auto") should stay
+    A ``fallback_intent`` verdict (or none) matches no intent. Skips intent
+    matching when a pending confirmation or selection flow is active — the user's reply (e.g. "replace", "auto") should stay
     in the current state so ``_common_preamble`` can handle it, instead
     of being misrouted by the intent classifier.
     """
@@ -100,35 +92,19 @@ def json_intent_matches(session: Session, params: Dict[str, Any]) -> bool:
     if not target_intent_name:
         return False
 
-    # Priority 1: the unified classifier, if it ran for this message.
-    # See ``ensure_unified_classification`` in state_bodies.py.
+    # The verdict cached by ``_ensure_unified_classification`` in state_bodies.py.
     unified = session.get(UNIFIED_CLASSIFICATION)
     if unified is not None and unified.intent != "fallback_intent":
         return unified.intent == target_intent_name
-
-    # Priority 2: BAF's description-based classifier. Fallback only —
-    # runs when the unified classifier hook wasn't installed (tests,
-    # unusual state machines). BAF's answer is trusted as-is here.
-    if hasattr(session.event, 'predicted_intent') and session.event.predicted_intent:
-        matched_intent = session.event.predicted_intent.intent
-        return matched_intent.name == target_intent_name
-
     return False
 
 
 def json_no_intent_matched(session: Session) -> bool:
-    """Check if no specific intent was matched (fallback).
+    """The last transition: a message no earlier transition took goes to the state's fallback.
 
-    Also returns True when a pending confirmation suppressed intent matching,
-    so the message stays in the current state for _common_preamble to handle.
+    That includes a message a pending flow kept from intent matching, which
+    ``_common_preamble`` then hands to the flow handler.
     """
-    if _pending_flow_context(session) is not None:
-        _uc_flow = session.get(UNIFIED_CLASSIFICATION)
-        if getattr(_uc_flow, "pending_flow_action", None) != "new_request":
-            return True
-    if hasattr(session.event, 'predicted_intent') and session.event.predicted_intent:
-        matched_intent = session.event.predicted_intent.intent
-        return matched_intent.name == 'fallback_intent'
     return True
 
 

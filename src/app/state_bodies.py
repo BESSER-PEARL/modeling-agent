@@ -4,8 +4,8 @@ State Bodies & Transition Wiring
 All BESSER agent state-body functions and the helper that wires
 intent → state transitions.
 
-Call :func:`register_all` from ``modeling_agent.py`` after states
-and intents have been created.
+Call :func:`register_all` from ``modeling_agent.py`` after the states
+have been created.
 """
 
 import functools
@@ -135,7 +135,7 @@ def _ensure_unified_classification(session: Session) -> bool:
     The normal purpose is the side effect: one LLM call
     per message that sets ``session[UNIFIED_CLASSIFICATION]``, so the
     subsequent ``json_intent_matches`` transitions read our classifier's
-    verdict instead of BAF's description-based one.
+    verdict.
 
     Runs for pending-flow replies TOO (ActiveFlow): the classifier sees
     the pending question in its context and judges answer-vs-new-request
@@ -1110,8 +1110,8 @@ def add_unified_transitions(state, intents_map, fallback_state, generation_state
     state.when_event(ReceiveMessageEvent())         .with_condition(_ensure_unified_classification)         .go_to(state)
 
     # 1. Intent-matched transitions (highest priority for user messages)
-    for intent, dest_state in intents_map.items():
-        state.when_event(ReceiveMessageEvent())             .with_condition(json_intent_matches, {'intent_name': intent.name})             .go_to(dest_state)
+    for intent_name, dest_state in intents_map.items():
+        state.when_event(ReceiveMessageEvent())             .with_condition(json_intent_matches, {'intent_name': intent_name})             .go_to(dest_state)
 
     # 2. Keyword-based generation route (frontend events, pending config, etc.)
     state.when_event(ReceiveMessageEvent())         .with_condition(route_to_generation)         .go_to(generation_state)
@@ -1120,13 +1120,12 @@ def add_unified_transitions(state, intents_map, fallback_state, generation_state
     state.when_event(ReceiveMessageEvent())         .with_condition(json_no_intent_matched)         .go_to(fallback_state)
 
 
-def register_all(*, agent, states, intents):
+def register_all(*, agent, states):
     """Wire state bodies and transitions.
 
     Args:
         agent: The BESSER ``Agent`` instance.
         states: dict mapping state name → state object.
-        intents: dict mapping intent name → intent object.
     """
     # -- Assign bodies --
     agent.set_global_fallback_body(global_fallback_body)
@@ -1143,18 +1142,19 @@ def register_all(*, agent, states, intents):
     states['trace_question'].set_body(trace_question_body)
 
     # -- Wire transitions --
+    # The classifier's intent name (``_INTENT_NAMES``) → the state it routes to.
     intent_map = {
-        intents['create_complete_system']: states['create_complete_system'],
-        intents['modify_model']: states['modify_model'],
-        intents['modeling_help']: states['modeling_help'],
-        intents['describe_model']: states['describe_model'],
-        intents['uml_spec']: states['uml_rag'],
-        intents['generation']: states['generation'],
-        intents['hello']: states['greetings'],
-        intents['decline']: states['decline'],
-        intents['out_of_scope']: states['out_of_scope'],
-        intents['meta_question']: states['meta_question'],
-        intents['traceability_question']: states['trace_question'],
+        'create_complete_system_intent': states['create_complete_system'],
+        'modify_model_intent': states['modify_model'],
+        'modeling_help_intent': states['modeling_help'],
+        'describe_model_intent': states['describe_model'],
+        'uml_spec_intent': states['uml_rag'],
+        GENERATION_INTENT_NAME: states['generation'],
+        'hello_intent': states['greetings'],
+        'decline_intent': states['decline'],
+        'out_of_scope_intent': states['out_of_scope'],
+        'meta_question_intent': states['meta_question'],
+        'traceability_question_intent': states['trace_question'],
     }
 
     generation_st = states['generation']

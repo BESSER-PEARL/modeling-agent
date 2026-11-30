@@ -151,36 +151,21 @@ How to Add a New Generator
 How to Add a New Intent
 -----------------------
 
-1. **Define the intent** in ``modeling_agent.py``:
-
-   .. code-block:: python
-
-      my_intent = agent.new_intent(
-          name="my_intent",
-          description="User wants to do X.",   # ONE line — see below
-          training_sentences=["do x for me"],   # one representative sentence
-      )
-
-   .. warning::
-
-      Neither ``description`` nor ``training_sentences`` drives routing. No
-      state uses ``when_intent_matched``, so BAF trains no intent classifier.
-      Keep ``description`` to **one line** and add one representative
-      training sentence as documentation. See :doc:`../intent_recognition`.
-
-2. **Mirror the name** in ``_INTENT_NAMES`` in
+1. **Name the intent** in ``_INTENT_NAMES`` in
    ``src/routing/unified_classifier.py`` and write the real routing rule in
    ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``). This is the step that actually makes the intent
    reachable — include positive examples, what it is *not*, and
-   disambiguation against confusable intents.
+   disambiguation against confusable intents. BAF's own intent classifier is
+   not used (see :doc:`../intent_recognition`), so there is no
+   ``agent.new_intent()`` to declare.
 
-3. **Create a state** in ``modeling_agent.py``:
+2. **Create a state** in ``modeling_agent.py``:
 
    .. code-block:: python
 
       my_state = agent.new_state("my_state")
 
-4. **Write the state body** in ``src/app/state_bodies.py``:
+3. **Write the state body** in ``src/app/state_bodies.py``:
 
    .. code-block:: python
 
@@ -191,14 +176,13 @@ How to Add a New Intent
           # ... handle the intent ...
           reply_message(session, "Done!")
 
-5. **Register** in ``register_all()`` (same file):
+4. **Register** in ``register_all()`` (same file):
 
-   - Add to ``states`` dict
-   - Add to ``intents`` dict
-   - Add to ``intent_map``
+   - Set its body (the state comes in the ``states`` dict ``modeling_agent.py`` passes)
+   - Add the intent name and its state to ``intent_map``
    - Add a ``(state_name, fallback_name)`` entry to the transition-wiring loop
 
-6. **Add tests** for the state body logic and for the classifier verdict
+5. **Add tests** for the state body logic and for the classifier verdict
    (``tests/test_unified_classifier.py``), and scoreboard rows for the new
    intent and its confusable neighbours (``tests/routing_eval/cases/``)
 
@@ -237,10 +221,9 @@ Fixing a Misrouted Message
 
 .. warning::
 
-   Do **not** put the rule in the ``description=`` string of
-   ``agent.new_intent()`` in ``modeling_agent.py``, or in a field
-   ``description=`` of ``UnifiedClassification``. Both stay one line; the
-   rules live only in ``SYSTEM_PROMPT``.
+   Do **not** put the rule in a field ``description=`` of
+   ``UnifiedClassification``. It stays one line; the rules live only in
+   ``SYSTEM_PROMPT``.
 
 Adding a Deterministic Rule
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
