@@ -158,7 +158,7 @@ _CONVERSATION = "_conversation"
 def follow_conversation(session: Any, conversation_id: Optional[str]) -> bool:
     """Close every dialog when *conversation_id* is not the last turn's: the BAF
     session outlives a project switch or a new chat, their questions do not.
-    A turn without an id (a spoken one) changes nothing. True when dialogs
+    A turn without an id changes nothing; a spoken one carries its tab's id. True when dialogs
     were dropped."""
     if not conversation_id:
         return False

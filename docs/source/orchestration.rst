@@ -252,7 +252,8 @@ Every state body starts with ``_common_preamble()``
 3. **Parse** the request into an ``AssistantRequest``
 4. **File attachments** — ``handle_file_attachments()``
 5. **Record** the user message in conversation memory, keyed on the stable
-   payload ``sessionId`` so it survives reconnects
+   payload ``sessionId`` under the BAF session (``memory_session_key``) so it
+   survives reconnects
 6. **Ask instead of guess** — if the cached classification set
    ``needs_clarification``, the preamble streams ``clarifying_question`` and
    stops rather than guessing a destructive mutation. It reads the cached
@@ -307,6 +308,12 @@ plan-pause question — reach ``handle_generation_request`` through routing: the
 pending gate in ``json_intent_matches`` keeps them out of intent routing,
 ``should_route_to_generation`` sends them to the generation state, and
 ``decline_body`` hands a decline to it while a generator dialog is open.
+
+A message from another editor conversation (a payload ``sessionId`` other than
+the last turn's: a project switch, a new chat, or the editor restarting the
+conversation after another tab changed it) closes every open dialog
+(``follow_conversation``) and drops the last suggested prompts. A Spec-Driven
+card closed this way gives back the request it replaced, as a cancel does.
 
 A plan's model operations on independent diagram types run in parallel, but
 open at most one replace/keep, GUI-choice or destructive-modify question

@@ -111,9 +111,9 @@ WebSocket message
 - **Every deterministic routing rule outside the classifier lives in `routing/guards.py`**, as a pure function
   over the request or message (and the verdict where it depends on it): before the classifier,
   `skips_classification`, `frontend_event_verdict` and `auto_fix_verdict`; after routing, in the receiving state,
-  `reconcile_intent`, `modeling_guard(message, intent_name)` (injection input, a bare undo, self-contradictory and
-  contentless creates, first match wins), `quick_response_key`, `trace_question_guard`,
-  `is_past_generation_question` and `generation_route`. They choose how the receiving state answers (a canned
+  `reconcile_intent`, `modeling_guard(message, intent_name)` (injection input, then a bare undo; first match
+  wins), `quick_response_key` (a message with no verdict only), `trace_question_guard` and `generation_route`.
+  Empty and contentless creates are the classifier's `needs_clarification`. They choose how the receiving state answers (a canned
   reply, a decline, an answer instead of a model); none moves the message to another intent. State bodies and
   the generation handler only map a guard's decision to a reply, with a row in `tests/test_routing_guards.py`.
   Answers to a pending question (replace/keep, GUI choice, generator confirmations) are parsed by the
@@ -148,7 +148,8 @@ WebSocket message
   (`app/confirmation.RESUME_HANDLERS`) in it, and the classifier is shown the first open one. Generator
   menu and settings answers reach `handle_generation_request` through routing. A new dialog adds a slot, a
   kind in `PRECEDENCE`, a resume handler and a question in `_pending_flow_context`
-  (`docs/source/orchestration.rst`, "Pending Dialogs").
+  (`docs/source/orchestration.rst`, "Pending Dialogs"). A message from another editor conversation (a new
+  payload `sessionId`: a project switch, a new chat) closes every open dialog (`follow_conversation`).
 - **Wrong diagram type?** It is the verdict's `target_diagram_type` / `also_diagram_types` (the `[classify]` log
   line shows `target=`): fix the rule in the prompt's section 3. The planner never picks a type from the wording.
 
