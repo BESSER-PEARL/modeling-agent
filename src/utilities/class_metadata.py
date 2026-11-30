@@ -14,6 +14,7 @@ from .model_context import _clean_attr_name as _clean_attribute_name
 
 _NUMERIC_TYPES = {"int", "float", "double", "decimal", "number", "long", "short"}
 _STRING_TYPES = {"str", "string", "text", "char", "varchar"}
+_ABSTRACT_TYPES = {"AbstractClass", "Interface"}
 
 
 def _parse_attribute_type(element: Dict[str, Any]) -> str:
@@ -88,6 +89,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
         {
             "id": "<class element id>",
             "name": "ClassName",
+            "isAbstract": False,  # True for an AbstractClass or Interface
             "attributes": [
                 {"id": "<attr id>", "name": "attrName", "type": "int", "isNumeric": True, "isString": False},
                 ...
@@ -113,17 +115,18 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
     if not isinstance(elements, dict):
         return []
 
-    # First pass: identify all Class elements
+    # First pass: identify all classes (an abstract base too, so a subclass inherits from it)
     classes: Dict[str, Dict[str, Any]] = {}
     for eid, element in elements.items():
         if not isinstance(element, dict):
             continue
-        if element.get("type") == "Class":
+        if element.get("type") in {"Class"} | _ABSTRACT_TYPES:
             name = element.get("name")
             if isinstance(name, str) and name.strip():
                 classes[eid] = {
                     "id": eid,
                     "name": name.strip(),
+                    "isAbstract": element.get("type") in _ABSTRACT_TYPES,
                     "attributes": [],
                     "methods": [],
                     "associationEnds": [],
@@ -259,21 +262,36 @@ def format_class_metadata_for_prompt(class_metadata: List[Dict[str, Any]]) -> st
     """
     if not class_metadata:
         return ""
+    by_name = {c["name"]: c for c in class_metadata}
+
+    def _inherited(cls: Dict[str, Any]) -> List[Dict[str, Any]]:
+        out, seen, parents = [], {cls["name"]}, list(cls.get("inheritsFrom") or [])
+        while parents:
+            parent = by_name.get(parents.pop(0))
+            if parent and parent["name"] not in seen:
+                seen.add(parent["name"])
+                out.extend(parent.get("attributes", []))
+                parents.extend(parent.get("inheritsFrom") or [])
+        return out
+
+    def _describe(attrs: List[Dict[str, Any]]) -> str:
+        return ", ".join(
+            f"{a['name']} ({a['type']}: {' | '.join(a['enumLiterals'])})"
+            if a.get("enumLiterals") else f"{a['name']} ({a['type']})"
+            for a in attrs
+        )
+
     lines = ["Available classes from the Class Diagram:"]
     for cls in class_metadata:
         attrs = cls.get("attributes", [])
-        if attrs:
-            attr_parts = [
-                f"{a['name']} ({a['type']}: {' | '.join(a['enumLiterals'])})"
-                if a.get("enumLiterals") else f"{a['name']} ({a['type']})"
-                for a in attrs
-            ]
-            attrs_str = ", ".join(attr_parts)
-        else:
-            attrs_str = "no attributes"
+        attrs_str = _describe(attrs) if attrs else "no attributes"
+        inherited = _inherited(cls)
+        if inherited:
+            attrs_str += f"; inherited: {_describe(inherited)}"
         inherits = cls.get("inheritsFrom")
         inherit_str = f" extends {', '.join(inherits)}" if inherits else ""
-        lines.append(f"- Class \"{cls['name']}\"{inherit_str} (id: {cls['id']}): {attrs_str}")
+        kind = "Abstract class" if cls.get("isAbstract") else "Class"
+        lines.append(f"- {kind} \"{cls['name']}\"{inherit_str} (id: {cls['id']}): {attrs_str}")
 
         methods = cls.get("methods", [])
         if methods:
