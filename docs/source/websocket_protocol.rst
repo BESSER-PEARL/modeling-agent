@@ -55,7 +55,7 @@ payload and merges it over the outer one.
    Session identity does **not** travel in the envelope. The frontend appends a
    persisted ``?user_id=`` query parameter to the WebSocket **URL**, and the
    platform reads it off the HTTP request that opened the socket
-   (``_extract_user_id_from_request`` in ``patches/websocket_platform.py``).
+   (``_extract_parameter_from_request('user_id', ...)`` in ``patches/websocket_platform.py``).
    Inside the payload, continuity comes from the v2 ``sessionId`` field.
 
 .. note::

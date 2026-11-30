@@ -114,30 +114,31 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **3,884** in all. Without BAF 4.5 the
-four files that import `patches.websocket_platform` are skipped at import, leaving 3,862.
+collects per file, each parametrized case counted: **5,219** in all. Without BAF 4.5 the
+five files that import `patches.websocket_platform` are skipped at import, leaving 5,193.
 
 ### Routing, classification & planning
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
 | `test_non_modeling_guard.py` | 2 | `routing.guards.is_non_modeling` — injection / persona-hijack / shell-command text is declined; real (even non-English) modeling requests pass. |
-| `test_create_vagueness_guard.py` | 2 | `routing.guards.is_too_vague_create` — pure-filler creates ("create", "make an app") flagged vague; a real domain noun proceeds. |
-| `test_routing_guards.py` | 137 | `routing.guards` tables: classification skips and the `frontend_event` / `[auto-fix]` verdicts, `modeling_guard` precedence (and the reply each decision gets in the modeling state), a `fallback_intent` verdict in a modeling state answered instead of modelled, quick-response keys, past-generation questions, the trace-question guard and its explicit-trace vocabulary, `generation_route`, and transitions that route typed and spoken messages through the unified classifier with no BAF classifier trained. |
-| `test_unified_classifier.py` | 55 | `unified_classifier`: `classify_message`, the error fallback, `_post_validate` filling missing fields and never overriding the verdict, `get_or_classify` event-id caching, schema literals (`also_diagram_types`, `then_generate`), the workspace context (GUI pages included), trace verdicts and smart-gen follow-up routing. |
+| `test_create_vagueness_guard.py` | 3 | `routing.guards.is_too_vague_create` — pure-filler creates ("create", "make an app") flagged vague; a real domain noun proceeds. |
+| `test_routing_guards.py` | 140 | `routing.guards` tables: classification skips and the `frontend_event` / `[auto-fix]` verdicts, `modeling_guard` precedence (and the reply each decision gets in the modeling state), a `fallback_intent` verdict in a modeling state answered instead of modelled, quick-response keys, past-generation questions, the trace-question guard and its explicit-trace vocabulary, `generation_route`, and transitions that route typed and spoken messages through the unified classifier with no BAF classifier trained. |
+| `test_unified_classifier.py` | 58 | `unified_classifier`: `classify_message`, the error fallback, `_post_validate` filling missing fields and never overriding the verdict, `get_or_classify` event-id caching, schema literals (`also_diagram_types`, `then_generate`), the workspace context (GUI pages included), trace verdicts and smart-gen follow-up routing. |
 | `test_orchestrator.py` | 24 | `orchestrator/workspace_orchestrator.py`: `default_diagram_type` (create starts with the class diagram, modify stays on the open one, snapshot order) and `resolve_diagram_id`. |
-| `test_request_planner.py` | 106 | `orchestrator/request_planner.py`: the plan built from the verdict: targets, `then_generate`, the web-app route, non-web targets, step requests, prerequisites, workspace content, that the planner never reads the wording, and that `execute_planned_operations` reads the verdict. |
+| `test_request_planner.py` | 109 | `orchestrator/request_planner.py`: the plan built from the verdict: targets, `then_generate`, the web-app route, non-web targets, step requests, prerequisites, workspace content, that the planner never reads the wording, and that `execute_planned_operations` reads the verdict. |
 | `test_two_pass_fast_path.py` | 4 | `base_handler.predict_two_pass_structured` fast-path — trivial (<250-char) requests skip the reasoning pass (one LLM call), keyed on `raw_request`. |
-| `test_trace_question.py` | 40 | Trace questions (`traceability_question_intent`): the classifier schema, rulebook tie-breaks (rationale only with a record) and workspace line, wiring, the no-record reply without an LLM call (explicit trace questions) or the describe-model answer (rationale questions), the prompt quoting the record, and `show_trace` (view, an `artifactId` only from the digest's focus, never after a failed or cut stream, turn-scoped replay, label template translated with a slot for the name, the name never translated, and kept out of memory). |
+| `test_trace_question.py` | 38 | Trace questions (`traceability_question_intent`): the classifier schema, rulebook tie-breaks (rationale only with a record) and workspace line, wiring, the no-record reply without an LLM call (explicit trace questions) or the describe-model answer (rationale questions), the prompt quoting the record, and `show_trace` (view, an `artifactId` only from the digest's focus, never after a failed or cut stream, turn-scoped replay, label template translated with a slot for the name, the name never translated, and kept out of memory). |
+| `test_routing_eval_oracle.py` | 5 | The scoreboard's `--oracle` builds the verdict each row's label describes, so a failing row means the planner or a guard is wrong, never the oracle. |
 
 ### Diagram handlers — class diagram, guards & constraints
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
-| `test_class_typed_attribute_guard.py` | 6 | `ClassDiagramHandler._rewrite_class_typed_attributes` — class-typed attributes become associations; enums/primitives handled; unknown PascalCase → String. |
+| `test_class_typed_attribute_guard.py` | 26 | `ClassDiagramHandler._rewrite_class_typed_attributes` — class-typed attributes become associations; enums/primitives handled; unknown PascalCase → String. |
 | `test_enum_relationship_guard.py` | 12 | `_rewrite_enum_relationships` (system) + `_rewrite_enum_relationship_mods` (modify) — enums never appear as relationship endpoints. |
 | `test_relationship_name_dedup.py` | 7 | `_dedupe_relationship_names` — duplicate association names made unique (camelCase then numeric fallback); unnamed left alone. |
-| `test_class_modification_missing_target.py` | 10 | `_build_model_index` / `_drop_phantom_target_ops` — deterministic missing-target detection for class removals/modifies (adds never validated). |
+| `test_class_modification_missing_target.py` | 29 | `_build_model_index` / `_drop_phantom_target_ops` — deterministic missing-target detection for class removals/modifies (adds never validated). |
 | `test_class_modification_names.py` | 36 | `schemas.class_diagram._is_placeholder` / `_clean_name` + `add_class` name resolution — junk placeholder names nulled, real names promoted. |
 | `test_ocl_constraint_capture.py` | 10 | OCL constraint capture — `OCLConstraintSpec`, `_validate_constraints` (drops unknown-context/empty), end-to-end into `inject_complete_system`. |
 | `test_prompt_snapshots.py` | 1 | Pins a hash of every prompt in `src/prompts/` (constants as they are, functions rendered with fixed samples); an unmeant byte change fails. |
@@ -147,13 +148,13 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
-| `test_agent_diagram.py` | 23 | `AgentDiagramHandler` code-reply wrapping — `replyType="code"` replies always wrapped into `def name(session):`, with name-hint sanitization. |
-| `test_agent_modification_safety.py` | 36 | Agent modification data-loss guards — validate mods against the *current* model; no hallucinated targets; clarify on vague input. |
+| `test_agent_diagram.py` | 29 | `AgentDiagramHandler` code-reply wrapping — `replyType="code"` replies always wrapped into `def name(session):`, with name-hint sanitization. |
+| `test_agent_modification_safety.py` | 43 | Agent modification data-loss guards — validate mods against the *current* model; no hallucinated targets; clarify on vague input. |
 | `test_agent_orphan_transition.py` | 17 | Agent `_validate_modifications` same-batch pending-rescue + orphan backstop + inherited friendly-message helpers. |
-| `test_bpmn.py` | 33 | BPMN end-to-end — routing, schemas, `_validate_and_refine` structural repair, fallback, add/remove modifications, suggestions. |
+| `test_bpmn.py` | 32 | BPMN end-to-end — routing, schemas, `_validate_and_refine` structural repair, fallback, add/remove modifications, suggestions. |
 | `test_base_handler.py` | 42 | `BaseDiagramHandler` utilities in depth — `validate_spec`, `clean_json_response`, `parse_json_safely`, `classify_error`, `validate_modification_spec`, `extract_name_from_request`. |
 | `test_diagram_handlers.py` | 22 | `DiagramHandlerFactory` (+ `get_diagram_type_info` / metadata) plus a slice of the base-handler utilities. |
-| `test_model_helpers.py` | 97 | `utilities.model_context` (compact/detailed summaries across all types, `is_diagram_nontrivial`) + `utilities.model_resolution` resolvers. |
+| `test_model_helpers.py` | 99 | `utilities.model_context` (compact/detailed summaries across all types, `is_diagram_nontrivial`) + `utilities.model_resolution` resolvers. |
 
 ### GUI (no-code web app)
 
@@ -161,7 +162,7 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | --- | --- | --- | --- |
 | `test_auto_gui_message.py` | 4 | — | `confirmation._build_auto_gui_message` — the "Auto-generate GUI" completion message (names pages, counts, truncates, degrades gracefully). Runs in an isolated subprocess to sandbox a hard `baf` import. |
 | `test_gui_chart_generation.py` | 42 | — | Chart/table/dashboard section generation + `utilities.class_metadata` binding. |
-| `test_gui_design_system.py` | 47 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
+| `test_gui_design_system.py` | 48 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
 | `test_gui_html_converter.py` | 32 | — | `gui_html_converter` — LLM HTML → GrapesJS tree, tag/class/style retention, sanitisation (script/on*/external stripped), widget-slot helpers. |
 | `test_gui_modification.py` | 15 | — | GUI modification ops — deterministic fast-paths (rename/recolor/reorder), spec application, and the "LLM failure never empties the model" safety net. |
 | `test_gui_phase0.py` | 15 | 1× `importorskip("openai.lib._pydantic")` | Phase 0 quick-wins — truncation salvage, `two_column`, `stats_grid` value/binding preservation. |
@@ -171,25 +172,25 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
-| `test_generation_handler.py` | 69 | `generation_handler` — `detect_generator_type`, config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
-| `test_smart_generation_handler.py` | 18 | Generation sub-routing via the unified classifier (fallback safety, dispatch) and `build_trigger_smart_generator_payload`. |
+| `test_generation_handler.py` | 66 | `generation_handler` — `detect_generator_type`, config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
+| `test_smart_generation_handler.py` | 21 | Generation sub-routing via the unified classifier (fallback safety, dispatch) and `build_trigger_smart_generator_payload`. |
 | `test_pending_dialogs.py` | 11 | `common.pending_dialogs`: every slot under one session key, `PRECEDENCE` shared by `resume_pending` and the classifier's pending question, resume fall-through, thread-safe puts, and no slot read as a session key in `src/`. |
-| `test_routing_cleanup.py` | 43 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, structured smart-gen recency, generator-registry sync. |
-| `test_smart_generation_handler_gate.py` | 16 | The "confirm-before-smart" gate — never fires on first contact; stashes with a 30-min TTL; explicit/natural confirm fires, cancel/mixed never do. |
-| `test_smart_generator_result_event.py` | 10 | `generator_result` frontend event with `metadata.smart=True` — hides cost/internal name, records outcome to memory, maps error codes to tone. |
-| `test_webapp_generation_gate.py` | 5 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
+| `test_routing_cleanup.py` | 42 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, structured smart-gen recency, generator-registry sync. |
+| `test_smart_generation_handler_gate.py` | 20 | The "confirm-before-smart" gate — never fires on first contact; stashes with a 30-min TTL; explicit/natural confirm fires, cancel/mixed never do. |
+| `test_smart_generator_result_event.py` | 43 | `generator_result` frontend event with `metadata.smart=True` — hides cost/internal name, records outcome to memory, maps error codes to tone. |
+| `test_webapp_generation_gate.py` | 112 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
 | `test_empty_workspace_bridge.py` | 11 | Same-turn create→generate bridging — an in-turn create is written back into the snapshot so a later generate step isn't wrongly refused as "empty workspace". |
 | `test_confirmation.py` | 52 | `confirmation.py` — `keyword_matches` (whole-word `\b`-bounded), `utilities.model_utils.model_has_elements`, and the REPLACE/KEEP/CANCEL/NEW_TAB keyword lists. |
-| `test_suggestions.py` | 40 | `suggestions.get_suggested_actions` per diagram type/mode + `format_suggestions_as_text`, with `{label,prompt}`-only and ≤4-suggestions invariants. |
+| `test_suggestions.py` | 46 | `suggestions.get_suggested_actions` per diagram type/mode + `format_suggestions_as_text`, with `{label,prompt}`-only and ≤4-suggestions invariants. |
 
 ### Protocol, memory, LLM & tracking
 
 | File | Tests | Markers | What it verifies |
 | --- | --- | --- | --- |
-| `test_protocol.py` | 32 | — | v2 wire-payload parsing (`protocol/adapters.py`). |
-| `test_trace_digest.py` | 79 | — | `context.traceDigest`: validated, capped (absurd counts dropped) and stripped of unknown keys, malformed input dropped without raising; the rendered record (content, every angle bracket defused after entities, NFKC and invisible characters, fuzzed; the header charged to the budget; the editor's cut order with the focus last and trimmed before it is dropped) and `pick_focus_artifact`. |
+| `test_protocol.py` | 61 | — | v2 wire-payload parsing (`protocol/adapters.py`). |
+| `test_trace_digest.py` | 84 | — | `context.traceDigest`: validated, capped (absurd counts dropped) and stripped of unknown keys, malformed input dropped without raising; the rendered record (content, every angle bracket defused after entities, NFKC and invisible characters, fuzzed; the header charged to the budget; the editor's cut order with the focus last and trimmed before it is dropped) and `pick_focus_artifact`. |
 | `test_llm_usage.py` | 26 | — | `llmUsage`: the turn's LLM totals (per-event turn matched by identity, never `id()`: id reuse and two interleaving session threads; pool threads, BYOK provider; the UML RAG answer counted as an estimate on the server key; stamped on terminal replies only, running totals, absent without a call or a turn, kept on replay. |
-| `test_conversation_memory.py` | 14 | — | `ConversationMemory` sliding window, summarizer trigger, `build_context`, the global registry, and thread safety. |
+| `test_conversation_memory.py` | 18 | — | `ConversationMemory` sliding window, summarizer trigger, `build_context`, the global registry, and thread safety. |
 | `test_memory_session_key.py` | 5 | — | `memory_session_key` derivation chain — `request.session_id` → payload `sessionId` → BAF `session.id` → `id(session)`. |
 | `test_llm_provider.py` | 17 | — | `LLMProvider` — construction, `complete`/`parse`/`stream` delegation, token recording, error propagation, no-client fallbacks. |
 | `test_llm_provider_calls.py` | 41 | — | Every migrated call site sends the request it sent before (vision, `gpt_predict_json`, handler free text, stream, structured); images (vision and GUI mockups) keep the user's OpenAI / Anthropic model, go to Mistral's image model, and to the server key for Nebius / gateway keys, a 400 about the image says the model can't read it, any other 400 keeps its own error, the provider's reason is logged, and images moved to the server key log a warning; one usage record per call; no LLM host outside `llm/`. |
@@ -214,7 +215,8 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | `test_agentic_bpmn.py` | 28 | Agentic BPMN: mode selection, prompt composition, the validated generation path, and project-scoped agentDiagramRef / reflectionReviewerLaneId. |
 | `test_agentic_schemas.py` | 33 | Schema guarantees for agentic BPMN, Component and Deployment structured output. |
 | `test_association_class_link_guard.py` | 19 | One bad token in the LLM's output (an association class naming a missing class, ...) drops only its member, not the whole model. |
-| `test_association_end_guard.py` | 11 | Association-end uniqueness at CREATION time. |
+| `test_association_end_guard.py` | 28 | Association-end uniqueness at CREATION time. |
+| `test_auto_fix_reply.py` | 10 | An editor `[auto-fix]` repair request that changes nothing says the diagram is unchanged. |
 | `test_auto_fix_route.py` | 3 | [auto-fix] protocol marker: the editor's validate-and-repair loop sends machine-generated repair requests. |
 | `test_bpmn_batch_refs.py` | 2 | The BPMN reference guardrail keeps flows to a task added earlier in the same modification batch. |
 | `test_byok_anthropic_caching.py` | 2 | Anthropic BYOK structured calls put the static prefix in a cached system block. |
@@ -222,72 +224,96 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | `test_byok_tier_routing.py` | 19 | BYOK routes each call by the model_config tier it requests. |
 | `test_class_diagram_fidelity_rules.py` | 14 | Class-diagram fidelity rules from a hotel-booking generation (Qwen3-30B). |
 | `test_class_identifier_sanitize.py` | 7 | Tests for the identifier-name sanitizer guard. |
+| `test_class_modification_unchanged_attribute.py` | 7 | An attribute edit that changes nothing is not reported as applied. |
+| `test_class_pipeline_idempotence.py` | 13 | The class-diagram guards settle in one pass: feeding a generated system back through changes nothing. |
 | `test_class_refactor_operations.py` | 9 | extract_class / merge_classes / promote_attribute on the modify path (#35). |
+| `test_class_reply_guard_changes.py` | 7 | The reply to a generated class diagram says what the guards changed. |
 | `test_claude_sampling_params.py` | 23 | Claude models that reject sampling params never receive them. |
 | `test_compact_spec.py` | 27 | Compact structured-output spec: string decoding + expansion + handler wiring. |
-| `test_component_deployment_registration.py` | 17 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
+| `test_component_deployment_registration.py` | 15 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
 | `test_component_deployment_routing.py` | 17 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
-| `test_component_diagram.py` | 12 | Tests for ComponentDiagramHandler. |
+| `test_component_diagram.py` | 11 | Tests for ComponentDiagramHandler. |
+| `test_composition_direction.py` | 34 | The whole of a composition is its target end, as the editor and BESSER read it. |
 | `test_container_config.py` | 5 | The container's config.yaml is byte-identical to what the old Dockerfile heredoc wrote, and its log copy redacts the key the way the old ``sed`` did. |
 | `test_contradiction_guard.py` | 2 | Self-contradiction guard: a CREATE request that negates the very content it asks to create ("a class diagram with no classes", "an empty diagram", "don't model anything") can't yield a real model — the agent should clarify instead of building a token 1-class model. |
 | `test_cost_accounting.py` | 14 | Token/cost accounting matches what the providers bill. |
 | `test_delete_reconnects_orphans.py` | 5 | Deleting a class must not silently orphan the ones it connected. |
-| `test_deployment_diagram.py` | 12 | Tests for DeploymentDiagramHandler. |
+| `test_deployment_diagram.py` | 11 | Tests for DeploymentDiagramHandler. |
+| `test_dialog_answer_click.py` | 5 | A quick-action click that answers the open question by its exact words is decided by that question, without a classifier call. |
 | `test_duplicate_end_autofix.py` | 15 | Deterministic repair for "two association ends with the same name". |
 | `test_editor_contract.py` | 17 | Shared contract between the agent's structured output and the editor. |
 | `test_error_fallback_budget.py` | 6 | A provider error must not fan out into the per-class incremental fallback. |
-| `test_generate_button_guard.py` | 7 | The post-build "Generate the code" button must reach the Spec-Driven flow. |
-| `test_github_import_route.py` | 27 | Continue-from-GitHub chat path: "continue from github.com/x/y" must emit a ``trigger_github_import`` action (the frontend calls the backend import endpoint, loads the project, and arms the modify machinery — the agent only detects the intent and extracts owner/repo/branch). |
-| `test_gui_actions.py` | 14 | 'Experimental AI design' GUIs must have working links and buttons. |
-| `test_gui_agent_overhaul.py` | 17 | GUI agent overhaul: structured generation, custom themes, non-destructive failure, and the Studio-grade modification path (outline + batch + edit_section). |
-| `test_gui_aggregation.py` | 6 | AI-designed charts and metric cards use BESSER's aggregation. |
-| `test_gui_crud_forms.py` | 15 | AI-designed record buttons and forms act on the class's data. |
+| `test_foreign_key_attribute_guard.py` | 61 | An attribute restating an association as a foreign key (`Order.customerId`) is removed only when exactly matched. |
+| `test_generate_button_guard.py` | 9 | The post-build "Generate the code" button must reach the Spec-Driven flow. |
+| `test_github_import_route.py` | 19 | Continue-from-GitHub chat path: "continue from github.com/x/y" must emit a ``trigger_github_import`` action (the frontend calls the backend import endpoint, loads the project, and arms the modify machinery — the agent only detects the intent and extracts owner/repo/branch). |
+| `test_github_save_route.py` | 22 | 'Save to GitHub' in the chat opens the editor's GitHub save (`trigger_github_save`), not Render. |
+| `test_gui_actions.py` | 15 | 'Experimental AI design' GUIs must have working links and buttons. |
+| `test_gui_agent_overhaul.py` | 20 | GUI agent overhaul: structured generation, custom themes, non-destructive failure, and the Studio-grade modification path (outline + batch + edit_section). |
+| `test_gui_aggregation.py` | 22 | AI-designed charts and metric cards use BESSER's aggregation. |
+| `test_gui_crud_forms.py` | 35 | AI-designed record buttons and forms act on the class's data. |
 | `test_gui_from_mockup.py` | 16 | A screenshot or mockup attached in the chat becomes a GUI (#643). |
-| `test_gui_modify_actions.py` | 18 | Modifying an AI-designed GUI must wire new content like generation does. |
+| `test_gui_modify_actions.py` | 24 | Modifying an AI-designed GUI must wire new content like generation does. |
 | `test_gui_reasoning_context.py` | 2 | The design-reasoning pass must plan against the real class diagram. |
-| `test_gui_widgets.py` | 7 | AI-designed data widgets must be specific and bound to the right class. |
-| `test_handler_envelopes.py` | 153 | Every handler's reply envelope, byte for byte, under a fake LLM provider. |
+| `test_gui_screen_question.py` | 23 | The "Basic CRUD pages or Experimental AI design" question for new screens: when it is asked and what each answer builds. |
+| `test_gui_static_copy.py` | 2 | Static copy of a designed screen must not pose as data. |
+| `test_gui_widgets.py` | 24 | AI-designed data widgets must be specific and bound to the right class. |
+| `test_handler_envelopes.py` | 154 | Every handler's reply envelope, byte for byte, under a fake LLM provider. |
+| `test_healthcheck.py` | 5 | The Docker health check fails when the agent nears its open-file limit. |
 | `test_hotel_model_contract.py` | 15 | The hotel prose end to end: agent spec -> editor JSON -> BUML -> model contract. |
 | `test_inheritance_direction_guard.py` | 11 | An abstract base declared as the CHILD of its own subclasses. |
 | `test_inherited_end_collision.py` | 6 | Association ends that collide through an inheritance hierarchy. |
 | `test_intent_reconcile.py` | 4 | reconcile_intent: the unified classifier is the authoritative create-vs-modify router. |
 | `test_json_params_temperature.py` | 17 | JSON-mode calls must not send a temperature the model rejects. |
 | `test_json_repair.py` | 42 | Tolerant parsing of LLM JSON: a stray regex backslash must not discard a model. |
+| `test_lost_prompt_at_replace.py` | 3 | A full app description survives the replace/keep question. |
 | `test_mandatory_cycle_guard.py` | 21 | Mandatory creation cycles (neither instance can be created first) are broken before BESSER's model-contract check rejects them. |
 | `test_member_name_lookup.py` | 18 | A method must be findable by its bare name. |
+| `test_member_name_replies.py` | 22 | Modification replies name the member the change is about, never junk from `target.attributeName`. |
 | `test_mixed_plan_generation_pause.py` | 21 | Mixed "design X and generate Y" plans pause before generating — for EVERY generator type, not just web_app. |
 | `test_model_catalog.py` | 12 | The deployment's model catalog: gateway endpoints and rates, shared with BESSER. |
 | `test_model_refusal.py` | 21 | A model that declines a request must be reported as a refusal, not a failure. |
+| `test_modeling_scope.py` | 93 | The modeling assistant models; it does not push code generation in its replies or suggestions. |
+| `test_modification_messages.py` | 14 | The reply of a modification names the member and its owner. |
+| `test_modification_null_changes.py` | 7 | A `modify_*` operation with `"changes": null` is dropped; the rest of the batch is applied. |
 | `test_modification_type_normalisation.py` | 8 | Types arriving through a modification get the same guards as a full generation (``LocalDate`` becomes ``date`` on both paths). |
 | `test_multiplicity_guidance.py` | 10 | The prompt must tell the model to read cardinality out of the user's prose. |
 | `test_new_llm_models.py` | 39 | GPT-6 and the current Claude models get valid request params and real prices. |
 | `test_object_reference_ids.py` | 5 | Object-diagram classId / attributeId come from the reference class diagram. |
-| `test_original_request_passthrough.py` | 19 | The run must receive the user's spec, not only a summary of it. |
+| `test_ocl_constraint_removal.py` | 10 | Removing an OCL constraint through the assistant removes that constraint, not its class. |
+| `test_original_request_passthrough.py` | 160 | The run must receive the user's spec, not only a summary of it. |
+| `test_original_request_waits_for_the_build.py` | 3 | A request is remembered as the app's original description only once its model is built. |
 | `test_packaging.py` | 10 | Packaging: src/ is the one import root, and pyproject.toml declares all of it. |
-| `test_parallel_association_merge.py` | 71 | Duplicate associations for one fact (two FKs, or an FK plus a join table) are merged; genuinely distinct ones are kept. |
+| `test_parallel_association_merge.py` | 75 | Duplicate associations for one fact (two FKs, or an FK plus a join table) are merged; genuinely distinct ones are kept. |
 | `test_parallel_plan_dialogs.py` | 5 | A parallel plan opens one dialog at a time; an op queued behind it still asks if that dialog never opens, and a queued destructive change is not recomputed. |
+| `test_partial_fallback_reason.py` | 10 | The class diagram's per-class fallback says why its result is partial. |
 | `test_per_instance_multiplicity.py` | 36 | Per-instance multiplicity encoding in the compact class-diagram spec. |
 | `test_pilot_telemetry.py` | 14 | Opt-in study telemetry: context propagation + fire-and-forget posting. |
-| `test_progress_wording.py` | 10 | Progress lines for a complete build name the diagram being built. |
+| `test_progress_wording.py` | 24 | Progress lines for a complete build name the diagram being built. |
 | `test_protocol_actions.py` | 11 | protocol.actions: the wire action names and the envelope builders. |
+| `test_recent_history.py` | 16 | A conversation the agent lost is rebuilt from the client's `recentHistory`. |
 | `test_reference_guardrail.py` | 13 | The shared reference guardrail (BaseDiagramHandler._validate_mod_refs). |
 | `test_reply_replay.py` | 7 | Reconnect recovery: buffer the last terminal reply and replay it on demand. |
 | `test_reply_turn_replay.py` | 21 | Turn-scoped reply replay. |
+| `test_repo_return.py` | 40 | Coming back to a project linked to GitHub, days after the last run: the app is known and its history answerable. |
+| `test_requirements_extraction.py` | 41 | Requirements extracted from a complete-system request, and the elements of the final spec that realize them. |
 | `test_run8_spec_normalization.py` | 12 | End-to-end normalization of a hotel spec as the LLM actually produced it. |
+| `test_session_loop_descriptors.py` | 3 | Closed sessions give their file descriptors back (BAF's per-session loops). `importorskip("patches.websocket_platform")`. |
 | `test_session_store.py` | 3 | The session store: the per-session stores that expire entries register their expiry, and the reaper's one ``expire`` runs them all. |
 | `test_shadowed_attributes_guard.py` | 10 | Shadowed-attribute guard: a subclass must not redefine an attribute an ancestor already declares (BUML validates attribute shadowing). |
 | `test_shared_client_retry_budget.py` | 1 | The shared client's transport retries must not nest under llm_retry. |
-| `test_spec_fidelity_guidance.py` | 21 | The prompt must carry over what the user actually stated. |
+| `test_spec_fidelity_guidance.py` | 24 | The prompt must carry over what the user actually stated. |
 | `test_structured_truncation.py` | 2 | Truncated structured output: retry once with the concise instruction. |
-| `test_target_kind.py` | 60 | Any target, not only web apps: the classifier names it, it is remembered per project, and the planner, confirmation and replies honour it. |
+| `test_surrogate_id_guard.py` | 39 | No surrogate `id` attribute on generated classes. |
+| `test_system_rule_reply.py` | 5 | The create reply counts only the rules the user stated. |
+| `test_target_kind.py` | 47 | Any target, not only web apps: the classifier names it, it is remembered per project, and the planner, confirmation and replies honour it. |
 | `test_type_alias_normalisation.py` | 23 | A Java-flavoured type name must not silently become a string. |
 | `test_uml_rag_indexing.py` | 5 | The UML-spec RAG must load its PDF: nothing used to, so every container's vector store stayed empty and "according to the UML spec" answers had no context. |
 | `test_undeclared_enumeration_guard.py` | 17 | A closed value set must survive the model forgetting to declare its enum. |
-| `test_user_profile.py` | 20 | Tests for the User Profile (UserDiagram) handler, schemas, and routing. |
-| `test_ux_pilot_fixes.py` | 28 | Focused tests for UX fixes: new-diagram-tab wording, the AI-Generated screen-creation suggestion, and the clickable API-key link. |
+| `test_user_profile.py` | 18 | Tests for the User Profile (UserDiagram) handler, schemas, and routing. |
+| `test_ux_pilot_fixes.py` | 107 | Focused tests for UX fixes: new-diagram-tab wording, the AI-Generated screen-creation suggestion, and the clickable API-key link. |
+| `test_ws_byok_socket.py` | 8 | The user's API key stays with its socket and never reaches the session. |
 | `test_ws_reply_slot.py` | 6 | Reply-slot ownership across browser tabs. |
 | `test_ws_session_key.py` | 3 | Session keying on connect. |
-| `test_ws_byok_socket.py` | 7 | The user's API key stays with its socket and never reaches the session. |
 
 ### Live harnesses (`tests/live/`, manual)
 
