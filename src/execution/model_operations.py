@@ -29,7 +29,7 @@ from utilities.model_resolution import (
     resolve_agent_diagram_refs,
     resolve_class_diagram,
 )
-from utilities.workspace_context import build_workspace_context_block, record_session_action
+from utilities.workspace_context import build_workspace_context_block
 from utilities.class_metadata import extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
@@ -880,7 +880,7 @@ def execute_model_operation(
         f"{conversation_context}"
         f"{spec_block}"
         f"{operation_request}\n\n"
-        f"{build_workspace_context_block(request, target_diagram_type)}"
+        f"{build_workspace_context_block(request, target_diagram_type, operation_mode == 'modify_model')}"
     )
 
     # ── Resolve class metadata for GUI diagram ──
@@ -1268,13 +1268,6 @@ def execute_model_operation(
                     reply_payload(session, _payload)
         except Exception:
             logger.exception("[ModelOp] mismatch smart-gen resume failed")
-
-    action_label = result.get("action", "unknown")
-    record_session_action(
-        session,
-        f"{action_label} on {target_diagram_type} (mode={operation_mode}): "
-        f"{operation_request[:80]}",
-    )
 
     return target_diagram_type
 
