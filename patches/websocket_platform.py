@@ -41,15 +41,10 @@ from baf.platforms.websocket.streamlit_ui import (
 )
 
 
-# Session-variable keys whose values must never be written to the logs.
-# The frontend sends the user's BYOK key as ``user_api_key`` via
-# USER_SET_VARIABLE; redact it (and any other obviously-sensitive key)
-# rather than logging the value in plaintext.
-_SENSITIVE_VAR_KEYS = {
-    "user_api_key", "api_key", "apikey", "secret", "password", "token", "auth",
-}
-
-# USER_SET_VARIABLE keys that arm BYOK. They stay on the socket that sent them:
+# USER_SET_VARIABLE accepts only these, ``_voice_context`` and ``__heartbeat``:
+# the rest of the session holds server-written records (open dialogs, armed
+# generations) a client must not set. A re-vendor must keep this filter.
+# The BYOK keys stay on the socket that sent them:
 # a session outlives its sockets, is shared by every tab of a browser, and is
 # written to BAF's monitoring database. Every (re)connect re-arms them.
 _BYOK_VARS = ("user_api_key", "user_api_provider", "user_api_model", "user_api_base")
@@ -238,6 +233,7 @@ class WebSocketPlatform(Platform):
             Args:
                 conn (ServerConnection): the user connection
             """
+            from common.session_keys import VOICE_CONTEXT  # agent module: see _set_request_byok
             session: Session = None
             socket_byok: dict[str, str] = {}
             current_time = datetime.now()
@@ -380,16 +376,13 @@ class WebSocketPlatform(Platform):
                         for key, value in payload.message.items():
                             if key in _BYOK_VARS:
                                 socket_byok[key] = value
-                            else:
+                            elif key == VOICE_CONTEXT and isinstance(value, dict):
                                 session.set(key, _with_conversation_id(key, value, tab_id))
-                            # Never log sensitive values (e.g. the user's BYOK
-                            # API key arrives here as ``user_api_key``).
-                            safe_value = (
-                                "(redacted)"
-                                if str(key).lower() in _SENSITIVE_VAR_KEYS
-                                else value
-                            )
-                            logger.info(f"Session variable {key} set to {safe_value}.")
+                            else:
+                                logger.warning(f"Ignored session variable {key!r} from the client.")
+                                continue
+                            # The value is a key or the user's whole project: log its size only.
+                            logger.info(f"Session variable {key} set ({len(str(value))} chars).")
                     elif payload.action == PayloadAction.USER_GUI_EVENT.value:
                         event_data = payload.message
                         if isinstance(event_data, str):
