@@ -1301,23 +1301,22 @@ def _get_model_summary(result: dict) -> dict:
     summary: Dict[str, Any] = {
         "action": result.get("action", "unknown"),
     }
-    elements = result.get("elements")
-    if isinstance(elements, dict):
+    # A class reply's systemSpec has classes + relationships, a state
+    # machine's has states + transitions.
+    spec = result.get("systemSpec")
+    if not isinstance(spec, dict):
+        return summary
+    for elements_key, name_key, links_key in (
+        ("classes", "className", "relationships"),
+        ("states", "stateName", "transitions"),
+    ):
+        elements = spec.get(elements_key)
+        if not isinstance(elements, list):
+            continue
+        names = [el.get(name_key) or el.get("name") for el in elements if isinstance(el, dict)]
         summary["element_count"] = len(elements)
-        names = [
-            el.get("name") or el.get("id", "")
-            for el in elements.values()
-            if isinstance(el, dict)
-        ]
-        summary["element_names"] = names[:20]
-    elif isinstance(elements, list):
-        summary["element_count"] = len(elements)
-
-    relationships = result.get("relationships")
-    if isinstance(relationships, (list, dict)):
-        summary["relationship_count"] = (
-            len(relationships) if isinstance(relationships, list)
-            else len(relationships.keys()) if isinstance(relationships, dict)
-            else 0
-        )
+        summary["element_names"] = [n for n in names if n][:20]
+        links = spec.get(links_key)
+        summary["relationship_count"] = len(links) if isinstance(links, list) else 0
+        break
     return summary
