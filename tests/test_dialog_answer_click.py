@@ -57,3 +57,35 @@ def test_without_an_open_question_a_click_is_classified():
     session.set(LAST_SUGGESTED_PROMPTS, ["continue with the generation"])
 
     assert dialog_answer_verdict(session, "continue with the generation") is None
+
+
+@pytest.mark.parametrize("prompt, flags", [
+    ("replace", {"_replace_existing": True}),
+    ("keep", {"_replace_existing": False}),
+    ("new tab", {"_create_new_tab": True}),
+])
+def test_a_replace_keep_button_is_applied_without_the_classifier(prompt, flags):
+    """A click on 'Keep and add alongside' asked the same question again
+    whenever the classifier gave no answer, 'other_answer' or 'confirm'."""
+    from unittest.mock import patch
+
+    from app import confirmation
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from execution.model_operations import existing_model_actions
+
+    session = _session(prompt)
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        "operation": {"diagramType": "ClassDiagram"}, "message": "create a hotel system",
+        "diagram_type": "ClassDiagram", "can_add_tab": True,
+    })
+    session.set(LAST_SUGGESTED_PROMPTS, [a["prompt"] for a in existing_model_actions(True)])
+
+    verdict = dialog_answer_verdict(session, prompt)
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(**verdict))
+    built = []
+    with patch.object(confirmation, "execute_model_operation", lambda **kw: built.append(kw) or "ClassDiagram"), \
+         patch.object(confirmation, "reply_payload", lambda *_: None):
+        assert confirmation.handle_pending_system_confirmation(session)
+
+    assert len(built) == 1
+    assert {key: built[0].get(key) for key in flags} == flags

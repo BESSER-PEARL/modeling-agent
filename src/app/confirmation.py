@@ -52,10 +52,18 @@ from utilities.original_request import remember_original_request
 logger = logging.getLogger(__name__)
 
 
+def _system_confirmation_answer(message: Optional[str]) -> Optional[str]:
+    """The answer a replace/keep/new-tab or confirm/cancel button stands for."""
+    token = _normalize_flow_token(message)
+    prompts = {a["prompt"] for a in existing_model_actions(True) + destructive_confirm_actions()}
+    return ("new_tab" if token == "new tab" else token) if token in prompts else None
+
+
 # The dialogs a quick-action click answers by its exact words, the reader of
 # those words, and the intent recorded for the click.
 _EXACT_ANSWERS = {
     pending_dialogs.GUI_CHOICE: (gui_choice_from_label, "create_complete_system_intent"),
+    pending_dialogs.SYSTEM_CONFIRMATION: (_system_confirmation_answer, "create_complete_system_intent"),
     pending_dialogs.SMART_GEN: (_smart_gen_confirmation_decision, "generation_intent"),
 }
 

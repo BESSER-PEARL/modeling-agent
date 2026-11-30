@@ -341,7 +341,8 @@ classifier already sent to generation.
 
 - A click on a quick action whose prompt answers the open question by its
   exact words (the run confirmation's "continue with the generation", a
-  screen-choice label) is decided by that dialog (``dialog_answer_verdict``
+  screen-choice label, the replace / keep / new-tab and confirm / cancel
+  buttons of an existing-model question) is decided by that dialog (``dialog_answer_verdict``
   in ``src/app/confirmation.py``): no classifier call.
 - ``_generate_button_guard()``: the exact prompt of the post-build "Generate
   application" button ("generate the application") goes to the ``smart``
