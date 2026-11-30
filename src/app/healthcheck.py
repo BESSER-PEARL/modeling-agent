@@ -12,6 +12,7 @@ unhealthy (Docker's contract).
 
 from __future__ import annotations
 
+import logging
 import os
 import socket
 import sys
@@ -60,6 +61,16 @@ def server_answers(port: int, timeout: float) -> bool:
             return sock.recv(16).startswith(b"HTTP/")
     except OSError:
         return False
+
+
+def _not_the_probe(record: logging.LogRecord) -> bool:
+    return not record.getMessage().startswith("connection failed (426")
+
+
+def quiet_probe_log() -> None:
+    """Drop the server's log line for the probe's plain HTTP request (answered
+    426); real handshake failures (403, 5xx) are still logged."""
+    logging.getLogger("websockets.server").addFilter(_not_the_probe)
 
 
 def main() -> int:

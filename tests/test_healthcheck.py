@@ -81,3 +81,25 @@ def test_a_port_that_accepts_but_is_not_served_is_unhealthy(monkeypatch, capsys)
     finally:
         listener.close()
     assert "does not answer" in capsys.readouterr().out
+
+
+def test_the_probe_writes_no_connection_failed_line(caplog):
+    """Every probe (every 30 s) logged 'connection failed (426 Upgrade Required)',
+    burying real handshake failures in the agent log."""
+    import logging
+    import threading
+
+    from websockets.sync.server import serve
+
+    server = serve(lambda conn: None, "localhost", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server_logger = logging.getLogger("websockets.server")
+    healthcheck.quiet_probe_log()
+    try:
+        with caplog.at_level(logging.INFO, logger="websockets.server"):
+            assert healthcheck.server_answers(server.socket.getsockname()[1], 5.0)
+            server.shutdown()
+    finally:
+        for log_filter in list(server_logger.filters):
+            server_logger.removeFilter(log_filter)
+    assert not [r for r in caplog.records if "connection failed" in r.getMessage()]

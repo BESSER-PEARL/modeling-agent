@@ -27,7 +27,7 @@ from app.agent_setup import (
 from common.agent_config import GRACE_PERIOD_SECONDS
 from llm.model_catalog import load_model_catalog
 from app.state_bodies import register_all
-from app import session_loops
+from app import healthcheck, session_loops
 from common.session_store import sessions
 
 # ── Logging ──────────────────────────────────────────────────────────────
@@ -38,6 +38,7 @@ if not logging.root.handlers:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 else:
     logging.root.setLevel(logging.INFO)
+healthcheck.quiet_probe_log()
 
 # ── Disable Chroma telemetry ─────────────────────────────────────────────
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
