@@ -1100,3 +1100,77 @@ class TestRequestedTypeAndInstructions:
 
         assert "Analyze this image of a UML State Machine Diagram" in sent[0]
         assert "Ignore the legend" in sent[0]
+
+
+# ── The handlers' guards on a converted class or agent spec ─────────────────
+
+
+class TestConvertedSpecsGetTheHandlerGuards:
+    """An imported enum and abstract class came out as plain classes, and a
+    class named 'Order Item' or a member typed 'str?' failed BUML validation;
+    an agent transition to a missing state was kept and no initial transition
+    was added, so generation rejected the diagram."""
+
+    @staticmethod
+    def _convert(spec: dict, filename: str = "model.txt") -> dict:
+        return convert_file_to_diagram_spec(
+            file_content_b64=_make_b64("a model"),
+            filename=filename,
+            llm_predict=lambda prompt: json.dumps(spec),
+        )
+
+    def test_a_class_spec_keeps_its_flags_and_gets_valid_names_and_types(self):
+        result = self._convert({
+            "diagramType": "ClassDiagram",
+            "classes": [
+                {"className": "Status", "isEnumeration": True,
+                 "attributes": [{"name": "NEW"}, {"name": "PAID"}], "methods": []},
+                {"className": "Shape", "isAbstract": True, "attributes": [], "methods": []},
+                {"className": "Order Item",
+                 "attributes": [{"name": "unit price", "type": "str?", "visibility": "public"}],
+                 "methods": [{"name": "add", "returnType": "void", "visibility": "public",
+                              "parameters": [{"name": "items", "type": "List<Item>"}]}]},
+            ],
+            "relationships": [
+                {"type": "association", "source": "Order Item", "target": "Status",
+                 "name": "status", "sourceMultiplicity": "*", "targetMultiplicity": "1"},
+            ],
+        })
+
+        classes = {c["className"]: c for c in result["systemSpec"]["classes"]}
+        assert classes["Status"]["isEnumeration"] is True
+        assert classes["Shape"]["isAbstract"] is True
+        item = classes["OrderItem"]
+        unit_price = next(a for a in item["attributes"] if a["name"] == "unitPrice")
+        assert unit_price["type"] == "str" and unit_price["isOptional"] is True
+        assert item["methods"][0]["parameters"][0]["type"] != "List<Item>"
+        # A relationship to an enumeration becomes an enum-typed attribute.
+        assert result["systemSpec"]["relationships"] == []
+        assert any(a.get("type") == "Status" for a in item["attributes"])
+
+    def test_an_agent_spec_gets_usable_transitions_and_an_initial_one(self):
+        result = self._convert({
+            "diagramType": "AgentDiagram",
+            "intents": [{"intentName": "greet", "trainingPhrases": ["hello"]}],
+            "states": [
+                {"stateName": "welcome", "type": "state", "replies": [{"text": "Hi", "replyType": "text"}]},
+                {"stateName": "help", "type": "state", "replies": [{"text": "How?", "replyType": "text"}]},
+            ],
+            "transitions": [
+                "garbage",
+                {"source": "welcome", "target": "Nowhere", "condition": "when_intent_matched",
+                 "conditionValue": ""},
+                {"source": "welcome", "target": "help", "condition": "when_intent_matched",
+                 "conditionValue": "greet"},
+            ],
+        }, "bot.txt")
+
+        assert result["action"] == "inject_complete_system"
+        transitions = result["systemSpec"]["transitions"]
+        state_names = {"welcome", "help", "initial"}
+        assert all(isinstance(t, dict) for t in transitions)
+        assert all(t["source"] in state_names and t["target"] in state_names for t in transitions)
+        assert not any(
+            t["condition"] == "when_intent_matched" and not t["conditionValue"] for t in transitions
+        )
+        assert any(t["source"] == "initial" for t in transitions)

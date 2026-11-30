@@ -718,6 +718,8 @@ def _validate_class_diagram_spec(
             "className": class_name.strip(),
             "attributes": cls.get("attributes", []) if isinstance(cls.get("attributes"), list) else [],
             "methods": cls.get("methods", []) if isinstance(cls.get("methods"), list) else [],
+            "isAbstract": cls.get("isAbstract") is True,
+            "isEnumeration": cls.get("isEnumeration") is True,
         })
 
     if not validated_classes:
@@ -744,7 +746,18 @@ def _validate_class_diagram_spec(
                 f"class not found in extracted classes"
             )
 
+    # The class handler's guards that need only the spec: valid names, no
+    # relationship to an enumeration, unique association ends, member types
+    # BUML accepts.
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
     system_spec = {"classes": validated_classes, "relationships": validated_rels}
+    handler = ClassDiagramHandler(None)
+    handler._sanitize_identifier_names(system_spec)
+    handler._rewrite_enum_relationships(system_spec)
+    handler._ensure_unique_association_ends(system_spec)
+    handler._sanitize_member_types(system_spec)
+    validated_classes = system_spec["classes"]
+    validated_rels = system_spec["relationships"]
     attr_count = sum(len(c.get("attributes", [])) for c in validated_classes)
 
     return _success_response(
@@ -918,11 +931,15 @@ def _validate_agent_diagram_spec(
             "replies": state.get("replies", []) if isinstance(state.get("replies"), list) else [],
         })
 
-    system_spec = {
+    # The agent handler's own normalisation: transitions to known states with
+    # a usable condition, and an initial transition.
+    from diagram_handlers.types.agent_diagram_handler import AgentDiagramHandler
+    system_spec = AgentDiagramHandler(None)._normalize_system_spec({
         "intents": validated_intents,
         "states": validated_states,
-        "transitions": transitions,  # Pass through — handler will validate
-    }
+        "transitions": [t for t in transitions if isinstance(t, dict)],
+    }, filename)
+    transitions = system_spec["transitions"]
 
     parts = []
     if validated_intents:
