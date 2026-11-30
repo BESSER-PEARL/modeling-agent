@@ -100,3 +100,24 @@ def test_the_server_keeps_accepting_after_an_accept_error(serve):
 
     with connect(server.url, open_timeout=5) as client:
         assert client.protocol.state.name == "OPEN"
+
+
+def test_the_server_keeps_accepting_after_a_thread_start_failure(serve, monkeypatch):
+    """At the OS thread limit, starting a connection's handler thread raises
+    RuntimeError out of serve_forever, which ended the server for good too."""
+    import websockets.sync.server as ws_server
+
+    starts = []
+
+    def thread(*args, **kwargs):
+        starts.append(1)
+        if len(starts) == 1:
+            raise RuntimeError("can't start new thread")
+        return threading.Thread(*args, **kwargs)
+
+    monkeypatch.setattr(ws_server, "threading", types.SimpleNamespace(Thread=thread, Event=threading.Event))
+    server = serve()
+    socket.create_connection(server.address, timeout=5).close()  # its thread cannot start
+
+    with connect(server.url, open_timeout=5) as client:
+        assert client.protocol.state.name == "OPEN"

@@ -492,7 +492,7 @@ class WebSocketPlatform(Platform):
         while self.running:
             try:
                 self._websocket_server.serve_forever()
-            except OSError as exc:  # its selector can fail under EMFILE too
+            except Exception as exc:  # its selector (EMFILE) or a handler thread start can fail
                 logger.error(f"WebSocket server error: {exc}")
             if self.running:
                 logger.error("WebSocket server stopped accepting connections; serving again in 1 s")
