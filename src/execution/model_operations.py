@@ -1056,6 +1056,7 @@ def execute_model_operation(
             extra_kwargs: Dict[str, Any] = {
                 "class_metadata": gui_class_metadata,
                 "raw_request": operation_request,
+                "conversation_context": conversation_context,
                 **bpmn_kwargs,
             }
             if target_diagram_type == "ObjectDiagram":

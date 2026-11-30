@@ -279,7 +279,7 @@ def test_table_with_half_of_its_columns_known_keeps_them(caplog):
 def test_modification_prompt_asks_for_attribute_names_as_columns():
     from prompts import gui as gui_prompts
 
-    prompt = gui_prompts.modification_prompt("- Home: hero", ORDER_METADATA, "")
+    prompt = gui_prompts.modification_prompt(ORDER_METADATA, "")
     assert gui_prompts.TABLE_COLUMNS_RULE in prompt
     assert "exact attribute names" in gui_prompts.TABLE_COLUMNS_RULE
 

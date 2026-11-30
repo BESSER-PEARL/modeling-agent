@@ -124,7 +124,7 @@ def test_bind_schema_and_prompt_offer_read_only_tables():
     assert GUIBindSpec(kind="table", editable=False).editable is False
     assert GUIBindSpec(kind="table").editable is None
     authoring = gui_prompts.complete_system_prompt("default", "", "", "", "")
-    modifying = gui_prompts.modification_prompt("- Home: hero", META, "")
+    modifying = gui_prompts.modification_prompt(META, "")
     for prompt in (authoring, modifying):
         assert '"editable": false' in prompt
 
@@ -523,7 +523,7 @@ def test_form_widget_marks_the_fields_a_record_needs_as_required():
 def test_editable_rule_is_given_only_with_a_class_diagram():
     from prompts import gui as gui_prompts
 
-    assert '"editable"' not in gui_prompts.modification_prompt("- Home: hero", [], "")
+    assert '"editable"' not in gui_prompts.modification_prompt([], "")
 
 
 def _radio_form(choices):

@@ -153,6 +153,55 @@ def test_javascript_uri_dropped():
     assert "href" not in a.get("attributes", {})
 
 
+def test_form_action_and_button_formaction_dropped():
+    """A `javascript:` form action or button formaction from LLM markup reached
+    the saved GUI and its exported HTML; forms are wired by the handler."""
+    form = _first(html_to_components(
+        '<form action="javascript:alert(1)"><button formaction="javascript:alert(2)">Go</button></form>'
+    ))
+    assert "action" not in form.get("attributes", {})
+    assert "formaction" not in form["components"][0].get("attributes", {})
+
+
+@pytest.mark.parametrize("markup, tag, attr", [
+    ('<svg><a xlink:href="javascript:alert(3)">x</a></svg>', "a", "xlink:href"),
+    ('<img srcset="https://evil.example/a.png 1x">', "img", "srcset"),
+    ('<img poster="javascript:alert(4)">', "img", "poster"),
+    ('<div background="javascript:alert(5)">x</div>', "div", "background"),
+])
+def test_other_url_attributes_follow_the_src_rule(markup, tag, attr):
+    """xlink:href, srcset, poster and background were copied verbatim."""
+    node = next(n for n in _iter({"components": html_to_components(markup)}) if n.get("tagName") == tag)
+    assert attr not in node.get("attributes", {})
+
+
+def test_backslash_route_is_not_an_in_app_route():
+    """Browsers read `/\\evil.com` as `//evil.com`, another host."""
+    a = _first(html_to_components('<a href="/\\evil.com">x</a>'))
+    assert "href" not in a.get("attributes", {})
+
+
+@pytest.mark.parametrize("markup, tag, attr", [
+    ('<a href="data:text/html,<script>alert(1)</script>">x</a>', "a", "href"),
+    ('<a href="data:image/svg+xml,<svg onload=alert(1)>">x</a>', "a", "href"),
+    ('<img src="data:text/html;base64,PHNjcmlwdD4=">', "img", "src"),
+    ('<div title="java&#9;script:alert(1)">x</div>', "div", "title"),
+    ('<input value=" VBScript:msgbox(1)">', "input", "value"),
+])
+def test_script_bearing_values_are_dropped(markup, tag, attr):
+    """A data:text/html link (or any attribute holding a javascript:/vbscript:
+    value) from LLM markup was copied into the saved GUI and its export."""
+    node = next(n for n in _iter({"components": html_to_components(markup)}) if n.get("tagName") == tag)
+    assert attr not in node.get("attributes", {})
+
+
+def test_image_data_uris_survive():
+    img = _first(html_to_components('<img src="data:image/svg+xml;base64,PHN2Zz4=">'))
+    assert img["attributes"]["src"] == "data:image/svg+xml;base64,PHN2Zz4="
+    a = _first(html_to_components('<a href="data:image/png;base64,AAAA">logo</a>'))
+    assert a["attributes"]["href"] == "data:image/png;base64,AAAA"
+
+
 # ---------------------------------------------------------------------------
 # Widget-spoof guard
 # ---------------------------------------------------------------------------

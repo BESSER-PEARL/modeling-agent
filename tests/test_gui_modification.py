@@ -6,8 +6,8 @@ Covers the bug where modifying an existing GUI always failed with
 rejected, breaking every ``generate_modification`` call.
 
 These tests exercise:
-- the deterministic fast-paths (rename page/section, recolor, reorder) which
-  apply without any LLM call,
+- simple edits (rename page/section, recolor, reorder) applied from the
+  LLM's batch, never from the user's wording,
 - LLM-spec application via ``_apply_modification_spec``,
 - the safety guarantee that a failed modification never empties the model.
 """
@@ -129,82 +129,92 @@ class TestSchemaStrictSafe:
 
 
 # ---------------------------------------------------------------------------
-# Deterministic fast-paths (no LLM)
+# Simple edits go through the batch spec, never through the user's wording
 # ---------------------------------------------------------------------------
 
 
-class TestDeterministicModify:
-    def test_rename_page_multiword(self, handler, model):
-        # The exact failing request.
-        res = handler._try_deterministic_modify(
-            model, "Rename Page Management to Page Management Test", _page_names(model)
+def _batch(*operations):
+    class _Parsed:
+        def model_dump(self):
+            return {"operations": list(operations)}
+
+    return lambda *a, **k: _Parsed()
+
+
+class TestEditsGoThroughTheBatch:
+    def test_compound_rename_applies_every_edit(self, handler, model):
+        """'rename Home to Overview and make the hero red' once renamed the page
+        to 'Overview and make the hero red' and never recolored the hero."""
+        request = "rename Home to Overview and make the hero red"
+        handler.predict_structured = _batch(
+            {"operation": "rename_page", "pageName": "Home", "newPageName": "Overview"},
+            {"operation": "recolor_section", "pageName": "Overview",
+             "sectionTitle": "Home Hero", "color": "red"},
         )
-        assert res is not None
-        applied, message = res
-        assert "Page Management Test" in _page_names(applied)
-        assert "Page Management" not in _page_names(applied)
+        result = handler.generate_modification(
+            request, copy.deepcopy(model), raw_request=request, class_metadata=None,
+        )
+        assert _page_names(result["model"]) == ["Page Management", "Overview"]
+        wrapper = _ensure_page_wrapper(result["model"]["pages"][1])
+        hero = next(c for _pl, _i, c in _iter_section_components(wrapper)
+                    if _section_label(c) == "Home Hero")
+        assert hero["style"]["background-color"] == "#e74c3c"
+
+    def test_negated_rename_is_not_applied_from_the_wording(self, handler, model):
+        """"Please don't rename Home to Start" once renamed the page."""
+        request = "Please don't rename Home to Start"
+        handler.predict_structured = _batch(
+            {"operation": "recolor_page", "pageName": "Home", "color": None},
+        )
+        result = handler.generate_modification(
+            request, copy.deepcopy(model), raw_request=request, class_metadata=None,
+        )
+        assert _page_names(result["model"]) == ["Page Management", "Home"]
+
+
+class TestSimpleEditSpecs:
+    def test_rename_page_multiword(self, handler, model):
+        spec = {"operation": "rename_page", "pageName": "Page Management",
+                "newPageName": "Page Management Test"}
+        applied, message = handler._apply_modification_spec(model, spec, _page_names(model), None)
+        assert _page_names(applied) == ["Page Management Test", "Home"]
         assert "renamed" in message.lower()
 
-    def test_recolor_whole_gui(self, handler, model):
-        # "change the GUI color to red".
-        res = handler._try_deterministic_modify(
-            model, "could you change the GUI color to red?", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+    def test_recolor_page(self, handler, model):
+        spec = {"operation": "recolor_page", "pageName": "Home", "color": "red"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         assert _page_bg(applied) == "#e74c3c"
 
     def test_recolor_specific_section(self, handler, model):
-        res = handler._try_deterministic_modify(
-            model, "change the hero color to blue", _page_names(model)
-        )
-        assert res is not None
-        applied, message = res
-        assert "hero" in message.lower()
-        # Hero section now has a solid background-color, gradient removed.
+        spec = {"operation": "recolor_section", "pageName": "Page Management",
+                "sectionTitle": "Welcome", "color": "blue"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         wrapper = _ensure_page_wrapper(applied["pages"][0])
         hero = next(
             c
             for _pl, _i, c in _iter_section_components(wrapper)
             if "assistant-hero" in c.get("attributes", {}).get("class", "")
         )
+        # Solid background-color, gradient removed.
         assert hero["style"].get("background-color") == "#2563eb"
         assert "background" not in hero["style"]
 
     def test_reorder_section_to_top(self, handler, model):
-        # Align the "Recent edits" card.
         before = _section_labels(model, "Page Management")
         assert before.index("Other card") < before.index("Recent edits")
-        res = handler._try_deterministic_modify(
-            model, "move the Recent edits card to the top", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+        spec = {"operation": "reorder_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits", "position": "top"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         after = _section_labels(applied, "Page Management")
         assert after.index("Recent edits") < after.index("Other card")
 
     def test_rename_section(self, handler, model):
-        res = handler._try_deterministic_modify(
-            model, "rename Recent edits to Latest changes", _page_names(model)
-        )
-        assert res is not None
-        applied, _ = res
+        spec = {"operation": "rename_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits", "newSectionTitle": "Latest changes"}
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
         labels = _section_labels(applied, "Page Management")
         assert "Latest changes" in labels
         assert "Recent edits" not in labels
-
-    @pytest.mark.parametrize(
-        "request_text",
-        [
-            "please make the dashboard fancier somehow",
-            "add a table of users",
-            "make the page more modern",
-        ],
-    )
-    def test_open_ended_requests_fall_through_to_llm(self, handler, model, request_text):
-        # These must NOT be misread as a deterministic recolor/rename.
-        res = handler._try_deterministic_modify(model, request_text, _page_names(model))
-        assert res is None
 
 
 # ---------------------------------------------------------------------------
@@ -257,8 +267,6 @@ class TestModificationSafety:
         handler.predict_structured = boom
         original_labels = _section_labels(model, "Page Management")
 
-        # An open-ended request that the deterministic path won't handle, so
-        # it reaches the (now failing) LLM path.
         result = handler.generate_modification(
             "please make the dashboard fancier somehow",
             copy.deepcopy(model),
@@ -297,3 +305,230 @@ class TestModificationSafety:
         labels = _section_labels(result["model"], "Page Management")
         assert "Latest" in labels
         assert "Recent edits" not in labels
+
+
+# ---------------------------------------------------------------------------
+# A GUI saved by the editor: GrapesJS moves ``attributes.class`` to ``classes``
+# ---------------------------------------------------------------------------
+
+
+def _as_editor_saved(node, as_objects=False):
+    """Move every ``attributes.class`` into ``classes``, as GrapesJS ``toJSON`` does."""
+    if isinstance(node, dict):
+        attrs = node.get("attributes")
+        if isinstance(attrs, dict) and "class" in attrs:
+            names = str(attrs.pop("class")).split()
+            node["classes"] = [{"name": n, "active": False} for n in names] if as_objects else names
+            as_objects = not as_objects
+        for value in node.values():
+            _as_editor_saved(value, as_objects)
+    elif isinstance(node, list):
+        for value in node:
+            _as_editor_saved(value, as_objects)
+    return node
+
+
+class TestEditorSavedModel:
+    def test_outline_matches_the_agent_shape(self, handler, model):
+        """The editor-saved outline treated the whole <main> as one section
+        labelled by its first heading."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        assert _section_labels(saved, "Page Management") == _section_labels(model, "Page Management")
+
+    def test_remove_section_removes_only_that_section(self, handler, model):
+        """remove_section once removed the whole <main>, taking every card with it."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "remove_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits"}
+        applied, _ = handler._apply_modification_spec(saved, spec, _page_names(saved), None)
+        labels = _section_labels(model, "Page Management")
+        labels.remove("Recent edits")
+        assert _section_labels(applied, "Page Management") == labels
+
+    def test_unknown_section_removes_nothing(self, handler, model):
+        """'remove the FAQ section' (no such section) once deleted the nav header,
+        whose fallback label 'section' is contained in the query."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "remove_section", "pageName": "Page Management",
+                "sectionTitle": "the FAQ section"}
+        applied, message = handler._apply_modification_spec(
+            copy.deepcopy(saved), spec, _page_names(saved), None,
+        )
+        assert applied == saved
+        assert "unchanged" in message.lower()
+
+    def test_added_page_gets_the_sibling_nav_header(self, handler, model):
+        """A page added to an editor-saved GUI got no nav header: the sibling
+        header was looked up by ``attributes.class`` only."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        handler.predict_structured = _batch(
+            {"operation": "add_page", "pageName": "Reports", "newPageName": "Reports"},
+        )
+        result = handler.generate_modification(
+            "add a reports page", saved, raw_request="add a reports page", class_metadata=None,
+        )
+        reports = _ensure_page_wrapper(result["model"]["pages"][-1])
+        assert reports["components"] and reports["components"][0].get("tagName") == "nav"
+
+
+# ---------------------------------------------------------------------------
+# Section edits stay on the named page and prefer the exact heading
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def orders_model(handler) -> dict:
+    names = ["Home", "Users"]
+
+    def page(name, sections):
+        return handler._parse_page_spec(
+            {"name": name, "sections": sections}, None, all_page_names=names, project_name="App",
+        )
+
+    return {
+        "pages": [
+            page("Home", [
+                {"type": "hero", "title": "Home hero", "body": "h", "ctaLabel": "Go"},
+                {"type": "content", "title": "Recent orders", "body": "a"},
+                {"type": "content", "title": "Orders", "body": "b"},
+            ]),
+            page("Users", [
+                {"type": "hero", "title": "Users hero", "body": "u", "ctaLabel": "Go"},
+                {"type": "content", "title": "Profile", "body": "p"},
+                {"type": "content", "title": "Settings", "body": "s"},
+                {"type": "content", "title": "Recent orders", "body": "c"},
+            ]),
+        ],
+        "styles": [], "assets": [], "symbols": [], "version": "0.21.13",
+    }
+
+
+def _hero_bg(m, page_name):
+    page = next(p for p in m["pages"] if p["name"] == page_name)
+    wrapper = _ensure_page_wrapper(page)
+    hero = next(c for _pl, _i, c in _iter_section_components(wrapper) if _section_label(c).endswith("hero"))
+    return (hero.get("style") or {}).get("background-color")
+
+
+class TestSectionOpsOnTheNamedPage:
+    def test_remove_section_stays_on_the_named_page(self, handler, orders_model):
+        """Removing 'Recent orders' from Users once deleted Home's 'Orders' card
+        and left the Users section in place."""
+        spec = {"operation": "remove_section", "pageName": "Users", "sectionTitle": "Recent orders"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert "Recent orders" not in _section_labels(applied, "Users")
+        assert "Orders" in _section_labels(applied, "Home")
+        assert "Recent orders" in _section_labels(applied, "Home")
+
+    def test_exact_heading_wins_over_a_substring(self, handler, orders_model):
+        """'Orders' matched 'Recent orders' first, because the query is contained in it."""
+        spec = {"operation": "remove_section", "pageName": "Home", "sectionTitle": "Orders"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Home")[-2:] == ["Home hero", "Recent orders"]
+
+    def test_recolor_section_stays_on_the_named_page(self, handler, orders_model):
+        """'Make the hero on Users red' recolored every page's hero."""
+        spec = {"operation": "recolor_section", "pageName": "Users", "sectionTitle": "hero", "color": "red"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _hero_bg(applied, "Users") == "#e74c3c"
+        assert _hero_bg(applied, "Home") is None
+
+    def test_reorder_up_moves_one_step(self, handler, orders_model):
+        """'Move Recent orders up' sent the section to the very top."""
+        spec = {"operation": "reorder_section", "pageName": "Users", "sectionTitle": "Recent orders",
+                "position": "up"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Users")[-3:] == ["Profile", "Recent orders", "Settings"]
+
+    def test_unknown_page_name_searches_every_page(self, handler, orders_model):
+        spec = {"operation": "rename_section", "pageName": "Nowhere", "sectionTitle": "Profile",
+                "newSectionTitle": "Account"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert "Account" in _section_labels(applied, "Users")
+
+
+# ---------------------------------------------------------------------------
+# Appended sections land in the page's centred <main>, new pages wear the theme
+# ---------------------------------------------------------------------------
+
+
+def _top_level(m, page_name):
+    page = next(p for p in m["pages"] if p["name"] == page_name)
+    return _ensure_page_wrapper(page)["components"]
+
+
+class TestAppendPlacement:
+    def test_append_section_lands_inside_main(self, handler, model):
+        """'Add an FAQ section' once put the FAQ below the footer, at full width."""
+        spec = {"operation": "append_section", "pageName": "Page Management",
+                "section": {"html": "<section class='ds-section'><h2>FAQ</h2><p>Q</p></section>"}}
+        footer = _top_level(model, "Page Management")[-1]
+        applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
+        top = _top_level(applied, "Page Management")
+        assert top[-1] is footer
+        main = [c for c in top if c.get("tagName") == "main"][-1]
+        assert _section_label(main["components"][-1]) == "FAQ"
+
+    def test_append_on_an_editor_saved_page_lands_inside_main(self, handler, model):
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "append_section", "pageName": "Page Management",
+                "section": {"html": "<section class='ds-section'><h2>FAQ</h2><p>Q</p></section>"}}
+        applied, _ = handler._apply_modification_spec(saved, spec, _page_names(saved), None)
+        main = [c for c in _top_level(applied, "Page Management") if c.get("tagName") == "main"][-1]
+        assert _section_label(main["components"][-1]) == "FAQ"
+
+    def test_added_page_wears_the_app_theme(self, handler):
+        """'Add a Reports page' once built a page on the default #f8fafc/Inter canvas
+        and left its section outside any <main>."""
+        tokens = {"palette": {"background": "#101820", "text": "#f2f2f2"}, "font": "'Lora', serif"}
+        home = handler._parse_page_spec(
+            {"name": "Home", "sections": [{"type": "content", "title": "Hi", "body": "x"}]},
+            None, all_page_names=["Home"], project_name="App", tokens=tokens,
+        )
+        m = {"pages": [home], "styles": [], "assets": [], "symbols": [], "version": "0.21.13"}
+        spec = {"operation": "add_page", "pageName": "Reports", "newPageName": "Reports",
+                "section": {"html": "<section class='ds-section'><h2>Report</h2><p>r</p></section>"}}
+        applied, _ = handler._apply_modification_spec(m, spec, ["Home"], None)
+        reports = next(p for p in applied["pages"] if p["name"] == "Reports")
+        wrapper = _ensure_page_wrapper(reports)
+        assert wrapper["style"]["background-color"] == "#101820"
+        assert wrapper["style"]["font-family"] == "'Lora', serif"
+        assert [c.get("tagName") for c in wrapper["components"]] == ["main"]
+
+
+# ---------------------------------------------------------------------------
+# The edit call sees the conversation, and its system prompt is static
+# ---------------------------------------------------------------------------
+
+
+class TestModificationCall:
+    def _capture(self, handler, model, **kwargs):
+        seen = {}
+
+        def predict(user_prompt, schema, system_prompt=None, **kw):
+            seen["user"], seen["system"] = user_prompt, system_prompt
+            return _batch({"operation": "recolor_page", "pageName": "Home", "color": "red"})()
+
+        handler.predict_structured = predict
+        handler.generate_modification("ignored", copy.deepcopy(model), class_metadata=None, **kwargs)
+        return seen
+
+    def test_edit_sees_the_earlier_turns(self, handler, model):
+        """'add the same chart to the Reports page too' reached the edit LLM
+        without the turn that added the chart."""
+        context = ("Recent conversation context:\nRecent messages (oldest first):\n"
+                   "  user: add a revenue chart to Home\n\n")
+        seen = self._capture(handler, model, raw_request="add the same chart to Reports too",
+                             conversation_context=context)
+        assert "add a revenue chart to Home" in seen["user"]
+        assert "add the same chart to Reports too" in seen["user"]
+
+    def test_system_prompt_does_not_carry_the_outline(self, handler, model):
+        """The per-request page outline led the system prompt, so its static rules
+        could never be served from the prompt cache."""
+        first = self._capture(handler, model, raw_request="make it red")
+        other = copy.deepcopy(model)
+        other["pages"][0]["name"] = "Dashboard"
+        second = self._capture(handler, other, raw_request="make it red")
+        assert first["system"] == second["system"]
+        assert "Dashboard" in second["user"]

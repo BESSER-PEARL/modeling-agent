@@ -148,12 +148,8 @@ def test_page_pass_is_a_no_op_on_a_wired_model():
 
 def test_renamed_page_keeps_its_incoming_links():
     before = _generate()
-    handler = _handler()
-    res = handler.generate_modification(
-        "rename Tasks to Task Board", copy.deepcopy(before),
-        raw_request="rename Tasks to Task Board", class_metadata=TASK_METADATA,
-    )
-    after = res["model"]
+    after = _modify(before, [{"operation": "rename_page", "pageName": "Tasks", "newPageName": "Task Board"}],
+                    "rename Tasks to Task Board")
     assert _page(after, "Task Board")["id"] == _page(before, "Tasks")["id"]
     link = _by_text(_nodes(after, "Overview"), "Open tasks")
     assert link["attributes"]["href"] == "/task-board"
@@ -396,15 +392,9 @@ def test_renaming_a_page_with_a_numbered_route_retargets_only_its_links():
     # moved the links of 'Q&A' ('/q-a') and left its own nav entry behind.
     model = _same_route_model()
     assert _nav_entries_of(model, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Q-A")]
-    by_spec = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
-                      "rename the second help page")
-    handler = _handler()
-    handler.predict_structured = None  # the request needs no LLM call
-    by_rule = handler.generate_modification(
-        "rename Q-A to Done", copy.deepcopy(model), raw_request="rename Q-A to Done", class_metadata=None,
-    )["model"]
-    for after in (by_spec, by_rule):
-        assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
+    after = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
+                    "rename the second help page")
+    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
 
 
 def test_removing_a_page_with_a_numbered_route_leaves_every_nav():

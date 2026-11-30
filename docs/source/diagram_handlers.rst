@@ -80,8 +80,8 @@ handler only writes the part that differs. An exception raised by
 error reply answers it. ``_prepare_*`` returns what ``_build_*`` needs, which
 every later hook receives as ``prepared``, or a ``ReplyNow(reply)`` to answer
 without an LLM call (the agent multi-agent guard, the class
-duplicate-association-end repair, the GUI deterministic edit). Every hook takes
-the entry point's arguments.
+duplicate-association-end repair). Every hook takes the entry point's
+arguments.
 
 .. list-table::
    :header-rows: 1
