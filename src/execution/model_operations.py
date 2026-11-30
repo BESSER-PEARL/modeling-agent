@@ -98,6 +98,14 @@ def gui_choice_actions() -> list:
     ]
 
 
+def destructive_confirm_actions() -> list:
+    """The two buttons of the destructive-edit question."""
+    return [
+        {"label": "Confirm — apply the change", "prompt": "confirm"},
+        {"label": "Cancel — keep my model", "prompt": "cancel"},
+    ]
+
+
 # The answer each button label stands for.
 _GUI_CHOICE_LABELS = {
     "basic crud pages": "auto",
@@ -547,13 +555,7 @@ def _build_destructive_modify_confirmation(
         "confirm before applying such a large change. **Confirm** to go "
         "ahead, or **cancel** to keep your model as is."
     )
-    reply_payload(session, assistant_message(
-        message,
-        suggestedActions=[
-            {"label": "Confirm — apply the change", "prompt": "confirm"},
-            {"label": "Cancel — keep my model", "prompt": "cancel"},
-        ],
-    ))
+    reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
 
 # ------------------------------------------------------------------

@@ -30,13 +30,18 @@ from common.pending_dialogs import (
     PENDING_WEBAPP_GENERATE,
 )
 from execution import execute_model_operation
-from execution.model_operations import AI_DESIGN_FAILED, gui_choice_from_label, reoffer_gui_choice
+from execution.model_operations import (
+    AI_DESIGN_FAILED,
+    destructive_confirm_actions,
+    gui_choice_from_label,
+    reoffer_gui_choice,
+)
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
     handle_pending_smart_gen_confirmation,
 )
-from protocol.actions import Action
+from protocol.actions import Action, assistant_message
 
 logger = logging.getLogger(__name__)
 
@@ -79,12 +84,7 @@ def dialog_answer_verdict(session: Session, message: str) -> Optional[dict]:
 # "delete the Author class" was being consumed as a "replace" confirmation and
 # silently wiping the model. Replace now requires explicit replace intent.
 REPLACE_KEYWORDS = [
-    'replace', 'yes', 'overwrite', 'new one', 'start fresh', 'fresh',
-    # 'confirm' is the primary affirmative answer offered by the
-    # destructive-edit guard's suggestedActions (see model_operations.py's
-    # _build_destructive_modify_confirmation) -- it also doubles as a
-    # replace synonym for the plain complete_system confirmation.
-    'confirm',
+    'replace', 'yes', 'overwrite', 'new one', 'start fresh', 'fresh', 'confirm',
 ]
 # NOTE: 'add' was removed for the same reason as 'delete'/'remove' above — it
 # is an ordinary edit verb, so a pivot like "no, just add an email attribute to
@@ -426,6 +426,9 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return False  # Let normal routing handle the new request
 
+    if pending.get('destructive_modify'):
+        return _answer_destructive_modify(session, pending, request, _uc, user_msg)
+
     # PIVOT GUARD: an edit instruction typed at the replace/keep prompt
     # ("add a Member class") can be labelled answer='keep' while the intent
     # verdict says modify_model_intent; honoring 'keep' would resume the
@@ -491,56 +494,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         )
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return False  # Let normal state body handle the new request
-
-    # ── Destructive modify-model guard ────────────────────────────────
-    # Stored by model_operations._build_destructive_modify_confirmation
-    # when a modify_model plan would delete most/all of the existing
-    # model. Unlike the file-upload precomputed path below, a non-confirm
-    # answer must NOT send the payload at all (just with a flag toggled)
-    # -- it must discard the destructive plan entirely so the model is
-    # left completely untouched.
-    if pending.get('destructive_modify'):
-        if wants_replace:
-            stored_payload = pending.get('precomputed_payload')
-            if isinstance(stored_payload, dict):
-                logger.info(
-                    "🔄 [PendingConfirm] User confirmed destructive modify_model — "
-                    "applying stored plan"
-                )
-                reply_payload(session, stored_payload)
-            else:
-                reply_message(
-                    session,
-                    "Something went wrong — the pending change is no longer available. "
-                    "Please try again.",
-                )
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-
-            # If this destructive op was one step of a larger multi-op plan
-            # (see execution/planning.py, which stashes 'remaining_operations'
-            # onto ANY pending dict under this same session key), resume the
-            # rest now that the user has confirmed. Mirrors the replace/keep/
-            # new-tab branches below.
-            remaining_ops = pending.get('remaining_operations')
-            if isinstance(remaining_ops, list) and remaining_ops:
-                stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
-                stored_message = pending.get('original_message', request.message)
-                working_request = replace(request, message=stored_message)
-                logger.info(
-                    f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
-                    "after destructive-modify confirmation"
-                )
-                _resume_remaining_ops(
-                    session, remaining_ops, working_request,
-                    stored_diagram_type, 'modify_model', stored_message, pending,
-                )
-        else:
-            logger.info(
-                "[PendingConfirm] User declined destructive modify_model — discarding plan"
-            )
-            reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-        return True
 
     # --- User answered: execute the stored creation -----------------------
 
@@ -653,6 +606,82 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         )
 
     return True
+
+
+# The replies that apply a destructive edit: the Confirm button (it sends
+# "confirm") or a bare yes of at most two words. Anything longer may hide a
+# refusal the classifier misread, so it is asked again once.
+_DESTRUCTIVE_AFFIRMATIVES = {"yes", "ok", "confirm", "oui", "ja", "sí", "si", "sim"}
+_DESTRUCTIVE_REASKED = "reasked"
+
+
+def _is_bare_affirmative(message: str) -> bool:
+    words = _normalize_flow_token(message).split()
+    return 0 < len(words) <= 2 and all(w in _DESTRUCTIVE_AFFIRMATIVES for w in words)
+
+
+def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
+    """Answer the question stored by model_operations._build_destructive_modify_confirmation
+    ("that change would remove most of your model"): apply the stored payload,
+    ask again with the buttons, or discard it so the model stays untouched."""
+    if _no_verdict(uc):
+        wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
+    else:
+        wants_cancel = (getattr(uc, "pending_flow_action", None) == "answer"
+                        and getattr(uc, "pending_flow_answer", None) == "cancel")
+
+    if not wants_cancel and _is_bare_affirmative(user_msg):
+        stored_payload = pending.get('precomputed_payload')
+        if isinstance(stored_payload, dict):
+            logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
+            reply_payload(session, stored_payload)
+        else:
+            reply_message(
+                session,
+                "Something went wrong — the pending change is no longer available. "
+                "Please try again.",
+            )
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+
+        # One step of a larger plan (execution/planning.py stashes
+        # 'remaining_operations' on the pending dict): resume the rest.
+        remaining_ops = pending.get('remaining_operations')
+        if isinstance(remaining_ops, list) and remaining_ops:
+            stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
+            stored_message = pending.get('original_message', request.message)
+            working_request = replace(request, message=stored_message)
+            logger.info(
+                f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
+                "after destructive-modify confirmation"
+            )
+            _resume_remaining_ops(
+                session, remaining_ops, working_request,
+                stored_diagram_type, 'modify_model', stored_message, pending,
+            )
+        return True
+
+    if not wants_cancel and not pending.get(_DESTRUCTIVE_REASKED):
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
+        reply_payload(session, assistant_message(
+            "This change removes most of your model, so I apply it only on a clear yes. "
+            "**Confirm** to go ahead, or **cancel** to keep your model as is.",
+            suggestedActions=destructive_confirm_actions(),
+        ))
+        return True
+
+    logger.info("[PendingConfirm] User declined destructive modify_model — discarding plan")
+    reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    return True
+
+
+def _no_verdict(uc: Any) -> bool:
+    """True when the classifier gave no verdict on this message: none was
+    cached, or its call failed (the error fallback)."""
+    return uc is None or (
+        getattr(uc, "intent", None) == "fallback_intent"
+        and (getattr(uc, "reason", None) or "").startswith("[classifier-error]")
+    )
 
 
 def _resume_remaining_ops(

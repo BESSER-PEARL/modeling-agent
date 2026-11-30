@@ -393,8 +393,6 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                         "This modification would delete most or all of the "
                         "existing model — do you want to proceed?"
                     ),
-                    # 'confirm' maps to proceeding; 'replace' tolerated as a
-                    # synonym by the handler.
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
