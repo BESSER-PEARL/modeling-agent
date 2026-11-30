@@ -97,6 +97,76 @@ def test_bpmn_validation_connects_orphaned_task_falls_back_to_previous_node():
     assert new_flow["source"] == "a"
 
 
+def test_bpmn_validation_does_not_join_two_pools_end_to_start():
+    """A customer/shop collaboration came back with a sequence flow from the
+    customer's end event into the shop's start event."""
+    from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+    spec = BPMNDiagramHandler(None)._validate_and_refine({
+        "nodes": [
+            {"id": "s1", "name": "Need Item", "type": "startEvent", "poolId": "customer"},
+            {"id": "t1", "name": "Place Order", "type": "task", "poolId": "customer"},
+            {"id": "e1", "name": "Ordered", "type": "endEvent", "poolId": "customer"},
+            {"id": "s2", "name": "Order Received", "type": "startEvent", "poolId": "shop"},
+            {"id": "t2", "name": "Ship", "type": "task", "poolId": "shop"},
+            {"id": "e2", "name": "Shipped", "type": "endEvent", "poolId": "shop"},
+        ],
+        "flows": [
+            {"source": "s1", "target": "t1", "name": ""},
+            {"source": "t1", "target": "e1", "name": ""},
+            {"source": "s2", "target": "t2", "name": ""},
+            {"source": "t2", "target": "e2", "name": ""},
+        ],
+        "pools": [{"id": "customer", "name": "Customer", "lanes": []}, {"id": "shop", "name": "Shop", "lanes": []}],
+    })
+    assert "s2" not in {f["target"] for f in spec["flows"]}
+
+
+def test_bpmn_validation_never_adds_a_flow_out_of_an_end_event():
+    """A node listed after the end event got a flow from the end event, so the
+    process continued after it ended."""
+    from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+    spec = BPMNDiagramHandler(None)._validate_and_refine({
+        "nodes": [
+            {"id": "start", "name": "Start", "type": "startEvent"},
+            {"id": "a", "name": "Do A", "type": "task"},
+            {"id": "end", "name": "End", "type": "endEvent"},
+            {"id": "notify", "name": "Notify", "type": "task"},
+        ],
+        "flows": [
+            {"source": "start", "target": "a", "name": ""},
+            {"source": "a", "target": "end", "name": ""},
+            {"source": "notify", "target": "end", "name": ""},
+        ],
+    })
+    assert "end" not in {f["source"] for f in spec["flows"]}
+
+
+def test_bpmn_validation_does_not_turn_a_join_gateway_into_a_fork():
+    """A parallel join (two incoming, one outgoing) was picked as the source of an
+    orphaned end event, which turned the join into a fork."""
+    from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+    spec = BPMNDiagramHandler(None)._validate_and_refine({
+        "nodes": [
+            {"id": "start", "name": "Start", "type": "startEvent"},
+            {"id": "g1", "name": "Split", "type": "gateway", "gatewayType": "parallel"},
+            {"id": "a", "name": "Pack", "type": "task"},
+            {"id": "b", "name": "Invoice", "type": "task"},
+            {"id": "g2", "name": "Join", "type": "gateway", "gatewayType": "parallel"},
+            {"id": "done", "name": "Done", "type": "endEvent"},
+            {"id": "cancelled", "name": "Cancelled", "type": "endEvent"},
+        ],
+        "flows": [
+            {"source": "start", "target": "g1", "name": ""},
+            {"source": "g1", "target": "a", "name": ""},
+            {"source": "g1", "target": "b", "name": ""},
+            {"source": "a", "target": "g2", "name": ""},
+            {"source": "b", "target": "g2", "name": ""},
+            {"source": "g2", "target": "done", "name": ""},
+        ],
+    })
+    assert [f["target"] for f in spec["flows"] if f["source"] == "g2"] == ["done"]
+
+
 def test_bpmn_validation_drops_dangling_pool_ref():
     from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
     spec = BPMNDiagramHandler(None)._validate_and_refine({

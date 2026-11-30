@@ -140,8 +140,9 @@ class StateMachineHandler(BaseDiagramHandler):
         - Drops transitions whose source/target names don't exist (they would
           otherwise materialize as phantom states during layout).
         - Adds a missing initial / final state and wires it into the flow.
-        - Connects orphan regular states (no incoming/outgoing transition) into
-          the happy path so every state is reachable.
+
+        A state with no transition is left as is: where it belongs is a guess,
+        so the reply names it instead.
         """
         states = spec.get("states", [])
         transitions = spec.get("transitions", [])
@@ -222,48 +223,6 @@ class StateMachineHandler(BaseDiagramHandler):
                     "effect": "",
                 })
             logger.info("[StateMachine] Validation: added missing final state")
-
-        # Connect orphan regular states into the flow. An orphan has no
-        # incoming AND no outgoing transition, so it floats disconnected.
-        # Wire them into the happy path (initial -> orphan -> final) so the
-        # diagram stays connected.
-        sources = {t.get("source") for t in transitions}
-        targets = {t.get("target") for t in transitions}
-        initial_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "initial"), None,
-        )
-        final_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "final"), None,
-        )
-        for s in states:
-            if s.get("stateType", "regular") != "regular":
-                continue
-            name = s.get("stateName", "")
-            if not name or name in sources or name in targets:
-                continue
-            if initial_state and initial_state != name:
-                transitions.append({
-                    "source": initial_state,
-                    "target": name,
-                    "trigger": "",
-                    "guard": "",
-                    "effect": "",
-                })
-                sources.add(initial_state)
-                targets.add(name)
-            if final_state and final_state != name:
-                transitions.append({
-                    "source": name,
-                    "target": final_state,
-                    "trigger": "",
-                    "guard": "",
-                    "effect": "",
-                })
-                sources.add(name)
-                targets.add(final_state)
-            logger.info(
-                "[StateMachine] Validation: connected orphan state %r into the flow", name,
-            )
 
         spec["states"] = states
         spec["transitions"] = transitions
@@ -373,6 +332,18 @@ class StateMachineHandler(BaseDiagramHandler):
         if transitions:
             msg += f", connected by {len(transitions)} transition(s)"
         msg += ". Feel free to ask me to add or modify states and transitions!"
+        connected = {t.get("source") for t in transitions} | {t.get("target") for t in transitions}
+        orphans = [
+            st.get("stateName") for st in states
+            if st.get("stateType", "regular") == "regular" and st.get("stateName") not in connected
+        ]
+        if orphans:
+            names = ", ".join(f"**{n}**" for n in orphans)
+            one = len(orphans) == 1
+            msg += (
+                f"\n\nNote: {names} {'isn' if one else 'aren'}'t connected to any transition yet. "
+                f"Tell me which state leads into {'it' if one else 'them'} and I'll wire {'it' if one else 'them'} up."
+            )
         return msg
 
     # ------------------------------------------------------------------
