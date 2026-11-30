@@ -95,7 +95,7 @@ class _CannedLLM:
     def __init__(self, response):
         self.response = response
 
-    def predict(self, prompt):
+    def predict(self, prompt, **kwargs):
         return self.response
 
 

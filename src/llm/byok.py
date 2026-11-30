@@ -49,7 +49,7 @@ from common.agent_config import (
     LLM_MAX_TOKENS_LARGE,
     LLM_TEMPERATURE,
 )
-from common.errors import is_key_rejection, non_recoverable_cause, ran_on_server_key
+from common.errors import OutputTruncated, is_key_rejection, non_recoverable_cause, ran_on_server_key
 from common.settings import AgentSettings
 from llm.model_config import (
     MODEL_CLASSIFIER,
@@ -486,6 +486,8 @@ class BYOKClient:
             return ""
         from common.errors import raise_if_openai_refusal
         raise_if_openai_refusal(completion.choices[0])
+        if json_mode and getattr(completion.choices[0], "finish_reason", None) == "length":
+            raise OutputTruncated(f"JSON reply truncated at max_tokens={max_tokens} ({model})")
         return completion.choices[0].message.content or ""
 
     def _anthropic_call(
@@ -525,6 +527,8 @@ class BYOKClient:
         self._track_anthropic(getattr(message, "usage", None), model)
         from common.errors import raise_if_anthropic_refusal
         raise_if_anthropic_refusal(message)
+        if json_mode and getattr(message, "stop_reason", None) == "max_tokens":
+            raise OutputTruncated(f"JSON reply truncated at max_tokens={max_tokens} ({model})")
         text = "".join(
             getattr(block, "text", "")
             for block in getattr(message, "content", []) or []

@@ -88,3 +88,105 @@ def test_repeated_truncation_fails_fast_with_cause():
     assert len(llm.requests) == 2
     # The cause stays attached so complete-system generation skips its fallback.
     assert isinstance(non_recoverable_cause(info.value), openai.LengthFinishReasonError)
+
+
+# ---------------------------------------------------------------------------
+# A key without Structured Outputs: the JSON-mode fallback
+# ---------------------------------------------------------------------------
+# An Anthropic or Mistral user's diagram hit the token cap: the cut-off JSON
+# failed validation as "malformed", and the concise retry an OpenAI user gets
+# never ran.
+
+_CUT_OFF = '{"name": "Bo'
+
+
+def _anthropic_reply(text, stop_reason):
+    usage = SimpleNamespace(input_tokens=1000, output_tokens=4000,
+                            cache_read_input_tokens=0, cache_creation_input_tokens=0)
+    return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)],
+                           usage=usage, stop_reason=stop_reason)
+
+
+def _openai_reply(text, finish_reason):
+    message = SimpleNamespace(content=text, refusal=None)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)],
+        usage=CompletionUsage(prompt_tokens=1000, completion_tokens=4000, total_tokens=5000),
+    )
+
+
+@pytest.fixture
+def byok_replies(monkeypatch):
+    """Activate a user's key whose provider answers with the queued replies."""
+    import anthropic
+
+    from llm import byok
+
+    requests, tokens = [], []
+
+    def _activate(provider, replies):
+        replies = list(replies)
+
+        def create(**kwargs):
+            requests.append(kwargs)
+            return replies.pop(0)
+
+        completions = SimpleNamespace(create=create)
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **_: SimpleNamespace(
+            messages=SimpleNamespace(create=create)))
+        monkeypatch.setattr(openai, "OpenAI", lambda **_: SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)))
+        tokens.append(byok.set_current(provider, "user-key"))
+        return requests
+
+    yield _activate
+    for token in reversed(tokens):
+        byok.reset_current(token)
+
+
+def _user_text(request):
+    content = request["messages"][-1]["content"]
+    return content if isinstance(content, str) else content[0]["text"]
+
+
+@pytest.mark.parametrize("provider, cut_off, ok", [
+    ("anthropic", _anthropic_reply(_CUT_OFF, "max_tokens"), _anthropic_reply('{"name": "Book"}', "end_turn")),
+    ("mistral", _openai_reply(_CUT_OFF, "length"), _openai_reply('{"name": "Book"}', "stop")),
+])
+def test_fallback_truncation_retries_with_concise_instruction(_isolated, byok_replies, provider, cut_off, ok):
+    requests = byok_replies(provider, [cut_off, ok])
+    handler = ClassDiagramHandler(SimpleNamespace(name="gpt-4o-mini", client=None))
+
+    result = handler.predict_structured("Create a Book class", _Spec, model="gpt-4o-mini")
+
+    assert result.name == "Book"
+    assert len(requests) == 2
+    assert "Be CONCISE" not in _user_text(requests[0])
+    assert "Be CONCISE" in _user_text(requests[1])
+    assert _isolated.summary()["call_count"] == 2
+
+
+def test_fallback_repeated_truncation_says_it_was_cut_off(_isolated, byok_replies):
+    from common.errors import partial_result_reason
+
+    requests = byok_replies("anthropic", [_anthropic_reply(_CUT_OFF, "max_tokens")] * 3)
+    handler = ClassDiagramHandler(SimpleNamespace(name="gpt-4o-mini", client=None))
+
+    with pytest.raises(LLMPredictionError) as info:
+        handler.predict_structured("Create a Book class", _Spec, model="gpt-4o-mini")
+
+    assert len(requests) == 2
+    assert "cut off" in partial_result_reason(info.value)
+
+
+def test_free_text_reply_at_the_cap_is_still_returned(_isolated, byok_replies):
+    # A reasoning pass or chat answer cut short is still usable text.
+    from llm.provider import LLMProvider
+
+    byok_replies("anthropic", [_anthropic_reply("A long design rationale", "max_tokens")])
+
+    text = LLMProvider(SimpleNamespace(name="gpt-4o-mini", client=None)).complete(
+        "Plan it", model="gpt-4o-mini",
+    )
+
+    assert text == "A long design rationale"

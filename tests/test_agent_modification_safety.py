@@ -35,7 +35,7 @@ class _FakeLLM:
         self._i = 0
         self.name = "fake-model"
 
-    def predict(self, prompt):
+    def predict(self, prompt, **kwargs):
         r = self.responses[self._i % len(self.responses)]
         self._i += 1
         return r
@@ -302,7 +302,7 @@ def test_modification_uses_shared_prompt_with_safety_rules():
     seen = []
 
     class _RecordingLLM(_FakeLLM):
-        def predict(self, prompt):
+        def predict(self, prompt, **kwargs):
             seen.append(prompt)
             return super().predict(prompt)
 

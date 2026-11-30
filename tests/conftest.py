@@ -79,7 +79,7 @@ class FakeLLM:
         self._call_index = 0
         self.call_log: list[str] = []
 
-    def predict(self, prompt: str) -> str:
+    def predict(self, prompt: str, **kwargs) -> str:
         self.call_log.append(prompt)
         result = self.responses[self._call_index % len(self.responses)]
         self._call_index += 1

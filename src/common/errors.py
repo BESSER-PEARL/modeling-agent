@@ -15,6 +15,12 @@ class LLMPredictionError(Exception):
     pass
 
 
+class OutputTruncated(LLMPredictionError):
+    """A structured or JSON-mode reply hit the completion cap (the call is
+    still billed). From ``parse()`` the SDK's ``LengthFinishReasonError`` is
+    the ``__cause__``."""
+
+
 class ModelRefusal(LLMPredictionError):
     """The model declined the request (safety refusal or content filter).
 

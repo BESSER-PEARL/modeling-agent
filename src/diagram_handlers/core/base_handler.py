@@ -120,6 +120,13 @@ MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 # ---------------------------------------------------------------------------
 _ERROR_RECOVERY = _RECOVERY_HINTS
 
+# Appended to the request when a structured reply was cut off at the token cap.
+_CONCISE_RETRY_NOTE = (
+    "\n\nIMPORTANT: Your previous response was too long and was "
+    "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
+    "the schema — no extra fields, no elaboration, no unnecessary data."
+)
+
 
 def _raise_if_user_key_at_fault(error: Exception) -> None:
     """A refused or limited user key is no case for "please rephrase" or a fallback
@@ -962,20 +969,21 @@ class BaseDiagramHandler(ABC):
 
     def _predict_raw(
         self, prompt: str, model: Optional[str] = None, *, max_tokens: Optional[int] = None,
-        images: Sequence[str] = (), system: Optional[str] = None,
+        images: Sequence[str] = (), system: Optional[str] = None, json_mode: bool = False,
     ) -> str:
-        """Single free-text LLM call honoring a per-call model override
-        (see ``model_config``) on the user's key when one is active.
+        """Single free-text (or JSON-mode) LLM call honoring a per-call model
+        override (see ``model_config``) on the user's key when one is active.
         ``images`` (data URLs) go with the prompt; ``system`` is a static prefix."""
         return self.llm_provider.complete(
             prompt, model=model, temperature=LLM_TEMPERATURE, max_tokens=max_tokens,
-            images=images, system=system,
+            images=images, system=system, json_mode=json_mode,
         )
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
         self, prompt: str, max_retries: int = 1, *, model: Optional[str] = None,
         max_tokens: Optional[int] = None, images: Sequence[str] = (), system: Optional[str] = None,
+        json_mode: bool = False,
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -991,6 +999,8 @@ class BaseDiagramHandler(ABC):
             model: Optional per-call model override (see ``model_config``).
             images: Optional image data URLs sent with the prompt.
             system: Optional static instruction prefix (cached on an Anthropic key).
+            json_mode: Ask for a JSON object; a reply cut off at the token cap
+                raises ``OutputTruncated``.
 
         Returns:
             Non-empty string response.
@@ -1024,7 +1034,7 @@ class BaseDiagramHandler(ABC):
                 )
                 response = self._predict_raw(
                     effective_prompt, model=model, max_tokens=max_tokens, images=images,
-                    system=system,
+                    system=system, json_mode=json_mode,
                 )
 
                 if response and response.strip():
@@ -1177,11 +1187,7 @@ class BaseDiagramHandler(ABC):
                         if msg.get("role") == "user":
                             # With images the content is a part list, text first.
                             part, key = (msg["content"][0], "text") if images else (msg, "content")
-                            part[key] += (
-                                "\n\nIMPORTANT: Your previous response was too long and was "
-                                "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
-                                "the schema — no extra fields, no elaboration, no unnecessary data."
-                            )
+                            part[key] += _CONCISE_RETRY_NOTE
                             break
 
             try:
@@ -1278,10 +1284,20 @@ class BaseDiagramHandler(ABC):
             "this schema. No markdown, no explanation."
         ).strip()
 
-        response = self.predict_with_retry(
-            prompt, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
-            system=system,
-        )
+        def _predict(request: str) -> str:
+            return self.predict_with_retry(
+                request, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
+                system=system, json_mode=True,
+            )
+
+        try:
+            response = _predict(prompt)
+        except OutputTruncated:
+            logger.warning(
+                f"⚠️ [{self.get_diagram_type()}] JSON response TRUNCATED; "
+                "retrying once with a concise instruction"
+            )
+            response = _predict(prompt + _CONCISE_RETRY_NOTE)
         json_text = self.clean_json_response(response)
 
         try:

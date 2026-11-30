@@ -41,7 +41,12 @@ from common.agent_config import (
     LLM_TEMPERATURE,
     LLM_TEXT_TEMPERATURE,
 )
-from common.errors import ImagesNotSupported, LLMPredictionError, raise_if_openai_refusal
+from common.errors import (
+    ImagesNotSupported,
+    LLMPredictionError,
+    OutputTruncated,
+    raise_if_openai_refusal,
+)
 from llm import byok, tracking
 from llm.byok_config import current_byok, get_current
 from llm.model_config import (
@@ -59,11 +64,6 @@ logger = logging.getLogger(__name__)
 # Vision replies are whole diagram specs.
 _VISION_MAX_TOKENS = 8192
 _VISION_TEMPERATURE = 0.1
-
-
-class OutputTruncated(LLMPredictionError):
-    """A structured reply hit the completion cap (the call is still billed).
-    The SDK's ``LengthFinishReasonError`` is the ``__cause__``."""
 
 
 def _json_params(model: str) -> Dict[str, Any]:
@@ -149,12 +149,15 @@ class LLMProvider:
             logger.debug(f"Token tracking failed (best-effort): {exc}")
 
     def _create(self, client: Any, kwargs: Dict[str, Any]) -> str:
-        """One ``chat.completions.create`` call: track, check refusal, return the text."""
+        """One ``chat.completions.create`` call: track, check refusal, return the text.
+        Raises ``OutputTruncated`` when a JSON-mode reply stopped at the token cap."""
         completion = client.chat.completions.create(**kwargs)
         self._record(getattr(completion, "usage", None), kwargs["model"])
         if not completion.choices:
             return ""
         raise_if_openai_refusal(completion.choices[0])
+        if "response_format" in kwargs and getattr(completion.choices[0], "finish_reason", None) == "length":
+            raise OutputTruncated(f"JSON reply truncated at the completion cap ({kwargs['model']})")
         return completion.choices[0].message.content or ""
 
     # ------------------------------------------------------------------
