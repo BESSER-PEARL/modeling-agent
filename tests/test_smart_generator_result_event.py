@@ -25,7 +25,9 @@ for _name in ("protocol", "protocol.types"):
 
 # codegen.generation_handler imports ``baf.core.session`` at module
 # level; stub it so the test runs without the BAF stack installed.
-if "baf" not in sys.modules:
+try:
+    import baf.core.session  # noqa: F401
+except ImportError:
     baf = types.ModuleType("baf")
     baf_core = types.ModuleType("baf.core")
     baf_session = types.ModuleType("baf.core.session")

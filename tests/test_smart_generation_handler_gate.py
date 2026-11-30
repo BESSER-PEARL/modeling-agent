@@ -21,8 +21,11 @@ from common import pending_dialogs
 
 
 def _ensure_baf_stub():
-    if "baf.core.session" in sys.modules:
+    try:
+        import baf.core.session  # noqa: F401  # the real BAF wins; the stub stands in without it
         return
+    except ImportError:
+        pass
     baf = sys.modules.get("baf") or types.ModuleType("baf")
     baf_core = types.ModuleType("baf.core")
     baf_session = types.ModuleType("baf.core.session")
