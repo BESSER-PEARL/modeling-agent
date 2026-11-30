@@ -23,8 +23,9 @@ Design constraints baked in here:
   would break editability.
 * **Sanitised** — ``<script>``/``<style>`` dropped, ``on*`` handlers stripped,
   external URL attributes (``href``, ``src``, ``xlink:href``, ``srcset``,
-  ``poster``, ``background``) dropped, only ``data:`` URIs and ``#`` anchors
-  survive, plus in-app ``/route`` hrefs on links. Form ``action`` and
+  ``poster``, ``background``) dropped, only ``data:image/`` URIs and ``#``
+  anchors survive, plus in-app ``/route`` hrefs on links. Any other attribute
+  holding a ``javascript:``/``vbscript:`` value is dropped. Form ``action`` and
   ``formaction`` are always dropped.
   Raw button-action attributes are dropped too: the handler wires actions.
 * **Widget-spoof guarded** — LLM markup can never masquerade as a data-bound
@@ -116,16 +117,27 @@ _WIDGET_COMMENT_RE = re.compile(r"^\s*WIDGET:\s*(.+?)\s*$")
 # Small pure helpers
 # ---------------------------------------------------------------------------
 
-def _is_safe_url(value: str) -> bool:
-    """A ``href``/``src`` value survives only if it is a data: URI or #anchor.
+def _is_safe_url(value: str, name: str = "src") -> bool:
+    """A URL value survives only if it is a ``data:image/`` URI or #anchor.
 
-    Everything else (http(s), protocol-relative, ``javascript:``, bare paths)
-    is an external asset the same-origin CSP blocks, so it is dropped.
+    Everything else (http(s), protocol-relative, ``javascript:``, other data:
+    types, bare paths) is dropped. An SVG data URI is kept as an image source
+    but not as a link ``href``, where it would open as a script-capable page.
     """
     v = (value or "").strip()
     if not v:
         return False
-    return v.lower().startswith("data:") or v.startswith("#")
+    lower = v.lower()
+    if lower.startswith("data:image/"):
+        return not (name == "href" and lower.startswith("data:image/svg"))
+    return v.startswith("#")
+
+
+def _has_script_scheme(value: str) -> bool:
+    """True for a ``javascript:``/``vbscript:`` value, after the whitespace and
+    control characters browsers ignore inside a scheme are removed."""
+    v = "".join(c for c in (value or "") if c > " ").lower()
+    return v.startswith(("javascript:", "vbscript:"))
 
 
 def _is_page_route(value: str) -> bool:
@@ -248,9 +260,11 @@ class _ComponentTreeBuilder(HTMLParser):
                 style.update(_parse_style(value))
                 continue
             if name == "href" or name in _URL_ATTRS:
-                if _is_safe_url(value) or (name == "href" and _is_page_route(value)):
+                if _is_safe_url(value, name) or (name == "href" and _is_page_route(value)):
                     attributes[name] = value.strip()
                 continue  # external asset → drop the attribute, keep the element
+            if _has_script_scheme(value):
+                continue
             if name in ("class", "id"):
                 if value:
                     attributes[name] = value

@@ -181,6 +181,27 @@ def test_backslash_route_is_not_an_in_app_route():
     assert "href" not in a.get("attributes", {})
 
 
+@pytest.mark.parametrize("markup, tag, attr", [
+    ('<a href="data:text/html,<script>alert(1)</script>">x</a>', "a", "href"),
+    ('<a href="data:image/svg+xml,<svg onload=alert(1)>">x</a>', "a", "href"),
+    ('<img src="data:text/html;base64,PHNjcmlwdD4=">', "img", "src"),
+    ('<div title="java&#9;script:alert(1)">x</div>', "div", "title"),
+    ('<input value=" VBScript:msgbox(1)">', "input", "value"),
+])
+def test_script_bearing_values_are_dropped(markup, tag, attr):
+    """A data:text/html link (or any attribute holding a javascript:/vbscript:
+    value) from LLM markup was copied into the saved GUI and its export."""
+    node = next(n for n in _iter({"components": html_to_components(markup)}) if n.get("tagName") == tag)
+    assert attr not in node.get("attributes", {})
+
+
+def test_image_data_uris_survive():
+    img = _first(html_to_components('<img src="data:image/svg+xml;base64,PHN2Zz4=">'))
+    assert img["attributes"]["src"] == "data:image/svg+xml;base64,PHN2Zz4="
+    a = _first(html_to_components('<a href="data:image/png;base64,AAAA">logo</a>'))
+    assert a["attributes"]["href"] == "data:image/png;base64,AAAA"
+
+
 # ---------------------------------------------------------------------------
 # Widget-spoof guard
 # ---------------------------------------------------------------------------
