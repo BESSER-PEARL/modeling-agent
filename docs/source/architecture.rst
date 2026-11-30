@@ -312,8 +312,7 @@ Execution Engine
 7. Dispatch to handler method
 8. Inject metadata (diagramType, diagramId, replaceExisting)
 9. Send reply payload to frontend
-10. Record action in session history
-11. Run quality review
+10. Run quality review
 
 Confirmation Flows
 ~~~~~~~~~~~~~~~~~~

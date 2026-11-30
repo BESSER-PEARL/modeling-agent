@@ -58,9 +58,6 @@ PARSED_REQUEST_EVENT_ID = "_parsed_request_event_id"
 # when several replies flow out (see session_helpers._emit_prompt_telemetry).
 TELEMETRY_EMITTED_EVENT_ID = "_telemetry_emitted_event_id"
 
-# Session history
-SESSION_ACTION_HISTORY = "_session_action_history"
-
 # Unified classifier per-message cache (see ``unified_classifier.py``).
 # Stores a ``UnifiedClassification`` instance and the event id it was
 # computed for, so multiple transition conditions / state bodies on

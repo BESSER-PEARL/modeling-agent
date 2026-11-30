@@ -2,20 +2,16 @@
 Workspace Context Builder
 --------------------------
 Builds the multi-line workspace context block that is appended to every
-LLM prompt, giving the model awareness of the project structure, active
-diagram, existing layout, and session history.
+modeling prompt, giving the model awareness of the project structure, the
+open diagram and the class diagram it should stay consistent with.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from baf.core.session import Session
+from typing import Any, Dict, List, Optional
 
 from protocol.types import AssistantRequest, WorkspaceContext
-from common.session_keys import SESSION_ACTION_HISTORY
 from .model_context import compact_model_summary, detailed_model_summary, is_diagram_nontrivial
 from .model_resolution import referenced_class_diagram_tab
 
@@ -136,21 +132,4 @@ def _build_cross_diagram_reference(
         return ""
 
     return f"Reference ClassDiagram (for consistency):\n{summary}{hint}"
-
-
-# ---------------------------------------------------------------------------
-# Session history tracking
-# ---------------------------------------------------------------------------
-
-_MAX_HISTORY_ENTRIES = 15
-
-
-def record_session_action(session: Session, action_summary: str) -> None:
-    """Record a completed action in session history for LLM context."""
-    history: List[str] = session.get(SESSION_ACTION_HISTORY) or []
-    history.append(action_summary)
-    if len(history) > _MAX_HISTORY_ENTRIES:
-        history = history[-_MAX_HISTORY_ENTRIES:]
-    session.set(SESSION_ACTION_HISTORY, history)
-
 

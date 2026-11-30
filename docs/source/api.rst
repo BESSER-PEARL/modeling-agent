@@ -497,7 +497,6 @@ Utilities
   Cross-diagram reference and workspace helpers:
 
   - ``build_workspace_context_block(request, ...)``
-  - ``record_session_action(session, action_summary)``
 
 Protocol Layer
 --------------
