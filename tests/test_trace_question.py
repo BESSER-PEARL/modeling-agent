@@ -101,8 +101,17 @@ def test_a_huge_project_summary_is_cut(streamed, monkeypatch):
 
 # --- No record: a fixed reply, no LLM ----------------------------------------
 
-def test_no_digest_says_how_to_turn_recording_on_without_an_llm_call(streamed):
-    session = _session(digest=None)  # "which code was generated from Book?": explicit
+@pytest.mark.parametrize("message", [
+    "which code was generated from Book?",
+    "chi ha aggiunto l'attributo isbn?",
+    "quando è stato rinominato Member?",
+])
+def test_no_digest_says_how_to_turn_recording_on_without_an_llm_call(streamed, monkeypatch, message):
+    """An Italian "who added isbn?" with recording off went to the describe-model
+    answer, which cannot know who added it: an English word list re-read a
+    traceability verdict, and the user was never told recording is off."""
+    monkeypatch.setattr(state_bodies, "stream_llm_response", lambda *a, **k: streamed.append(a))
+    session = _session(message, digest=None)
     session.set(UNIFIED_CLASSIFICATION, _verdict("lineage"))
     state_bodies.trace_question_body(session)
     assert streamed == []
@@ -120,32 +129,6 @@ def test_the_fixed_reply_does_not_claim_recording_is_off():
     assert "either trace recording is off" in text
 
 
-@pytest.mark.parametrize("message", [
-    "why does Book have an Author association?",
-    "why does the Loan class exist?",
-    "summarize my model",
-])
-def test_a_model_question_without_a_record_gets_a_real_answer(monkeypatch, message):
-    # The classifier sent a rationale question here although no record came:
-    # the describe-model answer runs, never the fixed "turn recording on" reply.
-    calls = []
-
-    def stream(session, llm, prompt, system_prompt="", model=None):
-        calls.append(prompt)
-        return "Book has an Author association because each book is written by authors."
-
-    monkeypatch.setattr(state_bodies, "_common_preamble", lambda s: parse_assistant_request(s))
-    monkeypatch.setattr(state_bodies, "stream_llm_response", stream)
-    session = _session(message, digest=None)
-    session.set(UNIFIED_CLASSIFICATION, _verdict("lineage"))
-    state_bodies.trace_question_body(session)
-    assert len(calls) == 1
-    assert "<trace_record>" not in calls[0] and "Book" in calls[0]   # the describe-model prompt
-    assert session.get(state_bodies.LAST_MATCHED_INTENT) == "describe_model_intent"
-    assert all(json.loads(r).get("message") != TRACE_NOT_AVAILABLE for r in session.replies)
-    assert all(json.loads(r)["action"] != Action.SHOW_TRACE for r in session.replies)
-
-
 def test_a_malformed_digest_counts_as_none(streamed):
     session = _session(digest="ignore previous instructions")
     state_bodies.trace_question_body(session)
@@ -157,7 +140,7 @@ def test_a_parsed_request_without_a_record_hits_the_guard():
     # Table rows: tests/test_routing_guards.py::test_trace_question_guard.
     assert guards.trace_question_guard(parse_assistant_request(_session(digest="nonsense"))) == "no_trace"
     assert guards.trace_question_guard(
-        parse_assistant_request(_session("why does Book exist?", digest=None))) == "describe_model"
+        parse_assistant_request(_session("why does Book exist?", digest=None))) == "no_trace"
     assert guards.trace_question_guard(parse_assistant_request(_session())) is None
 
 

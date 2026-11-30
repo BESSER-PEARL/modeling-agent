@@ -507,12 +507,10 @@ only maps the decision to a reply. The tables in
      - "what did you generate?" after a run is answered from its outcome
    * - ``trace_question_guard()``
      - trace-question state
-     - Without a trace record in the request: ``no_trace`` for an explicit
-       trace question (``is_explicit_trace_question()``: generated code, out
-       of date, requirement coverage, who / when, the project's history), a
-       fixed reply (no record arrived; check or turn recording on in the
-       Traceability page), no LLM call; ``describe_model`` for a rationale or
-       summary question about the model, answered by the describe-model body
+     - Without a trace record in the request: ``no_trace``, a fixed reply
+       (no record arrived; check or turn recording on in the Traceability
+       page), no LLM call. Without a record the classifier sends a rationale
+       or summary question to ``describe_model_intent`` itself
    * - ``generation_route()``
      - generation handler
      - The dispatch route of a verdict: ``generation_route`` on generation
