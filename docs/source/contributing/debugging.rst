@@ -55,8 +55,7 @@ Step 5: Check the guards
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 In a create or modify state, ``guards.modeling_guard(message, intent_name)``
-may answer instead of modelling (injection text, a bare undo, a
-self-contradictory or contentless create). These guards choose the reply;
+may answer instead of modelling (injection text, a bare undo). These guards choose the reply;
 they never move the message to another intent.
 
 Step 6: Check the diagrams and the plan

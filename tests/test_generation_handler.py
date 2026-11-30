@@ -717,31 +717,38 @@ class TestMismatchRegenChain:
 
 
 # ----------------------------------------------------------------------
-# Past-generation QUESTION guard: "What we
-# generated" after a finished smart run must be ANSWERED from the stashed
-# outcome, never re-arm a new generation confirmation.
+# A question about the last run (the verdict's about_last_run) is answered
+# from the stashed outcome and never re-arms a new generation confirmation.
 # ----------------------------------------------------------------------
 
 
-def _fresh_run_session():
+def _fresh_run_session(about_last_run=True, route="smart"):
     import time as _time
     from common.session_keys import (
         LAST_SMART_GEN_AT,
         LAST_SMART_GEN_SUMMARY,
+        UNIFIED_CLASSIFICATION,
     )
+    from routing.unified_classifier import UnifiedClassification
     session = FakeSession()
     session.set(LAST_SMART_GEN_AT, _time.time())
     session.set(LAST_SMART_GEN_SUMMARY, "Smart generation finished successfully.")
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", generation_route=route, about_last_run=about_last_run,
+        refined_instructions="the change", reason="r",
+    ))
     return session
 
 
 @pytest.mark.parametrize("message", [
     "What we generated",
     "what did we generate?",
-    "show me what you generated",
-    "tell me what was built",
+    "qu'est-ce que tu as généré ?",
+    "was hast du generiert?",
 ])
-def test_past_generation_question_is_answered_not_rearmed(message):
+def test_a_question_about_the_last_run_is_answered_not_rearmed(message):
+    """A French or German "what did you generate?" after a run was dispatched as
+    a new generation request: the English-only wording check missed it."""
     session = _fresh_run_session()
     result = handle_generation_request(session, _make_request(message))
     assert result["action"] == "assistant_message"
@@ -749,24 +756,23 @@ def test_past_generation_question_is_answered_not_rearmed(message):
     assert "Do you want to continue" not in result["message"]
 
 
-def test_past_generation_question_without_fresh_run_falls_through():
+def test_a_question_about_the_last_run_without_fresh_run_falls_through():
     """No stashed run -> normal routing (whatever it is, not the stash reply)."""
-    session = FakeSession()
+    from common.session_keys import LAST_SMART_GEN_SUMMARY
+    session = _fresh_run_session()
+    session.set(LAST_SMART_GEN_SUMMARY, None)
     result = handle_generation_request(session, _make_request("What we generated"))
     assert "finished successfully" not in (result.get("message") or "")
 
 
-def test_future_directed_generation_question_falls_through():
-    """'what should we generate next' is not a question about the past run."""
-    session = _fresh_run_session()
-    result = handle_generation_request(
-        session, _make_request("what should we generate next?")
-    )
-    assert "finished successfully" not in (result.get("message") or "")
-
-
-def test_imperative_generate_request_unaffected_by_stash():
-    """'generate rust classes' must still route as a generation request."""
-    session = _fresh_run_session()
-    result = handle_generation_request(session, _make_request("generate rust classes"))
+@pytest.mark.parametrize("message", [
+    "list the classes that generate invoices",
+    "what should we generate next?",
+    "generate rust classes",
+])
+def test_a_request_not_about_the_last_run_is_not_answered_with_its_outcome(message):
+    """"list the classes that generate invoices" got the last run's summary:
+    its wording matched the question-about-the-run pattern."""
+    session = _fresh_run_session(about_last_run=False)
+    result = handle_generation_request(session, _make_request(message))
     assert "finished successfully" not in (result.get("message") or "")

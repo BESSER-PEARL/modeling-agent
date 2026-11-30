@@ -316,3 +316,34 @@ def test_seeded_assistant_turns_are_cut_like_the_servers_own():
     user, assistant = mem._messages
     assert len(user.content) == 2000
     assert len(assistant.content) == MAX_ASSISTANT_MEMORY_CHARS
+
+
+def test_a_generator_result_event_is_not_recorded_as_a_user_turn(monkeypatch):
+    """The editor's run-finished callback carries the outcome text as its
+    message; it was stored as a user turn the user never wrote, pushing the
+    real request out of the classifier's recent-conversation window."""
+    import json
+
+    from app import state_bodies as sb
+    from tests.conftest import FakeSession
+    from routing import unified_classifier as uc
+
+    outcome = "Spec-Driven Agent finished successfully - app.zip is ready for the user to download."
+    inner = {
+        "action": "frontend_event", "protocolVersion": "2.0", "clientMode": "workspace",
+        "sessionId": "conv-fe-1", "eventType": "generator_result", "ok": True,
+        "message": outcome, "metadata": {"smart": True, "runId": "r1"},
+    }
+    session = FakeSession({"action": "user_message", "user_id": "u", "message": json.dumps(inner)})
+    monkeypatch.setattr(sb, "remember_repo_recap", lambda s: None)
+    mem = get_memory("conv-fe-1")
+    mem.add_user("build me a library app")
+    mem.add_assistant("Created the library model. Want to keep refining?")
+    mem.add_user("generate the application")
+    mem.add_assistant("Starting the Spec-Driven Agent on your model...")
+
+    sb.generation_body(session)
+
+    history = uc._history_lines(uc._recent_history(session, None))
+    assert not any(line.startswith("user:") and "finished successfully" in line for line in history)
+    assert any("build me a library app" in line for line in history)

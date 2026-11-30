@@ -11,7 +11,6 @@ and intents have been created.
 import functools
 import json
 import logging
-import re
 from typing import Any, Optional
 
 from baf.core.session import Session
@@ -19,6 +18,7 @@ from baf.library.transition.events.base_events import ReceiveMessageEvent
 from baf.nlp.rag.rag import RAGMessage
 
 from common.agent_config import LLM_MAX_TOKENS_TEXT, LLM_TEXT_TEMPERATURE, TRACE_QA_PROJECT_SUMMARY_MAX_CHARS
+from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
@@ -222,8 +222,9 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
         return None
 
     # Record user message in conversation memory. Keyed on the stable
-    # payload sessionId so memory survives WebSocket reconnects.
-    if request.message:
+    # payload sessionId so memory survives WebSocket reconnects. A
+    # frontend_event's message is the editor's text, not the user's.
+    if request.message and getattr(request, "action", None) != Action.FRONTEND_EVENT:
         try:
             _conversation_memory(session, request).add_user(request.message)
         except Exception as exc:
@@ -342,8 +343,12 @@ _QUICK_RESPONSES = {
     ),
 }
 
-def _check_quick_response(message: str) -> Optional[str]:
-    """Check if the message matches a quick-response pattern. Returns the response or None."""
+def _check_quick_response(session: Session, message: str) -> Optional[str]:
+    """The canned reply for a message with no verdict (the classifier failed
+    or found no fit) that matches a quick-response pattern, else None. A
+    verdict is final: its state answers it."""
+    if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) not in (None, "fallback_intent"):
+        return None
     key = guards.quick_response_key(message)
     return _QUICK_RESPONSES[key] if key else None
 
@@ -376,7 +381,7 @@ def global_fallback_body(session: Session):
     user_message = request.message or "your message"
 
     # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(user_message)
+    quick = _check_quick_response(session, user_message)
     if quick:
         reply_message(session, quick)
         return
@@ -414,12 +419,20 @@ def greetings_body(session: Session):
     if request is None:
         return
 
-    # "What can you do?"-style questions get the rich capability answer
-    # (mirrors global_fallback_body's ordering).
-    quick = _check_quick_response(request.message or "")
+    # Without a verdict, "What can you do?"-style questions get the rich
+    # capability answer (mirrors global_fallback_body's ordering).
+    quick = _check_quick_response(session, request.message or "")
     if quick:
         reply_message(session, quick)
         session.set(HAS_GREETED, True)
+        return
+
+    _uc = session.get(UNIFIED_CLASSIFICATION)
+    if getattr(_uc, "intent", None) == "fallback_intent":
+        # This state is also the JSON-fallback DESTINATION for the uml_rag /
+        # decline / out_of_scope / meta states: an unclassifiable message
+        # lands here and is answered, greeted or not.
+        _fallback_llm_reply(session, request.message or "your message")
         return
 
     # First contact: full greeting. Afterwards: ALWAYS reply — don't gate on
@@ -430,15 +443,7 @@ def greetings_body(session: Session):
         session.set(HAS_GREETED, True)
         return
 
-    _uc = session.get(UNIFIED_CLASSIFICATION)
-    if getattr(_uc, "intent", None) == "fallback_intent":
-        # This state is also the JSON-fallback DESTINATION for the uml_rag /
-        # decline / out_of_scope / meta states: an unclassifiable message
-        # lands here, and "Welcome back!" would be a non-sequitur — answer it.
-        _fallback_llm_reply(session, request.message or "your message")
-        return
-
-    reply_message(session, "Welcome back! What would you like to work on?")
+    reply_message(session, "Happy to help. What would you like to work on next?")
 
 
 # ------------------------------------------------------------------
@@ -456,22 +461,13 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-_CONTRADICTORY_CREATE_CLARIFY = (
-    "A diagram needs at least something to show, so I can't build an empty one. "
-    "What would you like it to include? For example: *a Library with Book, "
-    "Member and Loan classes*."
-)
-
 # The diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
-# guards.modeling_guard decision -> (log line, reply); None replies with the
-# state's empty-message prompt.
+# guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
     "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
-    "self_contradictory": ("Self-contradictory create — asking what to include", _CONTRADICTORY_CREATE_CLARIFY),
-    "too_vague": ("Create request too vague to model — asking for a domain", None),
 }
 
 
@@ -518,21 +514,20 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
     # An injection attempt keeps its fixed decline: its text never reaches an LLM reply.
     if getattr(_uc, "intent", None) == "fallback_intent" and not guards.is_non_modeling(request.message):
         logger.info("[Modeling] No verdict for this message: answering, not modeling")
-        _quick = _check_quick_response(request.message)
+        _quick = _check_quick_response(session, request.message)
         if _quick:
             reply_message(session, _quick)
         else:
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and
-    # self-contradictory or contentless creates are answered in prose instead
-    # of being modeled.
+    # Deterministic guards (routing/guards.py): injection input and a bare
+    # undo are answered in prose instead of being modeled.
     _guard = guards.modeling_guard(request.message, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
-        reply_message(session, _reply or empty_msg)
+        reply_message(session, _reply)
         return
 
     try:
@@ -594,8 +589,8 @@ def modeling_help_body(session: Session):
         )
         return
 
-    # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(request.message)
+    # Without a verdict (this state is also a fallback), a quick info response first
+    quick = _check_quick_response(session, request.message)
     if quick:
         reply_message(session, quick)
         return
@@ -795,8 +790,7 @@ def describe_model_body(session: Session):
 
 def _answer_model_question(session: Session, request: AssistantRequest) -> None:
     """The describe-model answer: a question about the current project,
-    answered from its summary (also a trace question the trace cannot answer,
-    see ``guards.trace_question_guard``)."""
+    answered from its summary."""
     session.set(LAST_MATCHED_INTENT, 'describe_model_intent')
 
     if not request.message:
@@ -882,17 +876,10 @@ def trace_question_body(session: Session):
         reply_message(session, _TRACE_QUESTION_EMPTY)
         return
 
-    # No record, nothing to answer from: a fixed reply for an explicit trace
-    # question (no LLM call); a rationale or summary question about the model
-    # gets the describe-model answer instead.
-    decision = guards.trace_question_guard(request)
-    if decision == "no_trace":
+    # No record, nothing to answer from: a fixed reply (no LLM call).
+    if guards.trace_question_guard(request) == "no_trace":
         logger.info("[Trace] Trace question without a trace record — explaining how to record")
         reply_message(session, _TRACE_NOT_AVAILABLE)
-        return
-    if decision == "describe_model":
-        logger.info("[Trace] Model question without a trace record — answering from the model")
-        _answer_model_question(session, request)
         return
 
     digest = request.context.trace_digest
@@ -1048,16 +1035,20 @@ def _record_rag_estimate(rag_message: RAGMessage, question: str) -> None:
 
 
 def _uml_llm_reply(session: Session, prompt: str, *, note: str = "") -> None:
-    """Answer from the LLM. BAF only logs what a state body raises, so a failing
-    user key must reply here or the turn ends in silence."""
+    """Answer from the LLM. BAF only logs what a state body raises, so a failed
+    call must reply here or the turn ends in silence."""
     try:
         answer = _text_reply(ctx.gpt_text, prompt)
     except Exception as e:
+        logger.error(f"❌ UML answer failed: {type(e).__name__}: {e}")
         key_reply = user_key_reply(e)
-        if key_reply is None:
-            raise
-        logger.error(f"❌ UML answer failed on the user's key: {type(e).__name__}")
-        reply_payload(session, key_reply)
+        if key_reply is not None:
+            reply_payload(session, key_reply)
+        elif isinstance(e, ModelRefusal):
+            reply_message(session, e.user_message())
+        else:
+            hint = get_recovery_hint(classify_error(e))
+            reply_message(session, f"{hint['message']} Please {hint['recovery']}.")
         return
     reply_message(session, note + answer)
 
@@ -1103,10 +1094,7 @@ def meta_question_body(session: Session):
     if request is None:
         return
     session.set(LAST_MATCHED_INTENT, 'meta_question_intent')
-    # A direct "do you …?" capability question deserves an explicit yes before
-    # the pitch (presentation only — routing stays with the classifier).
-    _prefix = "Yes. " if re.search(r"\bdo\s+you\b", request.message or "", re.IGNORECASE) else ""
-    reply_message(session, _prefix + _META_ANSWER)
+    reply_message(session, _META_ANSWER)
 
 
 def route_to_generation(session: Session) -> bool:

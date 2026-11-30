@@ -97,15 +97,21 @@ def test_no_repo_keeps_the_session_evidence():
     assert _looks_like_fix_request(_session(), "build the app", "p1") is False
 
 
+def _asks_about_last_run(session: FakeSession) -> FakeSession:
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", about_last_run=True, reason="r"))
+    return session
+
+
 def test_a_question_days_later_is_answered_from_the_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     result = handle_generation_request(session, _request(session, "what did we generate?"))
     assert result["action"] == "assistant_message"
     assert "add a search bar" in result["message"]
 
 
 def test_a_fresh_run_summary_wins_over_the_older_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     session.set(LAST_SMART_GEN_AT, time.time())
     session.set(LAST_SMART_GEN_PROJECT_ID, "p1")
     session.set(LAST_SMART_GEN_SUMMARY, "Finished a minute ago.")
@@ -114,7 +120,7 @@ def test_a_fresh_run_summary_wins_over_the_older_recap():
 
 
 def test_an_old_summary_gives_way_to_the_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     session.set(LAST_SMART_GEN_AT, time.time() - 3 * 24 * 60 * 60)
     session.set(LAST_SMART_GEN_SUMMARY, "Finished days ago.")
     result = handle_generation_request(session, _request(session, "what did we generate?"))

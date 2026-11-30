@@ -9,9 +9,8 @@ real answer from the describe-model body, and only an EXPLICIT trace question
 ("which code was generated from Book?") gets the fixed "no trace record" reply.
 With a digest, rationale and provenance questions are answered from the trace,
 and a question about what the model contains stays describe_model. The rule
-lives in the classifier prompt (``prompts/classifier.py``) with a deterministic
-net in ``routing/guards.trace_question_guard``; unit tests pin both, but only a
-live run shows what the classifier actually does.
+lives in the classifier prompt (``prompts/classifier.py``) alone; only a live
+run shows what the classifier actually does.
 
 Each scenario is probed ``REPEATS`` times; a single forbidden outcome fails it.
 

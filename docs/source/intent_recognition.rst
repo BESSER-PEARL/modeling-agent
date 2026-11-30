@@ -303,6 +303,10 @@ LLM call:
      - ``generation_intent`` only: false when the message only asks to run,
        continue, retry or fix earlier work. It is sent to the run as the
        newest message but not kept in the project's request
+   * - ``about_last_run``
+     - True when the message only asks what the last generation run produced
+       ("what did you generate?"). The generation handler answers it from the
+       run's outcome or the linked repository's recap instead of arming a run
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -496,23 +500,18 @@ only maps the decision to a reply. The tables in
      - First match wins: ``non_modeling`` (prompt injection, persona
        hijack, shell commands; both states), then ``undo`` (modify only: a
        message that only asks to undo or revert is pointed to the editor's
-       undo), then ``self_contradictory`` and ``too_vague`` (create only: no
-       word is left once filler words are removed)
+       undo). An empty or contentless create is the classifier's
+       ``needs_clarification``
    * - ``quick_response_key()``
-     - global fallback, greetings, modeling help, and a ``fallback_intent``
-       verdict in the create / modify states
+     - a message with no verdict (``fallback_intent``) in the global
+       fallback, greetings, modeling-help and create / modify states
      - A canned capability / help / how-to-run reply, no LLM call
-   * - ``is_past_generation_question()``
-     - generation handler
-     - "what did you generate?" after a run is answered from its outcome
    * - ``trace_question_guard()``
      - trace-question state
-     - Without a trace record in the request: ``no_trace`` for an explicit
-       trace question (``is_explicit_trace_question()``: generated code, out
-       of date, requirement coverage, who / when, the project's history), a
-       fixed reply (no record arrived; check or turn recording on in the
-       Traceability page), no LLM call; ``describe_model`` for a rationale or
-       summary question about the model, answered by the describe-model body
+     - Without a trace record in the request: ``no_trace``, a fixed reply
+       (no record arrived; check or turn recording on in the Traceability
+       page), no LLM call. Without a record the classifier sends a rationale
+       or summary question to ``describe_model_intent`` itself
    * - ``generation_route()``
      - generation handler
      - The dispatch route of a verdict: ``generation_route`` on generation

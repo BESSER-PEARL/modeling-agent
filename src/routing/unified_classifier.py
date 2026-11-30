@@ -184,6 +184,9 @@ class UnifiedClassification(BaseModel):
         default=True,
         description="False only when the message asks to continue, retry or finish and states no requirement.",
     )
+    about_last_run: bool = Field(
+        default=False, description="True only when the message asks what the last generation run produced.",
+    )
 
     # --- Trace questions (intent == 'traceability_question_intent') ---
     trace_view: Optional[Literal["lineage", "coverage", "timeline"]] = Field(
@@ -273,6 +276,7 @@ class UnifiedClassification(BaseModel):
 
     @field_validator(
         "start_over", "states_requirements", "needs_clarification", "provider", "also_diagram_types",
+        "about_last_run",
         mode="before",
     )
     @classmethod
