@@ -307,11 +307,18 @@ def _convert_xmi(
     return _run_llm_conversion(prompt, filename, "XMI", None, llm_predict)
 
 
+# Long side of a rendered page; keeps Letter and A4 at 200 dpi, and a page as
+# large as the PDF allows (14400 pt) from allocating gigabytes.
+_MAX_PAGE_PX = 2400
+
+
 def _page_png(doc, index: int) -> bytes:
-    """One page of an open document as a 200 dpi PNG (the caller holds PDFIUM_LOCK)."""
+    """One page of an open document as a PNG at 200 dpi, or smaller so that its
+    long side is at most ``_MAX_PAGE_PX`` (the caller holds PDFIUM_LOCK)."""
     page = doc[index]
     try:
-        bitmap = page.render(scale=200 / 72)
+        scale = min(200 / 72, _MAX_PAGE_PX / max(*page.get_size(), 1))
+        bitmap = page.render(scale=scale)
         try:
             png = io.BytesIO()
             bitmap.to_pil().save(png, format="PNG")

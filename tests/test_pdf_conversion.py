@@ -48,7 +48,7 @@ def _rc4(key: bytes, data: bytes) -> bytes:
     return bytes(out)
 
 
-def _pdf(*pages: str, user_password: str = None) -> bytes:
+def _pdf(*pages: str, user_password: str = None, media_box: str = "612 792") -> bytes:
     """A PDF of the given content streams; a password applies the 40-bit RC4
     standard security handler (PDF 1.7, 7.6), so the file is really encrypted."""
     file_id = b"0123456789abcdef"
@@ -73,7 +73,7 @@ def _pdf(*pages: str, user_password: str = None) -> bytes:
             data = _rc4(hashlib.md5(object_key).digest()[:10], data)
         objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(data), data))
         objects.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {number} 0 R "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media_box}] /Contents {number} 0 R "
             "/Resources << /Font << /F1 3 0 R >> >> >>".encode()
         )
     trailer = f"/Root 1 0 R /ID [<{file_id.hex()}> <{file_id.hex()}>]".encode()
@@ -216,6 +216,16 @@ def test_a_scan_sends_its_first_three_pages_as_200_dpi_pngs():
     assert models.timeout == 90
     assert len(models.images) == 3
     assert [_png_size(_png(image)) for image in models.images] == [LETTER_AT_200_DPI] * 3
+
+
+def test_a_huge_page_renders_at_most_2400_px_on_its_long_side():
+    """A sub-1 KB PDF with huge blank pages made the agent allocate gigabytes per
+    page (200 dpi of a 14400 pt page is 40000 px), under the global PDFium lock."""
+    models = _Models()
+
+    _convert(_pdf(*[""] * 3, media_box="2000 1000"), models)
+
+    assert [_png_size(_png(image)) for image in models.images] == [(2400, 1200)] * 3
 
 
 def test_a_rendered_page_keeps_its_colours():
