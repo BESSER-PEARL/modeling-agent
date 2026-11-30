@@ -644,7 +644,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             session,
             "Something went wrong. You can try again by saying **replace**, **keep**, or **new tab**, or **cancel** to abort.",
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return True
 
     # ── Resume remaining operations from the original plan ───────────
@@ -859,7 +858,10 @@ def resume_pending(session: Session) -> bool:
     """Hand the message to the open dialogs in precedence order.
 
     Returns ``True`` when one consumed it (the caller should ``return``).
+    A frontend_event callback answers no dialog and leaves them all open.
     """
+    if parse_assistant_request(session).action == Action.FRONTEND_EVENT:
+        return False
     for kind in pending_dialogs.PRECEDENCE:
         if pending_dialogs.is_open(session, kind) and RESUME_HANDLERS[kind](session):
             return True

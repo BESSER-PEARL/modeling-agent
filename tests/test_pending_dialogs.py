@@ -165,3 +165,46 @@ def test_src_never_reads_a_slot_as_a_session_key():
         if pattern.search(line)
     ]
     assert offenders == []
+
+
+def test_a_generator_result_callback_leaves_the_open_questions_alone():
+    """A generation finishing while 'replace or keep?' (or the screen question)
+    was open closed it, so the user's next click found no question."""
+    from common.pending_dialogs import PENDING_WEBAPP_GENERATE
+    from protocol.adapters import parse_assistant_request
+    from tests.conftest import make_v2_payload
+
+    session = FakeSession(make_v2_payload("", action="frontend_event"))
+    assert parse_assistant_request(session).action == "frontend_event"
+    pending_dialogs.put(session, PENDING_GUI_CHOICE, {"operation_request": "screens"})
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {"can_add_tab": True})
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True)
+
+    assert confirmation.resume_pending(session) is False
+    assert pending_dialogs.get(session, PENDING_GUI_CHOICE)
+    assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+    assert pending_dialogs.get(session, PENDING_WEBAPP_GENERATE) is True
+
+
+def test_a_failed_replace_keeps_the_question_it_invites_the_user_to_answer():
+    """After a crash the reply says 'try again by saying replace, keep or new
+    tab', but the question had been closed, so that answer had nothing to answer."""
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    from tests.conftest import make_v2_payload
+
+    session = FakeSession(make_v2_payload("replace"))
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {"operation": {}, "message": "create a shop"})
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", reason="stub",
+        pending_flow_action="answer", pending_flow_answer="replace"))
+    messages = []
+
+    def crash(**_kwargs):
+        raise RuntimeError("handler crashed")
+
+    with patch.object(confirmation, "execute_model_operation", crash), \
+         patch.object(confirmation, "reply_message", lambda _s, m: messages.append(m)):
+        assert confirmation.handle_pending_system_confirmation(session) is True
+    assert "replace" in messages[0]
+    assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
