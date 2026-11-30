@@ -559,18 +559,26 @@ _CONTENT_REQUESTS = [
 ]
 
 
+def _keeps_the_earlier_request(message):
+    """Whether a run for *message* after an earlier request leaves that request
+    the remembered one (a content-free follow-up states nothing to remember)."""
+    from codegen import generation_handler as generation
+    from utilities.original_request import original_request_for_project, remember_original_request
+
+    session = _follow_up_session(message)
+    remember_original_request(session, _ORDER_SPEC, "proj-1")
+    generation._request_for_run(session, message)
+    return original_request_for_project(session, "proj-1") == _ORDER_SPEC
+
+
 @pytest.mark.parametrize("message", _FOLLOW_UPS)
 def test_content_free_follow_up_is_recognised(message):
-    from codegen import generation_handler as generation
-
-    assert generation._is_content_free_follow_up(message)
+    assert _keeps_the_earlier_request(message)
 
 
 @pytest.mark.parametrize("message", _CONTENT_REQUESTS)
 def test_request_with_content_is_not_a_content_free_follow_up(message):
-    from codegen import generation_handler as generation
-
-    assert not generation._is_content_free_follow_up(message)
+    assert not _keeps_the_earlier_request(message)
 
 
 def test_the_bare_generate_matcher_is_unchanged():

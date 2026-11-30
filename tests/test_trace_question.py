@@ -15,7 +15,7 @@ from app import state_bodies
 from common.session_keys import UNIFIED_CLASSIFICATION
 from conversation import session_helpers
 from conversation.session_helpers import StreamedReply
-from conversation.reply_copy import TRACE_NOT_AVAILABLE, TRACE_NOTHING_RECORDED, show_trace_label
+from conversation.reply_copy import TRACE_NOT_AVAILABLE, TRACE_NOTHING_RECORDED
 from prompts import traceability as trace_prompts
 from protocol.actions import Action, show_trace
 from protocol.adapters import parse_assistant_request
@@ -195,13 +195,16 @@ def test_show_trace_follows_the_answer_with_the_digest_artifact(streamed):
     }]
 
 
-@pytest.mark.parametrize("view", ["coverage", "timeline"])
-def test_the_view_is_the_classifiers(streamed, view):
+@pytest.mark.parametrize("view,label", [
+    ("coverage", "Open the requirement coverage"),
+    ("timeline", "Open the project timeline"),
+])
+def test_the_view_is_the_classifiers(streamed, view, label):
     session = _session("which requirements are not covered?", digest={**DIGEST, "focus": []})
     session.set(UNIFIED_CLASSIFICATION, _verdict(view))
     state_bodies.trace_question_body(session)
     frame = _frames(session)[0]
-    assert frame == {"action": "show_trace", "view": view, "message": show_trace_label(view)}
+    assert frame == {"action": "show_trace", "view": view, "message": label}
     assert "artifactId" not in frame
 
 
@@ -390,8 +393,10 @@ def test_the_body_sends_the_translated_label(streamed, spanish):
     assert _frames(session)[-1]["message"] == "Abrir el linaje de Book"
 
 
-def test_a_long_name_is_cut_in_the_label():
-    assert len(show_trace_label("lineage", "B" * 500)) < 100
+def test_a_long_name_is_cut_in_the_label(streamed):
+    session = _session()
+    session_helpers.reply_show_trace(session, "lineage", "B" * 500, "a-book")
+    assert _frames(session)[0]["message"] == "Open the lineage of " + "B" * 60
 
 
 # --- Routing ----------------------------------------------------------------------

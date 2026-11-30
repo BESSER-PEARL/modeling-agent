@@ -178,10 +178,6 @@ def _normalized_message(message: str) -> str:
     return _norm_prompt(re.sub(r"[,.!?]+", " ", message or ""))
 
 
-def _is_content_free_follow_up(message: str) -> bool:
-    return bool(_CONTENT_FREE_FOLLOW_UP_RE.fullmatch(_normalized_message(message)))
-
-
 def _original_for_smart_generation(session, user_message, *, replace=False):
     """The user's own request for the run, or None for a content-free
     follow-up with no earlier request to re-run (see :func:`_request_for_run`)."""

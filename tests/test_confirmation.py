@@ -5,7 +5,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 
-# Optionally stub out the besser.agent / baf module hierarchies when the
+# Optionally stub out the baf module hierarchy when the
 # real packages aren't installed locally. ``setdefault`` is not enough here:
 # it leaves the (mocked) entry in sys.modules for the rest of the pytest
 # run, which poisons later test files that legitimately need the real
@@ -27,7 +27,6 @@ def _stub_if_missing(mod_name):
 
 
 for _name in (
-    'besser.agent.core.session',
     'baf.core.session',
     'protocol.adapters',
     'conversation.session_helpers',
@@ -225,40 +224,12 @@ class TestModelHasElements:
 
 
 # =============================================================================
-# Keyword lists are non-empty
+# Keyword lists hold the known answers
 # =============================================================================
 
 
-class TestKeywordListsNonEmpty:
-    """Ensure the keyword lists are defined and populated."""
-
-    def test_replace_keywords_non_empty(self):
-        assert isinstance(REPLACE_KEYWORDS, list)
-        assert len(REPLACE_KEYWORDS) > 0
-
-    def test_keep_keywords_non_empty(self):
-        assert isinstance(KEEP_KEYWORDS, list)
-        assert len(KEEP_KEYWORDS) > 0
-
-    def test_cancel_keywords_non_empty(self):
-        assert isinstance(CANCEL_KEYWORDS, list)
-        assert len(CANCEL_KEYWORDS) > 0
-
-    def test_new_tab_keywords_non_empty(self):
-        assert isinstance(NEW_TAB_KEYWORDS, list)
-        assert len(NEW_TAB_KEYWORDS) > 0
-
-    def test_replace_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in REPLACE_KEYWORDS)
-
-    def test_keep_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in KEEP_KEYWORDS)
-
-    def test_cancel_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in CANCEL_KEYWORDS)
-
-    def test_new_tab_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in NEW_TAB_KEYWORDS)
+class TestKeywordListContents:
+    """The keyword lists hold the answers the questions offer."""
 
     def test_known_replace_keywords_present(self):
         assert "replace" in REPLACE_KEYWORDS

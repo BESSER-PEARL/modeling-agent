@@ -315,7 +315,6 @@ Diagram Handlers
     ``get_diagram_type()``
   - ``get_handler(diagram_type) -> Optional[BaseDiagramHandler]``
   - ``get_supported_types() -> list[str]``
-  - ``is_supported(diagram_type) -> bool``
 
 ``src/diagram_handlers/registry/metadata.py``
   Per-type display metadata (labels, descriptions).

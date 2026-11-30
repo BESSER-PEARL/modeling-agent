@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,294** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,253.
+collects per file, each parametrized case counted: **5,276** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,235.
 
 ### Routing, classification & planning
 
@@ -154,7 +154,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_agent_orphan_transition.py` | 17 | Agent `_validate_modifications` same-batch pending-rescue + orphan backstop + inherited friendly-message helpers. |
 | `test_bpmn.py` | 35 | BPMN end-to-end — routing, schemas, `_validate_and_refine` structural repair, add/remove modifications, suggestions. |
 | `test_base_handler.py` | 38 | `BaseDiagramHandler` utilities in depth — `validate_spec`, `clean_json_response`, `parse_json_safely`, `classify_error`, `validate_modification_spec`. |
-| `test_diagram_handlers.py` | 41 | `DiagramHandlerFactory` (+ `get_diagram_type_info` / metadata) plus a slice of the base-handler utilities. |
+| `test_diagram_handlers.py` | 31 | `DiagramHandlerFactory` (+ `get_diagram_type_info` / metadata) plus a slice of the base-handler utilities. |
 | `test_model_helpers.py` | 101 | `utilities.model_context` (compact/detailed summaries across all types, `is_diagram_nontrivial`) + `utilities.model_resolution` resolvers. |
 | `test_modification_crash_reply.py` | 3 | A modification that crashes after the LLM call leaves the diagram alone. |
 | `test_model_context.py` | 4 | The model summary an edit prompt carries lists every relationship of a mid-size model. |
@@ -165,7 +165,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 
 | File | Tests | Markers | What it verifies |
 | --- | --- | --- | --- |
-| `test_auto_gui_message.py` | 4 | — | `confirmation._build_auto_gui_message` — the "Auto-generate GUI" completion message (names pages, counts, truncates, degrades gracefully). Runs in an isolated subprocess to sandbox a hard `baf` import. |
+| `test_auto_gui_message.py` | 4 | — | `confirmation._build_auto_gui_message` — the "Auto-generate GUI" completion message (names pages, counts, truncates, degrades gracefully). |
 | `test_gui_chart_generation.py` | 45 | — | Chart/table/dashboard section generation + `utilities.class_metadata` binding. |
 | `test_gui_design_system.py` | 48 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
 | `test_gui_html_converter.py` | 44 | — | `gui_html_converter` — LLM HTML → GrapesJS tree, tag/class/style retention, sanitisation (script/on*/external stripped), widget-slot helpers. |
@@ -186,7 +186,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_smart_generator_result_event.py` | 50 | `generator_result` frontend event with `metadata.smart=True` — hides cost/internal name, records outcome to memory, maps error codes to tone. |
 | `test_webapp_generation_gate.py` | 89 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
 | `test_empty_workspace_bridge.py` | 11 | Same-turn create→generate bridging — an in-turn create is written back into the snapshot so a later generate step isn't wrongly refused as "empty workspace". |
-| `test_confirmation.py` | 64 | `confirmation.py` — `keyword_matches` (whole-word `\b`-bounded), `utilities.model_utils.model_has_elements`, and the REPLACE/KEEP/CANCEL/NEW_TAB keyword lists. |
+| `test_confirmation.py` | 56 | `confirmation.py` — `keyword_matches` (whole-word `\b`-bounded), `utilities.model_utils.model_has_elements`, and the known answers in the REPLACE/KEEP/CANCEL/NEW_TAB keyword lists. |
 | `test_suggestions.py` | 109 | `suggestions.get_suggested_actions` per diagram type/mode, with `{label,prompt}`-only and ≤4-suggestions invariants. |
 | `test_post_generation_chips.py` | 2 | The chips offered after a generation: one that edits the model is not labelled as a generation. |
 

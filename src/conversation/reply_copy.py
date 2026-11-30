@@ -139,9 +139,3 @@ def fill_show_trace_label(template: str, name: str) -> str:
     """*template* (English or translated) with the element *name* in its slot."""
     name = " ".join((name or "").split())[:_SHOW_TRACE_LABEL_NAME_CHARS]
     return template.replace(SHOW_TRACE_NAME_SLOT, name)
-
-
-def show_trace_label(view: str, name: str = "") -> str:
-    """The English label of the button, with *name* when there is one."""
-    name = " ".join((name or "").split())
-    return fill_show_trace_label(show_trace_label_template(view, bool(name)), name)

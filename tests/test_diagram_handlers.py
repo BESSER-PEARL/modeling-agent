@@ -5,59 +5,13 @@ import pytest
 from diagram_handlers.registry.factory import DiagramHandlerFactory
 from diagram_handlers.registry.metadata import get_diagram_type_info, DIAGRAM_TYPE_METADATA
 from diagram_handlers.core.base_handler import (
-    validate_spec,
     BaseDiagramHandler,
     LLMPredictionError,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
     SYSTEM_CLASS_REQUIRED,
-    MODIFICATION_REQUIRED,
-    MODIFICATION_INNER_REQUIRED,
 )
 from tests.conftest import FakeLLM
-
-
-# ---------------------------------------------------------------------------
-# validate_spec
-# ---------------------------------------------------------------------------
-
-class TestValidateSpec:
-    def test_valid_spec(self):
-        spec = {"className": "User", "attributes": []}
-        errors = validate_spec(spec, SINGLE_CLASS_REQUIRED, SINGLE_CLASS_OPTIONAL)
-        assert errors == []
-
-    def test_missing_required(self):
-        errors = validate_spec({}, SINGLE_CLASS_REQUIRED)
-        assert len(errors) == 1
-        assert "className" in errors[0]
-
-    def test_wrong_type(self):
-        errors = validate_spec({"className": 42}, SINGLE_CLASS_REQUIRED)
-        assert len(errors) == 1
-        assert "str" in errors[0]
-
-    def test_non_dict_input(self):
-        errors = validate_spec("not a dict", SINGLE_CLASS_REQUIRED)  # type: ignore[arg-type]
-        assert len(errors) == 1
-
-    def test_optional_wrong_type(self):
-        spec = {"className": "Foo", "attributes": "not a list"}
-        errors = validate_spec(spec, SINGLE_CLASS_REQUIRED, SINGLE_CLASS_OPTIONAL)
-        assert any("attributes" in e for e in errors)
-
-    def test_modification_spec(self):
-        spec = {
-            "modification": {
-                "action": "add_attribute",
-                "target": {"elementName": "User"},
-                "changes": {"name": "email"},
-            }
-        }
-        errors = validate_spec(spec, MODIFICATION_REQUIRED)
-        assert errors == []
-        inner_errors = validate_spec(spec["modification"], MODIFICATION_INNER_REQUIRED)
-        assert inner_errors == []
 
 
 # ---------------------------------------------------------------------------
@@ -74,11 +28,6 @@ class TestDiagramHandlerFactory:
             "BPMN", "UserDiagram", "ComponentDiagram", "DeploymentDiagram",
         }
         assert set(supported) == expected
-
-    def test_is_supported(self):
-        factory = DiagramHandlerFactory(FakeLLM())
-        assert factory.is_supported("ClassDiagram")
-        assert not factory.is_supported("FooDiagram")
 
     def test_get_handler_returns_correct_type(self):
         factory = DiagramHandlerFactory(FakeLLM())
@@ -121,21 +70,6 @@ class TestBaseDiagramHandlerUtils:
         """Create a concrete handler via the factory (ClassDiagram)."""
         factory = DiagramHandlerFactory(FakeLLM(response))
         return factory.get_handler("ClassDiagram")
-
-    def test_clean_json_response_strips_fences(self):
-        h = self._handler()
-        raw = '```json\n{"a": 1}\n```'
-        assert h.clean_json_response(raw) == '{"a": 1}'
-
-    def test_clean_json_response_skips_prose(self):
-        h = self._handler()
-        raw = 'Here is your JSON: {"a": 1}'
-        assert h.clean_json_response(raw) == '{"a": 1}'
-
-    def test_parse_json_safely(self):
-        h = self._handler()
-        assert h.parse_json_safely('{"x": 1}') == {"x": 1}
-        assert h.parse_json_safely("not json") is None
 
     def test_parse_and_validate_success(self):
         h = self._handler()

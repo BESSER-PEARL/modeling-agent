@@ -882,9 +882,6 @@ never drift from the handler that owns it.
        def get_supported_types(self) -> list[str]:
            """Return all registered diagram type strings."""
 
-       def is_supported(self, diagram_type: str) -> bool:
-           """Check if a diagram type has a registered handler."""
-
 Adding a New Diagram Type
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 

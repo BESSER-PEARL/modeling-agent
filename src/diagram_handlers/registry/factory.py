@@ -55,7 +55,3 @@ class DiagramHandlerFactory:
     def get_supported_types(self) -> list[str]:
         """Get list of supported diagram types."""
         return list(self._handlers.keys())
-
-    def is_supported(self, diagram_type: str) -> bool:
-        """Check if diagram type is supported."""
-        return diagram_type in self._handlers
