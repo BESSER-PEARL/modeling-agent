@@ -121,6 +121,31 @@ def test_bpmn_validation_does_not_join_two_pools_end_to_start():
     assert "s2" not in {f["target"] for f in spec["flows"]}
 
 
+def test_bpmn_validation_does_not_feed_an_orphan_from_another_pool():
+    """The shop's first task, missing its incoming flow, was fed from the
+    customer pool's half-used gateway (or the customer task listed before it)."""
+    from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+    spec = BPMNDiagramHandler(None)._validate_and_refine({
+        "nodes": [
+            {"id": "s1", "name": "Need Item", "type": "startEvent", "poolId": "customer"},
+            {"id": "g1", "name": "In Stock?", "type": "gateway", "poolId": "customer"},
+            {"id": "t1", "name": "Place Order", "type": "task", "poolId": "customer"},
+            {"id": "t2", "name": "Ship", "type": "task", "poolId": "shop"},
+            {"id": "e1", "name": "Ordered", "type": "endEvent", "poolId": "customer"},
+            {"id": "s2", "name": "Order Received", "type": "startEvent", "poolId": "shop"},
+            {"id": "e2", "name": "Shipped", "type": "endEvent", "poolId": "shop"},
+        ],
+        "flows": [
+            {"source": "s1", "target": "g1", "name": ""},
+            {"source": "g1", "target": "t1", "name": "yes"},
+            {"source": "t1", "target": "e1", "name": ""},
+            {"source": "t2", "target": "e2", "name": ""},
+        ],
+        "pools": [{"id": "customer", "name": "Customer", "lanes": []}, {"id": "shop", "name": "Shop", "lanes": []}],
+    })
+    assert "t2" not in {f["target"] for f in spec["flows"]}
+
+
 def test_bpmn_validation_never_adds_a_flow_out_of_an_end_event():
     """A node listed after the end event got a flow from the end event, so the
     process continued after it ended."""
