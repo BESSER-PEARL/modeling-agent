@@ -37,7 +37,6 @@ from schemas.gui_diagram import (
     GUIModificationSpec,
     GUISectionSpec,
     GUIBindSpec,
-    SystemGUISpec,
 )
 
 
@@ -372,13 +371,6 @@ def test_section_spec_accepts_html_and_bind():
     assert s.html.startswith("<section")
     assert isinstance(s.bind, GUIBindSpec)
     assert s.bind.kind == "table" and s.bind.columns == ["title", "pages"]
-
-
-def test_system_spec_accepts_domain():
-    spec = SystemGUISpec.model_validate(
-        {"domain": "health", "pages": [{"pageName": "Home", "sections": []}]}
-    )
-    assert spec.domain == "health"
 
 
 def test_html_only_section_builds(handler):

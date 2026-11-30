@@ -170,8 +170,8 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_gui_design_system.py` | 48 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
 | `test_gui_html_converter.py` | 44 | — | `gui_html_converter` — LLM HTML → GrapesJS tree, tag/class/style retention, sanitisation (script/on*/external stripped), widget-slot helpers. |
 | `test_gui_modification.py` | 28 | — | GUI modification ops — simple edits (rename/recolor/reorder) applied from the LLM's batch, spec application, and the "LLM failure never empties the model" safety net. |
-| `test_gui_phase0.py` | 14 | 1× `importorskip("openai.lib._pydantic")` | Phase 0 quick-wins — truncation salvage, `two_column`, `stats_grid` value/binding preservation. |
-| `test_gui_phase3.py` | 24 | 1× `importorskip("openai.lib._pydantic")` | Phase 3 — LLM-authored `.ds-*` HTML sections + structured widget binding spliced at `<!--WIDGET:-->`, domain styles, graceful fallback. |
+| `test_gui_phase0.py` | 11 | 1× `importorskip("openai.lib._pydantic")` | Phase 0 quick-wins — `two_column`, `stats_grid` value/binding preservation. |
+| `test_gui_phase3.py` | 23 | 1× `importorskip("openai.lib._pydantic")` | Phase 3 — LLM-authored `.ds-*` HTML sections + structured widget binding spliced at `<!--WIDGET:-->`, domain styles, graceful fallback. |
 
 ### Generation & Spec-Driven Agent hand-off flow
 
@@ -211,7 +211,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_ws_reply_outbox.py` | 9 | `importorskip("patches.websocket_platform")` | The "generate did nothing" reconnect fix — `_send`/`_buffer_reply`/`_flush_outbox` buffer on a dead conn and redeliver in order on reclaim. |
 | `test_file_conversion.py` | 108 | — | `file_conversion_handler` — `detect_file_type` + PlantUML / RDF-KG / image / text → diagram spec across Class/StateMachine/Object/Agent/BPMN. |
 | `test_pdf_conversion.py` | 36 | — | PDF uploads through pypdfium2: page text reaches the LLM, scanned pages reach the vision model as PNGs, an unreadable file becomes an error reply, and PDFium's calls hold `PDFIUM_LOCK` while the model calls do not. |
-| `test_schemas.py` | 246 | — | Every Pydantic schema under `src/schemas/` — field defaults, `Literal`/enum constraints, min-length/`ge` validators, across class/state-machine/object/agent/GUI/quantum. |
+| `test_schemas.py` | 240 | — | Every Pydantic schema under `src/schemas/` — field defaults, `Literal`/enum constraints, min-length/`ge` validators, across class/state-machine/object/agent/GUI/quantum. |
 | `test_byok_server_image_fallback.py` | 5 | — | An image call that a user's key cannot take runs on the server key, as the server's. |
 | `test_byok_streaming.py` | 5 | — | A BYOK reply streams like a server-key reply, within the stream's token cap. |
 | `test_classify_provider_errors.py` | 19 | — | Provider outages, timeouts, truncation and an over-long prompt get the right advice. |

@@ -232,8 +232,7 @@ Returned when a full diagram is generated (e.g., complete class model).
 
 Each diagram type has its own ``systemSpec`` shape — ``SystemClassSpec``,
 ``SystemStateMachineSpec``, ``SystemObjectSpec``, ``SystemAgentSpec``,
-``SystemGUISpec``, ``SystemQuantumCircuitSpec``, ``SystemBPMNSpec``,
-``SystemUserProfileSpec``. See `Structured Output Schemas (Pydantic)`_.
+``SystemQuantumCircuitSpec``, ``SystemBPMNSpec``, ``SystemUserProfileSpec``. See `Structured Output Schemas (Pydantic)`_.
 
 modify_model
 ~~~~~~~~~~~~
@@ -953,7 +952,7 @@ Quantum circuits define ``SystemQuantumCircuitSpec`` over
 
 The GUI schemas come in two families:
 
-- **Typed builders** — ``SystemGUISpec`` / ``GUIPageSpec`` / ``GUISectionSpec``
+- **Typed builders** — ``GUISectionSpec`` (the section of a GUI edit)
   with ``GUIBindSpec`` describing a data-bound widget (kind, source class,
   columns, rows, sample data), plus ``GUIStatItem``, ``GUITableRow`` and
   ``GUISampleDataPoint``.

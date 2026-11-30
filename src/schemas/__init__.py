@@ -56,8 +56,6 @@ from .agent_diagram import (
 from .gui_diagram import (
     GUISectionSpec,
     GUIBindSpec,
-    GUIPageSpec,
-    SystemGUISpec,
     AuthoredGUISectionSpec,
     AuthoredGUIPageSpec,
     AuthoredSystemGUISpec,
@@ -140,11 +138,11 @@ __all__ = [
     "AgentModificationTarget", "AgentModificationChanges",
     "AgentModification", "AgentModificationResponse",
     # GUI Diagram
-    "GUISectionSpec", "GUIBindSpec", "GUIPageSpec",
+    "GUISectionSpec", "GUIBindSpec",
     "AuthoredGUISectionSpec", "AuthoredGUIPageSpec", "AuthoredSystemGUISpec",
     "GUIThemeSpec",
     "GUIModificationBatchSpec",
-    "SystemGUISpec", "GUIModificationSpec",
+    "GUIModificationSpec",
     # Quantum Circuit
     "QuantumOperationSpec", "SystemQuantumCircuitSpec",
     "QuantumModificationSpec",

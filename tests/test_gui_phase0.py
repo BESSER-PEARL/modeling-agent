@@ -1,13 +1,11 @@
 """Complete-system generation tests for the GUINoCodeDiagram handler.
 
-Covers three fixes to complete-system generation:
+Covers two fixes to complete-system generation:
 
-1. Truncation salvage — a truncated multi-page JSON keeps its complete pages
-   instead of collapsing to the one-line "Welcome" stub.
-2. two_column — the recursive ``left``/``right`` sub-sections survive schema
+1. two_column — the recursive ``left``/``right`` sub-sections survive schema
    validation and render both halves (previously dropped by the strict schema,
    leaving empty "Left"/"Content" boxes).
-3. stats_grid — LLM-provided ``value`` figures are preserved (not discarded)
+2. stats_grid — LLM-provided ``value`` figures are preserved (not discarded)
    and class-bound cards spread across DISTINCT numeric fields.
 
 Plus a strict-outputs smoke test: the schema additions must not regress the
@@ -22,8 +20,6 @@ import pytest
 
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUINoCodeDiagramHandler,
-    _salvage_truncated_system,
-    _extract_balanced_objects,
     _two_column_component,
     _stats_grid_component,
     _build_section_component,
@@ -54,49 +50,6 @@ BOOK_METADATA = [
         ],
     }
 ]
-
-
-# ---------------------------------------------------------------------------
-# Fix 1 — truncation salvage
-# ---------------------------------------------------------------------------
-
-# Two fully-emitted pages, then a third page cut off mid-stream. Note the
-# braces/brackets embedded inside a string value — the scanner must not let
-# them corrupt its depth count.
-TRUNCATED_SYSTEM_JSON = """{"projectName": "City Library", "pages": [
-  {"name": "Catalog", "sections": [
-    {"type": "content", "title": "Browse", "body": "Books {with} [brackets] and a \\" quote"},
-    {"type": "footer", "items": ["Hours"]}
-  ]},
-  {"name": "Members", "sections": [
-    {"type": "table", "title": "Members", "className": "Member"}
-  ]},
-  {"name": "Loans", "sections": [
-    {"type": "stats_grid", "stats": [{"label": "Ov"""
-
-
-def test_extract_balanced_objects_respects_strings_and_drops_partial():
-    start = TRUNCATED_SYSTEM_JSON.find("[", TRUNCATED_SYSTEM_JSON.find('"pages"')) + 1
-    objs = _extract_balanced_objects(TRUNCATED_SYSTEM_JSON, start)
-    # Two complete page objects extracted; the truncated third is dropped.
-    assert len(objs) == 2
-    assert all(json.loads(o).get("name") for o in objs)
-
-
-def test_salvage_keeps_complete_pages():
-    salvaged = _salvage_truncated_system(TRUNCATED_SYSTEM_JSON)
-    assert salvaged is not None
-    assert salvaged["projectName"] == "City Library"
-    assert [p["name"] for p in salvaged["pages"]] == ["Catalog", "Members"]
-    # Result must be clean, complete JSON.
-    assert json.loads(json.dumps(salvaged))
-
-
-def test_salvage_returns_none_when_nothing_recoverable():
-    # First (and only) page truncated before any brace closes → unrecoverable.
-    txt = '{"projectName": "X", "pages": [ {"name": "Home", "sections": [ {"type'
-    assert _salvage_truncated_system(txt) is None
-    assert _salvage_truncated_system("not json at all") is None
 
 
 def test_complete_system_failure_never_injects_welcome_stub(handler, monkeypatch):

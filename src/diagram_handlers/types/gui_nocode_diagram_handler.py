@@ -351,12 +351,8 @@ def _resolve_color(value: Any) -> Optional[str]:
     if not text:
         return None
     lowered = text.lower()
-    if lowered in _NAMED_COLORS:
-        return _NAMED_COLORS[lowered]
-    # Already a hex / rgb / hsl / named CSS value — pass through.
-    if re.match(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", lowered) or lowered.startswith(("rgb", "hsl")):
-        return text
-    return text
+    # A palette name resolves; hex, rgb, hsl and CSS color names pass through.
+    return _NAMED_COLORS.get(lowered, text)
 
 
 def _classes_of(node: Dict[str, Any]) -> List[str]:
@@ -2166,160 +2162,9 @@ def _nav_header_component(
     }
 
 
-def _nav_sidebar_component(class_metadata: List[Dict[str, Any]], active_index: int = 0) -> Dict[str, Any]:
-    """Build a navigation sidebar with links to all class pages."""
-    nav_links: List[Dict[str, Any]] = []
-    for idx, cls in enumerate(class_metadata):
-        page_name = cls["name"].lower().replace(" ", "-")
-        is_active = idx == active_index
-        nav_links.append({
-            "tagName": "a",
-            "content": cls["name"],
-            "attributes": {
-                "href": f"/{page_name}",
-                "data-navigate-to": page_name,
-                "class": "nav-link" + (" active" if is_active else ""),
-            },
-            "style": {
-                "display": "block",
-                "padding": "10px 20px",
-                "color": "#e2e8f0" if not is_active else "#ffffff",
-                "text-decoration": "none",
-                "font-weight": "600" if is_active else "400",
-                "font-size": "0.9rem",
-                "border-left": "3px solid " + ("#38bdf8" if is_active else "transparent"),
-                "background-color": "rgba(255,255,255,0.1)" if is_active else "transparent",
-                "transition": "all 0.2s",
-            },
-        })
-
-    return {
-        "tagName": "nav",
-        "attributes": {"class": "assistant-nav-sidebar"},
-        "style": {
-            "width": "250px",
-            "min-height": "100vh",
-            "background": "linear-gradient(180deg, #4b3c82 0%, #5a3d91 100%)",
-            "padding": "20px 0",
-            "flex-shrink": "0",
-        },
-        "components": [
-            {
-                "tagName": "div",
-                "style": {"padding": "0 20px 20px 20px", "border-bottom": "1px solid rgba(255,255,255,0.15)"},
-                "components": [
-                    {
-                        "tagName": "h2",
-                        "content": "BESSER",
-                        "style": {"color": "#ffffff", "font-size": "1.4rem", "margin": "0", "font-weight": "700"},
-                    },
-                ],
-            },
-            {
-                "tagName": "div",
-                "style": {"padding-top": "16px"},
-                "components": nav_links,
-            },
-        ],
-    }
-
-
 # ---------------------------------------------------------------------------
 # Full class page builder  (mirrors frontend autoGenerateGUIFromClassDiagram)
 # ---------------------------------------------------------------------------
-
-def _build_class_page(
-    cls: Dict[str, Any],
-    class_metadata: List[Dict[str, Any]],
-    page_counter: int,
-) -> Dict[str, Any]:
-    """Build one GrapesJS page for a single class, matching the auto-generate layout.
-
-    Layout:
-    ┌───────────┬──────────────────────────────────────────────┐
-    │ Nav       │ Page Title                                   │
-    │ sidebar   │ Description                                  │
-    │           │ [Data Table – bound to class]                │
-    │           │ [Method buttons – for each method]           │
-    │           │ [Bar Chart – if numeric attrs]               │
-    └───────────┴──────────────────────────────────────────────┘
-    """
-    class_name = cls["name"]
-    page_name = class_name.lower().replace(" ", "-")
-    table_id = f"table-{page_name}-{page_counter}"
-
-    # -- Sidebar --
-    sidebar = _nav_sidebar_component(class_metadata, active_index=page_counter)
-
-    # -- Main content components --
-    main_children: List[Dict[str, Any]] = [
-        # Page title
-        {
-            "tagName": "h1",
-            "content": class_name,
-            "style": {
-                "margin": "0 0 8px 0",
-                "font-size": "1.75rem",
-                "font-weight": "700",
-                "color": "#1e293b",
-            },
-        },
-        # Description
-        {
-            "tagName": "p",
-            "content": f"Manage {class_name} data",
-            "style": {"margin": "0 0 24px 0", "color": "#64748b", "font-size": "0.95rem"},
-        },
-    ]
-
-    # -- Data table bound to class --
-    table_spec: Dict[str, Any] = {"className": class_name, "title": f"{class_name} List"}
-    table_comp = _table_component(table_spec, class_metadata)
-    # Inject a stable ID for button linkage
-    table_comp.setdefault("attributes", {})["id"] = table_id
-    main_children.append(table_comp)
-
-    # -- Method buttons --
-    buttons_row = _method_buttons_row(cls, table_id=table_id)
-    if buttons_row:
-        main_children.append(buttons_row)
-
-    # -- Charts (bar chart if numeric attrs exist) --
-    numeric_attrs = [a for a in cls.get("attributes", []) if a.get("isNumeric")]
-    if numeric_attrs:
-        chart_spec: Dict[str, Any] = {"className": class_name, "title": f"{class_name} Overview"}
-        main_children.append(_chart_component("bar-chart", chart_spec, class_metadata))
-
-    # -- Main content area --
-    main_area: Dict[str, Any] = {
-        "tagName": "main",
-        "style": {
-            "flex": "1",
-            "padding": "32px",
-            "background-color": "#f1f5f9",
-            "min-height": "100vh",
-            "overflow-y": "auto",
-        },
-        "components": main_children,
-    }
-
-    # -- Root layout (flex row) --
-    root: Dict[str, Any] = {
-        "tagName": "div",
-        "attributes": {"class": "assistant-page-layout"},
-        "style": {"display": "flex", "min-height": "100vh"},
-        "components": [sidebar, main_area],
-    }
-
-    wrapper = _default_wrapper_component()
-    wrapper["components"] = [root]
-
-    return {
-        "name": class_name,
-        "route_path": f"/{page_name}",
-        "frames": [{"component": wrapper}],
-    }
-
 
 def _legacy_section_component(section_spec: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     section_type = _clean_text(section_spec.get("type"), fallback="content").lower()
@@ -3606,91 +3451,6 @@ def _collect_data_uri_assets(pages: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return found
 
 
-def _extract_balanced_objects(text: str, start: int) -> List[str]:
-    """Return each brace-balanced ``{...}`` object found in an array body.
-
-    Scans from ``start`` (the index just after the array's opening ``[``),
-    respecting string literals and escapes so braces/brackets inside string
-    values never corrupt the depth count. Stops at the array's closing ``]``
-    or when the text ends (truncation). A final, unbalanced object — the one
-    the LLM was mid-way through when it was cut off — is dropped.
-    """
-    objects: List[str] = []
-    depth = 0
-    obj_start = -1
-    in_string = False
-    escape = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-        elif ch == "{":
-            if depth == 0:
-                obj_start = i
-            depth += 1
-        elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0 and obj_start != -1:
-                    objects.append(text[obj_start:i + 1])
-                    obj_start = -1
-        elif ch == "]" and depth == 0:
-            break
-    return objects
-
-
-def _salvage_truncated_system(text: str) -> Optional[Dict[str, Any]]:
-    """Best-effort recovery of a truncated complete-system JSON.
-
-    When the LLM's multi-page JSON is cut off mid-stream (finish_reason ==
-    'length'), ``json.loads`` fails and the whole system would otherwise
-    collapse to the Welcome stub. This keeps every page that was *fully*
-    emitted before the truncation point by scanning the ``pages`` array and
-    extracting the balanced page objects, discarding only the final partial
-    page. Returns a ``{"projectName", "pages"}`` dict when at least one
-    complete page survives, else ``None`` (nothing recoverable → let the
-    caller fall back to the stub).
-    """
-    if not text or '"pages"' not in text:
-        return None
-    key_idx = text.find('"pages"')
-    bracket_idx = text.find("[", key_idx)
-    if bracket_idx == -1:
-        return None
-
-    parsed_pages: List[Dict[str, Any]] = []
-    for obj_str in _extract_balanced_objects(text, bracket_idx + 1):
-        try:
-            obj = json.loads(obj_str)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            parsed_pages.append(obj)
-
-    if not parsed_pages:
-        return None
-
-    project_name = "App"
-    m = re.search(r'"projectName"\s*:\s*"([^"]*)"', text)
-    if m:
-        project_name = m.group(1)
-
-    logger.warning(
-        "[GUINoCode] Salvaged %d complete page(s) from truncated system JSON "
-        "(kept them instead of collapsing to the Welcome stub).",
-        len(parsed_pages),
-    )
-    return {"projectName": project_name, "pages": parsed_pages}
-
-
 class GUINoCodeDiagramHandler(BaseDiagramHandler):
     """Handler for GUI no-code diagram generation."""
 
@@ -3905,7 +3665,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             images=images,
         )
         spec = parsed.model_dump()
-        # Schema enforcement replaces the old clean/parse/salvage chain.
         # Drop any section carrying neither authored html nor a binding, and
         # a metric whose filter the class model cannot evaluate.
         left_out: List[str] = []

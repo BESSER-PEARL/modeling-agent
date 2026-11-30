@@ -60,8 +60,6 @@ from schemas.agent_diagram import (
 from schemas.gui_diagram import (
     GUISampleDataPoint,
     GUISectionSpec,
-    GUIPageSpec,
-    SystemGUISpec,
     GUIModificationSpec,
 )
 
@@ -973,45 +971,6 @@ class TestGUISectionSpec:
         )
         assert len(s.items) == 2
         assert len(s.fields) == 2
-
-
-class TestGUIPageSpec:
-    def test_valid_creation(self):
-        p = GUIPageSpec(pageName="Dashboard")
-        assert p.pageName == "Dashboard"
-        assert p.sections == []
-
-    def test_rejects_empty_pageName(self):
-        with pytest.raises(ValidationError):
-            GUIPageSpec(pageName="")
-
-    def test_with_sections(self):
-        p = GUIPageSpec(
-            pageName="Home",
-            sections=[
-                GUISectionSpec(type="hero", title="Banner"),
-                GUISectionSpec(type="footer"),
-            ],
-        )
-        assert len(p.sections) == 2
-
-
-class TestSystemGUISpec:
-    def test_valid_creation(self):
-        s = SystemGUISpec(
-            systemName="MyApp",
-            pages=[GUIPageSpec(pageName="Home")],
-        )
-        assert s.systemName == "MyApp"
-        assert len(s.pages) == 1
-
-    def test_rejects_empty_pages(self):
-        with pytest.raises(ValidationError):
-            SystemGUISpec(pages=[])
-
-    def test_default_systemName(self):
-        s = SystemGUISpec(pages=[GUIPageSpec(pageName="Home")])
-        assert s.systemName == ""
 
 
 class TestGUIModificationSpec:
