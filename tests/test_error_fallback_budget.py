@@ -140,3 +140,39 @@ def test_content_failure_still_uses_incremental_fallback():
 
     assert result["action"] == "inject_complete_system"
     assert {c["className"] for c in result["systemSpec"]["classes"]} == {"Book", "Member"}
+
+
+@pytest.mark.parametrize("structured", [False, True], ids=["json_mode", "structured"])
+def test_a_truncated_diagram_gets_one_reply_on_every_provider(structured, monkeypatch):
+    """After the concise retry, a JSON-mode key (Anthropic, Mistral) got a
+    partial diagram of unconnected classes, and OpenAI's parse path a generic
+    'please rephrase' error."""
+    from common.errors import OutputTruncated
+    from llm.provider import LLMProvider
+
+    class LengthFinishReasonError(Exception):
+        pass
+
+    def complete(self, prompt, *args, json_mode=False, **kwargs):
+        if json_mode:
+            raise OutputTruncated("JSON reply truncated at the completion cap")
+        if "extract ONLY" in prompt:
+            return '["Member", "Book"]'
+        return '{"className": "Member", "attributes": [], "methods": []}'
+
+    def parse(self, *args, **kwargs):
+        try:
+            raise LengthFinishReasonError("length")
+        except LengthFinishReasonError as exc:
+            raise OutputTruncated("Structured output truncated") from exc
+
+    monkeypatch.setattr(LLMProvider, "complete", complete)
+    monkeypatch.setattr(LLMProvider, "parse", parse)
+    monkeypatch.setattr(LLMProvider, "model_for", lambda self, model=None: ("x", model or "m"))
+    monkeypatch.setattr(LLMProvider, "supports_structured_outputs", lambda self: structured)
+
+    result = ClassDiagramHandler(object()).generate_complete_system(REQUEST, raw_request=REQUEST)
+
+    assert result["action"] == "assistant_message"
+    assert result["errorCode"] == ErrorCode.OUTPUT_TRUNCATED.value
+    assert "systemSpec" not in result

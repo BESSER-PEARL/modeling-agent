@@ -22,7 +22,7 @@ from .class_diagram_requirements import (
     extraction_model,
     resolve_realizations,
 )
-from common.errors import ErrorCode, non_recoverable_cause, partial_result_reason
+from common.errors import ErrorCode, classify_error, non_recoverable_cause, partial_result_reason
 from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
@@ -361,7 +361,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if isinstance(exc, ModelRefusal):
             # The incremental fallback would re-send the same request.
             return self._error_response(exc.user_message(), code="model_refusal", retryable=False)
-        # Rate-limit / auth / bad-request / truncation: the per-class
+        # Cut off after the concise retry, on any provider: per-class calls would build it unconnected.
+        if classify_error(exc) == ErrorCode.OUTPUT_TRUNCATED:
+            return self._error_response(
+                "That diagram is too large to build in one go, so your current diagram is unchanged. "
+                "Ask for part of it first, then add the rest.",
+                code=ErrorCode.OUTPUT_TRUNCATED.value,
+            )
+        # Rate-limit / auth / bad-request: the per-class
         # fallback would repeat the failing call up to 11 times and hide
         # the error the caller turns into the "add your API key" prompt.
         provider_error = non_recoverable_cause(exc)
