@@ -280,6 +280,25 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     return None
 
 
+# At the three-choice mismatch card only its own "Generate anyway" confirms.
+_MISMATCH_CONFIRM_PHRASES = {"generate anyway", "generate anyway with my current model"}
+_MISMATCH_WHICH_ONE = (
+    "Which one should I do: **Update model + generate**, **Generate anyway** "
+    "with your current model, or **Cancel**?"
+)
+
+
+def _pending_smart_gen_decision(session: Session, message: str) -> Optional[str]:
+    """The answer to the open Spec-Driven card: ``confirm``, ``cancel``, None, or
+    ``ask`` for a bare yes at the mismatch card, which offers three choices."""
+    decision = _smart_gen_confirmation_decision(message)
+    if decision == "confirm" and pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
+        normalized = " ".join(re.sub(r"[,.!?]+", " ", (message or "").strip().lower()).split())
+        if normalized not in _MISMATCH_CONFIRM_PHRASES:
+            return "ask"
+    return decision
+
+
 def _plan_pause_exact_decision(message: str) -> Optional[str]:
     """Deterministic whole-message answer to the plan-pause question.
 
@@ -1122,7 +1141,10 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
     request = parse_assistant_request(session)
     msg_lower = (request.message or "").strip().lower()
 
-    decision = _smart_gen_confirmation_decision(msg_lower)
+    decision = _pending_smart_gen_decision(session, msg_lower)
+    if decision == "ask":
+        reply_message(session, _MISMATCH_WHICH_ONE)
+        return True
 
     if decision is None:
         # Allow the classifier to cancel on the user's behalf (novel phrasings
@@ -1638,8 +1660,10 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     msg_lower = (request.message or "").strip().lower()
     has_pending_smart_gen = bool(pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS))
     smart_gen_decision = (
-        _smart_gen_confirmation_decision(msg_lower) if has_pending_smart_gen else None
+        _pending_smart_gen_decision(session, msg_lower) if has_pending_smart_gen else None
     )
+    if smart_gen_decision == "ask":
+        return {"action": Action.ASSISTANT_MESSAGE, "message": _MISMATCH_WHICH_ONE}
     if has_pending_smart_gen and smart_gen_decision is None:
         # ActiveFlow: the classifier may CANCEL on the user's behalf (novel
         # phrasings like "rather not" — cancelling is always safe) but must

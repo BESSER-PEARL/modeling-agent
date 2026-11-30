@@ -457,3 +457,53 @@ def test_a_confirmed_follow_up_is_remembered(monkeypatch):
 
     assert result["action"] == "trigger_smart_generator"
     assert "spa booking module" in original_request_for_project(session, "proj-1")
+
+
+# ---------------------------------------------------------------------
+# The three-choice mismatch card takes only its own answers
+# ---------------------------------------------------------------------
+
+def _mismatch_card(monkeypatch):
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    return gen_mod, session
+
+
+@pytest.mark.parametrize("answer", ["ok", "yes", "continue", "go ahead"])
+def test_a_bare_yes_at_the_mismatch_card_starts_nothing(monkeypatch, answer):
+    """At 'Your class diagram doesn't match ... Pick one', a typed 'ok' (meant as
+    'update the model') started 'Generate anyway' on the old model."""
+    from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
+
+    gen_mod, session = _mismatch_card(monkeypatch)
+    result = gen_mod.handle_generation_request(session, _make_request(answer))
+
+    assert result["action"] == "assistant_message"
+    assert "Generate anyway" in result["message"]
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+
+
+def test_a_bare_yes_at_the_mismatch_card_is_asked_back_before_routing(monkeypatch):
+    """The same 'ok' through the preamble (resume_pending) fired the run too."""
+    import json
+
+    from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
+
+    _, session = _mismatch_card(monkeypatch)
+    assert _turn(session, "ok", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+
+    replies = " ".join(json.dumps(r) if not isinstance(r, str) else r for r in session._replies)
+    assert "trigger_smart_generator" not in replies
+    assert "Generate anyway" in replies
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+
+
+@pytest.mark.parametrize("answer", ["generate anyway", "generate anyway with my current model"])
+def test_the_cards_own_generate_anyway_still_starts_the_run(monkeypatch, answer):
+    gen_mod, session = _mismatch_card(monkeypatch)
+    result = gen_mod.handle_generation_request(session, _make_request(answer))
+
+    assert result["action"] == "trigger_smart_generator"
