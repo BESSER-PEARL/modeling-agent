@@ -636,7 +636,8 @@ def _failed_types(session: Session, result: Any, diagram_type: str) -> set:
 
 # The replies that apply a destructive edit: the Confirm button (it sends
 # "confirm") or a bare yes of at most two words. Anything longer may hide a
-# refusal the classifier misread, so it is asked again once.
+# refusal the classifier misread, so it is asked again; a second reply the
+# classifier does not read as yes cancels.
 _DESTRUCTIVE_AFFIRMATIVES = {"yes", "ok", "confirm", "oui", "ja", "sí", "si", "sim"}
 _DESTRUCTIVE_REASKED = "reasked"
 
@@ -656,6 +657,8 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
         wants_cancel = (getattr(uc, "pending_flow_action", None) == "answer"
                         and getattr(uc, "pending_flow_answer", None) == "cancel")
 
+    said_yes = (getattr(uc, "pending_flow_action", None) == "answer"
+                and getattr(uc, "pending_flow_answer", None) == "confirm")
     if not wants_cancel and _is_bare_affirmative(user_msg):
         stored_payload = pending.get('precomputed_payload')
         if isinstance(stored_payload, dict):
@@ -686,7 +689,8 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
             )
         return True
 
-    if not wants_cancel and not pending.get(_DESTRUCTIVE_REASKED):
+    # A yes that is not bare stays open: cancelling would contradict the user.
+    if not wants_cancel and (said_yes or not pending.get(_DESTRUCTIVE_REASKED)):
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
         reply_payload(session, assistant_message(
             "This change removes most of your model, so I apply it only on a clear yes. "

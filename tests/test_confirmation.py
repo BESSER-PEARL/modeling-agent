@@ -310,10 +310,20 @@ class TestDestructiveConfirmation:
     def test_a_second_unclear_reply_cancels(self):
         _, _, _, session = _answer_destructive("yes go ahead, delete them", _verdict("confirm"))
         handled, payloads, messages, session = _answer_destructive(
-            "sure, do it", _verdict("confirm"), session)
+            "hmm, what would that remove?", _verdict("other_answer"), session)
         assert handled and payloads == []
         assert messages and "no changes" in messages[0].lower()
         assert not pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+    @pytest.mark.parametrize("message", ["go ahead", "yes please", "sure"])
+    def test_a_yes_said_twice_is_not_turned_into_a_cancel(self, message):
+        """'go ahead' typed twice answered 'Cancelled — no changes were made'."""
+        _, _, _, session = _answer_destructive(message, _verdict("confirm"))
+        handled, payloads, messages, session = _answer_destructive(message, _verdict("confirm"), session)
+        assert handled and messages == []
+        assert _DELETING_PLAN not in payloads
+        assert [a["prompt"] for a in payloads[0]["suggestedActions"]] == ["confirm", "cancel"]
+        assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
 
     def test_the_classifier_can_cancel_a_yes(self):
         handled, payloads, messages, session = _answer_destructive("ok", _verdict("cancel"))
