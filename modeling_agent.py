@@ -322,7 +322,6 @@ def _start_cleanup_timer():
 
                     try:
                         agent.close_session(sid)
-                        websocket_platform.discard_outbox(sid)
                         # logger.info(f"[Reaper] Closed orphaned session {sid}")
                     except (KeyError, RuntimeError):
                         pass  # Session was already removed by another thread
@@ -334,6 +333,7 @@ def _start_cleanup_timer():
                 for sid in list(_disconnected_since):
                     if sid not in agent._sessions:
                         _disconnected_since.pop(sid, None)
+                websocket_platform.discard_orphan_outboxes(agent._sessions)
 
             except Exception as exc:
                 logger.warning(f"[Reaper] Session cleanup error: {exc}")

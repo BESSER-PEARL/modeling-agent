@@ -114,10 +114,31 @@ def test_a_reaped_sessions_outbox_is_not_flushed_to_the_next_tab():
     WebSocketPlatform._buffer_reply(s, "sess", _payload("stale reply"))
     WebSocketPlatform._buffer_reply(s, "other", _payload("pending"))
 
-    WebSocketPlatform.discard_outbox(s, "sess")  # the reaper closed "sess"
+    WebSocketPlatform.discard_orphan_outboxes(s, {"other": object()})  # the reaper closed "sess"
     returning = _FakeConn(conn_id="c3")
     WebSocketPlatform._flush_outbox(s, "sess", returning)
 
     assert returning.sent == []
     assert "sess" not in s._outbox
     assert len(s._outbox["other"]) == 1
+
+
+def test_a_reply_buffered_after_the_session_closed_is_dropped_too():
+    """A turn that finished after the reaper closed its session buffered its reply
+    under a key no reaper pass looked at again: it stayed in memory for good."""
+    s = _shim()
+    WebSocketPlatform._send(s, "sess", _payload("late reply"))  # no session, no socket
+
+    WebSocketPlatform.discard_orphan_outboxes(s, {})
+
+    assert s._outbox == {}
+
+
+def test_an_open_socket_keeps_its_outbox():
+    s = _shim()
+    s._connections["sess"] = _FakeConn()
+    WebSocketPlatform._buffer_reply(s, "sess", _payload("to flush"))
+
+    WebSocketPlatform.discard_orphan_outboxes(s, {})
+
+    assert len(s._outbox["sess"]) == 1
