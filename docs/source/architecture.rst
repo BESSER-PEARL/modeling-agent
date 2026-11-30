@@ -122,9 +122,8 @@ The system is organized into these layers, processed in order for each request:
     used by the structured-output pass of diagram handlers.
 
 12. **Token Tracking** (``src/llm/tracking/``): Process-wide token usage and
-    estimated cost, logged periodically at INFO. Per-session buckets exist
-    but no call site passes a session id, so only the global totals are
-    populated — see :ref:`cost-and-model-routing`.
+    estimated cost, logged periodically at INFO — see
+    :ref:`cost-and-model-routing`.
 
 13. **Suggestion Engine** (``src/conversation/suggestions.py``): Contextual next-step
     action suggestions returned to the frontend after each operation.

@@ -114,7 +114,7 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,536** in all. Without BAF 4.5 the
+collects per file, each parametrized case counted: **5,534** in all. Without BAF 4.5 the
 eight files that import `patches.websocket_platform` are skipped at import, leaving 5,495.
 
 ### Routing, classification & planning
@@ -207,7 +207,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_llm_retry.py` | 8 | — | `llm.retry` — permanent quota/billing/invalid-key errors fail fast (1 call); genuine 429/5xx retry up to `MAX_ATTEMPTS`. |
 | `test_byok_base_url.py` | 4 | — | BYOK custom `base_url` SSRF gate (`BESSER_AGENT_ALLOW_CUSTOM_BASE_URL`) + `redacted()`. |
 | `test_model_config.py` | 6 | — | Env-driven model routing table + defaults/overrides, cost-table consistency, `supports_custom_temperature` / `reasoning_effort_for`. |
-| `test_token_tracker.py` | 52 | — | `TokenTracker` — record/accumulate, per-session isolation, cost estimation, `summary()`, singleton, thread safety. |
+| `test_token_tracker.py` | 50 | — | `TokenTracker` — record/accumulate, cost estimation, `summary()`, singleton, thread safety. |
 | `test_ws_reply_outbox.py` | 9 | `importorskip("patches.websocket_platform")` | The "generate did nothing" reconnect fix — `_send`/`_buffer_reply`/`_flush_outbox` buffer on a dead conn and redeliver in order on reclaim. |
 | `test_file_conversion.py` | 108 | — | `file_conversion_handler` — `detect_file_type` + PlantUML / RDF-KG / image / text → diagram spec across Class/StateMachine/Object/Agent/BPMN. |
 | `test_pdf_conversion.py` | 36 | — | PDF uploads through pypdfium2: page text reaches the LLM, scanned pages reach the vision model as PNGs, an unreadable file becomes an error reply, and PDFium's calls hold `PDFIUM_LOCK` while the model calls do not. |
