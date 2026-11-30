@@ -290,7 +290,6 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_modeling_scope.py` | 70 | The modeling assistant models; it does not push code generation in its replies or suggestions. |
 | `test_modification_messages.py` | 14 | The reply of a modification names the member and its owner. |
 | `test_modification_null_changes.py` | 7 | A `modify_*` operation with `"changes": null` is dropped; the rest of the batch is applied. |
-| `test_modification_type_normalisation.py` | 8 | Types arriving through a modification get the same guards as a full generation (``LocalDate`` becomes ``date`` on both paths). |
 | `test_multiplicity_guidance.py` | 10 | The prompt must tell the model to read cardinality out of the user's prose. |
 | `test_new_llm_models.py` | 39 | GPT-6 and the current Claude models get valid request params and real prices. |
 | `test_object_reference_ids.py` | 2 | Object-diagram classId / attributeId come from the reference class diagram. |
