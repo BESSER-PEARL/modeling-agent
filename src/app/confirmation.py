@@ -25,20 +25,27 @@ from common.flow_answers import FLOW_ANSWER_TOKENS as _FLOW_ANSWER_TOKENS
 from common.flow_answers import normalize_flow_token as _normalize_flow_token
 from common import pending_dialogs
 from common.pending_dialogs import (
+    AI_DESIGN_FAILED,
     PENDING_COMPLETE_SYSTEM,
     PENDING_GUI_CHOICE,
-    PENDING_SMART_GEN_INSTRUCTIONS,
-    PENDING_SMART_GEN_PROVIDER,
+    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_WEBAPP_GENERATE,
 )
 from execution import execute_model_operation
-from execution.model_operations import AI_DESIGN_FAILED, gui_choice_from_label, reoffer_gui_choice
+from execution.model_operations import (
+    destructive_confirm_actions,
+    existing_model_actions,
+    gui_choice_actions,
+    gui_choice_from_label,
+    reoffer_gui_choice,
+)
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
     handle_pending_smart_gen_confirmation,
 )
-from protocol.actions import Action
+from protocol.actions import Action, assistant_message
+from utilities.original_request import remember_original_request
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +88,7 @@ def dialog_answer_verdict(session: Session, message: str) -> Optional[dict]:
 # "delete the Author class" was being consumed as a "replace" confirmation and
 # silently wiping the model. Replace now requires explicit replace intent.
 REPLACE_KEYWORDS = [
-    'replace', 'yes', 'overwrite', 'new one', 'start fresh', 'fresh',
-    # 'confirm' is the primary affirmative answer offered by the
-    # destructive-edit guard's suggestedActions (see model_operations.py's
-    # _build_destructive_modify_confirmation) -- it also doubles as a
-    # replace synonym for the plain complete_system confirmation.
-    'confirm',
+    'replace', 'yes', 'overwrite', 'new one', 'start fresh', 'fresh', 'confirm',
 ]
 # NOTE: 'add' was removed for the same reason as 'delete'/'remove' above — it
 # is an ordinary edit verb, so a pivot like "no, just add an email attribute to
@@ -206,12 +208,9 @@ def _maybe_emit_webapp_prompt(session: Session) -> None:
 _RETRY_KEYWORDS = ['try again', 'try it again', 'retry', 'again']
 
 # The keywords also occur in ordinary requests ("set the default currency ...",
-# "design a Payment class"), so they answer the screen question only in a short
-# message that does not start like a request. Up to _GUI_ANSWER_MAX_WORDS words
-# such a message is an answer even when the classifier judged it a new request;
-# without a usable verdict, up to _GUI_KEYWORD_ANSWER_MAX_WORDS.
+# "design a Payment class"), so without a verdict they answer the screen
+# question only in a short message that does not start like a request.
 _GUI_ANSWER_KEYWORDS = _AUTO_KEYWORDS + _LLM_KEYWORDS + CANCEL_KEYWORDS
-_GUI_ANSWER_MAX_WORDS = 4
 _GUI_KEYWORD_ANSWER_MAX_WORDS = 6
 _REQUEST_START_RE = re.compile(
     r"(?:add|create|design|build|make|generate|model|draw|set|rename|delete|remove|change|update)\s+"
@@ -229,6 +228,19 @@ def _is_gui_answer(user_msg: str, keywords: List[str], max_words: int) -> bool:
     )
 
 
+def _gui_keyword_answer(user_msg: str, pending: dict) -> Optional[str]:
+    """"auto" / "llm" / "cancel" read from keywords, or None: only for a message
+    the classifier gave no verdict on."""
+    if pending.get(AI_DESIGN_FAILED) and _is_gui_answer(user_msg, _RETRY_KEYWORDS, _GUI_KEYWORD_ANSWER_MAX_WORDS):
+        return "llm"
+    if not _is_gui_answer(user_msg, _GUI_ANSWER_KEYWORDS, _GUI_KEYWORD_ANSWER_MAX_WORDS):
+        return None
+    for keywords, answer in ((CANCEL_KEYWORDS, "cancel"), (_AUTO_KEYWORDS, "auto"), (_LLM_KEYWORDS, "llm")):
+        if any(keyword_matches(w, user_msg) for w in keywords):
+            return answer
+    return None
+
+
 def handle_pending_gui_choice(session: Session) -> bool:
     """Process a pending GUI generation-mode choice, if one exists.
 
@@ -241,52 +253,40 @@ def handle_pending_gui_choice(session: Session) -> bool:
 
     request = parse_assistant_request(session)
     user_msg = (request.message or '').lower().strip()
-
-    # ActiveFlow: classifier verdict primary, keywords as outage fallback.
     _uc = session.get(UNIFIED_CLASSIFICATION)
-    _flow_action = getattr(_uc, "pending_flow_action", None)
-    _flow_answer = getattr(_uc, "pending_flow_answer", None)
-    _verdict_usable = _flow_action == "answer" and _flow_answer in (
-        "auto", "llm", "cancel")
 
     # The choice buttons send their exact label, and a message that starts with
     # one ("Basic CRUD pages, thanks") is that answer. An exact label is
     # unambiguous, so it decides before the classifier, which on 2026-10-12
-    # mapped "Experimental AI design" to the basic CRUD answer.
-    _label_answer = gui_choice_from_label(user_msg)
-    if (not _label_answer and pending.get(AI_DESIGN_FAILED)
-            and _is_gui_answer(user_msg, _RETRY_KEYWORDS, _GUI_ANSWER_MAX_WORDS)):
-        _label_answer = "llm"
-    if _label_answer:
-        _verdict_usable, _flow_answer = True, _label_answer
-    elif (_flow_action == "new_request"
-          and not _is_gui_answer(user_msg, _GUI_ANSWER_KEYWORDS, _GUI_ANSWER_MAX_WORDS)):
-        logger.info("[GUIChoice] Classifier: message is a NEW REQUEST — abandoning the screen question")
-        pending_dialogs.put(session, PENDING_GUI_CHOICE, None)
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
-        return False
-    _keyword_answer = _is_gui_answer(user_msg, _GUI_ANSWER_KEYWORDS, _GUI_KEYWORD_ANSWER_MAX_WORDS)
+    # mapped "Experimental AI design" to the basic CRUD answer. Otherwise the
+    # verdict decides; the keywords are only the outage fallback.
+    answer = gui_choice_from_label(user_msg)
+    if answer is None and not _no_verdict(_uc):
+        if getattr(_uc, "pending_flow_action", None) == "new_request":
+            logger.info("[GUIChoice] Classifier: message is a NEW REQUEST — abandoning the screen question")
+            pending_dialogs.put(session, PENDING_GUI_CHOICE, None)
+            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+            return False
+        if getattr(_uc, "pending_flow_action", None) == "answer":
+            answer = getattr(_uc, "pending_flow_answer", None)
+        if answer not in ("auto", "llm", "cancel"):
+            reply_payload(session, assistant_message(
+                "How should I create your screens: **Basic CRUD pages** or **Experimental AI design**?",
+                suggestedActions=gui_choice_actions(),
+            ))
+            return True
+    if answer is None:
+        answer = _gui_keyword_answer(user_msg, pending)
 
-    if _verdict_usable:
-        wants_cancel = _flow_answer == "cancel"
-    else:
-        wants_cancel = _keyword_answer and any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
-    if wants_cancel:
+    if answer == "cancel":
         pending_dialogs.put(session, PENDING_GUI_CHOICE, None)
         # No screens: the web-app plan that asked for them ends here too.
         pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         reply_message(session, "Cancelled. No GUI was generated.")
         return True
 
-    if _verdict_usable:
-        wants_auto = _flow_answer == "auto"
-        wants_llm = _flow_answer == "llm"
-    else:
-        wants_auto = _keyword_answer and any(keyword_matches(w, user_msg) for w in _AUTO_KEYWORDS)
-        wants_llm = _keyword_answer and any(keyword_matches(w, user_msg) for w in _LLM_KEYWORDS)
-
-    if not wants_auto and not wants_llm:
-        # The user's message doesn't look like a GUI choice answer.
+    if answer is None:
+        # No verdict, and the message doesn't look like a GUI choice answer.
         # Treat it as a brand-new request: clear the pending state and let
         # the normal processing pipeline handle it.
         logger.info(
@@ -300,7 +300,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
         pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         return False  # Let normal state body handle the new request
 
-    if wants_auto:
+    if answer == "auto":
         from routing.generation_signals import detect_generator_type
         from conversation.suggestions import get_post_spec_suggestions, get_suggested_actions
 
@@ -428,6 +428,9 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return False  # Let normal routing handle the new request
 
+    if pending.get('destructive_modify'):
+        return _answer_destructive_modify(session, pending, request, _uc, user_msg)
+
     # PIVOT GUARD: an edit instruction typed at the replace/keep prompt
     # ("add a Member class") can be labelled answer='keep' while the intent
     # verdict says modify_model_intent; honoring 'keep' would resume the
@@ -448,8 +451,21 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             "prompt — treating as a PIVOT, abandoning the confirmation")
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return False
-    _verdict_usable = _flow_action == "answer" and _flow_answer in (
-        "replace", "keep", "new_tab", "confirm", "cancel")
+    # With a verdict its answer decides; one that is no answer to this question
+    # asks it again. The keywords below are only the outage fallback.
+    _verdict_usable = not _no_verdict(_uc)
+    _can_add_tab = bool(pending.get('can_add_tab'))
+    if _verdict_usable and (
+        _flow_action != "answer"
+        or _flow_answer not in ("replace", "keep", "cancel") + (("new_tab",) if _can_add_tab else ())
+    ):
+        reply_payload(session, assistant_message(
+            "A model already exists here. Should I **replace** it, **keep** it and add alongside"
+            + (", create it in a **new diagram tab**" if _can_add_tab else "")
+            + ", or **cancel**?",
+            suggestedActions=existing_model_actions(_can_add_tab),
+        ))
+        return True
 
     if _verdict_usable:
         wants_cancel = _flow_answer == "cancel"
@@ -461,9 +477,8 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         return True
 
     if _verdict_usable:
-        wants_new_tab = (_flow_answer == "new_tab"
-                         and pending.get('can_add_tab', False))
-        wants_replace = _flow_answer in ("replace", "confirm")
+        wants_new_tab = _flow_answer == "new_tab"
+        wants_replace = _flow_answer == "replace"
         wants_keep = _flow_answer == "keep"
     else:
         wants_new_tab = pending.get('can_add_tab', False) and any(keyword_matches(w, user_msg) for w in NEW_TAB_KEYWORDS)
@@ -493,56 +508,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         )
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return False  # Let normal state body handle the new request
-
-    # ── Destructive modify-model guard ────────────────────────────────
-    # Stored by model_operations._build_destructive_modify_confirmation
-    # when a modify_model plan would delete most/all of the existing
-    # model. Unlike the file-upload precomputed path below, a non-confirm
-    # answer must NOT send the payload at all (just with a flag toggled)
-    # -- it must discard the destructive plan entirely so the model is
-    # left completely untouched.
-    if pending.get('destructive_modify'):
-        if wants_replace:
-            stored_payload = pending.get('precomputed_payload')
-            if isinstance(stored_payload, dict):
-                logger.info(
-                    "🔄 [PendingConfirm] User confirmed destructive modify_model — "
-                    "applying stored plan"
-                )
-                reply_payload(session, stored_payload)
-            else:
-                reply_message(
-                    session,
-                    "Something went wrong — the pending change is no longer available. "
-                    "Please try again.",
-                )
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-
-            # If this destructive op was one step of a larger multi-op plan
-            # (see execution/planning.py, which stashes 'remaining_operations'
-            # onto ANY pending dict under this same session key), resume the
-            # rest now that the user has confirmed. Mirrors the replace/keep/
-            # new-tab branches below.
-            remaining_ops = pending.get('remaining_operations')
-            if isinstance(remaining_ops, list) and remaining_ops:
-                stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
-                stored_message = pending.get('original_message', request.message)
-                working_request = replace(request, message=stored_message)
-                logger.info(
-                    f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
-                    "after destructive-modify confirmation"
-                )
-                _resume_remaining_ops(
-                    session, remaining_ops, working_request,
-                    stored_diagram_type, 'modify_model', stored_message, pending,
-                )
-        else:
-            logger.info(
-                "[PendingConfirm] User declined destructive modify_model — discarding plan"
-            )
-            reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-        return True
 
     # --- User answered: execute the stored creation -----------------------
 
@@ -614,10 +579,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
                 stored_diagram_type, stored_default_mode, stored_message, pending,
             )
 
-        # Resume smart-gen handoff if a mismatch chain was pending — the
-        # new tab now holds the rebuilt domain model.
-        _resume_smart_gen_after_replace(session)
-
         return True
 
     # ── Replace / Keep path ───────────────────────────────────────────
@@ -644,7 +605,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             session,
             "Something went wrong. You can try again by saying **replace**, **keep**, or **new tab**, or **cancel** to abort.",
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         return True
 
     # ── Resume remaining operations from the original plan ───────────
@@ -659,60 +619,83 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             stored_diagram_type, stored_default_mode, stored_message, pending,
         )
 
-    # ── Resume smart-gen handoff if a mismatch chain was pending ─────
-    # When the user reached this confirmation via the "Update model +
-    # generate" mismatch quick action, the mismatch handler stashed smart-gen
-    # instructions in the session and paused waiting for this answer.
-    # Now that the model has been replaced (the only path that makes
-    # sense to chain — keeping the old model would defeat the point of
-    # the mismatch fix), fire the Spec-Driven Agent handoff.
-    if replace_existing:
-        _resume_smart_gen_after_replace(session)
-
     return True
 
 
-def _resume_smart_gen_after_replace(session: Session) -> None:
-    """Ask to run the stashed smart-gen handoff after a model replace.
+# The replies that apply a destructive edit: the Confirm button (it sends
+# "confirm") or a bare yes of at most two words. Anything longer may hide a
+# refusal the classifier misread, so it is asked again once.
+_DESTRUCTIVE_AFFIRMATIVES = {"yes", "ok", "confirm", "oui", "ja", "sí", "si", "sim"}
+_DESTRUCTIVE_REASKED = "reasked"
 
-    No-op when there are no stashed instructions (the common case — most
-    replaces happen outside the mismatch flow). Must NOT auto-fire: the
-    Spec-Driven Agent spends the USER'S OWN API key, so the stash is
-    refreshed and the user gets an explicit run/cancel choice. The
-    actual trigger is emitted by the confirm handler in
-    ``handle_generation_request``.
-    """
-    stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
-    if not isinstance(stashed_instructions, str) or not stashed_instructions.strip():
-        return
 
-    stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
+def _is_bare_affirmative(message: str) -> bool:
+    words = _normalize_flow_token(message).split()
+    return 0 < len(words) <= 2 and all(w in _DESTRUCTIVE_AFFIRMATIVES for w in words)
 
-    try:
-        from codegen.generation_handler import (
-            _build_smart_gen_confirmation,
-            _clear_pending_smart_gen,
-        )
-    except ImportError:  # pragma: no cover — defensive in case of refactor
-        logger.exception("[PendingConfirm] Could not import smart-gen handoff helpers")
-        return
 
-    try:
-        # _build_smart_gen_confirmation re-stashes with a fresh timestamp —
-        # the user just actively continued this flow.
-        payload = _build_smart_gen_confirmation(
-            session,
-            stashed_instructions,
-            stashed_provider,
-            reason_prefix="Model rebuilt and ready.",
-        )
-    except Exception:
-        logger.exception("[PendingConfirm] Failed to build smart-gen confirmation payload")
-        _clear_pending_smart_gen(session)
-        return
+def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
+    """Answer the question stored by model_operations._build_destructive_modify_confirmation
+    ("that change would remove most of your model"): apply the stored payload,
+    ask again with the buttons, or discard it so the model stays untouched."""
+    if _no_verdict(uc):
+        wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
+    else:
+        wants_cancel = (getattr(uc, "pending_flow_action", None) == "answer"
+                        and getattr(uc, "pending_flow_answer", None) == "cancel")
 
-    if isinstance(payload, dict):
-        reply_payload(session, payload)
+    if not wants_cancel and _is_bare_affirmative(user_msg):
+        stored_payload = pending.get('precomputed_payload')
+        if isinstance(stored_payload, dict):
+            logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
+            reply_payload(session, stored_payload)
+        else:
+            reply_message(
+                session,
+                "Something went wrong — the pending change is no longer available. "
+                "Please try again.",
+            )
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+
+        # One step of a larger plan (execution/planning.py stashes
+        # 'remaining_operations' on the pending dict): resume the rest.
+        remaining_ops = pending.get('remaining_operations')
+        if isinstance(remaining_ops, list) and remaining_ops:
+            stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
+            stored_message = pending.get('original_message', request.message)
+            working_request = replace(request, message=stored_message)
+            logger.info(
+                f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
+                "after destructive-modify confirmation"
+            )
+            _resume_remaining_ops(
+                session, remaining_ops, working_request,
+                stored_diagram_type, 'modify_model', stored_message, pending,
+            )
+        return True
+
+    if not wants_cancel and not pending.get(_DESTRUCTIVE_REASKED):
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
+        reply_payload(session, assistant_message(
+            "This change removes most of your model, so I apply it only on a clear yes. "
+            "**Confirm** to go ahead, or **cancel** to keep your model as is.",
+            suggestedActions=destructive_confirm_actions(),
+        ))
+        return True
+
+    logger.info("[PendingConfirm] User declined destructive modify_model — discarding plan")
+    reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    return True
+
+
+def _no_verdict(uc: Any) -> bool:
+    """True when the classifier gave no verdict on this message: none was
+    cached, or its call failed (the error fallback)."""
+    return uc is None or (
+        getattr(uc, "intent", None) == "fallback_intent"
+        and (getattr(uc, "reason", None) or "").startswith("[classifier-error]")
+    )
 
 
 def _resume_remaining_ops(
@@ -855,11 +838,25 @@ RESUME_HANDLERS = {
 }
 
 
+def follow_conversation(session: Session, request: Any) -> None:
+    """A message from another editor conversation (a project switch, a new chat)
+    closes the dialogs the previous one opened, and their quick actions. An open
+    Spec-Driven card gives back the request it replaced, as a cancel does."""
+    replaced = pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST)
+    if pending_dialogs.follow_conversation(session, getattr(request, "session_id", None)):
+        session.set(LAST_SUGGESTED_PROMPTS, None)
+        if isinstance(replaced, dict):
+            remember_original_request(session, replaced.get("request") or "", replaced.get("project"))
+
+
 def resume_pending(session: Session) -> bool:
     """Hand the message to the open dialogs in precedence order.
 
     Returns ``True`` when one consumed it (the caller should ``return``).
+    A frontend_event callback answers no dialog and leaves them all open.
     """
+    if parse_assistant_request(session).action == Action.FRONTEND_EVENT:
+        return False
     for kind in pending_dialogs.PRECEDENCE:
         if pending_dialogs.is_open(session, kind) and RESUME_HANDLERS[kind](session):
             return True

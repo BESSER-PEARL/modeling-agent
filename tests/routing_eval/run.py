@@ -109,8 +109,9 @@ def pending_flow(kind: Optional[str]) -> Optional[dict]:
     session = _Session()
     name, _, generator = kind.partition(":")
     put = lambda slot, value: pending_dialogs.put(session, slot, value)  # noqa: E731
-    if name == "gui_choice":
-        put(pending_dialogs.PENDING_GUI_CHOICE, {"asked": True})
+    if name in ("gui_choice", "gui_choice_failed"):
+        put(pending_dialogs.PENDING_GUI_CHOICE, {
+            "asked": True, pending_dialogs.AI_DESIGN_FAILED: name == "gui_choice_failed"})
     elif name in ("replace_confirm", "replace_confirm_tab", "destructive_confirm"):
         put(pending_dialogs.PENDING_COMPLETE_SYSTEM, {
             "can_add_tab": name == "replace_confirm_tab",

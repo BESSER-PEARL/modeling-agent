@@ -44,6 +44,7 @@ from common.session_keys import (
 )
 from common import pending_dialogs
 from common.pending_dialogs import (
+    AI_DESIGN_FAILED,
     MISMATCH_REGEN_PENDING,
     PENDING_COMPLETE_SYSTEM,
     PENDING_GENERATOR_CONFIG,
@@ -98,6 +99,14 @@ def gui_choice_actions() -> list:
     ]
 
 
+def destructive_confirm_actions() -> list:
+    """The two buttons of the destructive-edit question."""
+    return [
+        {"label": "Confirm — apply the change", "prompt": "confirm"},
+        {"label": "Cancel — keep my model", "prompt": "cancel"},
+    ]
+
+
 # The answer each button label stands for.
 _GUI_CHOICE_LABELS = {
     "basic crud pages": "auto",
@@ -116,11 +125,6 @@ def gui_choice_from_label(message: Optional[str]) -> Optional[str]:
          if token == label or token.startswith(label + " ")),
         None,
     )
-
-
-# Set on the open screen question once the AI design has failed: from then on
-# a typed "try again" means the AI design.
-AI_DESIGN_FAILED = "ai_design_failed"
 
 
 def reoffer_gui_choice(session: Session, pending: dict, lead: str = "") -> None:
@@ -336,6 +340,20 @@ def _matches_regen_prompt(session: Session, request: AssistantRequest) -> bool:
     return msg == " ".join(_regen_prompt.strip().lower().split())
 
 
+def existing_model_actions(can_add_tab: bool) -> list:
+    """The buttons of the replace / keep question."""
+    actions = [
+        {"label": "Replace existing", "prompt": "replace"},
+        {"label": "Keep and add alongside", "prompt": "keep"},
+    ]
+    if can_add_tab:
+        # "new diagram tab" disambiguates from a browser tab. The prompt stays
+        # "new tab" so the existing NEW_TAB_KEYWORDS / classifier routing is
+        # unchanged — only the user-visible label is clearer.
+        actions.append({"label": "Create in a new diagram tab", "prompt": "new tab"})
+    return actions
+
+
 def _build_existing_model_confirmation(
     session: Session,
     request: AssistantRequest,
@@ -354,16 +372,7 @@ def _build_existing_model_confirmation(
     max_tabs = MAX_TABS
     can_add_tab = tab_count < max_tabs
 
-    # Build confirmation actions
-    confirmation_actions = [
-        {"label": "Replace existing", "prompt": "replace"},
-        {"label": "Keep and add alongside", "prompt": "keep"},
-    ]
-    if can_add_tab:
-        # "new diagram tab" disambiguates from a browser tab. The prompt stays
-        # "new tab" so the existing NEW_TAB_KEYWORDS / classifier routing is
-        # unchanged — only the user-visible label is clearer.
-        confirmation_actions.append({"label": "Create in a new diagram tab", "prompt": "new tab"})
+    confirmation_actions = existing_model_actions(can_add_tab)
 
     # Store pending state
     pending_data['can_add_tab'] = can_add_tab
@@ -547,13 +556,7 @@ def _build_destructive_modify_confirmation(
         "confirm before applying such a large change. **Confirm** to go "
         "ahead, or **cancel** to keep your model as is."
     )
-    reply_payload(session, assistant_message(
-        message,
-        suggestedActions=[
-            {"label": "Confirm — apply the change", "prompt": "confirm"},
-            {"label": "Cancel — keep my model", "prompt": "cancel"},
-        ],
-    ))
+    reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
 
 # ------------------------------------------------------------------

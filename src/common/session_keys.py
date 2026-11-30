@@ -33,13 +33,17 @@ LAST_SMART_GEN_AT = "_last_smart_gen_at"
 # routing.generation_signals.recent_smart_gen_for_project).
 LAST_SMART_GEN_PROJECT_ID = "_last_smart_gen_project_id"
 # Project id observed when a Spec-Driven Agent run was ARMED (stash created).
-# Promoted to LAST_SMART_GEN_PROJECT_ID when the run reports success. Arm time
+# Copied to RUNNING_SMART_GEN_PROJECT_ID when the run is emitted. Arm time
 # is the only place the project is knowable: the completion callback arrives as
 # a ``frontend_event``, which carries no workspace context at all (see
 # AssistantClient.sendFrontendEvent). Deliberately NOT a pending-dialog
 # slot, so _clear_pending_smart_gen (which runs just before the run fires)
 # doesn't wipe the attribution.
 SMART_GEN_ARMED_PROJECT_ID = "_smart_gen_armed_project_id"
+# The armed project of the run last emitted (trigger_smart_generator). This,
+# not the armed id, is promoted on success: a card shown in another project
+# while the run is going re-arms SMART_GEN_ARMED_PROJECT_ID.
+RUNNING_SMART_GEN_PROJECT_ID = "_running_smart_gen_project_id"
 # Human-readable one-paragraph summary of the last completed smart run
 # (outcome + file summary). Lets a follow-up QUESTION about the finished
 # run ("what we generated?") be ANSWERED instead of re-arming a brand-new

@@ -431,13 +431,31 @@ def test_unknown_project_id_fails_closed_to_from_scratch():
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 
-def test_armed_project_is_recorded_and_promoted_on_success():
-    """The run's project is captured when it is ARMED (the completion callback
-    is a context-free frontend_event) and promoted once the run succeeds."""
+_SMART_SUCCESS = {"eventType": "generator_result", "ok": True, "metadata": {"smart": True}}
+
+
+def _confirm_run(session, project_id: str = _PROJECT_ID) -> None:
+    """The user answers 'yes' in ``project_id``: the prepared run is emitted."""
+    from codegen.generation_handler import handle_pending_smart_gen_confirmation
+
+    session.event = _project_session("yes", project_id).event
+    assert handle_pending_smart_gen_confirmation(session) is True
+
+
+def _finish_run(session, raw_payload=_SMART_SUCCESS) -> None:
     import types as _types
 
     from codegen.generation_handler import _handle_frontend_event
 
+    _handle_frontend_event(
+        _types.SimpleNamespace(action="frontend_event", message="", raw_payload=raw_payload),
+        session,
+    )
+
+
+def test_armed_project_is_recorded_and_promoted_on_success():
+    """The run's project is captured when it is ARMED (the completion callback
+    is a context-free frontend_event) and promoted once the run succeeds."""
     session = _project_session("I want a todo app")
     _build_smart_gen_confirmation(
         session, "Build a todo app", "anthropic", user_message="I want a todo app",
@@ -445,14 +463,8 @@ def test_armed_project_is_recorded_and_promoted_on_success():
     assert session.get(SMART_GEN_ARMED_PROJECT_ID) == _PROJECT_ID
     assert session.get(LAST_SMART_GEN_PROJECT_ID) is None  # armed is not finished
 
-    result = _types.SimpleNamespace(
-        action="frontend_event", message="",
-        raw_payload={
-            "eventType": "generator_result", "ok": True,
-            "metadata": {"smart": True},
-        },
-    )
-    _handle_frontend_event(result, session)
+    _confirm_run(session)
+    _finish_run(session)
     assert session.get(LAST_SMART_GEN_PROJECT_ID) == _PROJECT_ID
 
     # …and the follow-up in that same project is now fix-framed.
@@ -486,18 +498,55 @@ def test_failed_run_does_not_mark_the_project_as_generated():
     _handle_frontend_event(failure, session)
     assert session.get(LAST_SMART_GEN_PROJECT_ID) is None
 
-def test_legacy_run_without_a_project_id_still_counts_as_an_app():
-    """Runs recorded before project attribution carry only LAST_SMART_GEN_AT.
-    Failing closed on those silenced the follow-up signal, and "fix my app"
-    got prose instead of a fix run."""
+def test_a_card_in_another_project_does_not_take_over_the_running_run():
+    """A run started in project A and finishing after a card was shown in B was
+    credited to B: B got the 'update your existing app' copy and A lost it."""
     from codegen.generation_handler import _smart_gen_project_has_app
-    from common.session_keys import LAST_SMART_GEN_AT
-    import time as _t
+
+    session = _project_session("I want a todo app", "proj-A")
+    _build_smart_gen_confirmation(
+        session, "Build a todo app", "anthropic", user_message="I want a todo app",
+    )
+    _confirm_run(session, "proj-A")
+    session.event = _project_session("I want a blog", "proj-B").event
+    _build_smart_gen_confirmation(
+        session, "Build a blog", "anthropic", user_message="I want a blog",
+    )
+    _finish_run(session)
+
+    assert session.get(LAST_SMART_GEN_PROJECT_ID) == "proj-A"
+    assert _smart_gen_project_has_app(session, "proj-A") is True
+    assert _smart_gen_project_has_app(session, "proj-B") is False
+
+
+def test_a_run_with_no_project_id_is_no_app_for_any_project():
+    """A run recorded without a project id counted as an app in every project."""
+    from codegen.generation_handler import _smart_gen_project_has_app
 
     session = make_session("fix my app", project_snapshot={"id": "proj-A"})
-    session.set(LAST_SMART_GEN_AT, _t.time())
-    # No LAST_SMART_GEN_PROJECT_ID at all — the pre-attribution shape.
-    assert _smart_gen_project_has_app(session, "proj-A") is True
+    session.set(LAST_SMART_GEN_AT, time.time())
+    assert _smart_gen_project_has_app(session, "proj-A") is False
+
+
+def test_what_did_we_generate_is_not_answered_with_another_projects_run():
+    """'What did we generate?' in project C was answered with project A's outcome."""
+    from codegen.generation_handler import handle_generation_request
+    from protocol.adapters import parse_assistant_request
+
+    session = _project_session("I want a todo app", "proj-A")
+    _build_smart_gen_confirmation(
+        session, "Build a todo app", "anthropic", user_message="I want a todo app",
+    )
+    _confirm_run(session, "proj-A")
+    _finish_run(session)
+
+    session.event = _project_session("what did we generate?", "proj-A").event
+    same = handle_generation_request(session, parse_assistant_request(session))
+    assert "finished successfully" in same["message"]
+
+    session.event = _project_session("what did we generate?", "proj-C").event
+    other = handle_generation_request(session, parse_assistant_request(session))
+    assert "finished successfully" not in (other or {}).get("message", "")
 
 
 def test_a_recorded_project_id_that_mismatches_still_fails_closed():

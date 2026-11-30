@@ -184,11 +184,15 @@ def build_trigger_smart_generator_payload(
     original = (original_request or "").strip()
     validate_message_length(original, label="The original specification")
     point = spec_prompts.starting_point(bool(original)) if previous_result_gone else ""
-    if original and original not in instructions:
+    if original and original != instructions:
         # The summary is kept (it can carry a stack the user accepted with a
         # plain "yes") but labelled as possibly inaccurate, since a summary can
         # contradict the spec (e.g. name a database the user did not ask for).
+        # Also when it contains the request: the harness reads the user's
+        # requirements only from after the verbatim marker.
         instructions = spec_prompts.framed_instructions(instructions, original, point)
+    elif original:
+        instructions = spec_prompts.with_starting_point(f"{spec_prompts.VERBATIM_MARKER}\n\n{original}", point)
     else:
         instructions = spec_prompts.with_starting_point(instructions, point)
     if len(instructions) > MAX_USER_MESSAGE_CHARS and original:

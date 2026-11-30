@@ -127,6 +127,21 @@ class TestParseInlineConfig:
         config = parse_inline_generator_config("django", request.message, request)
         assert config["project_name"] == "hotel_app"
 
+    @pytest.mark.parametrize("message, expected", [
+        ("generate django without docker", False),
+        ("generate django, no docker", False),
+        ("generate django containerization=false", False),
+        ("generate django containerization: no", False),
+        ("generate django with docker", True),
+        ("generate django containerization=true", True),
+    ])
+    def test_django_containerization(self, message, expected):
+        """'generate django without docker' (or the key=value form) gave a
+        project with Docker files: the positive substring test won."""
+        request = _make_request(message)
+        config = parse_inline_generator_config("django", request.message, request)
+        assert config["containerization"] is expected
+
     def test_sql_dialect(self):
         request = _make_request("generate sql with postgresql")
         config = parse_inline_generator_config("sql", request.message, request)
@@ -307,6 +322,21 @@ class TestHandleGenerationRequest:
         msg = result["message"].lower()
         assert "available" in msg or "options" in msg or "supported" in msg or "tell me" in msg
 
+    @pytest.mark.parametrize("message", [
+        "generate the application following our style guide",
+        "generate the code for my frontend",
+        "generate the application using the BPMN naming conventions",
+    ])
+    def test_no_generator_in_the_verdict_shows_the_menu(self, monkeypatch, message):
+        """A code request with no generator named was told 'you want to create
+        a diagram' because its wording held 'gui' (in 'guide'), 'frontend' or 'bpmn'."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=None, reason="no generator named",
+        ))
+        result = handle_generation_request(FakeSession(), _make_request(message))
+        assert result["action"] == "assistant_message"
+        assert result["message"].startswith("What would you like me to generate?")
+
     def test_frontend_event_result(self):
         """A successful generator_result yields a clean 'generated and ready'
         confirmation — the frontend's raw message is not echoed (the download
@@ -465,6 +495,31 @@ class TestHandleGenerationRequest:
 
         assert result["action"] == "assistant_message"
         assert "Class Diagram" in result["message"]
+
+    @pytest.mark.parametrize("generator_type, missing_label, example", [
+        ("qiskit", "Quantum Circuit Diagram", "quantum circuit"),
+        ("web_app", "GUI Diagram", "screens"),
+        ("agent", "Agent Diagram", "agent"),
+    ])
+    def test_missing_prerequisite_is_reported_before_settings_with_a_matching_example(
+        self, monkeypatch, generator_type, missing_label, example,
+    ):
+        """With only a class diagram, 'generate qiskit' first asked for backend and
+        shots, then told the user to 'create a library management system', which
+        builds another class diagram and never satisfies the prerequisite."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=generator_type, reason="named",
+        ))
+        session = FakeSession()
+        result = handle_generation_request(
+            session, _make_request(f"generate {generator_type}"),
+        )
+
+        assert result["action"] == "assistant_message"
+        assert missing_label in result["message"]
+        assert example in result["message"]
+        assert "library management" not in result["message"]
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
 
 # ---------------------------------------------------------------------------

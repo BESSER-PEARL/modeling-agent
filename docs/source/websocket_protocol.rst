@@ -1067,10 +1067,11 @@ repository's default branch.
 
 .. note::
 
-   This route is matched **deterministically** by regex, not inferred by the
-   classifier — an import must never be invented, missed, or swallowed. The
-   bare ``owner/repo`` form only fires alongside an explicit continuation verb,
-   so "create a diagram like github.com/x/y" is never hijacked.
+   The classifier decides the route: only a ``generation_intent`` verdict with
+   ``generation_route`` ``other`` (continue from a repository) imports. The
+   agent then reads owner, repository and branch from the message. A URL in a
+   save, a generate-and-push or a request citing a repository as an example
+   imports nothing.
 
 auto_generate_gui
 ~~~~~~~~~~~~~~~~~

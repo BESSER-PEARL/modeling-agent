@@ -381,6 +381,8 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                     "Answer 'auto' = option 1, basic CRUD pages; 'llm' = "
                     "option 2, experimental AI design (custom AI-designed "
                     "screens); 'cancel' = neither."
+                    + (" The AI design just failed: 'try again' = 'llm'."
+                       if (dialog.payload or {}).get(pending_dialogs.AI_DESIGN_FAILED) else "")
                 ),
                 "valid_answers": ["auto", "llm", "cancel"],
             }
@@ -393,8 +395,6 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                         "This modification would delete most or all of the "
                         "existing model — do you want to proceed?"
                     ),
-                    # 'confirm' maps to proceeding; 'replace' tolerated as a
-                    # synonym by the handler.
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
