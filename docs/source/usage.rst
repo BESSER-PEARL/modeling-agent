@@ -371,21 +371,25 @@ workspace context separately just before the audio.
 Using Your Own API Key
 ----------------------
 
-If you supply your own OpenAI, Anthropic or Mistral key in the editor, the
-agent routes its generation and conversational calls through a per-request
-client built from that key instead of the shared server key. The Spec-Driven
-Agent always uses your key. See :doc:`configuration` for what is and is not routed.
+If you supply your own OpenAI, Anthropic, Mistral or Nebius key in the editor
+(or a key for a gateway in the deployment's model catalog, or for a custom
+OpenAI-compatible endpoint when the deployment allows one), the agent routes its
+generation and conversational calls through a per-request client built from that
+key instead of the shared server key. See :doc:`configuration` for what is and is
+not routed.
 
 UML Specification Queries
 -------------------------
 
-The agent can answer questions about the UML specification using RAG:
+The agent can answer questions about the UML specification using RAG when the
+question cites the specification or the standard. A plain concept question
+("what is a composition in UML?") gets a modeling-help answer instead.
 
 .. code-block:: text
 
-   what is a composite state in UML?
-   explain the difference between aggregation and composition
-   what are the metaclasses in UML?
+   what does the UML 2.5 spec say about composite states?
+   according to the UML standard, how does aggregation differ from composition?
+   which metaclasses does the UML specification define?
 
 Model Description
 -----------------

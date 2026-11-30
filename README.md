@@ -54,7 +54,8 @@ flowchart LR
 - **Code generation hand-off.** Requests for a stack BESSER supports go to its
   deterministic generators; anything else goes to the LLM-authored **Spec-Driven Agent**.
 - **Bring your own key.** Generation and conversation can run on the user's own OpenAI,
-  Anthropic or OpenAI-compatible key, held only by that user's socket.
+  Anthropic, Mistral or Nebius key, a catalog gateway's key, or an OpenAI-compatible
+  endpoint when the deployment allows one, held only by that user's socket.
 - **Files in, diagrams out.** PlantUML, knowledge graphs, XMI, PDFs, images and plain text
   are converted into diagram specifications.
 - **UML questions answered from the source.** Retrieval over the OMG UML 2.5.1
@@ -191,8 +192,8 @@ mode the payload is usually serialized inside the top-level `message` field:
 It is normalized into an internal `AssistantRequest` (`src/protocol/types.py`). Terminal
 responses are `inject_complete_system`, `inject_element`, `modify_model`,
 `assistant_message`, `trigger_generator`, `trigger_smart_generator`, `trigger_export`,
-`trigger_deploy`, `trigger_github_save`, `trigger_github_import`, `auto_generate_gui`, `create_diagram_tab` and
-`agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
+`trigger_deploy`, `trigger_github_save`, `trigger_github_import`, `auto_generate_gui`, `create_diagram_tab`,
+`show_trace` and `agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
 non-terminal. Full payload shapes:
 [WebSocket protocol](https://modeling-agent.readthedocs.io/en/latest/websocket_protocol.html).
 
