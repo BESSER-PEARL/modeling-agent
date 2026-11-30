@@ -272,7 +272,7 @@ class TestHandleGenerationRequest:
         request = _make_request("generate a class diagram for a library")
         result = handle_generation_request(session, request)
         assert result is None
-        assert called.get("matched_intent") == "create_complete_system_intent"
+        assert called.get("default_mode") == "complete_system"
 
     def test_other_route_returns_helpful_message(self, monkeypatch):
         self._patch_provider(monkeypatch, GenerationClassification(

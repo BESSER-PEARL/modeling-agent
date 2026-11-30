@@ -92,7 +92,7 @@ def run_plan(monkeypatch):
         with patch.object(planning, "plan_assistant_operations", return_value=plan):
             planning.execute_planned_operations(
                 session, parse_assistant_request(session),
-                "complete_system", "create_complete_system_intent",
+                "complete_system",
             )
         return session, _frames(session, since)
 

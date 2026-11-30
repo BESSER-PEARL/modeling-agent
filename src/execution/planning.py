@@ -117,7 +117,6 @@ def execute_planned_operations(
     session: Session,
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
     use_verdict: bool = True,
 ) -> None:
     """Plan the request from the classifier's verdict and dispatch each operation.

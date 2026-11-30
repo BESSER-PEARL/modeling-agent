@@ -50,7 +50,7 @@ def _run(plan):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent"
+            session, MagicMock(), "complete_system"
         )
     return prompt, session
 
@@ -189,7 +189,7 @@ def _run_plan(plan, execute, session=None):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent"
+            session, MagicMock(), "complete_system"
         )
     return prompt, session
 

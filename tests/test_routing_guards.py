@@ -12,7 +12,7 @@ import pytest
 
 from app import state_bodies as sb
 from common.agent_config import MAX_USER_MESSAGE_CHARS
-from common.session_keys import UNIFIED_CLASSIFICATION
+from common.session_keys import LAST_MATCHED_INTENT, UNIFIED_CLASSIFICATION
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing import guards
 from routing.guards import AUTO_FIX_PREFIX
@@ -134,7 +134,8 @@ def _run_modeling_body(message, state_intent, verdict):
     with patch.object(sb, "_common_preamble", return_value=_req(message)), \
          patch.object(sb, "reply_message", side_effect=lambda _s, m: replies.append(m)), \
          patch.object(sb, "execute_planned_operations",
-                      side_effect=lambda **kw: executed.append((kw["matched_intent"], kw["default_mode"]))):
+                      side_effect=lambda **kw: executed.append(
+                          (session.get(LAST_MATCHED_INTENT), kw["default_mode"]))):
         sb._modeling_state_body(session, state_intent, mode, "EMPTY")
     return replies, executed
 

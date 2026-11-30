@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from orchestrator.request_planner import (
+    ALLOWED_GENERATORS,
     plan_assistant_operations,
     _get_workspace_diagram_types,
     _tab_has_content,
@@ -283,6 +284,19 @@ class TestThenGenerate:
         ops = _plan(_editor_request("a shop"), targets=["ClassDiagram"], then_generate=generator)
         assert _plan_shape(ops) == [("model", "ClassDiagram")]
 
+    @pytest.mark.parametrize("mode", ["complete_system", "modify_model"])
+    @pytest.mark.parametrize("targets", [None, ["StateMachineDiagram"], ["GUINoCodeDiagram"]])
+    @pytest.mark.parametrize("kind", [None, "web_app", "other"])
+    def test_every_plan_has_a_model_step_before_its_generation(self, mode, targets, kind):
+        """execute_planned_operations strips or pauses a plan's generation step
+        because a model step always precedes it; it has no generation-only path."""
+        for generator in sorted(ALLOWED_GENERATORS):
+            ops = _plan(_editor_request("a shop"), mode, targets=targets,
+                        then_generate=generator, kind=kind)
+            kinds = [o["type"] for o in ops]
+            assert "model" in kinds, (generator, ops)
+            assert kinds.count("generation") <= 1 and "generation" not in kinds[:-1], ops
+
     def test_a_named_generator_replaces_web_app_on_the_route(self):
         ops = _plan(_editor_request(_WEB_APP_MSG),
                     targets=["ClassDiagram", "GUINoCodeDiagram"], then_generate="django")
@@ -464,8 +478,7 @@ class TestExecutePlannedOperationsReadsTheVerdict:
         with patch.object(planning, "plan_assistant_operations", planner), \
              patch.object(planning, "reply_message"):
             planning.execute_planned_operations(
-                session, _make_request("a bookshop with screens"), "complete_system",
-                "create_complete_system_intent", **kwargs,
+                session, _make_request("a bookshop with screens"), "complete_system", **kwargs,
             )
         return planner.call_args.kwargs
 

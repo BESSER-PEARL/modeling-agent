@@ -126,7 +126,7 @@ def test_parallel_plan_groups_run_on_the_users_key():
              patch.object(planning, "_report_progress"), \
              patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
             planning.execute_planned_operations(
-                FakeSession(), MagicMock(), "complete_system", "create_complete_system_intent",
+                FakeSession(), MagicMock(), "complete_system",
             )
     finally:
         byok.reset_current(token)

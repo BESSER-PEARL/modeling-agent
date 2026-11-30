@@ -1627,7 +1627,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 session=session,
                 request=request,
                 default_mode="complete_system",
-                matched_intent="create_complete_system_intent",
                 use_verdict=False,  # the verdict classified the button label
             )
             return None
@@ -1867,16 +1866,15 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             # module-load cycle).
             _uc = session.get(UNIFIED_CLASSIFICATION)
             if getattr(_uc, "intent", None) == "modify_model_intent":
-                _mode, _intent = "modify_model", "modify_model_intent"
+                _mode = "modify_model"
             else:
-                _mode, _intent = "complete_system", "create_complete_system_intent"
+                _mode = "complete_system"
             try:
                 from execution import execute_planned_operations
                 execute_planned_operations(
                     session=session,
                     request=request,
                     default_mode=_mode,
-                    matched_intent=_intent,
                 )
                 return None
             except Exception as exc:

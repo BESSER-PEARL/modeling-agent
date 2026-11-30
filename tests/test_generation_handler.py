@@ -508,7 +508,6 @@ class TestHandleGenerationRequestSafetyNet:
         # No rephrase message — the model is built inline and None returned.
         assert result is None
         assert called.get("default_mode") == "complete_system"
-        assert called.get("matched_intent") == "create_complete_system_intent"
 
     def test_diagram_creation_builds_the_model(self, monkeypatch):
         """'generate a class diagram' landing here via ``route='modeling'``

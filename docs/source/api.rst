@@ -109,7 +109,7 @@ Execution (``src/execution/``)
 ``src/execution/`` (package)
   Operation execution engine:
 
-  - ``execute_planned_operations(session, request, default_mode, matched_intent)`` — ``planning.py``
+  - ``execute_planned_operations(session, request, default_mode)`` — ``planning.py``
   - ``execute_model_operation(session, request, operation, default_mode, ...)`` — ``model_operations.py``
 
 Code Generation (``src/codegen/``)

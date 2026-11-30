@@ -116,7 +116,7 @@ def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent",
+            session, MagicMock(), "complete_system",
         )
     return prompt, session
 
@@ -217,7 +217,7 @@ def _run_real_plan(plan, results, monkeypatch):
     request = _empty_project_request()
     with patch.object(planning, "plan_assistant_operations", return_value=plan):
         planning.execute_planned_operations(
-            session, request, "complete_system", "create_complete_system_intent",
+            session, request, "complete_system",
         )
     return session, called
 

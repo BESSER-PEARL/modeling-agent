@@ -535,7 +535,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             session=session,
             request=request,
             default_mode=default_mode,
-            matched_intent=intent_name,
         )
         # The message answered the screen question it opened: apply it now.
         if (pending_dialogs.get(session, pending_dialogs.PENDING_GUI_CHOICE) or {}).get(GUI_CHOICE_IN_REQUEST):
