@@ -877,7 +877,7 @@ def execute_model_operation(
         f"{conversation_context}"
         f"{spec_block}"
         f"{operation_request}\n\n"
-        f"{build_workspace_context_block(request, target_diagram_type)}"
+        f"{build_workspace_context_block(request, target_diagram_type, operation_mode == 'modify_model')}"
     )
 
     # ── Resolve class metadata for GUI diagram ──

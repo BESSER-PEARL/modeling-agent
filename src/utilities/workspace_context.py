@@ -25,12 +25,14 @@ logger = logging.getLogger(__name__)
 def build_workspace_context_block(
     request: AssistantRequest,
     target_diagram_type: str,
+    modifying: bool = False,
 ) -> str:
     """Build a compact workspace context string to append to LLM prompts.
 
     Only includes information the LLM can actually act on:
     - Target diagram type
-    - Detailed model summary (for modify — so the LLM knows what exists)
+    - Detailed summary of the open model, unless *modifying* that very
+      diagram: the handler then summarises the model it edits itself
     - Cross-diagram reference (for StateMachine/Object/GUI — consistency)
     - Non-empty diagram types in the project (so the LLM knows what's available)
     """
@@ -39,16 +41,21 @@ def build_workspace_context_block(
 
     # Detailed model summary — the LLM needs this to know what's on the canvas
     active_model = request.context.active_model or request.current_model
-    if active_model is not None:
-        active_dt = request.context.active_diagram_type or request.diagram_type
+    active_dt = request.context.active_diagram_type or request.diagram_type
+    printed_class_model = None
+    if active_model is not None and not (modifying and active_dt == target_diagram_type):
         lines.append(detailed_model_summary(active_model, active_dt))
+        if active_dt == "ClassDiagram":
+            printed_class_model = active_model
 
     # Cross-diagram reference for non-ClassDiagram targets
     snapshot = request.context.project_snapshot
     if isinstance(snapshot, dict):
         diagrams = snapshot.get("diagrams")
         if isinstance(diagrams, dict):
-            cross_ref = _build_cross_diagram_reference(target_diagram_type, request.context)
+            cross_ref = _build_cross_diagram_reference(
+                target_diagram_type, request.context, printed_class_model,
+            )
             if cross_ref:
                 lines.append(cross_ref)
 
@@ -79,12 +86,14 @@ def build_workspace_context_block(
 def _build_cross_diagram_reference(
     target_diagram_type: str,
     context: WorkspaceContext,
+    printed_class_model: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build cross-diagram reference context.
 
     When the target is a non-ClassDiagram type, include the ClassDiagram
     summary so the LLM can reference existing classes, attributes, and
-    relationships for consistency.
+    relationships for consistency. Only the hint is kept when that class
+    diagram is *printed_class_model*, already summarised above it.
     """
     # Diagram types that benefit from ClassDiagram context
     _NEEDS_CLASS_CONTEXT = {
@@ -99,10 +108,6 @@ def _build_cross_diagram_reference(
     tab = referenced_class_diagram_tab(context, target_diagram_type)
     class_model = tab.get("model") if isinstance(tab, dict) else None
     if not isinstance(class_model, dict):
-        return ""
-
-    summary = detailed_model_summary(class_model, "ClassDiagram")
-    if not summary:
         return ""
 
     hint = ""
@@ -122,6 +127,13 @@ def _build_cross_diagram_reference(
             "\nUse the class diagram above as reference: objects must be instances "
             "of the classes defined above, with matching attribute names and types."
         )
+
+    if class_model == printed_class_model:
+        return hint.lstrip("\n")
+
+    summary = detailed_model_summary(class_model, "ClassDiagram")
+    if not summary:
+        return ""
 
     return f"Reference ClassDiagram (for consistency):\n{summary}{hint}"
 
