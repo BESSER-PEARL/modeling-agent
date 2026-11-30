@@ -385,13 +385,17 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
                 normalized_col = col[:qubit_count] + ([1] * max(0, qubit_count - len(col)))
                 cols.append(normalized_col)
 
-        next_free_column = len(cols)
+        # Appended operations always land after the existing columns: explicit
+        # columns keep their spacing, counted from the first one the model gave.
+        explicit = [c for c in (_operation_to_placements(op)[0] for op in operations) if c is not None and c >= 0]
+        offset = len(cols) - min(explicit) if append and explicit else 0
+        next_free_column = max([len(cols)] + [c + offset + 1 for c in explicit])
         gate_metadata: Dict[str, Any] = normalized.get("gateMetadata", {}) if append else {}
 
         measured_rows: set[int] = set()
         for op in operations:
             column, placements, metadata = _operation_to_placements(op)
-            target_column = next_free_column if column is None or column < 0 else column
+            target_column = next_free_column if column is None or column < 0 else column + offset
             _ensure_column(cols, target_column, qubit_count)
             column_values = cols[target_column]
             for row, symbol in placements:

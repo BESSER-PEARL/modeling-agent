@@ -1132,7 +1132,7 @@ class TestQuantumOperationSpec:
         op = QuantumOperationSpec(gate="H")
         assert op.gate == "H"
         assert op.row is None
-        assert op.column == 0
+        assert op.column is None
         assert op.controlRow is None
         assert op.targetRow is None
         assert op.controlRow2 is None
