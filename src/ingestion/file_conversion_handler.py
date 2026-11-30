@@ -27,6 +27,7 @@ import codecs
 import io
 import json
 import logging
+import re
 from typing import Any, Dict, Optional
 
 from common.errors import ImagesNotSupported, ModelRefusal
@@ -131,40 +132,23 @@ def detect_file_type(filename: str, content_text: Optional[str] = None) -> str:
     return "unknown"
 
 
-def detect_plantuml_diagram_type(content: str) -> str:
-    """Detect the target diagram type from PlantUML syntax keywords.
+_PLANTUML_CLASS = re.compile(r"^\s*(class|interface|abstract|enum)\s|<\|--|\*--", re.MULTILINE)
+_PLANTUML_STATE = re.compile(r"^\s*state\s|\[\*\]", re.MULTILINE)
+_PLANTUML_OBJECT = re.compile(r"^\s*object\s", re.MULTILINE)
 
-    Inspects the PlantUML text for diagram-type-specific keywords and returns
-    the best-fit diagram type string.
-    """
+
+def detect_plantuml_diagram_type(content: str) -> Optional[str]:
+    """The diagram type a PlantUML source declares unambiguously (class, state
+    or object declarations), or None to let the model pick among all types:
+    activity, sequence and use-case diagrams have no marker of their own."""
     lower = content.lower()
-
-    # State machine indicators (check before class — `state` keyword is specific)
-    state_keywords = ["[*]", "state ", "-->", "<<fork>>", "<<join>>", "<<choice>>"]
-    class_keywords = ["class ", "interface ", "abstract ", "enum ", "<|--", "*--", "o--"]
-    object_keywords = ["object ", ":"]
-
-    has_state = any(kw in lower for kw in state_keywords)
-    has_class = any(kw in lower for kw in class_keywords)
-    has_object = any(kw in lower for kw in object_keywords)
-
-    # If it has class keywords, it's most likely a class diagram
-    if has_class and not has_state:
+    if _PLANTUML_CLASS.search(lower):
         return "ClassDiagram"
-    # If it has state keywords but no class keywords
-    if has_state and not has_class:
+    if _PLANTUML_STATE.search(lower):
         return "StateMachineDiagram"
-    # If it has object keywords
-    if has_object and not has_class and not has_state:
+    if _PLANTUML_OBJECT.search(lower):
         return "ObjectDiagram"
-    # Both class and state → let LLM decide, but default to class
-    if has_class:
-        return "ClassDiagram"
-    if has_state:
-        return "StateMachineDiagram"
-
-    # No clear indicators — default to ClassDiagram
-    return "ClassDiagram"
+    return None
 
 
 def image_mime_type(filename: str) -> str:

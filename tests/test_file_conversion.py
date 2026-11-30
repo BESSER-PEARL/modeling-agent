@@ -506,9 +506,20 @@ class TestDetectPlantUMLDiagramType:
         puml = "@startuml\nCar *-- Engine\n@enduml"
         assert detect_plantuml_diagram_type(puml) == "ClassDiagram"
 
-    def test_no_keywords_defaults_to_class(self):
+    def test_no_keywords_leaves_the_type_to_the_model(self):
         puml = "@startuml\n@enduml"
-        assert detect_plantuml_diagram_type(puml) == "ClassDiagram"
+        assert detect_plantuml_diagram_type(puml) is None
+
+    @pytest.mark.parametrize("puml", [
+        "@startuml\nstart\n:Place order;\nif (in stock?) then (yes)\n:Ship;\nendif\nstop\n@enduml",
+        "@startuml\nAlice -> Bob: Hello\nBob --> Alice: Hi\n@enduml",
+        "@startuml\nactor User\nUser --> (Login)\n@enduml",
+        "@startuml\nstart\n:Update state of the order;\n:Pick class seats;\nstop\n@enduml",
+    ], ids=["activity", "sequence", "use-case", "keywords-in-labels"])
+    def test_activity_sequence_and_use_case_diagrams_get_no_keyword_type(self, puml):
+        """An activity diagram came out as an object diagram (its ':' labels) and
+        sequence and use-case diagrams as state machines (their '-->' arrows)."""
+        assert detect_plantuml_diagram_type(puml) is None
 
     def test_mixed_class_and_state_prefers_class(self):
         puml = "@startuml\nclass Foo {}\n[*] --> Foo\n@enduml"
@@ -1123,6 +1134,16 @@ class TestRequestedTypeAndInstructions:
         prompt = self._text_prompt("@startuml\n[*] --> Idle\nstate Idle\n@enduml", "flow.puml")
 
         assert "into a UML State Machine Diagram specification" in prompt
+
+    def test_a_plantuml_activity_diagram_is_auto_detected(self):
+        """An activity diagram was forced through the object-diagram schema, so
+        the model could not answer with the BPMN process it describes."""
+        prompt = self._text_prompt(
+            "@startuml\nstart\n:Place order;\nif (in stock?) then (yes)\n:Ship;\nendif\nstop\n@enduml",
+            "order.puml",
+        )
+
+        assert self._AUTO_DETECT in prompt
 
     def test_the_typed_message_reaches_a_text_conversion(self):
         prompt = self._text_prompt(
