@@ -13,9 +13,9 @@ Requirements
 
 - Python 3.11 (3.10 minimum)
 - An OpenAI API key
-- ``besser-agentic-framework[tensorflow] == 4.5.3`` — the version
+- ``besser-agentic-framework == 4.5.3`` — the version
   is pinned because ``patches/websocket_platform.py`` is vendored over it
-  (see `Vendored BAF patch`_). Only the ``tensorflow`` extra: what the agent
+  (see `Vendored BAF patch`_). No extras: what the agent
   uses from BAF's ``llms`` and ``extras`` sets (the OpenAI and Anthropic SDKs,
   LangChain, ChromaDB) is listed in ``requirements.txt`` with the same bounds,
   and the rest of those sets (transformers, spaCy, OpenCV, librosa,
@@ -214,7 +214,7 @@ the WebSocket port and reads the agent's open file descriptors from ``/proc``:
 
 .. code-block:: dockerfile
 
-   HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
+   HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
        CMD python -m app.healthcheck || exit 1
 
 It reports ``unhealthy`` when the port refuses or when the agent (PID 1) holds
@@ -225,11 +225,10 @@ handshake hangs. To see the count by hand:
 
 .. warning::
 
-   The ``start-period`` must cover the **full** boot, not just process start.
-   BAF trains a NER model plus one intent classifier per state before opening
-   the socket; container start to listening socket takes about **3.5 minutes**.
-   A shorter start-period marks a healthy container ``unhealthy`` during boot,
-   which makes a real failure easy to dismiss as the slow boot.
+   The socket opens a few seconds after container start: BAF trains no
+   classifier (no state has an intent) and the UML specification index builds
+   in the background. A container still not listening after the 60 s
+   ``start-period`` has a real fault, not a slow boot.
 
 - **WebSocket keep-alive:** handled by the BESSER framework.
 - **Logs:** the agent logs to stdout. Use Docker log drivers (the production

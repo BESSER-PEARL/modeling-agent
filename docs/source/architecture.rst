@@ -47,8 +47,8 @@ Technology Stack
      - Technology
      - Notes
    * - Agent Framework
-     - ``besser-agentic-framework[tensorflow] == 4.5.3``
-     - State machine, WebSocket platform, local intent classification.
+     - ``besser-agentic-framework == 4.5.3``
+     - State machine, WebSocket platform.
        One file is vendored over the pip install — see
        ``patches/websocket_platform.py``.
    * - Routing LLM

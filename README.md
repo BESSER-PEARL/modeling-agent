@@ -145,7 +145,7 @@ docker run -p 8765:8765 -e OPENAI_API_KEY=sk-... modeling-agent
 ```
 
 The image's entrypoint writes `config.yaml` from the environment (redacting the API key in
-its debug output). The healthcheck allows a 300 s `start-period` for the slow boot.
+its debug output). The healthcheck allows a 60 s `start-period`; the socket opens a few seconds after start.
 
 ## Configuration
 

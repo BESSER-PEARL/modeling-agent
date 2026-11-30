@@ -18,9 +18,8 @@ actions (`inject_complete_system`, `inject_element`, `modify_model`, `trigger_ge
   names as BESSER's `development` / `master`.
 - One long-lived process (`modeling_agent.py`) hosting BAF's `websocket_platform` on
   `config.yaml` → `platforms.websocket.port` (default 8765); reverse-proxied at `wss://<host>/agent`.
-- **Boot is slow by design**: BAF trains a NER model plus one local intent classifier per state *before* the
-  socket opens (several minutes). The Docker `HEALTHCHECK` uses `--start-period=300s`. A "hang" on first run is
-  usually this.
+- **Boot takes seconds**: BAF trains no classifier (no state has an intent) and the UML index builds in the
+  background. The Docker `HEALTHCHECK` uses `--start-period=60s`; a boot that hangs longer is a real fault.
 
 Long-form docs in `docs/source/`: `intent_recognition.rst` (routing), `orchestration.rst` (the request planner),
 `diagram_handlers.rst`, `websocket_protocol.rst`, `configuration.rst`, `deployment.rst`,
