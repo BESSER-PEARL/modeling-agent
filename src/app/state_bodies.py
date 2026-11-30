@@ -423,20 +423,20 @@ def greetings_body(session: Session):
         session.set(HAS_GREETED, True)
         return
 
+    _uc = session.get(UNIFIED_CLASSIFICATION)
+    if getattr(_uc, "intent", None) == "fallback_intent":
+        # This state is also the JSON-fallback DESTINATION for the uml_rag /
+        # decline / out_of_scope / meta states: an unclassifiable message
+        # lands here and is answered, greeted or not.
+        _fallback_llm_reply(session, request.message or "your message")
+        return
+
     # First contact: full greeting. Afterwards: ALWAYS reply — don't gate on
     # BAF's event.predicted_intent, which JSON events routed by the unified
     # classifier never carry, so the message would get no reply at all.
     if not session.get(HAS_GREETED):
         reply_message(session, GREETING_MESSAGE)
         session.set(HAS_GREETED, True)
-        return
-
-    _uc = session.get(UNIFIED_CLASSIFICATION)
-    if getattr(_uc, "intent", None) == "fallback_intent":
-        # This state is also the JSON-fallback DESTINATION for the uml_rag /
-        # decline / out_of_scope / meta states: an unclassifiable message
-        # lands here, and "Welcome back!" would be a non-sequitur — answer it.
-        _fallback_llm_reply(session, request.message or "your message")
         return
 
     reply_message(session, "Welcome back! What would you like to work on?")

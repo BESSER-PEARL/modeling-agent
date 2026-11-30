@@ -506,3 +506,13 @@ def test_a_message_without_a_verdict_gets_the_canned_reply(body, verdict):
     replies, prompts = _run_text_body(body, "what can you do", _VERDICTS[verdict])
     assert replies == [sb._QUICK_RESPONSES["what_can_you_do"]]
     assert prompts == []
+
+
+def test_an_unplaced_message_before_any_hello_is_answered_not_greeted():
+    """A first message such as "tell me a joke" never sets the greeted flag, so
+    the next message the classifier could not place got the full onboarding
+    greeting instead of an answer."""
+    replies, prompts = _run_text_body(
+        sb.greetings_body, "and what about the other one?", _VERDICTS["fallback"], greeted=False)
+    assert replies == []
+    assert len(prompts) == 1 and "and what about the other one?" in prompts[0]
