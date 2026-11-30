@@ -119,6 +119,15 @@ def _tab_id_of(payload_str) -> str | None:
     return str(value) if value else None
 
 
+def _with_conversation_id(key, value, tab_id):
+    """The editor's voice context has no ``sessionId``; the tab id is that
+    conversation's id, so the spoken turn joins the typed conversation."""
+    from common.session_keys import VOICE_CONTEXT
+    if key == VOICE_CONTEXT and isinstance(value, dict) and tab_id:
+        return {"sessionId": tab_id, **value}
+    return value
+
+
 if TYPE_CHECKING:
     from baf.core.agent import Agent
 
@@ -368,7 +377,7 @@ class WebSocketPlatform(Platform):
                             if key in _BYOK_VARS:
                                 socket_byok[key] = value
                             else:
-                                session.set(key, value)
+                                session.set(key, _with_conversation_id(key, value, tab_id))
                             # Never log sensitive values (e.g. the user's BYOK
                             # API key arrives here as ``user_api_key``).
                             safe_value = (
