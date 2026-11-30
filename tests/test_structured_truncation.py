@@ -190,3 +190,34 @@ def test_free_text_reply_at_the_cap_is_still_returned(_isolated, byok_replies):
     )
 
     assert text == "A long design rationale"
+
+
+def _server_llm_answering(reply):
+    completions = SimpleNamespace(create=lambda **_: reply)
+    return SimpleNamespace(name="gpt-4o-mini", client=SimpleNamespace(chat=SimpleNamespace(completions=completions)))
+
+
+@pytest.mark.parametrize("filename, content", [
+    ("big.png", b"\x89PNG\r\n\x1a\n"),
+    ("big.puml", b"@startuml\nclass Book\n@enduml\n"),
+])
+def test_file_conversion_cut_off_at_the_cap_asks_for_a_smaller_part(filename, content):
+    """A large diagram file whose JSON hit the token cap was answered with
+    'make sure the image contains a clear UML diagram' or 'the AI model
+    encountered an error', which cannot help: the file was too big for one answer."""
+    import base64
+
+    from ingestion.file_conversion_handler import convert_file_to_diagram_spec
+    from llm.provider import LLMProvider
+
+    provider = LLMProvider(_server_llm_answering(_openai_reply(_CUT_OFF, "length")))
+
+    result = convert_file_to_diagram_spec(
+        base64.b64encode(content).decode(),
+        filename,
+        llm_predict=lambda prompt: provider.complete(prompt, model="gpt-4o-mini", json_mode=True),
+        llm_vision_predict=provider.vision,
+    )
+
+    assert result["action"] == "agent_error"
+    assert "smaller" in result["message"]
