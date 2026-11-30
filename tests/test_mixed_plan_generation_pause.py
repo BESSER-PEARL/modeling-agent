@@ -289,6 +289,22 @@ class TestFailedModelStep:
         assert called == ["StateMachineDiagram", "AgentDiagram"]
         assert not prompt.called, "a plan with a failed step is not announced as built"
 
+    def test_a_failed_resumed_step_disarms_the_paused_generator(self, monkeypatch):
+        """'design X, a state machine and generate django', answered 'replace':
+        the queued state machine failed, yet Django stayed armed for the next 'ok'."""
+        from app import confirmation
+
+        _install_handlers({"StateMachineDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "django")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        confirmation._resume_remaining_ops(
+            session, [_model_op("StateMachineDiagram")],
+            _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+
 
 # ---------------------------------------------------------------------------
 # Consumption side: only an affirmative fires the stashed generator
