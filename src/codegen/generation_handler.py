@@ -1479,7 +1479,6 @@ def _handle_smart_generator_result(
         elif unverified:
             parts.append("You can download the application to inspect it as-is.")
         result_message = " ".join(parts)
-        suggestions = None
     elif error_code == "COST_CAP":
         result_message = (
             f"The {SPEC_DRIVEN_NAME} run hit its cost cap before finishing"
@@ -1487,16 +1486,13 @@ def _handle_smart_generator_result(
             + ". You can retry with a larger budget, or narrow the "
             "instructions so less code needs to be generated."
         )
-        suggestions = ["Retry with refined instructions"]
     elif error_code == "CANCELLED":
         result_message = f"The {SPEC_DRIVEN_NAME} run was stopped" + cost_text + "."
-        suggestions = ["Retry the generation"]
     elif error_code == "INVALID_KEY":
         result_message = (
             f"{SPEC_DRIVEN_NAME} generation failed: the provider rejected the API key. "
             "Check the key in the AI settings and try again."
         )
-        suggestions = None
     else:
         detail = message if isinstance(message, str) and message.strip() else None
         result_message = (
@@ -1505,7 +1501,6 @@ def _handle_smart_generator_result(
             + cost_text
             + ("." if not detail else f": {detail}")
         )
-        suggestions = ["Retry with refined instructions"]
 
     # Record the outcome so follow-up turns ("why did it fail?",
     # "run it again") have context. Best-effort — memory failures must
@@ -1539,10 +1534,7 @@ def _handle_smart_generator_result(
         except Exception:  # pragma: no cover - defensive
             logger.debug("Could not record smart-gen outcome in memory", exc_info=True)
 
-    payload: Dict[str, Any] = {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
-    if suggestions:
-        payload["suggestedActions"] = suggestions
-    return payload
+    return {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
 
 
 def _build_github_import_payload(

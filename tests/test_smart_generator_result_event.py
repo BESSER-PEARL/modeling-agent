@@ -102,13 +102,24 @@ def test_smart_success_hides_cost_and_generator(monkeypatch):
     assert recorded and "smart-generation outcome" in recorded[0]
 
 
-def test_smart_cost_cap_suggests_retry():
+def test_smart_cost_cap_says_how_to_retry():
     result = _handle_frontend_event(
         _smart_event(False, {"errorCode": "COST_CAP", "costUsd": 2.01}),
         None,
     )
     assert "cost cap" in result["message"].lower()
-    assert result.get("suggestedActions") == ["Retry with refined instructions"]
+    assert "retry with a larger budget" in result["message"]
+
+
+@pytest.mark.parametrize("metadata", [
+    {"errorCode": "COST_CAP"}, {"errorCode": "CANCELLED"}, {"errorCode": "BOOM"}, {},
+])
+def test_a_failed_run_sends_no_chip_the_editor_cannot_render(metadata):
+    """The editor renders only {label, prompt} or {label, action} chips; bare
+    strings were dropped before the user saw them."""
+    result = _handle_frontend_event(_smart_event(False, metadata), None)
+    for chip in result.get("suggestedActions") or []:
+        assert isinstance(chip, dict) and chip.get("label"), chip
 
 
 @pytest.mark.parametrize("metadata,expected,unexpected", [
