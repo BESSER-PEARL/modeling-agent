@@ -27,7 +27,7 @@ from llm.provider import LLMProvider, OutputTruncated
 from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
-    non_recoverable_cause, _RECOVERY_HINTS,
+    is_key_rejection, non_recoverable_cause, _RECOVERY_HINTS,
 )
 
 from utilities.image_inputs import content_text, openai_content
@@ -121,11 +121,17 @@ MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 _ERROR_RECOVERY = _RECOVERY_HINTS
 
 
-def _raise_if_user_key_at_fault(error: Exception) -> None:
-    """A refused or limited user key is no case for "please rephrase" or a fallback
-    diagram: hand the provider's error to the caller, which says what to do."""
-    if user_key_fault(error) is not None:
-        raise non_recoverable_cause(error) from None
+def _raise_if_provider_fault(error: Exception) -> None:
+    """A refused or limited key (the user's or the shared one) is no case for
+    "please rephrase" or a fallback diagram: hand the provider's error to the
+    caller, which says what to do."""
+    cause = non_recoverable_cause(error)
+    if (
+        user_key_fault(error) is not None
+        or is_key_rejection(error)
+        or type(cause).__name__ == "RateLimitError"
+    ):
+        raise cause from None
 
 
 class ReplyNow(NamedTuple):
@@ -194,11 +200,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_system(user_request, existing_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system LLM FAILED: {exc}")
             return self._system_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system FAILED: {exc}", exc_info=True)
             return self._system_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
@@ -239,11 +245,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_single_element(user_request, existing_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_single_element LLM FAILED: {exc}")
             return self._single_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_single_element FAILED: {exc}", exc_info=True)
             return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
@@ -590,11 +596,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification LLM FAILED: {exc}")
             return self._modification_failure_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
             return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
 
