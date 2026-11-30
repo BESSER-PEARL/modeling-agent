@@ -1242,6 +1242,21 @@ class TestConvertedSpecsGetTheHandlerGuards:
         )
         assert any(t["source"] == "initial" for t in transitions)
 
+    def test_the_agent_reply_counts_what_the_normalised_spec_keeps(self):
+        """An intent without training phrases is dropped from the converted
+        agent, yet the reply still counted it ('2 intent(s)')."""
+        result = self._convert({
+            "diagramType": "AgentDiagram",
+            "intents": [{"intentName": "greet", "trainingPhrases": ["hello"]},
+                        {"intentName": "empty", "trainingPhrases": []}],
+            "states": [{"stateName": "welcome", "type": "state",
+                        "replies": [{"text": "Hi", "replyType": "text"}]}],
+            "transitions": [],
+        }, "bot.txt")
+
+        assert len(result["systemSpec"]["intents"]) == 1
+        assert "1 intent(s)" in result["message"]
+
 
 def test_a_converted_class_method_carries_no_code():
     """A document's hidden text could make the model give a method an

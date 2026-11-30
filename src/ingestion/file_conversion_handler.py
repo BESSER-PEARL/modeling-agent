@@ -965,13 +965,15 @@ def _validate_agent_diagram_spec(
         "states": validated_states,
         "transitions": [t for t in transitions if isinstance(t, dict)],
     }, filename)
-    transitions = system_spec["transitions"]
+    intents, states, transitions = (
+        system_spec["intents"], system_spec["states"], system_spec["transitions"],
+    )
 
     parts = []
-    if validated_intents:
-        parts.append(f"{len(validated_intents)} intent(s)")
-    if validated_states:
-        parts.append(f"{len(validated_states)} state(s)")
+    if intents:
+        parts.append(f"{len(intents)} intent(s)")
+    if states:
+        parts.append(f"{len(states)} state(s)")
     if transitions:
         parts.append(f"{len(transitions)} transition(s)")
 
