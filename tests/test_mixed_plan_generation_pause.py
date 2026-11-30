@@ -15,6 +15,8 @@ test_webapp_generation_gate.py.
 """
 
 import types
+
+import pytest
 from unittest.mock import MagicMock, patch
 
 import execution.planning as planning
@@ -304,6 +306,36 @@ class TestFailedModelStep:
         )
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
         assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+
+    @pytest.mark.parametrize("answer", ["replace", "keep", "new_tab"])
+    def test_a_failed_build_after_replace_or_keep_skips_its_dependents(self, monkeypatch, answer):
+        """'design a library with screens and generate django', answered 'replace':
+        the class rebuild failed, yet the screens were designed on it and Django
+        stayed armed for the next 'ok'."""
+        from app import confirmation
+        from routing.unified_classifier import UnifiedClassification
+
+        called = _install_handlers({"ClassDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": answer,
+                               "context": {"activeDiagramType": "ClassDiagram",
+                                           "projectSnapshot": {"id": "p1", "diagrams": {}}}})
+        session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+            intent="create_complete_system_intent", pending_flow_action="answer",
+            pending_flow_answer=answer, reason="test"))
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "django")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+            "message": "design a library", "diagram_type": "ClassDiagram",
+            "operation": _model_op("ClassDiagram"), "default_mode": "complete_system",
+            "can_add_tab": True,
+            "remaining_operations": [_model_op("GUINoCodeDiagram"), _model_op("StateMachineDiagram")],
+        })
+
+        assert confirmation.handle_pending_system_confirmation(session) is True
+
+        assert called == ["ClassDiagram", "StateMachineDiagram"]
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) is None
 
 
 # ---------------------------------------------------------------------------

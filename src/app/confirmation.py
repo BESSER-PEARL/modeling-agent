@@ -40,7 +40,7 @@ from execution.model_operations import (
     gui_choice_from_label,
     reoffer_gui_choice,
 )
-from execution.planning import _clear_paused_plan_generation
+from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
@@ -553,7 +553,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     if wants_new_tab:
         logger.info(f"🔄 [PendingConfirm] User chose NEW TAB for {stored_diagram_type}")
         try:
-            execute_model_operation(
+            result = execute_model_operation(
                 session=session,
                 request=working_request,
                 operation=stored_operation,
@@ -570,6 +570,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             return True
 
         # Resume remaining operations same as replace/keep path
+        failed_types = _failed_types(session, result, stored_diagram_type)
         remaining_ops = pending.get('remaining_operations')
         if isinstance(remaining_ops, list) and remaining_ops:
             logger.info(
@@ -579,6 +580,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             _resume_remaining_ops(
                 session, remaining_ops, working_request,
                 stored_diagram_type, stored_default_mode, stored_message, pending,
+                failed_types=failed_types,
             )
 
         return True
@@ -592,7 +594,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(f"🔄 [PendingConfirm] User chose KEEP for {stored_diagram_type}")
 
     try:
-        execute_model_operation(
+        result = execute_model_operation(
             session=session,
             request=working_request,
             operation=stored_operation,
@@ -610,6 +612,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         return True
 
     # ── Resume remaining operations from the original plan ───────────
+    failed_types = _failed_types(session, result, stored_diagram_type)
     remaining_ops = pending.get('remaining_operations')
     if isinstance(remaining_ops, list) and remaining_ops:
         logger.info(
@@ -619,9 +622,19 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         _resume_remaining_ops(
             session, remaining_ops, working_request,
             stored_diagram_type, stored_default_mode, stored_message, pending,
+            failed_types=failed_types,
         )
 
     return True
+
+
+def _failed_types(session: Session, result: Any, diagram_type: str) -> set:
+    """The stored build's type when it failed, as the planned path counts it:
+    a failure disarms the plan-paused generator."""
+    if result is not FAILED:
+        return set()
+    _clear_paused_plan_generation(session)
+    return {diagram_type}
 
 
 # The replies that apply a destructive edit: the Confirm button (it sends
@@ -708,8 +721,10 @@ def _resume_remaining_ops(
     stored_default_mode: str,
     stored_message: str,
     pending: dict,
+    failed_types: frozenset = frozenset(),
 ) -> None:
-    """Execute remaining operations that were queued behind a pending confirmation."""
+    """Execute remaining operations that were queued behind a pending confirmation.
+    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped."""
     from orchestrator.request_builders import build_request_for_target
 
     # Rebuild the working request so subsequent operations see the
@@ -718,12 +733,20 @@ def _resume_remaining_ops(
     if stored_diagram_type:
         resume_request = build_request_for_target(working_request, stored_diagram_type)
 
-    all_built = True  # no step stopped for a question, failed or raised
+    failed = set(failed_types)
+    all_built = not failed  # no step stopped for a question, failed or raised
     for op_idx, remaining_op in enumerate(remaining_ops):
         if not isinstance(remaining_op, dict):
             continue
         op_type = remaining_op.get('type')
         if op_type == 'model':
+            op_diagram = remaining_op.get('diagramType')
+            if _DIAGRAM_DEPENDENCIES.get(op_diagram, set()) & failed:
+                logger.info("[PendingConfirm] Skipping %s: the diagram it is built from failed", op_diagram)
+                all_built = False
+                failed.add(op_diagram)
+                _clear_paused_plan_generation(session)
+                continue
             try:
                 result = execute_model_operation(
                     session=session,
@@ -734,6 +757,7 @@ def _resume_remaining_ops(
                 if result is FAILED:
                     # Its failure is already said; the steps after it still run.
                     all_built = False
+                    failed.add(op_diagram)
                     _clear_paused_plan_generation(session)
                     continue
                 if result is None:
@@ -766,6 +790,7 @@ def _resume_remaining_ops(
                     resume_request = build_request_for_target(resume_request, result)
             except Exception as exc:
                 all_built = False
+                failed.add(op_diagram)
                 _clear_paused_plan_generation(session)
                 logger.error(
                     f"[PendingConfirm] Error executing remaining operation "
