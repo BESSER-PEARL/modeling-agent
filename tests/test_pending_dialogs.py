@@ -14,6 +14,8 @@ import threading
 import time
 from unittest.mock import patch
 
+import pytest
+
 from app import confirmation
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -208,3 +210,31 @@ def test_a_failed_replace_keeps_the_question_it_invites_the_user_to_answer():
         assert confirmation.handle_pending_system_confirmation(session) is True
     assert "replace" in messages[0]
     assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+
+@pytest.mark.parametrize("answer, can_add_tab", [("replace", False), ("new_tab", True)])
+def test_a_replace_answer_does_not_revive_an_old_spec_driven_card(answer, can_add_tab):
+    """A 3-hour-old Spec-Driven stash came back after 'replace' (even when the
+    rebuild failed) as 'Model rebuilt and ready. Run?' for the old request."""
+    from common.pending_dialogs import PENDING_SMART_GEN_TIMESTAMP
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    from tests.conftest import make_v2_payload
+
+    session = FakeSession(make_v2_payload(answer.replace("_", " ")))
+    stale = time.time() - 3 * 3600
+    pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, "build the library app")
+    pending_dialogs.put(session, PENDING_SMART_GEN_TIMESTAMP, stale)
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+        "operation": {}, "message": "create a hotel booking system", "can_add_tab": can_add_tab})
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", reason="stub",
+        pending_flow_action="answer", pending_flow_answer=answer))
+    payloads = []
+
+    with patch.object(confirmation, "execute_model_operation", lambda **_kw: None), \
+         patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)), \
+         patch.object(confirmation, "reply_message"):
+        assert confirmation.handle_pending_system_confirmation(session) is True
+    assert payloads == []
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP) == stale

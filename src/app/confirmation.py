@@ -27,8 +27,6 @@ from common import pending_dialogs
 from common.pending_dialogs import (
     PENDING_COMPLETE_SYSTEM,
     PENDING_GUI_CHOICE,
-    PENDING_SMART_GEN_INSTRUCTIONS,
-    PENDING_SMART_GEN_PROVIDER,
     PENDING_WEBAPP_GENERATE,
 )
 from execution import execute_model_operation
@@ -614,10 +612,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
                 stored_diagram_type, stored_default_mode, stored_message, pending,
             )
 
-        # Resume smart-gen handoff if a mismatch chain was pending — the
-        # new tab now holds the rebuilt domain model.
-        _resume_smart_gen_after_replace(session)
-
         return True
 
     # ── Replace / Keep path ───────────────────────────────────────────
@@ -658,60 +652,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             stored_diagram_type, stored_default_mode, stored_message, pending,
         )
 
-    # ── Resume smart-gen handoff if a mismatch chain was pending ─────
-    # When the user reached this confirmation via the "Update model +
-    # generate" mismatch quick action, the mismatch handler stashed smart-gen
-    # instructions in the session and paused waiting for this answer.
-    # Now that the model has been replaced (the only path that makes
-    # sense to chain — keeping the old model would defeat the point of
-    # the mismatch fix), fire the Spec-Driven Agent handoff.
-    if replace_existing:
-        _resume_smart_gen_after_replace(session)
-
     return True
-
-
-def _resume_smart_gen_after_replace(session: Session) -> None:
-    """Ask to run the stashed smart-gen handoff after a model replace.
-
-    No-op when there are no stashed instructions (the common case — most
-    replaces happen outside the mismatch flow). Must NOT auto-fire: the
-    Spec-Driven Agent spends the USER'S OWN API key, so the stash is
-    refreshed and the user gets an explicit run/cancel choice. The
-    actual trigger is emitted by the confirm handler in
-    ``handle_generation_request``.
-    """
-    stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
-    if not isinstance(stashed_instructions, str) or not stashed_instructions.strip():
-        return
-
-    stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
-
-    try:
-        from codegen.generation_handler import (
-            _build_smart_gen_confirmation,
-            _clear_pending_smart_gen,
-        )
-    except ImportError:  # pragma: no cover — defensive in case of refactor
-        logger.exception("[PendingConfirm] Could not import smart-gen handoff helpers")
-        return
-
-    try:
-        # _build_smart_gen_confirmation re-stashes with a fresh timestamp —
-        # the user just actively continued this flow.
-        payload = _build_smart_gen_confirmation(
-            session,
-            stashed_instructions,
-            stashed_provider,
-            reason_prefix="Model rebuilt and ready.",
-        )
-    except Exception:
-        logger.exception("[PendingConfirm] Failed to build smart-gen confirmation payload")
-        _clear_pending_smart_gen(session)
-        return
-
-    if isinstance(payload, dict):
-        reply_payload(session, payload)
 
 
 def _resume_remaining_ops(
