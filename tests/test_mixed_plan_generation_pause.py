@@ -584,3 +584,29 @@ class TestRealRoutingFunnel:
         _cache_verdict(session, "decline_intent", flow_action="answer")
         state_bodies.decline_body(session)
         assert all('"trigger_generator"' not in reply for reply in session.replies)
+
+
+@pytest.mark.parametrize("answer", ["replace", "new_tab"])
+def test_a_crash_while_applying_the_answer_keeps_the_question_open(monkeypatch, answer):
+    """The new-tab answer said 'please try again' but closed the question, so
+    typing 'new tab' again was taken as a new request."""
+    from app import confirmation
+    from routing.unified_classifier import UnifiedClassification
+
+    def boom(**kwargs):
+        raise RuntimeError("editor state")
+
+    monkeypatch.setattr(confirmation, "execute_model_operation", boom)
+    session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": answer,
+                           "context": {"activeDiagramType": "ClassDiagram"}})
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", pending_flow_action="answer",
+        pending_flow_answer=answer, reason="test"))
+    pending = {"message": "design a library", "diagram_type": "ClassDiagram",
+               "operation": _model_op("ClassDiagram"), "default_mode": "complete_system", "can_add_tab": True}
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, pending)
+
+    assert confirmation.handle_pending_system_confirmation(session) is True
+
+    assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) == pending
+    assert "**new tab**" in session.replies[-1]

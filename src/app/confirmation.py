@@ -403,6 +403,13 @@ def handle_pending_gui_choice(session: Session) -> bool:
 # ------------------------------------------------------------------
 
 
+# The replace/keep question stays open after a crash, so the answer can be given again.
+_APPLY_ANSWER_FAILED = (
+    "Something went wrong. You can try again by saying **replace**, **keep**, or **new tab**, "
+    "or **cancel** to abort."
+)
+
+
 def handle_pending_system_confirmation(session: Session) -> bool:
     """Process a pending complete-system confirmation, if one exists.
 
@@ -565,8 +572,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
         except Exception as exc:
             logger.error(f"❌ [PendingConfirm] Error after new tab creation: {exc}", exc_info=True)
-            reply_message(session, "Something went wrong creating the new tab. Please try again.")
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+            reply_message(session, _APPLY_ANSWER_FAILED)
             return True
 
         # Resume remaining operations same as replace/keep path
@@ -605,10 +611,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)  # Clear only on success
     except Exception as exc:
         logger.error(f"❌ [PendingConfirm] Error executing stored operation: {exc}", exc_info=True)
-        reply_message(
-            session,
-            "Something went wrong. You can try again by saying **replace**, **keep**, or **new tab**, or **cancel** to abort.",
-        )
+        reply_message(session, _APPLY_ANSWER_FAILED)
         return True
 
     # ── Resume remaining operations from the original plan ───────────
