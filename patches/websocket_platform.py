@@ -54,6 +54,10 @@ _SENSITIVE_VAR_KEYS = {
 # written to BAF's monitoring database. Every (re)connect re-arms them.
 _BYOK_VARS = ("user_api_key", "user_api_provider", "user_api_model", "user_api_base")
 
+# Frame cap when ``platforms.websocket.max_size`` is unset: BAF's default None
+# turns off the websockets limit. Fits five 14M-character attachments plus a snapshot.
+_DEFAULT_MAX_SIZE = 96 * 2**20
+
 
 def _set_request_byok(socket_byok):
     """Set the per-request BYOK context var from the key armed on this socket.
@@ -426,7 +430,7 @@ class WebSocketPlatform(Platform):
             handler=self._message_handler,
             host=self._host,
             port=self._port,
-            max_size=self._agent.get_property(websocket.WEBSOCKET_MAX_SIZE),
+            max_size=self._agent.get_property(websocket.WEBSOCKET_MAX_SIZE) or _DEFAULT_MAX_SIZE,
             origins=origins,
         )
 
