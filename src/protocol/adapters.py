@@ -197,7 +197,7 @@ def _digest_focus(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def _digest_counts(raw: Any) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
-    counts: Dict[str, Any] = _digest_fields(raw, counts=("artifacts", "links", "outOfDateLinks"))
+    counts: Dict[str, Any] = _digest_fields(raw, counts=("artifacts", "links", "outOfDateLinks", "requirements"))
     operations = raw.get("operations")
     if isinstance(operations, dict):
         per_type = {k: _digest_count(operations.get(k)) for k in TRACE_OPERATION_TYPES}

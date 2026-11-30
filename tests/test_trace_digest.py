@@ -331,8 +331,22 @@ def test_the_cut_keeps_higher_priority_sections_first():
     record = render_trace_digest(_big_digest(), max_chars=6_000)
     # Focus fits whole, the requirements are cut, later sections only counted.
     assert "[4] Class \"Class4\"" in record
-    assert "REQUIREMENTS (40 listed):" in record and "more not shown" in record
+    assert " of 40 listed):" in record and "more not shown" in record
     assert "RECENT OPERATIONS (newest first): 15 entries not shown" in record
+
+
+def test_requirements_the_editor_cut_are_counted_as_not_shown():
+    """The editor sends at most 40 requirements and trims more to fit its own
+    budget. With only "REQUIREMENTS (22 listed)", a coverage question about 60
+    requirements was answered "all covered" with no caveat; the record now says
+    how many it holds, so the prompt's incompleteness rule applies."""
+    rows = [{"id": f"R{i}", "text": f"Requirement {i}", "covered": True} for i in range(22)]
+    digest = _parsed({"counts": {"artifacts": 90, "requirements": 60}, "requirements": rows})
+    assert digest["counts"]["requirements"] == 60
+    record = render_trace_digest(digest)
+    assert "requirements 60" in record.splitlines()[1]
+    assert "REQUIREMENTS (22 of 60 listed):" in record
+    assert "- ... 38 more not shown (the record was cut to fit)" in record
 
 
 def _focus_at_the_caps(i=0):
@@ -363,7 +377,7 @@ def test_a_focus_entry_at_the_caps_is_trimmed_not_dropped():
     assert "UPDATED f0:" not in record                   # the oldest goes first
     assert "older changes not shown (the record was cut to fit)" in record
     for title in ("RECENT OPERATIONS (newest first): 15 entries not shown",
-                  "CODE GENERATIONS: 10 entries not shown", "REQUIREMENTS (40 listed): 40 entries not shown"):
+                  "CODE GENERATIONS: 10 entries not shown", "REQUIREMENTS (0 of 40 listed): 40 entries not shown"):
         assert title in record, title
 
 
@@ -376,7 +390,7 @@ def test_the_focus_is_cut_last():
     assert all(f'[{i}] Class "Class{i}"' in record for i in range(5))
     assert "RECENT OPERATIONS (newest first): 15 entries not shown" in record
     assert "CODE GENERATIONS: 10 entries not shown" in record
-    assert "REQUIREMENTS (40 listed): 40 entries not shown" in record
+    assert "REQUIREMENTS (0 of 40 listed): 40 entries not shown" in record
 
 
 def test_a_tiny_budget_drops_the_last_focus_entries_first():
@@ -410,17 +424,18 @@ def _focus(*names):
 
 @pytest.mark.parametrize("names,message,picked", [
     (("Book",), "where does it come from?", "id-Book"),          # the editor's one match
-    (("Book", "Book.isbn"), "who created Book.isbn?", "id-Book.isbn"),  # the longest name wins
-    (("Book", "Member"), "which code came from book?", "id-Book"),
-    (("Book", "Member"), "compare Book and Member", None),         # two: no single artifact
-    (("Book", "Member"), "what is out of date?", None),
-    (("Book", "Book"), "why does Book exist?", None),              # a tie is no answer
+    (("Book.isbn", "Member"), "Which code came from the isbn of Book, and is Member out of date?", None),
+    (("Loan Item", "Member"), "Is the loan  item derived from Member?", None),
+    (("Book", "Book"), "why does Book exist?", None),              # two of one name
     ((), "why does Book exist?", None),
 ])
 def test_pick_focus_artifact(names, message, picked):
-    artifact = pick_focus_artifact(_focus(*names), message)
+    """The editor already matched the message: several focus entries mean several
+    named artifacts, so no single one gets the show_trace button (it opened
+    Member alone for a question about "the isbn of Book" and Member)."""
+    artifact = pick_focus_artifact(_focus(*names))
     assert (artifact or {}).get("artifactId") == picked
 
 
 def test_no_digest_picks_nothing():
-    assert pick_focus_artifact(None, "Book") is None
+    assert pick_focus_artifact(None) is None

@@ -284,7 +284,7 @@ is optional):
 .. code-block:: json
 
    {"schemaVersion": 1, "recording": true,
-    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2,
+    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2, "requirements": 1,
                "operations": {"ModelingSession": 3, "CodeGeneration": 1,
                               "RequirementExtraction": 1, "Conversation": 4}},
     "recentOperations": [{"id": "op1", "type": "CodeGeneration", "status": "COMPLETED",
@@ -339,7 +339,9 @@ from their end in the editor's ``fitDigest`` order: recent operations,
 generations, requirements, out-of-date links, and last the focus, whose own
 lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
-are not shown.
+are not shown. ``counts.requirements`` is the project's current requirement
+rows: when it is larger than the list sent (the editor caps and trims it), the
+missing rows count as not shown too.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1110,9 +1112,9 @@ Traceability page on that view (and artifact):
   ``trace_view`` verdict; ``lineage`` when the classifier gave none but the
   question names one artifact. No view and no artifact: no ``show_trace``.
 * ``artifactId`` — optional. Only ever the ``artifactId`` of an entry of the
-  request's ``traceDigest.focus``: the one entry, or the one entry the message
-  names (a member over its owner, ``Book.isbn`` over ``Book``); absent when
-  several are named. Never taken from the model's answer or the message text.
+  request's ``traceDigest.focus`` when it holds exactly one (the editor has
+  already matched the message); absent when it holds several. Never taken from
+  the model's answer or the message text.
 * ``message`` — a short button label in the user's language; not recorded in
   the conversation memory. Its template is translated with a slot for the
   element name, which is put in afterwards (never translated; one cached
