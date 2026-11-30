@@ -130,7 +130,6 @@ GENERATOR_ARTIFACT_LABELS: Dict[str, str] = {
     "rdf": "RDF vocabulary",
     "agent": "BESSER agent",
     "qiskit": "Qiskit circuit",
-    "react": "React frontend",
 }
 
 # Maps generator keys to the prompt that reliably routes back into that generator.
@@ -149,7 +148,6 @@ _GENERATOR_PROMPTS: Dict[str, str] = {
     "rdf": "generate rdf",
     "agent": "generate agent",
     "qiskit": "generate qiskit",
-    "react": "generate react",
 }
 
 
@@ -382,7 +380,6 @@ def _suggestions_after_generation(generator_type: Optional[str]) -> List[Dict[st
         "django": ("Generate SQLAlchemy", "generate sqlalchemy"),
         "sql": ("Generate Python code", "generate python"),
         "sqlalchemy": ("Generate Django", "generate django"),
-        "react": ("Generate Python code", "generate python"),
         "qiskit": ("Add more gates", "add more quantum gates"),
         "agent": ("Add more intents", "add a new intent"),
     }

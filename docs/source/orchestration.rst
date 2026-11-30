@@ -119,8 +119,6 @@ the editor builds basic screens itself for a ``web_app`` trigger.
      - Required Diagram Types
    * - ``web_app``
      - ClassDiagram, GUINoCodeDiagram
-   * - ``react``
-     - ClassDiagram, GUINoCodeDiagram
    * - ``django``
      - ClassDiagram
    * - ``backend``
@@ -151,12 +149,6 @@ the editor builds basic screens itself for a ``web_app`` trigger.
 ``export``, ``deploy`` and ``github`` have no prerequisites.
 ``GENERATOR_PREREQUISITES`` (``src/routing/generation_signals.py``) is the
 source of truth for the planner and the generation handler.
-
-.. note::
-
-   ``react`` appears in ``GENERATOR_PREREQUISITES`` but the classifier cannot
-   name it, so it is not in ``ALLOWED_GENERATORS`` and no route can currently
-   produce it. Treat that row as reserved, not reachable.
 
 Example
 ~~~~~~~

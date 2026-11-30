@@ -292,7 +292,7 @@ _QUICK_RESPONSES = {
         "**Modify diagrams:**\n"
         "- *\"Add email attribute to User\"*, *\"Rename Order to Purchase\"*, *\"Add a transition from Idle to Active\"*\n\n"
         "**Generate code:**\n"
-        "- *\"Generate Django\"*, *\"Generate React\"*, *\"Generate SQLAlchemy\"*, *\"Generate a web app\"*\n"
+        "- *\"Generate Django\"*, *\"Generate SQLAlchemy\"*, *\"Generate a web app\"*\n"
         "- Any other kind of app from your model: *\"Generate a mobile app\"*, "
         "*\"a Windows desktop app\"*, *\"a Python CLI\"*, a game…\n\n"
         "**Other:**\n"

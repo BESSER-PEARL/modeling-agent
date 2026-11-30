@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 # same diagram requirements without a circular import.
 GENERATOR_PREREQUISITES: Dict[str, List[str]] = {
     "web_app": ["ClassDiagram", "GUINoCodeDiagram"],
-    "react": ["ClassDiagram", "GUINoCodeDiagram"],
     "django": ["ClassDiagram"],
     "backend": ["ClassDiagram"],
     "sql": ["ClassDiagram"],
