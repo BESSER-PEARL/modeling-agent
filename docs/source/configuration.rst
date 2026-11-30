@@ -344,7 +344,8 @@ and the shared server LLM is never mutated.
        (generation, ``gpt_predict_json``), structured output
        (``base_handler.predict_structured`` and the intent classifier;
        ``.parse()`` on a user's OpenAI key, JSON mode + schema validation for
-       the other providers), streaming replies (one chunk), the memory
+       the other providers), streaming replies (streamed on OpenAI-compatible
+       keys, one chunk on Anthropic), the memory
        summarizer, the no-RAG UML answer, image/PDF vision and a GUI mockup
        (see the ``vision`` column below)
    * - Images on a key that cannot read them
@@ -358,8 +359,9 @@ and the shared server LLM is never mutated.
      - The local BAF fallback classifier (no LLM), BAF's own RAG and
        intent-classifier calls, RAG embeddings and speech-to-text
    * - Per-request timeout
-     - 300 s (without it the SDKs default to several minutes, letting one
-       hung call stall a whole turn; 120 s cut long-spec reasoning passes short)
+     - 300 s with one SDK retry (without it the SDKs default to several
+       minutes, letting one hung call stall a whole turn; 120 s cut long-spec
+       reasoning passes short)
    * - Error handling
      - Provider call errors (auth, rate limit) propagate so the existing
        ``errors.classify_error`` taxonomy can surface them. Only

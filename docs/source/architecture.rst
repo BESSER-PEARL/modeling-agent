@@ -413,8 +413,9 @@ reply-route-to-sender to fix this.
 Rate Limiting, Retries and Caching
 -----------------------------------
 
-**Rate Limiting:** Handled by the provider API directly. HTTP 429 and 5xx
-responses are treated as transient by the retry layer; other 4xx are
+**Rate Limiting:** Handled by the provider API directly. HTTP 429, 5xx and
+connect timeouts are treated as transient by the retry layer; a read timeout
+(the provider took the connection and did not answer) and other 4xx are
 permanent and fail fast.
 
 **Shared-client retry** (``src/llm/retry.py``): the shared server
@@ -424,15 +425,15 @@ call on the server key, vision included — inherits the same bounded
 backoff. ``MAX_ATTEMPTS = 4`` (1 try + 3 retries), base delay 0.6 s, per-attempt
 cap 6 s, ±0.3 s jitter — roughly 5 s of backoff sleep per call, on top of the
 failed attempts themselves. The SDK's own retries are disabled on these
-clients (``max_retries=0``) so the two do not multiply. BYOK's per-request
-client is a separate object this patch never touches; it keeps the SDK
-default of 2 retries.
+clients (``max_retries=0``) so the two do not multiply, and each call waits at
+most 300 s for a reply (connect 5 s). BYOK's per-request client is a separate
+object this patch never touches; it has the same 300 s bound and 1 SDK retry.
 
 **Handler-level retry** (``base_handler.predict_with_retry``): jittered
 exponential backoff over ``1 + max_retries`` attempts (default 1 retry),
-then the graceful-degradation chain below. Rate-limit, authentication and
-bad-request errors are not retried here and skip the degradation chain, so
-the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
+then the graceful-degradation chain below. Rate-limit, authentication,
+bad-request and timeout errors are not retried here and skip the degradation
+chain, so the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
 
 **Parsed-Request Cache:** ``parse_assistant_request()`` caches its result
 per-event using ``id(session.event)`` as the key, avoiding redundant JSON
