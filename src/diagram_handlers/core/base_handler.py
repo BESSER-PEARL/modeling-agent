@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from common.agent_config import LLM_MAX_TOKENS_SMALL, LLM_MAX_TOKENS_LARGE, LLM_TEMPERATURE
 from common.settings import AgentSettings
-from llm.byok import user_key_fault
+from llm.byok import is_active as byok_is_active, user_key_fault
 from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
 from .layout_engine import apply_layout
@@ -1132,9 +1132,12 @@ class BaseDiagramHandler(ABC):
             LLMPredictionError: If all attempts fail.
         """
         provider = self.llm_provider
-        # Anthropic / Mistral / custom endpoints and clients without
-        # ``.parse()``: JSON on the same provider (BYOK-routed).
-        if not provider.supports_structured_outputs():
+        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
+        # A user's Anthropic / Mistral / custom key goes through provider.parse
+        # (JSON mode, cached system prefix), which carries no images. Image
+        # calls on such a key and server clients without ``.parse()`` take the
+        # prompt-only fallback.
+        if not provider.supports_structured_outputs() and (images or not byok_is_active()):
             logger.info(
                 f"[{self.get_diagram_type()}] Structured outputs unavailable, "
                 "falling back to predict_with_retry"
@@ -1144,7 +1147,6 @@ class BaseDiagramHandler(ABC):
                 images=images, max_tokens=max_tokens,
             )
         effective_model = provider.model_for(model)[1]
-        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
 
         messages = []
         if system_prompt:
