@@ -76,8 +76,9 @@ Application (``src/app/``)
 
 ``src/app/healthcheck.py``
   The Docker health check (``python -m app.healthcheck``): exits 1 when the
-  WebSocket port refuses or the agent holds more than 90% of its soft
-  open-file limit (``fd_verdict(open_fds, limit)``).
+  WebSocket server does not answer an HTTP request
+  (``server_answers(port, timeout)``) or the agent holds more than 90% of its
+  soft open-file limit (``fd_verdict(open_fds, limit)``).
 
 Ingestion (``src/ingestion/``)
 ------------------------------

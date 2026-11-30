@@ -209,18 +209,19 @@ The generated file also whitelists ``http://localhost`` on ports 8080, 5173 and
 Health Monitoring
 -----------------
 
-The image's healthcheck (``src/app/healthcheck.py``) opens a TCP connection to
-the WebSocket port and reads the agent's open file descriptors from ``/proc``:
+The image's healthcheck (``src/app/healthcheck.py``) sends a plain HTTP request
+to the WebSocket port and reads the agent's open file descriptors from ``/proc``:
 
 .. code-block:: dockerfile
 
    HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
        CMD python -m app.healthcheck || exit 1
 
-It reports ``unhealthy`` when the port refuses or when the agent (PID 1) holds
-more than 90% of its soft open-file limit. A port check alone is not enough:
-an agent out of descriptors still accepts TCP connections, but every WebSocket
-handshake hangs. To see the count by hand:
+It reports ``unhealthy`` when the server does not answer that request (the
+handshake answers it with an HTTP error and opens no session) or when the agent
+(PID 1) holds more than 90% of its soft open-file limit. A TCP connect alone is
+not enough: the kernel completes it on a listening socket nobody serves, so a
+dead serve loop or an agent out of descriptors would still pass. To see the count by hand:
 ``docker exec besser-wme-modeling-agent sh -c 'ls /proc/1/fd | wc -l'``.
 
 .. warning::

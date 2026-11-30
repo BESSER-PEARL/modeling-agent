@@ -257,7 +257,7 @@ five files that import `patches.websocket_platform` are skipped at import, leavi
 | `test_gui_static_copy.py` | 2 | Static copy of a designed screen must not pose as data. |
 | `test_gui_widgets.py` | 24 | AI-designed data widgets must be specific and bound to the right class. |
 | `test_handler_envelopes.py` | 154 | Every handler's reply envelope, byte for byte, under a fake LLM provider. |
-| `test_healthcheck.py` | 5 | The Docker health check fails when the agent nears its open-file limit. |
+| `test_healthcheck.py` | 7 | The Docker health check fails when the WebSocket server does not answer or the agent nears its open-file limit. |
 | `test_hotel_model_contract.py` | 15 | The hotel prose end to end: agent spec -> editor JSON -> BUML -> model contract. |
 | `test_inheritance_direction_guard.py` | 11 | An abstract base declared as the CHILD of its own subclasses. |
 | `test_inherited_end_collision.py` | 6 | Association ends that collide through an inheritance hierarchy. |
