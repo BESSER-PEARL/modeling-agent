@@ -26,6 +26,7 @@ Usage::
     result = provider.parse(messages, schema=MyPydanticModel)
 """
 
+import contextlib
 import json
 import logging
 import threading
@@ -40,9 +41,14 @@ from common.agent_config import (
     LLM_TEMPERATURE,
     LLM_TEXT_TEMPERATURE,
 )
-from common.errors import ImagesNotSupported, LLMPredictionError, raise_if_openai_refusal
+from common.errors import (
+    ImagesNotSupported,
+    LLMPredictionError,
+    OutputTruncated,
+    raise_if_openai_refusal,
+)
 from llm import byok, tracking
-from llm.byok_config import get_current
+from llm.byok_config import current_byok, get_current
 from llm.model_config import (
     MODEL_CLASSIFIER,
     MODEL_VISION,
@@ -58,11 +64,6 @@ logger = logging.getLogger(__name__)
 # Vision replies are whole diagram specs.
 _VISION_MAX_TOKENS = 8192
 _VISION_TEMPERATURE = 0.1
-
-
-class OutputTruncated(LLMPredictionError):
-    """A structured reply hit the completion cap (the call is still billed).
-    The SDK's ``LengthFinishReasonError`` is the ``__cause__``."""
 
 
 def _json_params(model: str) -> Dict[str, Any]:
@@ -92,6 +93,23 @@ def _image_capable(byok_client: Optional["byok.BYOKClient"], images: Sequence[st
         )
         return None
     return byok_client
+
+
+@contextlib.contextmanager
+def _on_server_key(in_place_of_user_key: bool):
+    """Run a call the server key makes in place of the user's: its usage is not
+    counted on their provider, and its errors are marked as the server's."""
+    if not in_place_of_user_key:
+        yield
+        return
+    token = current_byok.set(None)
+    try:
+        yield
+    except Exception as exc:
+        exc.server_key_fallback = True
+        raise
+    finally:
+        current_byok.reset(token)
 
 
 def _rejects_images(exc: Exception) -> bool:
@@ -131,12 +149,15 @@ class LLMProvider:
             logger.debug(f"Token tracking failed (best-effort): {exc}")
 
     def _create(self, client: Any, kwargs: Dict[str, Any]) -> str:
-        """One ``chat.completions.create`` call: track, check refusal, return the text."""
+        """One ``chat.completions.create`` call: track, check refusal, return the text.
+        Raises ``OutputTruncated`` when a JSON-mode reply stopped at the token cap."""
         completion = client.chat.completions.create(**kwargs)
         self._record(getattr(completion, "usage", None), kwargs["model"])
         if not completion.choices:
             return ""
         raise_if_openai_refusal(completion.choices[0])
+        if "response_format" in kwargs and getattr(completion.choices[0], "finish_reason", None) == "length":
+            raise OutputTruncated(f"JSON reply truncated at the completion cap ({kwargs['model']})")
         return completion.choices[0].message.content or ""
 
     # ------------------------------------------------------------------
@@ -160,6 +181,7 @@ class LLMProvider:
         temperature: float = LLM_TEMPERATURE,
         max_tokens: Optional[int] = None,
         images: Sequence[str] = (),
+        system: Optional[str] = None,
     ) -> str:
         """One free-text (or JSON-mode) call, returning the text.
 
@@ -167,8 +189,11 @@ class LLMProvider:
         images) the server call goes through BAF's ``predict`` on the
         instance. ``images`` are data URLs sent with the prompt, routed as
         in :meth:`vision` (the server key when the user's cannot read them).
+        ``system`` is a static instruction prefix: a system message, and a
+        cached system block on an Anthropic key.
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        user_client = byok.get_active_client()
+        byok_client = _image_capable(user_client, images)
         if byok_client is not None:
             return byok_client.predict_raw(
                 prompt,
@@ -177,26 +202,32 @@ class LLMProvider:
                 temperature=temperature,
                 reasoning_effort=reasoning_effort_for(model) if model else None,
                 max_tokens=max_tokens,
+                system=system,
                 images=images,
             )
-        client = self.client
-        if images and not model:
-            model = self._model
-        if model and client is not None and hasattr(client, 'chat'):
-            kwargs: Dict[str, Any] = {
-                "model": model,
-                "messages": [{"role": "user", "content": openai_content(prompt, images)}],
-                "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
-                **sampling_params(model, temperature),
-            }
+        with _on_server_key(user_client is not None):
+            client = self.client
+            if images and not model:
+                model = self._model
+            if model and client is not None and hasattr(client, 'chat'):
+                messages = [{"role": "system", "content": system}] if system else []
+                messages.append({"role": "user", "content": openai_content(prompt, images)})
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "messages": messages,
+                    "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
+                    **sampling_params(model, temperature),
+                }
+                if json_mode:
+                    kwargs["response_format"] = {"type": "json_object"}
+                return self._create(client, kwargs)
+            if images:
+                raise LLMPredictionError("This LLM client cannot send images")
+            if system:
+                prompt = f"{system}\n\n{prompt}"
             if json_mode:
-                kwargs["response_format"] = {"type": "json_object"}
-            return self._create(client, kwargs)
-        if images:
-            raise LLMPredictionError("This LLM client cannot send images")
-        if json_mode:
-            return self._predict(prompt, parameters=_json_params(self._model))
-        return self._predict(prompt)
+                return self._predict(prompt, parameters=_json_params(self._model))
+            return self._predict(prompt)
 
     def vision(self, prompt: str, images: Sequence[str], *, timeout: float) -> str:
         """The file-conversion vision call (JSON mode).
@@ -211,7 +242,8 @@ class LLMProvider:
             ImagesNotSupported: the provider rejected the image input (an
                 HTTP 400 about the image); other errors propagate as is.
         """
-        byok_client = _image_capable(byok.get_active_client(), images)
+        user_client = byok.get_active_client()
+        byok_client = _image_capable(user_client, images)
         model = byok_client.vision_model if byok_client is not None else MODEL_VISION
         try:
             if byok_client is not None and byok_client.openai_client is None:
@@ -222,13 +254,14 @@ class LLMProvider:
             client = byok_client.openai_client if byok_client is not None else self.client
             if client is None:
                 raise LLMPredictionError("No LLM client is available for vision")
-            return self._create(client, {
-                "model": model,
-                "messages": [{"role": "user", "content": openai_content(prompt, images)}],
-                "response_format": {"type": "json_object"},
-                **_vision_params(model),
-                "timeout": timeout,
-            })
+            with _on_server_key(user_client is not None and byok_client is None):
+                return self._create(client, {
+                    "model": model,
+                    "messages": [{"role": "user", "content": openai_content(prompt, images)}],
+                    "response_format": {"type": "json_object"},
+                    **_vision_params(model),
+                    "timeout": timeout,
+                })
         except Exception as exc:
             if _rejects_images(exc):
                 raise ImagesNotSupported(model, str(exc)) from exc
@@ -283,19 +316,14 @@ class LLMProvider:
             client = byok_client.openai_client
             if client is None:
                 # Anthropic / Mistral / custom endpoint: JSON mode + validation.
-                schema_note = (
+                # Static system prompt + schema form the prefix (a cached
+                # system block on Anthropic), ahead of the per-message content.
+                system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+                system += (
                     "\n\nReturn ONLY a JSON object matching this JSON schema:\n"
                     + json.dumps(schema.model_json_schema())
                 )
-                system = None
-                if byok_client.provider == "anthropic":
-                    # Static system prompt + schema form the cached prefix,
-                    # ahead of the per-message content.
-                    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-                    system += schema_note
-                    prompt = "\n".join(m["content"] for m in messages if m["role"] != "system")
-                else:
-                    prompt = "\n".join(m["content"] for m in messages) + schema_note
+                prompt = "\n".join(m["content"] for m in messages if m["role"] != "system")
                 raw = byok_client.predict_raw(
                     prompt, model=effective_model, json_mode=True,
                     temperature=temperature, max_tokens=max_tokens, system=system,
@@ -359,18 +387,25 @@ class LLMProvider:
         """A reply as text chunks.
 
         The request is sent before this returns, so a failed call raises
-        here, not mid-iteration. A BYOK reply (whose providers do not share
-        OpenAI's chunk shape) and a client-less instance come as one chunk.
-        Iteration raises ``ModelRefusal`` at the end when the model declined.
+        here, not mid-iteration. An Anthropic key's reply (another chunk
+        shape) and a client-less instance come as one chunk. Iteration raises
+        ``ModelRefusal`` at the end when the model declined.
         """
         byok_client = byok.get_active_client()
         if byok_client is not None:
-            # The free-text BYOK shape has no system/user split.
-            text = byok_client.predict_raw(
+            streamed = byok_client.stream(
                 f"{system_prompt}\n\n{prompt}" if system_prompt else prompt,
+                model=model, temperature=temperature, max_tokens=max_tokens,
+            )
+            if streamed is not None:
+                return self._stream_chunks(*streamed)
+            text = byok_client.predict_raw(
+                prompt,
                 model=model,
                 json_mode=False,
                 temperature=temperature,
+                max_tokens=max_tokens,
+                system=system_prompt or None,
             )
             return iter([text] if text else [])
         client = self.client

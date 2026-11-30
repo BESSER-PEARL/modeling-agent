@@ -15,6 +15,12 @@ class LLMPredictionError(Exception):
     pass
 
 
+class OutputTruncated(LLMPredictionError):
+    """A structured or JSON-mode reply hit the completion cap (the call is
+    still billed). From ``parse()`` the SDK's ``LengthFinishReasonError`` is
+    the ``__cause__``."""
+
+
 class ModelRefusal(LLMPredictionError):
     """The model declined the request (safety refusal or content filter).
 
@@ -87,10 +93,11 @@ def raise_if_openai_refusal(choice: Any) -> None:
 
 
 # Provider errors that a retry or a degraded re-generation cannot fix: the
-# same request fails again, so they must reach the user instead.
+# same request fails again, so they must reach the user instead. A timeout
+# reaches here only after the client's own retries, so another call waits again.
 _NON_RECOVERABLE_ERRORS = frozenset({
     "RateLimitError", "AuthenticationError", "PermissionDeniedError",
-    "BadRequestError", "LengthFinishReasonError",
+    "BadRequestError", "LengthFinishReasonError", "APITimeoutError",
 })
 
 
@@ -114,6 +121,23 @@ def is_key_rejection(error: Optional[BaseException]) -> bool:
     }
 
 
+def ran_on_server_key(error: Optional[BaseException]) -> bool:
+    """Whether *error*'s cause/context chain holds a call the server key made in
+    place of the user's key (``LLMProvider``'s image fallback marks it)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "server_key_fallback", False):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+SERVER_IMAGE_FALLBACK_MESSAGE = (
+    "Your AI provider can't read images, so this request went to the shared AI "
+    "service, which is unavailable right now. Try again later, or describe the "
+    "image in text."
+)
 REJECTED_KEY_MESSAGE = (
     "The AI provider rejected your API key. Open the key icon in the assistant "
     "to check or replace it, then send your message again."
@@ -145,6 +169,8 @@ class ErrorCode(str, Enum):
     HANDLER_MISSING = "handler_missing"
     GENERATION_HANDLER_ERROR = "generation_handler_error"
     MODEL_REFUSAL = "model_refusal"
+    OUTPUT_TRUNCATED = "output_truncated"
+    INPUT_TOO_LONG = "input_too_long"
     UNKNOWN = "unknown"
 
 
@@ -228,6 +254,16 @@ _RECOVERY_HINTS: Dict[str, Dict[str, Any]] = {
         "recovery": "try rephrasing it, or switch to a different model",
         "retryable": False,
     },
+    "output_truncated": {
+        "message": "The AI model's answer was too long and got cut off.",
+        "recovery": "try breaking it into smaller steps",
+        "retryable": True,
+    },
+    "input_too_long": {
+        "message": "The request was too long for the AI model.",
+        "recovery": "try a shorter request, or split a large model into smaller parts",
+        "retryable": False,
+    },
     "unknown": {
         "message": "Something went wrong.",
         "recovery": "try rephrasing your request",
@@ -241,19 +277,49 @@ def get_recovery_hint(error_code: ErrorCode) -> Dict[str, Any]:
     return _RECOVERY_HINTS.get(error_code.value, _RECOVERY_HINTS["unknown"])
 
 
+_TRUNCATION_ERRORS = frozenset({"OutputTruncated", "LengthFinishReasonError"})
+# How OpenAI, Anthropic and Mistral word a prompt over the model's context window.
+_INPUT_TOO_LONG_TEXTS = ("context_length_exceeded", "prompt is too long", "maximum context length")
+
+
+def _provider_error_code(error: Optional[BaseException]) -> Optional[ErrorCode]:
+    """The code of a provider failure in *error*'s cause/context chain, read
+    from the SDK class name and HTTP status (``common`` cannot import the SDKs)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        name = type(error).__name__
+        if name in _TRUNCATION_ERRORS:
+            return ErrorCode.OUTPUT_TRUNCATED
+        if name == "APITimeoutError":
+            return ErrorCode.TIMEOUT
+        status = getattr(error, "status_code", None)
+        if name in {"APIConnectionError", "InternalServerError"} or (isinstance(status, int) and status >= 500):
+            return ErrorCode.LLM_FAILURE
+        if name == "BadRequestError" and any(t in str(error).lower() for t in _INPUT_TOO_LONG_TEXTS):
+            return ErrorCode.INPUT_TOO_LONG
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def classify_error(error: Exception) -> ErrorCode:
     """Classify an exception into an ErrorCode.
 
     Consolidates _classify_error from both base_handler.py and execution.py.
 
     Classification priority:
-    1. Exception class name matching (most specific)
-    2. Error message string matching (fallback)
+    1. A provider failure in the cause chain (outage, timeout, truncation,
+       over-long prompt), by SDK class name and HTTP status
+    2. Exception class name matching
+    3. Error message string matching (fallback)
     """
     if isinstance(error, ModelRefusal):
         return ErrorCode.MODEL_REFUSAL
     if is_key_rejection(error):
         return ErrorCode.AUTH_ERROR
+    provider_code = _provider_error_code(error)
+    if provider_code is not None:
+        return provider_code
 
     err_name = type(error).__name__.lower()
     err_msg = str(error).lower()
@@ -305,7 +371,6 @@ _PARTIAL_REASONS: Dict[ErrorCode, str] = {
 }
 _TRUNCATED_REASON = "the AI model's answer was cut off before it was complete"
 _PARTIAL_REASON_DEFAULT = "something went wrong while I was putting the full diagram together"
-_TRUNCATION_ERRORS = frozenset({"OutputTruncated", "LengthFinishReasonError"})
 
 
 def partial_result_reason(error: Optional[BaseException]) -> str:

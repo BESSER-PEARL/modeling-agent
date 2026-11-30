@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+import httpx
 from baf import nlp
 from baf.core.agent import Agent
 from baf.nlp.llm.llm_openai_api import LLMOpenAI
@@ -70,6 +71,9 @@ def _enable_shared_llm_retry(llm_instance: LLMOpenAI, label: str) -> None:
             # The wrapper is the only retry policy: the SDK's own default
             # (2 retries) under its 4 attempts made up to 12 HTTP calls.
             client.max_retries = 0
+            # One bounded wait per call (the SDK default read timeout is 600 s),
+            # the same bound a BYOK call gets.
+            client.timeout = httpx.Timeout(300.0, connect=5.0)
             patch_openai_client_for_retry(client, label=label)
 
     llm_instance.initialize = _initialize_then_patch_for_retry

@@ -121,6 +121,13 @@ MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 # ---------------------------------------------------------------------------
 _ERROR_RECOVERY = _RECOVERY_HINTS
 
+# Appended to the request when a structured reply was cut off at the token cap.
+_CONCISE_RETRY_NOTE = (
+    "\n\nIMPORTANT: Your previous response was too long and was "
+    "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
+    "the schema — no extra fields, no elaboration, no unnecessary data."
+)
+
 
 def _raise_if_provider_fault(error: Exception) -> None:
     """A refused or limited key (the user's or the shared one) is no case for
@@ -978,20 +985,21 @@ class BaseDiagramHandler(ABC):
 
     def _predict_raw(
         self, prompt: str, model: Optional[str] = None, *, max_tokens: Optional[int] = None,
-        images: Sequence[str] = (),
+        images: Sequence[str] = (), system: Optional[str] = None, json_mode: bool = False,
     ) -> str:
-        """Single free-text LLM call honoring a per-call model override
-        (see ``model_config``) on the user's key when one is active.
-        ``images`` (data URLs) go with the prompt."""
+        """Single free-text (or JSON-mode) LLM call honoring a per-call model
+        override (see ``model_config``) on the user's key when one is active.
+        ``images`` (data URLs) go with the prompt; ``system`` is a static prefix."""
         return self.llm_provider.complete(
             prompt, model=model, temperature=LLM_TEMPERATURE, max_tokens=max_tokens,
-            images=images,
+            images=images, system=system, json_mode=json_mode,
         )
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
         self, prompt: str, max_retries: int = 1, *, model: Optional[str] = None,
-        max_tokens: Optional[int] = None, images: Sequence[str] = (),
+        max_tokens: Optional[int] = None, images: Sequence[str] = (), system: Optional[str] = None,
+        json_mode: bool = False,
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -1006,6 +1014,9 @@ class BaseDiagramHandler(ABC):
             max_retries: Number of additional attempts after the first (default 1).
             model: Optional per-call model override (see ``model_config``).
             images: Optional image data URLs sent with the prompt.
+            system: Optional static instruction prefix (cached on an Anthropic key).
+            json_mode: Ask for a JSON object; a reply cut off at the token cap
+                raises ``OutputTruncated``.
 
         Returns:
             Non-empty string response.
@@ -1039,6 +1050,7 @@ class BaseDiagramHandler(ABC):
                 )
                 response = self._predict_raw(
                     effective_prompt, model=model, max_tokens=max_tokens, images=images,
+                    system=system, json_mode=json_mode,
                 )
 
                 if response and response.strip():
@@ -1195,11 +1207,7 @@ class BaseDiagramHandler(ABC):
                         if msg.get("role") == "user":
                             # With images the content is a part list, text first.
                             part, key = (msg["content"][0], "text") if images else (msg, "content")
-                            part[key] += (
-                                "\n\nIMPORTANT: Your previous response was too long and was "
-                                "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
-                                "the schema — no extra fields, no elaboration, no unnecessary data."
-                            )
+                            part[key] += _CONCISE_RETRY_NOTE
                             break
 
             try:
@@ -1255,7 +1263,10 @@ class BaseDiagramHandler(ABC):
             except Exception as exc:
                 # Non-retryable errors: bail immediately instead of wasting retries
                 exc_name = type(exc).__name__
-                if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
+                if (
+                    "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name
+                    or "429" in str(exc) or non_recoverable_cause(exc) is not None
+                ):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
                 if is_transient(exc):
                     raise LLMPredictionError(f"Structured parse failed after the client's retries: {exc}") from exc
@@ -1289,16 +1300,26 @@ class BaseDiagramHandler(ABC):
         except Exception as exc:
             logger.debug(f"Could not serialize schema for prompt (best-effort): {exc}")
 
-        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        full_prompt += schema_desc
-        full_prompt += (
-            "\n\nIMPORTANT: Return ONLY valid JSON matching this schema. "
-            "No markdown, no explanation."
-        )
+        # The rules and the schema are the static prefix, ahead of the request.
+        system = (
+            f"{system_prompt}{schema_desc}\n\nIMPORTANT: Return ONLY valid JSON matching "
+            "this schema. No markdown, no explanation."
+        ).strip()
 
-        response = self.predict_with_retry(
-            full_prompt, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
-        )
+        def _predict(request: str) -> str:
+            return self.predict_with_retry(
+                request, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
+                system=system, json_mode=True,
+            )
+
+        try:
+            response = _predict(prompt)
+        except OutputTruncated:
+            logger.warning(
+                f"⚠️ [{self.get_diagram_type()}] JSON response TRUNCATED; "
+                "retrying once with a concise instruction"
+            )
+            response = _predict(prompt + _CONCISE_RETRY_NOTE)
         json_text = self.clean_json_response(response)
 
         try:

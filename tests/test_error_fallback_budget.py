@@ -42,7 +42,7 @@ class _CountingLLM:
         self._error = error
         self._response = response
 
-    def predict(self, prompt):
+    def predict(self, prompt, **kwargs):
         self.calls += 1
         if self._error is not None:
             raise self._error

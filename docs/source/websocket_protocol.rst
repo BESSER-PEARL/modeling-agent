@@ -877,6 +877,12 @@ flag that the caller may override.
    * - ``timeout``
      - yes
      - The request was too complex to process in time
+   * - ``output_truncated``
+     - yes
+     - The model's answer hit the token cap and was cut off
+   * - ``input_too_long``
+     - —
+     - The request exceeded the model's context window
    * - ``rate_limit``
      - yes
      - Provider rate limit or shared quota reached. On the user's own key it

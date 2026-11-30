@@ -30,7 +30,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from common.errors import ImagesNotSupported, ModelRefusal
+from common.errors import ImagesNotSupported, ModelRefusal, OutputTruncated
 from conversation.session_helpers import user_key_reply
 from llm import byok
 from llm.model_config import MODEL_VISION
@@ -484,6 +484,8 @@ def _convert_pdf(
     except (ModelRefusal, ImagesNotSupported) as e:
         logger.warning(f"[FileConversion] Model declined the PDF images: {e}")
         return _error_response(e.user_message())
+    except OutputTruncated:
+        return _too_large_response(f"PDF '{filename}'")
     except Exception as e:
         logger.error(f"[FileConversion] Vision API call failed for PDF: {e}")
         return _vision_user_key_reply(e) or _error_response(
@@ -549,6 +551,8 @@ def _convert_image(
         except ImagesNotSupported as e:
             logger.warning(f"[FileConversion] Vision rejected the image: {e}")
             return _error_response(e.user_message())
+        except OutputTruncated:
+            return _too_large_response("image")
         except Exception as e:
             logger.error(f"[FileConversion] Vision API call failed: {e}")
             return _vision_user_key_reply(e) or _error_response(
@@ -595,6 +599,8 @@ def _run_llm_conversion(
     except ModelRefusal as e:
         logger.warning(f"[FileConversion] Model declined the {source_label} file: {e}")
         return _error_response(e.user_message())
+    except OutputTruncated:
+        return _too_large_response(f"{source_label} file")
     except Exception as e:
         logger.error(f"[FileConversion] LLM prediction failed for {source_label}: {e}")
         return user_key_reply(e) or _error_response(
@@ -1116,6 +1122,15 @@ def _success_response(
     logger.info(f"[FileConversion] {message}")
 
     return inject_complete_system(system_spec, diagram_type, message)
+
+
+def _too_large_response(source: str) -> Dict[str, Any]:
+    """The reply hit the token cap: the file holds more than one answer can carry."""
+    logger.warning(f"[FileConversion] The {source} conversion was cut off at the token cap")
+    return _error_response(
+        f"The diagram in the {source} is too large for the AI model to return in one "
+        "answer. Please try a smaller part of it."
+    )
 
 
 def _error_response(message: str) -> Dict[str, Any]:
