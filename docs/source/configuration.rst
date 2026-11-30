@@ -609,8 +609,8 @@ one INFO line, for example::
 
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only
-BAF's own ``predict()``, which returns no usage, is estimated from text
-length. The tracker supports per-session buckets, but no call site passes a
+the UML-spec answer of BAF's RAG engine, which returns no usage, is estimated
+from text length. The tracker supports per-session buckets, but no call site passes a
 session id, so only the global totals are populated. The figures are
 estimates: the provider's billing dashboard is authoritative.
 

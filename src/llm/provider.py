@@ -10,10 +10,9 @@ RAG / intent classification goes through :class:`LLMProvider`:
 * ``vision`` — the file-conversion image / PDF call.
 
 Every method resolves the request's BYOK key first
-(``byok.get_active_client``) and otherwise uses the wrapped BAF ``LLMOpenAI``
-instance (its shared client, or BAF's ``predict`` with the instance's model
-and constructor parameters), whose network calls ``app.agent_setup`` patches
-with ``llm.retry`` (BYOK clients use the SDK's own retries). Sampling
+(``byok.get_active_client``) and otherwise uses the shared client of the
+wrapped BAF ``LLMOpenAI`` instance, whose network calls ``app.agent_setup``
+patches with ``llm.retry`` (BYOK clients use the SDK's own retries). Sampling
 parameters come from ``model_config``, usage goes to the token tracker with
 the model actually called, and refusals raise ``ModelRefusal``.
 
@@ -64,15 +63,6 @@ logger = logging.getLogger(__name__)
 # Vision replies are whole diagram specs.
 _VISION_MAX_TOKENS = 8192
 _VISION_TEMPERATURE = 0.1
-
-
-def _json_params(model: str) -> Dict[str, Any]:
-    """JSON-mode parameters for BAF's ``predict`` on *model*."""
-    return {
-        **sampling_params(model, LLM_TEMPERATURE),
-        "max_completion_tokens": LLM_MAX_TOKENS_LARGE,
-        "response_format": {"type": "json_object"},
-    }
 
 
 def _vision_params(model: str) -> Dict[str, Any]:
@@ -165,9 +155,8 @@ class LLMProvider:
     # ------------------------------------------------------------------
 
     def _predict(self, prompt: str, **kwargs) -> str:
-        """BAF's ``predict`` (the instance's model and constructor
-        parameters, never a BYOK key); BAF exposes no usage, so the tokens
-        are estimated. Callers go through :meth:`complete`."""
+        """``predict`` of an instance without a client (a test double); it
+        exposes no usage, so the tokens are estimated."""
         response = self._llm.predict(prompt, **kwargs)
         self.tracker.record_estimate(prompt, response, model=self._model)
         return response
@@ -185,10 +174,10 @@ class LLMProvider:
     ) -> str:
         """One free-text (or JSON-mode) call, returning the text.
 
-        ``model`` is a ``model_config`` tier; without one (and without
-        images) the server call goes through BAF's ``predict`` on the
-        instance. ``images`` are data URLs sent with the prompt, routed as
-        in :meth:`vision` (the server key when the user's cannot read them).
+        ``model`` is a ``model_config`` tier; without one the server call
+        uses the instance's model. ``images`` are data URLs sent with the
+        prompt, routed as in :meth:`vision` (the server key when the user's
+        cannot read them).
         ``system`` is a static instruction prefix: a system message, and a
         cached system block on an Anthropic key.
         """
@@ -207,9 +196,8 @@ class LLMProvider:
             )
         with _on_server_key(user_client is not None):
             client = self.client
-            if images and not model:
-                model = self._model
-            if model and client is not None and hasattr(client, 'chat'):
+            if client is not None and hasattr(client, 'chat'):
+                model = model or self._model
                 messages = [{"role": "system", "content": system}] if system else []
                 messages.append({"role": "user", "content": openai_content(prompt, images)})
                 kwargs: Dict[str, Any] = {
@@ -225,8 +213,6 @@ class LLMProvider:
                 raise LLMPredictionError("This LLM client cannot send images")
             if system:
                 prompt = f"{system}\n\n{prompt}"
-            if json_mode:
-                return self._predict(prompt, parameters=_json_params(self._model))
             return self._predict(prompt)
 
     def vision(self, prompt: str, images: Sequence[str], *, timeout: float) -> str:

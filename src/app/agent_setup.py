@@ -86,7 +86,7 @@ def init_llm(agent: Agent) -> Tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
     # response_format and then unpacks **parameters — having it in both
     # causes "got multiple values for keyword argument 'response_format'".
     # num_previous_messages is only used by BESSER's .chat() method, not
-    # by .predict() which is our main call path.  Keep at 1 (the minimum
+    # by .predict().  Keep at 1 (the minimum
     # the framework validates) to avoid accidental context bloat if .chat()
     # is ever invoked.  Conversation context is injected explicitly in
     # execution.py via the ConversationMemory module.

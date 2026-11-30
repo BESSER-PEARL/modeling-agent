@@ -478,11 +478,10 @@ an LLM call, the totals of its LLM calls so far:
   (``progress``, ``stream_start``, ``stream_chunk``), on the oversized-message
   rejection and on the replies of a pre-v2 (plain-text) client. A replayed
   reply keeps the field it was sent with.
-* Tokens come from the provider's usage report, with two estimates (about
-  4 characters a token, ``TokenTracker.record_estimate``) where none exists: a
-  call through BAF's own ``predict``, and the UML-spec answer of BAF's RAG
-  engine (``uml_spec_intent``), which calls its LLM outside ``LLMProvider`` on
-  the server key (``provider`` ``openai`` even under a user's key; its
+* Tokens come from the provider's usage report, with one estimate (about
+  4 characters a token, ``TokenTracker.record_estimate``) where none exists:
+  the UML-spec answer of BAF's RAG engine (``uml_spec_intent``), which calls
+  its LLM outside ``LLMProvider`` on the server key (``provider`` ``openai`` even under a user's key; its
   prompt is re-built without the chat history the engine may add, so the
   estimate is a lower bound). Not counted at all: Whisper speech-to-text
   (``user_voice``), the RAG query embedding, and calls made after the turn's

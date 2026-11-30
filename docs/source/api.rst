@@ -383,9 +383,8 @@ LLM (``src/llm/``)
   raises ``ModelRefusal`` on a refusal:
 
   - ``complete(prompt, *, model, json_mode, temperature, max_tokens, images)``
-    — free text or JSON mode; on the server key without a ``model`` (and
-    images) it is BAF's ``predict`` with an estimated usage. Images follow
-    the same rule as ``vision``
+    — free text or JSON mode; on the server key without a ``model`` it runs
+    on the instance's model. Images follow the same rule as ``vision``
   - ``parse(messages, schema, *, temperature, max_tokens, model)`` — one
     structured-output attempt (OpenAI Structured Outputs, else JSON mode);
     raises ``OutputTruncated`` when the reply hits ``max_tokens``.
