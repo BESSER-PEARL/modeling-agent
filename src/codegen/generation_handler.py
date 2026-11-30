@@ -1391,6 +1391,14 @@ def _handle_smart_generator_result(
         verification = metadata.get("verification")
         failed = verification.get("failed") if isinstance(verification, dict) else None
         failed = failed if isinstance(failed, int) and failed > 0 else 0
+        # Rules the user asked for that the delivered code does not enforce.
+        unenforced = verification.get("shippedUnenforced") if isinstance(verification, dict) else None
+        unenforced = unenforced if isinstance(unenforced, int) and unenforced > 0 else 0
+        unenforced_text = (
+            f"{unenforced} rule{'s' if unenforced != 1 else ''} you asked for "
+            f"{'are' if unenforced != 1 else 'is'} not enforced in the delivered code "
+            "(the run card lists them)"
+        )
         if incomplete:
             if blocker_count:
                 head = (
@@ -1424,10 +1432,16 @@ def _handle_smart_generator_result(
                 + cost_text + "."
             ]
         else:
-            done = "finished updating your application" if edited else "generation finished successfully"
+            if unenforced:
+                done = "finished updating your application" if edited else "generation finished"
+                done += f", but {unenforced_text}"
+            else:
+                done = "finished updating your application" if edited else "generation finished successfully"
             parts = [f"{SPEC_DRIVEN_NAME} {done}" + cost_text + "."]
             if real is None and blocker_count:
                 parts.append(f"{blocker_count} check{'s' if blocker_count != 1 else ''} could not be verified.")
+        if unenforced and not incomplete and (unverified or real):
+            parts.append(unenforced_text[0].upper() + unenforced_text[1:] + ".")
         if not incomplete and not unverified:
             if isinstance(not_confirmed, int) and not_confirmed > 0:
                 parts.append(f"{not_confirmed} check{'s' if not_confirmed != 1 else ''} could not be confirmed.")
