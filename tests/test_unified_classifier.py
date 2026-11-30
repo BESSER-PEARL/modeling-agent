@@ -304,7 +304,8 @@ class TestSchemaContracts:
         assert UnifiedClassification(
             intent="traceability_question_intent", trace_view="graph", reason="test").trace_view is None
 
-    @pytest.mark.parametrize("field", ["start_over", "states_requirements", "needs_clarification", "provider"])
+    @pytest.mark.parametrize(
+        "field", ["start_over", "states_requirements", "needs_clarification", "provider", "about_last_run"])
     def test_a_null_flag_keeps_the_verdict(self, field):
         # Review of 2026-11-23: a JSON-mode answer with "start_over": null failed
         # validation, so the verdict became fallback_intent and the request was lost.

@@ -276,6 +276,7 @@ class UnifiedClassification(BaseModel):
 
     @field_validator(
         "start_over", "states_requirements", "needs_clarification", "provider", "also_diagram_types",
+        "about_last_run",
         mode="before",
     )
     @classmethod
