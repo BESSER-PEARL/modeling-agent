@@ -1263,3 +1263,36 @@ def test_a_converted_class_method_carries_no_code():
     method = result["systemSpec"]["classes"][0]["methods"][0]
     assert method["name"] == "ship"
     assert "code" not in method and "implementationType" not in method
+
+
+@pytest.mark.parametrize("filename, head", [
+    ("model.xmi", '<?xml version="1.0"?>\n<xmi:XMI>'),
+    ("graph.ttl", "@prefix ex: <http://ex.org/> .\n"),
+    ("notes.txt", "Requirements.\n"),
+    ("model.puml", "@startuml\nclass Order {}\n"),
+])
+def test_the_reply_says_a_large_file_was_only_partly_read(filename, head):
+    """A 400 KB XMI export was cut to its first 30 KB, yet the reply said
+    'Converted ... with 2 classes' as if the whole model had been read."""
+    prompts = []
+
+    def predict(prompt):
+        prompts.append(prompt)
+        return _mock_llm_predict(prompt)
+
+    text = head + "x" * 50_000
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64(text), filename=filename, llm_predict=predict,
+    )
+
+    assert f"Only the first 30,000 of {len(text):,} characters were read." in result["message"]
+    assert "x" * 30_001 not in prompts[0]
+
+
+def test_a_small_file_reply_claims_no_partial_read():
+    result = convert_file_to_diagram_spec(
+        file_content_b64=_make_b64("@startuml\nclass Order {}\n@enduml"),
+        filename="model.puml", llm_predict=_mock_llm_predict,
+    )
+
+    assert "were read" not in result["message"]

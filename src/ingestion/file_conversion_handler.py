@@ -28,7 +28,7 @@ import io
 import json
 import logging
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from common.errors import ImagesNotSupported, ModelRefusal
 from conversation.session_helpers import user_key_reply
@@ -204,6 +204,28 @@ def _text_prompt(source_label: str, requested_type: Optional[str], user_message:
 
 # ── Conversion logic ──────────────────────────────────────────────────────────
 
+_MAX_TEXT_CHARS = 30_000
+
+
+def _cap_text(content: str) -> Tuple[str, List[str]]:
+    """The first ``_MAX_TEXT_CHARS`` of *content* for the prompt, and the
+    note for the reply when that is not all of it."""
+    if len(content) <= _MAX_TEXT_CHARS:
+        return content, []
+    note = f"Only the first {_MAX_TEXT_CHARS:,} of {len(content):,} characters were read."
+    return content[:_MAX_TEXT_CHARS] + "\n\n... [truncated — showing first 30KB]", [note]
+
+
+def _with_read_notes(result: Dict[str, Any], notes: List[str]) -> Dict[str, Any]:
+    """Tell the user which part of the file a converted diagram is based on."""
+    if notes and result.get("action") == Action.INJECT_COMPLETE_SYSTEM:
+        result["message"] += (
+            " " + " ".join(notes)
+            + " Split the file or attach the part you need to convert the rest."
+        )
+    return result
+
+
 def convert_file_to_diagram_spec(
     file_content_b64: str,
     filename: str,
@@ -282,9 +304,12 @@ def _convert_plantuml(
 ) -> Dict[str, Any]:
     """Convert PlantUML text to the requested or best-fit diagram spec via LLM."""
     diagram_type = requested_type or detect_plantuml_diagram_type(content)
+    content, notes = _cap_text(content)
     prompt = _text_prompt("PlantUML diagram", diagram_type, user_message)
     prompt += f"\n\nPlantUML Code:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "PlantUML", diagram_type, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "PlantUML", diagram_type, llm_predict), notes,
+    )
 
 
 def _convert_knowledge_graph(
@@ -296,11 +321,12 @@ def _convert_knowledge_graph(
     Knowledge graphs typically map to class diagrams, but the LLM may detect
     state/process patterns and choose a different type.
     """
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
+    content, notes = _cap_text(content)
     prompt = _text_prompt("Knowledge Graph data", requested_type, user_message)
     prompt += f"\n\nKnowledge Graph Data:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "Knowledge Graph", requested_type, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "Knowledge Graph", requested_type, llm_predict), notes,
+    )
 
 
 def _convert_generic_text(
@@ -308,11 +334,12 @@ def _convert_generic_text(
     requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Attempt to convert any text file to the best-fit diagram via LLM."""
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated]"
+    content, notes = _cap_text(content)
     prompt = _text_prompt(f"text file ('{filename}')", requested_type, user_message)
     prompt += f"\n\nFile Content:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "text file", requested_type, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "text file", requested_type, llm_predict), notes,
+    )
 
 
 def _convert_xmi(
@@ -320,11 +347,12 @@ def _convert_xmi(
     requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Convert an XMI/UML interchange file to the best-fit diagram spec via LLM."""
-    if len(content) > 30_000:
-        content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
+    content, notes = _cap_text(content)
     prompt = _text_prompt("XMI/UML interchange file", requested_type, user_message)
     prompt += f"\n\n{file_prompts.XMI_NOTE}XMI Content:\n```xml\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "XMI", requested_type, llm_predict)
+    return _with_read_notes(
+        _run_llm_conversion(prompt, filename, "XMI", requested_type, llm_predict), notes,
+    )
 
 
 # Long side of a rendered page; keeps Letter and A4 at 200 dpi, and a page as
@@ -422,13 +450,16 @@ def _convert_pdf(
 
     # If we got meaningful text, use text-based conversion
     if len(full_text) > 50:
-        if len(full_text) > 30_000:
-            full_text = full_text[:30_000] + "\n\n... [truncated — showing first 30KB]"
+        full_text, notes = _cap_text(full_text)
+        if page_count > max_pages:
+            notes.insert(0, f"Only the first {max_pages} of {page_count} pages were read.")
         prompt = _text_prompt(
             f"PDF document ('{filename}', {page_count} page(s))", requested_type, user_message,
         )
         prompt += f"\n\nExtracted PDF Content:\n```\n{full_text}\n```"
-        return _run_llm_conversion(prompt, filename, "PDF", requested_type, llm_predict)
+        return _with_read_notes(
+            _run_llm_conversion(prompt, filename, "PDF", requested_type, llm_predict), notes,
+        )
 
     # Low text content — PDF likely contains diagrams/images.
     if not llm_vision_predict:
@@ -460,7 +491,12 @@ def _convert_pdf(
             "Please make sure the PDF contains clear UML diagrams."
         )
 
-    return _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=requested_type)
+    result = _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=requested_type)
+    if page_count > len(images_b64):
+        return _with_read_notes(
+            result, [f"Only the first {len(images_b64)} of {page_count} pages were read."],
+        )
+    return result
 
 
 def _vision_model() -> str:

@@ -170,6 +170,19 @@ def test_only_the_first_20_pages_are_read_but_all_are_counted():
     assert "25 page(s)" in prompt
 
 
+def test_the_reply_says_which_pages_and_text_were_left_unread():
+    """A long PDF was cut to its first 20 pages and 30 KB, and the reply
+    still said 'Converted ...' as if the whole document had been read."""
+    line = "All work and no play makes a very long requirements document."
+
+    short = _convert(_pdf(_text("Text of the only page of this short file.")), _Models())
+    long = _convert(_pdf(*[_text(*[line] * 40)] * 25), _Models())
+
+    assert "were read" not in short["message"]
+    assert "Only the first 20 of 25 pages were read." in long["message"]
+    assert "Only the first 30,000 of " in long["message"]
+
+
 def test_a_page_without_text_gets_no_marker():
     models = _Models()
 
@@ -216,6 +229,14 @@ def test_a_scan_sends_its_first_three_pages_as_200_dpi_pngs():
     assert models.timeout == 90
     assert len(models.images) == 3
     assert [_png_size(_png(image)) for image in models.images] == [LETTER_AT_200_DPI] * 3
+
+
+def test_a_scan_reply_says_only_three_pages_were_read():
+    """A scanned PDF was converted from its first 3 pages only, and the
+    reply did not say so."""
+    result = _convert(_pdf(*[RED_SQUARE] * 5), _Models())
+
+    assert "Only the first 3 of 5 pages were read." in result["message"]
 
 
 def test_a_huge_page_renders_at_most_2400_px_on_its_long_side():
