@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 from protocol.types import AssistantRequest, WorkspaceContext
 from common.session_keys import SESSION_ACTION_HISTORY
-from .model_context import compact_model_summary, detailed_model_summary
+from .model_context import compact_model_summary, detailed_model_summary, is_diagram_nontrivial
 from .model_resolution import referenced_class_diagram_tab
 
 logger = logging.getLogger(__name__)
@@ -55,16 +55,19 @@ def build_workspace_context_block(
             # Only list non-empty diagrams (empty ones are noise)
             non_empty: List[str] = []
             for dt, payload in diagrams.items():
-                summary = ""
+                model = None
                 if isinstance(payload, list) and payload:
                     active_idx = request.context.get_active_index(dt)
                     tab = payload[active_idx] if 0 <= active_idx < len(payload) else payload[0]
                     model = tab.get("model") if isinstance(tab, dict) else None
-                    summary = compact_model_summary(model, dt)
                 elif isinstance(payload, dict):
-                    summary = compact_model_summary(payload.get("model"), dt)
-                # Skip empty diagrams
-                if summary and "0 element" not in summary and "0 circuit" not in summary:
+                    model = payload.get("model")
+                if not is_diagram_nontrivial(model, dt):
+                    continue
+                summary = compact_model_summary(model, dt)
+                # A counted summary reads "<type>: <count> ...": the editor's
+                # empty seeds (BPMN, User, ...) count 0.
+                if not summary.startswith(f"{dt}: 0 "):
                     non_empty.append(f"- {dt}: {summary}")
             if non_empty:
                 lines.append("Other diagrams in project:")
