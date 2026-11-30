@@ -369,3 +369,79 @@ class TestEditorSavedModel:
         )
         reports = _ensure_page_wrapper(result["model"]["pages"][-1])
         assert reports["components"] and reports["components"][0].get("tagName") == "nav"
+
+
+# ---------------------------------------------------------------------------
+# Section edits stay on the named page and prefer the exact heading
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def orders_model(handler) -> dict:
+    names = ["Home", "Users"]
+
+    def page(name, sections):
+        return handler._parse_page_spec(
+            {"name": name, "sections": sections}, None, all_page_names=names, project_name="App",
+        )
+
+    return {
+        "pages": [
+            page("Home", [
+                {"type": "hero", "title": "Home hero", "body": "h", "ctaLabel": "Go"},
+                {"type": "content", "title": "Recent orders", "body": "a"},
+                {"type": "content", "title": "Orders", "body": "b"},
+            ]),
+            page("Users", [
+                {"type": "hero", "title": "Users hero", "body": "u", "ctaLabel": "Go"},
+                {"type": "content", "title": "Profile", "body": "p"},
+                {"type": "content", "title": "Settings", "body": "s"},
+                {"type": "content", "title": "Recent orders", "body": "c"},
+            ]),
+        ],
+        "styles": [], "assets": [], "symbols": [], "version": "0.21.13",
+    }
+
+
+def _hero_bg(m, page_name):
+    page = next(p for p in m["pages"] if p["name"] == page_name)
+    wrapper = _ensure_page_wrapper(page)
+    hero = next(c for _pl, _i, c in _iter_section_components(wrapper) if _section_label(c).endswith("hero"))
+    return (hero.get("style") or {}).get("background-color")
+
+
+class TestSectionOpsOnTheNamedPage:
+    def test_remove_section_stays_on_the_named_page(self, handler, orders_model):
+        """Removing 'Recent orders' from Users once deleted Home's 'Orders' card
+        and left the Users section in place."""
+        spec = {"operation": "remove_section", "pageName": "Users", "sectionTitle": "Recent orders"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert "Recent orders" not in _section_labels(applied, "Users")
+        assert "Orders" in _section_labels(applied, "Home")
+        assert "Recent orders" in _section_labels(applied, "Home")
+
+    def test_exact_heading_wins_over_a_substring(self, handler, orders_model):
+        """'Orders' matched 'Recent orders' first, because the query is contained in it."""
+        spec = {"operation": "remove_section", "pageName": "Home", "sectionTitle": "Orders"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Home")[-2:] == ["Home hero", "Recent orders"]
+
+    def test_recolor_section_stays_on_the_named_page(self, handler, orders_model):
+        """'Make the hero on Users red' recolored every page's hero."""
+        spec = {"operation": "recolor_section", "pageName": "Users", "sectionTitle": "hero", "color": "red"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _hero_bg(applied, "Users") == "#e74c3c"
+        assert _hero_bg(applied, "Home") is None
+
+    def test_reorder_up_moves_one_step(self, handler, orders_model):
+        """'Move Recent orders up' sent the section to the very top."""
+        spec = {"operation": "reorder_section", "pageName": "Users", "sectionTitle": "Recent orders",
+                "position": "up"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Users")[-3:] == ["Profile", "Recent orders", "Settings"]
+
+    def test_unknown_page_name_searches_every_page(self, handler, orders_model):
+        spec = {"operation": "rename_section", "pageName": "Nowhere", "sectionTitle": "Profile",
+                "newSectionTitle": "Account"}
+        applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert "Account" in _section_labels(applied, "Users")

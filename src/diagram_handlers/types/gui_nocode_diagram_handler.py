@@ -4148,36 +4148,47 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
 
-    def _rename_section(self, model: Dict[str, Any], query: str, new_title: str) -> bool:
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for _parent, _idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    if _set_section_heading(comp, new_title):
-                        return True
-        return False
+    @staticmethod
+    def _find_sections(
+        model: Dict[str, Any], page_name: str, query: str, every: bool = False,
+    ) -> List[Tuple[List[Any], Dict[str, Any]]]:
+        """``(parent_list, section)`` for the sections *query* names on the page
+        *page_name* (on every page when none has that name).
 
-    def _recolor_section(
-        self, model: Dict[str, Any], page_names: List[str], query: str, color: str,
-    ) -> bool:
-        changed = False
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for _parent, _idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    style = comp.get("style")
-                    if not isinstance(style, dict):
-                        style = {}
-                        comp["style"] = style
-                    # Heroes use a gradient background; override with a solid color.
-                    style.pop("background", None)
-                    style["background-color"] = color
-                    changed = True
-        return changed
+        An exact heading wins; otherwise a contained match, taken only when it
+        is the one match unless *every* asks for all of them.
+        """
+        pages = [p for p in model.get("pages", []) if isinstance(p, dict)]
+        named = [p for p in pages if _clean_text(p.get("name")).lower() == page_name.lower()]
+        candidates = [
+            (parent, comp)
+            for page in (named or pages)
+            for parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page))
+        ]
+        q = _clean_text(query).lower()
+        exact = [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
+        if exact:
+            return exact
+        loose = [(parent, comp) for parent, comp in candidates if _match_section(comp, query)]
+        return loose if every or len(loose) == 1 else []
+
+    def _rename_section(self, model: Dict[str, Any], page_name: str, query: str, new_title: str) -> bool:
+        return any(
+            _set_section_heading(comp, new_title)
+            for _parent, comp in self._find_sections(model, page_name, query)[:1]
+        )
+
+    def _recolor_section(self, model: Dict[str, Any], page_name: str, query: str, color: str) -> bool:
+        matches = self._find_sections(model, page_name, query, every=True)
+        for _parent, comp in matches:
+            style = comp.get("style")
+            if not isinstance(style, dict):
+                style = {}
+                comp["style"] = style
+            # Heroes use a gradient background; override with a solid color.
+            style.pop("background", None)
+            style["background-color"] = color
+        return bool(matches)
 
     def _recolor_page(self, model: Dict[str, Any], page_names: List[str], color: str) -> None:
         """Set the page background color on every page wrapper."""
@@ -4191,23 +4202,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 wrapper["style"] = style
             style["background-color"] = color
 
-    def _reorder_section(
-        self, model: Dict[str, Any], page_names: List[str], query: str, position: str,
-    ) -> bool:
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for parent, idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    # Remove from current spot and re-insert at top/bottom of
-                    # the same parent list.
-                    parent.pop(idx)
-                    if position == "top":
-                        parent.insert(0, comp)
-                    else:
-                        parent.append(comp)
-                    return True
+    def _reorder_section(self, model: Dict[str, Any], page_name: str, query: str, position: str) -> bool:
+        """Move a section within its parent list: to the top or bottom, or one step up or down."""
+        for parent, comp in self._find_sections(model, page_name, query)[:1]:
+            idx = next(i for i, c in enumerate(parent) if c is comp)
+            parent.pop(idx)
+            target = {"top": 0, "up": max(idx - 1, 0), "down": idx + 1}.get(position, len(parent))
+            parent.insert(target, comp)
+            return True
         return False
 
     def _page_outline(self, model: Dict[str, Any]) -> str:
@@ -4304,7 +4306,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "rename_section":
             query = _clean_text(spec.get("sectionTitle"))
             new_title = _clean_text(spec.get("newSectionTitle"))
-            if query and new_title and self._rename_section(model, query, new_title):
+            if query and new_title and self._rename_section(model, page_name, query, new_title):
                 return model, f"Renamed the **{query}** section to **{new_title}**."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to rename. "
@@ -4314,7 +4316,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "recolor_section":
             query = _clean_text(spec.get("sectionTitle"))
             color = _resolve_color(spec.get("color"))
-            if query and color and self._recolor_section(model, page_names, query, color):
+            if query and color and self._recolor_section(model, page_name, query, color):
                 return model, f"Changed the **{query}** section color."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to recolor. "
@@ -4331,9 +4333,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "reorder_section":
             query = _clean_text(spec.get("sectionTitle"))
             position = _clean_text(spec.get("position"), fallback="top")
-            position = "top" if position in ("top", "up", "first", "start") else "bottom"
-            if query and self._reorder_section(model, page_names, query, position):
-                return model, f"Moved the **{query}** section to the **{position}** of the page."
+            if query and self._reorder_section(model, page_name, query, position):
+                where = f"to the **{position}** of the page" if position in ("top", "bottom") else f"**{position}**"
+                return model, f"Moved the **{query}** section {where}."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to move. "
                 "Your GUI is unchanged."
@@ -4343,19 +4345,15 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             query = _clean_text(spec.get("sectionTitle"))
             section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if query and section_spec:
-                for page in model.get("pages", []):
-                    if not isinstance(page, dict):
-                        continue
-                    wrapper = _ensure_page_wrapper(page)
-                    for parent, idx, comp in _iter_section_components(wrapper):
-                        if _match_section(comp, query):
-                            bind = section_spec.get("bind")
-                            # A rewrite that does not say keeps a read-only table read-only
-                            if (isinstance(bind, dict) and bind.get("editable") is None
-                                    and _has_read_only_table(comp)):
-                                section_spec = {**section_spec, "bind": {**bind, "editable": False}}
-                            parent[idx] = _build_section_component(section_spec, class_metadata)
-                            return model, f"Updated the **{query}** section."
+                for parent, comp in self._find_sections(model, page_name, query)[:1]:
+                    bind = section_spec.get("bind")
+                    # A rewrite that does not say keeps a read-only table read-only
+                    if (isinstance(bind, dict) and bind.get("editable") is None
+                            and _has_read_only_table(comp)):
+                        section_spec = {**section_spec, "bind": {**bind, "editable": False}}
+                    idx = next(i for i, c in enumerate(parent) if c is comp)
+                    parent[idx] = _build_section_component(section_spec, class_metadata)
+                    return model, f"Updated the **{query}** section."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to edit. "
                 "Your GUI is unchanged."
@@ -4363,7 +4361,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         if operation == "remove_section":
             query = _clean_text(spec.get("sectionTitle"))
-            removed = self._remove_section(model, query)
+            removed = self._remove_section(model, page_name, query)
             if removed:
                 return model, f"Removed the **{query}** section."
             return model, (
@@ -4377,17 +4375,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         model = self._append_section(model, page_name, section_component)
         return model, f"Added a new section to the **{page_name}** page."
 
-    def _remove_section(self, model: Dict[str, Any], query: str) -> bool:
+    def _remove_section(self, model: Dict[str, Any], page_name: str, query: str) -> bool:
         if not query:
             return False
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for parent, idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    parent.pop(idx)
-                    return True
+        for parent, comp in self._find_sections(model, page_name, query)[:1]:
+            parent.pop(next(i for i, c in enumerate(parent) if c is comp))
+            return True
         return False
 
     def generate_fallback_element(self, request: str) -> Dict[str, Any]:
