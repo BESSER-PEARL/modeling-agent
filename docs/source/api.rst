@@ -228,8 +228,7 @@ Routing (``src/routing/``)
   - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``
     — before the classifier
   - ``reconcile_intent``, ``modeling_guard(message, intent_name)``,
-    ``quick_response_key``, ``is_past_generation_question``,
-    ``trace_question_guard``, ``generation_route`` — in the state that
+    ``quick_response_key``, ``trace_question_guard``, ``generation_route`` — in the state that
     received the message; they choose its reply and never move the message
     to another intent
 

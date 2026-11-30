@@ -228,37 +228,6 @@ def test_quick_response_key(message, key):
 # Generation state and handler
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("message,past", [
-    ("What we generated", True),
-    ("what did you generate?", True),
-    ("Show me what was built", True),
-    ("what should we generate next?", False),
-    ("what can you generate", False),
-    ("generate rust classes", False),
-    ("which diagrams do you support", False),
-    # A question with a change attached is a request, not a question about the outcome.
-    ("show the login page we generated and add a logout button", False),
-    ("show what you built, then remove the admin page", False),
-    ("Show me what was built and please change the colours", False),
-    # A change verb alone is still a question about what happened.
-    ("what did you add when you generated it?", True),
-    ("tell me what was changed in the app you built", True),
-    # Whatever the verb, a second clause that asks for something is a request.
-    ("show the page we generated. add a logout button", False),
-    ("show what we built and put a logout button on it", False),
-    ("show the pages we created and include a footer", False),
-    ("what did we generate? add a logout button", False),
-    ("what we generated and add a logout button", False),
-    # A second clause that only asks more, or shares the question, is still a question.
-    ("what did you generate and fix?", True),
-    ("what did you generate and add to the app?", True),
-    ("what did you generate and how does it work?", True),
-    ("show what you built and explain it", True),
-    ("Show me what was built, please", True),
-])
-def test_is_past_generation_question(message, past):
-    assert guards.is_past_generation_question(message) is past
-
 
 @pytest.mark.parametrize("message,trace_digest,decision", [
     # No record (recording off, nothing recorded, not loaded yet, an older editor):
@@ -436,12 +405,11 @@ def test_a_meta_question_gets_the_pitch_without_a_yes_read_from_the_wording(mess
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("check,message,decision", [
-    (guards.is_past_generation_question, "what did you generate", True),
     (guards.is_bare_undo, "undo ", False),
 ])
 def test_a_guard_stays_fast_on_a_maximum_size_whitespace_message(check, message, decision):
-    """A 64k message of spaces after "what did you generate" took about 21 s in
-    the second-clause regex (6 s for "undo "), and froze every session meanwhile."""
+    """A 64k message of spaces after "undo " took about 6 s in the bare-undo
+    regex, and froze every session meanwhile."""
     message = message + " " * (MAX_USER_MESSAGE_CHARS - len(message) - 1) + "x"
     started = time.perf_counter()
     assert check(message) is decision

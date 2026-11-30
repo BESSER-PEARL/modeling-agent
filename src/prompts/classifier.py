@@ -55,6 +55,7 @@ domain_mismatch (smart only, and only when WORKSPACE CONTEXT lists classes): tru
 
 start_over: true only when the user explicitly asks to rebuild the generated app from zero and drop its code.
 states_requirements: false only when the message asks to continue, retry or finish and states nothing the app must do or have.
+about_last_run: true only when the message just asks what the last generation run produced or how it went ("what did you generate?"), and asks for no new work.
 
 # 3. Which diagrams (create, modify, describe, help)
 

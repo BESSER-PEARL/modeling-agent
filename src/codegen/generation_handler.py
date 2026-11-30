@@ -50,7 +50,7 @@ from routing.generation_signals import (
     repo_holds_app,
 )
 from conversation.session_helpers import reply_message, reply_payload
-from routing.guards import generation_route, is_past_generation_question
+from routing.guards import generation_route
 from routing.unified_classifier import (
     UnifiedClassification,
     classify_message as _unified_classify_message,
@@ -1522,14 +1522,10 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     if request.action == Action.FRONTEND_EVENT:
         return _handle_frontend_event(request, session)
 
-    # Past-generation QUESTION guard: after a run finished, "What we
-    # generated" can classify as generation_intent and re-arm the whole
-    # confirmation instead of being answered. A past-tense/interrogative
-    # reference to the finished run — with no future-directed word — is a
-    # question about the outcome, never a new
-    # run. Deterministic, and only fires while a completed run is fresh.
+    # A question about the last run ("what did you generate?") is answered
+    # from its outcome, never re-arms a new run.
     _msg = (request.message or "").strip()
-    if is_past_generation_question(_msg):
+    if getattr(session.get(UNIFIED_CLASSIFICATION), "about_last_run", False) is True:
         _summary = session.get(LAST_SMART_GEN_SUMMARY)
         _at = session.get(LAST_SMART_GEN_AT) or 0
         if _summary and (time.time() - float(_at)) < 1800:

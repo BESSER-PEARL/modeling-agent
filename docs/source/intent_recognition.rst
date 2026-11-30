@@ -303,6 +303,10 @@ LLM call:
      - ``generation_intent`` only: false when the message only asks to run,
        continue, retry or fix earlier work. It is sent to the run as the
        newest message but not kept in the project's request
+   * - ``about_last_run``
+     - True when the message only asks what the last generation run produced
+       ("what did you generate?"). The generation handler answers it from the
+       run's outcome or the linked repository's recap instead of arming a run
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -502,9 +506,6 @@ only maps the decision to a reply. The tables in
      - a message with no verdict (``fallback_intent``) in the global
        fallback, greetings, modeling-help and create / modify states
      - A canned capability / help / how-to-run reply, no LLM call
-   * - ``is_past_generation_question()``
-     - generation handler
-     - "what did you generate?" after a run is answered from its outcome
    * - ``trace_question_guard()``
      - trace-question state
      - Without a trace record in the request: ``no_trace``, a fixed reply

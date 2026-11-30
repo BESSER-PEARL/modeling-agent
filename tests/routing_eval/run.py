@@ -25,7 +25,7 @@ SCORED_FIELDS = (
     "intent", "generation_route", "generator_type", "target_diagram_type",
     "model_disposition", "pending_flow_action", "pending_flow_answer",
     "target_kind", "needs_clarification", "start_over", "domain_mismatch",
-    "trace_view",
+    "trace_view", "about_last_run",
 )
 _MODELING_MODES = {
     "create_complete_system_intent": "complete_system",
