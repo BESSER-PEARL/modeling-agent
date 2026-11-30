@@ -11,6 +11,7 @@ Tests live in two places with very different characters:
 | --- | --- | --- | --- |
 | `tests/*.py` | Deterministic unit / integration tests. No live LLM — everything is stubbed (`FakeSession`, `FakeLLM`, recording fakes, monkeypatched classifiers). | Yes: `.github/workflows/tests.yml` on every PR and push. | Free, fast. |
 | `tests/live/*.py` | **LIVE** harnesses that open a real WebSocket to a running agent (`AGENT_WS_URL`, required) and drive real generations. | **Never** — they hit a paid model. | Cost tokens; run manually before a release. |
+| `tests/routing_eval/` | **Routing scoreboard**: labelled messages (`cases/*.jsonl`) scored against the real classifier by calling `classify_message` directly. No agent, no WebSocket. | **Never**: it calls the classifier model. | Costs tokens (except `--dry-run`, `--oracle`, `--rescore`); run by hand before merging a routing change. |
 
 `tests/conftest.py` provides the shared scaffolding used across the flat suite:
 `FakeSession` (a stand-in for BAF's `Session`), `FakeLLM` (canned-response stub),
@@ -39,6 +40,24 @@ python -m pytest tests/test_protocol.py
 `pyproject.toml` declares the package but has no pytest section: tests are discovered with
 pytest defaults (`test_*.py`). Without the editable install they fail with
 `ModuleNotFoundError`.
+
+### The routing scoreboard
+
+Unit tests stub the LLM, so they cannot see how the classifier itself routes. Every
+routing change adds rows to `tests/routing_eval/cases/` (the message that went wrong and
+near neighbours that must not move) and runs the scoreboard. The row format and labelling
+rules are in `tests/routing_eval/README.md`.
+
+```bash
+PYTHONPATH=src python tests/routing_eval/run.py --dry-run            # every row loads, no LLM call
+PYTHONPATH=src python tests/routing_eval/run.py --oracle             # rows answered with their own labels: checks the code after the classifier
+PYTHONPATH=src python tests/routing_eval/run.py --repeats 3 --out run.json   # the real classifier
+PYTHONPATH=src python tests/routing_eval/run.py --rescore run.json   # saved verdicts against edited labels, no LLM call
+```
+
+The report gives `raw` (the model's answer) and `final` (after `_post_validate`) per row,
+and scores rows that are examples in the prompt separately. Compare the totals with the
+previous run before merging.
 
 ### CI status
 
@@ -94,10 +113,10 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | --- | --- | --- |
 | `test_non_modeling_guard.py` | 2 | `routing.guards.is_non_modeling` — injection / persona-hijack / shell-command text is declined; real (even non-English) modeling requests pass. |
 | `test_create_vagueness_guard.py` | 2 | `routing.guards.is_too_vague_create` — pure-filler creates ("create", "make an app") flagged vague; a real domain noun proceeds. |
-| `test_routing_guards.py` | 113 | `routing.guards` tables: classification skips and the `frontend_event` / `[auto-fix]` verdicts, `modeling_guard` precedence (and the reply each decision gets in the modeling state), quick-response keys, mixed and past-generation checks, the trace-question guard and its explicit-trace vocabulary, `generation_route`, and the transition order that keeps BAF's local classifier as the voice route and outage net. |
-| `test_unified_classifier.py` | 26 | `unified_classifier` — `classify_message`, `get_or_classify` event-id caching, schema literals, `prompts.classifier.SYSTEM_PROMPT` content, fallback/demotion, and smart-gen follow-up routing. |
-| `test_orchestrator.py` | 20 | `orchestrator/workspace_orchestrator.py` target resolution — explicit/implicit targets, `determine_target_diagram_type(s)`, `resolve_diagram_id`. |
-| `test_request_planner.py` | 30 | `orchestrator/request_planner.py` — segment splitting, target matching, operation normalization/fallback, `plan_assistant_operations` (no-op fake LLM). |
+| `test_routing_guards.py` | 137 | `routing.guards` tables: classification skips and the `frontend_event` / `[auto-fix]` verdicts, `modeling_guard` precedence (and the reply each decision gets in the modeling state), a `fallback_intent` verdict in a modeling state answered instead of modelled, quick-response keys, past-generation questions, the trace-question guard and its explicit-trace vocabulary, `generation_route`, and transitions that route typed and spoken messages through the unified classifier with no BAF classifier trained. |
+| `test_unified_classifier.py` | 55 | `unified_classifier`: `classify_message`, the error fallback, `_post_validate` filling missing fields and never overriding the verdict, `get_or_classify` event-id caching, schema literals (`also_diagram_types`, `then_generate`), the workspace context (GUI pages included), trace verdicts and smart-gen follow-up routing. |
+| `test_orchestrator.py` | 24 | `orchestrator/workspace_orchestrator.py`: `default_diagram_type` (create starts with the class diagram, modify stays on the open one, snapshot order) and `resolve_diagram_id`. |
+| `test_request_planner.py` | 106 | `orchestrator/request_planner.py`: the plan built from the verdict: targets, `then_generate`, the web-app route, non-web targets, step requests, prerequisites, workspace content, that the planner never reads the wording, and that `execute_planned_operations` reads the verdict. |
 | `test_two_pass_fast_path.py` | 4 | `base_handler.predict_two_pass_structured` fast-path — trivial (<250-char) requests skip the reasoning pass (one LLM call), keyed on `raw_request`. |
 | `test_trace_question.py` | 40 | Trace questions (`traceability_question_intent`): the classifier schema, rulebook tie-breaks (rationale only with a record) and workspace line, wiring, the no-record reply without an LLM call (explicit trace questions) or the describe-model answer (rationale questions), the prompt quoting the record, and `show_trace` (view, an `artifactId` only from the digest's focus, never after a failed or cut stream, turn-scoped replay, label template translated with a slot for the name, the name never translated, and kept out of memory). |
 
@@ -197,7 +216,7 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | `test_claude_sampling_params.py` | 23 | Claude models that reject sampling params never receive them. |
 | `test_compact_spec.py` | 27 | Compact structured-output spec: string decoding + expansion + handler wiring. |
 | `test_component_deployment_registration.py` | 17 | ComponentDiagram / DeploymentDiagram must be registered in every routing and capability point, not only in the handler factory (see CLAUDE.md checklist). |
-| `test_component_deployment_routing.py` | 24 | Layer-2 routing for Component / Deployment diagrams. |
+| `test_component_deployment_routing.py` | 17 | Planning for Component / Deployment diagrams: architecture words add no ComponentDiagram, a component or deployment verdict plans that diagram, and the prompt does not map architecture words to it. |
 | `test_component_diagram.py` | 12 | Tests for ComponentDiagramHandler. |
 | `test_container_config.py` | 5 | The container's config.yaml is byte-identical to what the old Dockerfile heredoc wrote, and its log copy redacts the key the way the old ``sed`` did. |
 | `test_contradiction_guard.py` | 2 | Self-contradiction guard: a CREATE request that negates the very content it asks to create ("a class diagram with no classes", "an empty diagram", "don't model anything") can't yield a real model — the agent should clarify instead of building a token 1-class model. |
@@ -214,7 +233,6 @@ four files that import `patches.websocket_platform` are skipped at import, leavi
 | `test_gui_aggregation.py` | 6 | AI-designed charts and metric cards use BESSER's aggregation. |
 | `test_gui_crud_forms.py` | 15 | AI-designed record buttons and forms act on the class's data. |
 | `test_gui_from_mockup.py` | 16 | A screenshot or mockup attached in the chat becomes a GUI (#643). |
-| `test_gui_generation_routing.py` | 5 | 'Generate the GUI' must route to GUI-diagram creation, never the web-app code generator. |
 | `test_gui_modify_actions.py` | 18 | Modifying an AI-designed GUI must wire new content like generation does. |
 | `test_gui_reasoning_context.py` | 2 | The design-reasoning pass must plan against the real class diagram. |
 | `test_gui_widgets.py` | 7 | AI-designed data widgets must be specific and bound to the right class. |

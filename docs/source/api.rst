@@ -138,18 +138,20 @@ Orchestration (``src/orchestrator/``)
   Re-exports for convenience.
 
 ``src/orchestrator/request_planner.py``
-  Multi-operation planning:
+  The classifier's verdict as ordered operations (see :doc:`orchestration`):
 
-  - ``plan_assistant_operations(session, request, default_mode, matched_intent)``
-  - ``_should_use_llm_planner(message, matched_intent, inferred_target_count)`` — Complexity check with fast-path (returns ``False`` for single-target intents)
-  - ``_fallback_operations(request, default_mode)`` — Heuristic operations
-  - ``_normalize_operations(operations)`` — Deduplicate and validate
+  - ``plan_assistant_operations(request, default_mode, targets, then_generate, app_target_kind)``:
+    one model step per named diagram, the web-app route, the follow-up
+    generator, then ``_with_prerequisites()``. No regex, no LLM call
+  - ``ALLOWED_GENERATORS``: generators that can be a plan step
 
 ``src/orchestrator/workspace_orchestrator.py``
-  Diagram type targeting:
+  Workspace facts:
 
-  - ``determine_target_diagram_type(request, last_intent)`` — Three-level resolution
-  - ``KEYWORD_TARGETS`` — Explicit keyword-to-type mappings
+  - ``default_diagram_type(request, mode)``: the diagram a step works on
+    when the verdict names none (create: ``ClassDiagram``; modify: the open
+    diagram, then ``FALLBACK_PRIORITY`` over the snapshot)
+  - ``resolve_diagram_id(request, diagram_type)``: the tab an operation targets
 
 ``src/orchestrator/request_builders.py``
   Derived request factories:
@@ -210,8 +212,12 @@ Routing (``src/routing/``)
   The router. One structured-output call per message:
 
   - ``UnifiedClassification`` — the wide Pydantic verdict schema
-  - ``classify_message(request, llm_provider, history, recent_smart_gen, pending_flow)``
-  - ``get_or_classify(session, request, llm_provider)`` — per-message cache
+  - ``classify_message(request, llm_provider, history, recent_smart_gen, pending_flow, remembered_target, conversation_language)``
+  - ``get_or_classify(session, request, llm_provider, answer_verdict)``: per-message cache
+  - ``_post_validate(result, message)``: shape only: fills a missing
+    ``generation_route`` or ``refined_instructions``, never changes the intent
+  - ``_generate_button_guard(result, request, session)``: the post-build
+    "Generate application" button prompt goes to the smart route
   - its system prompt, the authoritative routing rulebook, is ``SYSTEM_PROMPT`` in
     ``src/prompts/classifier.py``
 
@@ -221,10 +227,11 @@ Routing (``src/routing/``)
 
   - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``
     — before the classifier
-  - ``reconcile_intent``, ``modeling_guard``, ``quick_response_key``,
-    ``is_mixed_modeling_and_generation``, ``is_past_generation_question``,
+  - ``reconcile_intent``, ``modeling_guard(message, intent_name)``,
+    ``quick_response_key``, ``is_past_generation_question``,
     ``trace_question_guard``, ``generation_route`` — in the state that
-    received the message
+    received the message; they choose its reply and never move the message
+    to another intent
 
 ``src/routing/generation_signals.py``
   Generation vocabulary and session signals shared by the classifier, the
@@ -235,7 +242,8 @@ Routing (``src/routing/``)
   - ``GENERATOR_PREREQUISITES`` — Diagrams each generator consumes
   - ``recent_smart_gen_for_project(session, window_seconds)``
   - ``_extract_github_reference(message)`` with ``_GITHUB_URL_RE`` /
-    ``_GITHUB_CONTINUE_VERB_RE`` — the continue-from-GitHub guard
+    ``_GITHUB_CONTINUE_VERB_RE``: owner, repo and branch of a
+    continue-from-GitHub message the classifier sent to generation
 
 ``src/routing/intents.py``
   Intent name constants:
@@ -299,7 +307,7 @@ Diagram Handlers
 
 ``src/prompts/``
   The prompt text, one module per diagram type or state (``class_diagram``,
-  ``bpmn``, ``gui``, ``classifier``, ``planner``, ``modeling_help``, …). Static
+  ``bpmn``, ``gui``, ``classifier``, ``modeling_help``, …). Static
   prompts are constants, request-built ones are functions of the request
   values. ``fragments.py`` holds the snippets several handlers share —
   ``EXACT_NAMES_RULE``, ``REMOVE_ELEMENT_RULE``, ``MULTI_MOD_ARRAY_RULE``,

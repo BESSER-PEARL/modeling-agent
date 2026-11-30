@@ -226,7 +226,7 @@ modeling-agent/
     ingestion/                     # File attachments: detection, conversion, the attachment step
     execution/                     # Operation execution engine (planning, model ops)
     codegen/                       # Generator requests, Spec-Driven Agent trigger
-    orchestrator/                  # Multi-operation planning + diagram-type resolution
+    orchestrator/                  # The routing verdict as ordered operations
     conversation/                  # Reply/streaming helpers, reply language, suggestions, telemetry
     routing/                       # ONE classification call per message (routing brain) + signals
     memory/                        # Conversation memory + rolling summary

@@ -1,8 +1,9 @@
 Orchestration
 =============
 
-The orchestration layer is responsible for planning multi-step operations and
-resolving which diagram type should be targeted for a given user request.
+The orchestration layer turns the classifier's verdict into an ordered list
+of model and generation operations, and picks a default diagram when the
+verdict names none.
 
 .. contents:: On this page
    :local:
@@ -13,42 +14,59 @@ Request Planner
 
 **Location:** ``src/orchestrator/request_planner.py``
 
-The request planner converts a single user message into an ordered list of
-operations. It uses either a heuristic approach or an LLM-based planner
-depending on request complexity.
+``plan_assistant_operations()`` turns the classifier's verdict into an ordered
+list of operations. The classifier names the diagrams and the generator; the
+planner adds only what follows from facts. It reads no regex, makes no LLM
+call, and never reads the user's wording to add or drop a step.
 
-Decision Flow
-~~~~~~~~~~~~~
+Inputs
+~~~~~~
 
-The request planner uses a 3-tier approach to minimize LLM calls:
+``execute_planned_operations()`` (``src/execution/planning.py``) reads the
+cached verdict and passes:
 
-- **Tier 0 -- Fast heuristic regex patterns:** A bank of compiled regular
-  expressions matches common request shapes (e.g., "create a web app for X",
-  "generate Django", "create a GUI for this system", "add a state machine").
-  Handles ~90% of simple requests with zero LLM calls.
-- **Tier 1 -- Keyword-based fallback with discriminating patterns:** Diagram
-  type is resolved via explicit keywords (``KEYWORD_TARGETS``) or discriminating
-  regex patterns (``_IMPLICIT_PATTERNS``). Skips the LLM planner when the
-  intent classifier already resolved a single target with no generation request.
-  When no pattern matches a creation intent, escalates to Tier 2 instead of
-  defaulting blindly.
-- **Tier 2 -- LLM planner:** Only genuinely complex multi-step requests
-  (multiple diagram types + generation in one message) invoke the LLM for
-  decomposition.
+- ``targets``: ``target_diagram_type`` followed by ``also_diagram_types``,
+  the main diagram first.
+- ``then_generate``: the built-in generator the same message asks to run
+  after the model is built.
+- ``app_target_kind``: the platform remembered for this project
+  (``web_app`` / ``backend`` / ``other``).
+- ``default_mode``: ``complete_system`` from the create state,
+  ``modify_model`` from the modify state.
 
-``_should_use_llm_planner()`` now includes a fast-path that returns ``False``
-when ``matched_intent`` is a single-target intent and ``inferred_target_count``
-is 1, allowing Tier 0 and Tier 1 to handle the request without invoking the
-LLM.
+A request that is not the message the verdict classified (a stashed rebuild
+prompt sent from the generation handler) is planned with
+``use_verdict=False``: no targets, so the default plan.
 
-After planning, the result passes through **normalize operations**
-(``_normalize_operations()``):
+What the planner adds
+~~~~~~~~~~~~~~~~~~~~~
 
-- Deduplicate identical operations
-- Validate operation shapes
-- Enforce ClassDiagram-first ordering (required by other handlers)
+- **A default diagram.** With no target named, ``default_diagram_type()``
+  (see `Default Diagram Type`_) picks one from the workspace.
+- **One model step per named diagram**, deduplicated, in the verdict's
+  order. With several steps, each step's ``request`` is the user's message
+  plus a line saying which diagram this step covers.
+- **The web-app route.** A new system whose targets are exactly
+  ``ClassDiagram`` and ``GUINoCodeDiagram``, in a workspace that holds
+  neither, becomes: the class diagram (domain data only, no UI classes), then
+  the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
+  ``web_app`` step and asks the user once the screens are built.
+- **The follow-up generator.** ``then_generate`` becomes a generation step
+  when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``:
+  ``GENERATOR_KEYWORDS`` keys that also have ``GENERATOR_PREREQUISITES``).
+  ``export``, ``deploy`` and ``github`` are never a plan step. The step
+  pauses for the user's go-ahead after the model is built.
+- **Prerequisites** (``_with_prerequisites()``): a diagram a step needs and
+  neither the workspace nor the plan has. A generator needs its
+  ``GENERATOR_PREREQUISITES``; a new GUI needs a class diagram, since screens
+  bind to its classes.
+- **Order**: ``ClassDiagram`` first, the other model steps in their order,
+  generation last.
 
-If neither tier produces valid operations, the heuristic fallback is used.
+For ``app_target_kind="other"`` (native, desktop, CLI, …) a new system drops
+the GUI diagram unless it is the main target, and ``web_app`` is never
+planned: the GUI editor designs web pages, so the smart generator builds that
+app from the class diagram.
 
 Operation Format
 ~~~~~~~~~~~~~~~~
@@ -66,10 +84,9 @@ Each operation is a dict with one of two types:
      "request": "create a bookstore class diagram"
    }
 
-``mode`` is one of ``complete_system`` or ``modify_model``
-(``ALLOWED_MODEL_MODES``). ``request`` is a **focused sub-request** for that
-one diagram, carrying enough domain detail for the handler to act on it alone
-— not a bare "create a class diagram".
+``mode`` is the state's ``default_mode`` (``complete_system`` or
+``modify_model``); a step added as a prerequisite is always
+``complete_system``.
 
 **Generation operation:**
 
@@ -78,15 +95,15 @@ one diagram, carrying enough domain detail for the handler to act on it alone
    {
      "type": "generation",
      "generatorType": "django",
-     "config": { "project_name": "myapp" }
+     "config": {}
    }
 
 Generator Prerequisites
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 When a generation operation is planned, the planner checks whether the required
-diagram types exist. Missing prerequisites are auto-injected as modeling
-operations before the generation step.
+diagram types exist. Missing prerequisites are added as modeling operations
+before the generation step.
 
 A diagram type exists when one of its tabs has content: a new editor project
 sends every tab with an empty model, and those do not count. For the planner
@@ -131,10 +148,9 @@ the editor builds basic screens itself for a ``web_app`` trigger.
    * - ``qiskit``
      - QuantumCircuitDiagram
 
-``export`` and ``deploy`` have no prerequisites. ``GENERATOR_PREREQUISITES``
-(``src/routing/generation_signals.py``) is the source of truth, and it is
-also injected verbatim into the Tier-2 planner prompt so the LLM planner
-orders operations correctly.
+``export``, ``deploy`` and ``github`` have no prerequisites.
+``GENERATOR_PREREQUISITES`` (``src/routing/generation_signals.py``) is the
+source of truth for the planner and the generation handler.
 
 .. note::
 
@@ -147,186 +163,53 @@ Example
 
 User message: ``"create a bookstore class model and then generate django"``
 
+Verdict: ``create_complete_system_intent``,
+``target_diagram_type="ClassDiagram"``, ``then_generate="django"``.
+
 Planned operations:
 
-1. ``{ "type": "model", "diagramType": "ClassDiagram", "mode": "complete_system", "request": "create a bookstore class model" }``
+1. ``{ "type": "model", "diagramType": "ClassDiagram", "mode": "complete_system", "request": "create a bookstore class model and then generate django" }``
 2. ``{ "type": "generation", "generatorType": "django", "config": {} }``
 
-Workspace Orchestrator
-----------------------
+The model step runs; the ``django`` step waits for the user's go-ahead.
+
+Default Diagram Type
+--------------------
 
 **Location:** ``src/orchestrator/workspace_orchestrator.py``
 
-Resolves which diagram type to target when the user does not specify one explicitly.
+``default_diagram_type(request, mode)`` answers one question: which diagram
+does a step work on when the verdict named none? It reads only the workspace.
 
-Three-Level Resolution
-~~~~~~~~~~~~~~~~~~~~~~
+1. ``mode == "complete_system"``: ``ClassDiagram``, whatever tab is open. A
+   GUI tab left open from an earlier flow must not make a new system start
+   with screens on the old model.
+2. Otherwise the open diagram (``active_diagram_type`` from the
+   ``WorkspaceContext``).
+3. Else the first type in ``FALLBACK_PRIORITY`` that the project snapshot
+   holds:
 
-.. code-block:: text
+   ``ClassDiagram > ObjectDiagram > StateMachineDiagram > AgentDiagram >
+   GUINoCodeDiagram > QuantumCircuitDiagram > BPMN > UserDiagram >
+   ComponentDiagram > DeploymentDiagram``
 
-   Level 0: The classifier's target_diagram_type
-     When the unified classifier named a target, it wins. Only diagrams
-     the message explicitly NAMES (Level 1 keywords) are added as extra
-     targets; Level 2 pattern hits never append a second diagram.
-            │
-            ▼ (classifier left it NULL)
-   Level 1: Explicit keywords (KEYWORD_TARGETS)
-     "class diagram" → ClassDiagram
-     "object diagram" → ObjectDiagram
-     "state machine" → StateMachineDiagram
-     "agent diagram" → AgentDiagram
-     "gui" → GUINoCodeDiagram
-     "quantum circuit" → QuantumCircuitDiagram
-     "bpmn" / "business process" → BPMN
-     "user profile" / "persona" → UserDiagram
-     "component diagram" → ComponentDiagram
-     "deployment diagram" → DeploymentDiagram
-            │
-            ▼ (no keyword match)
-   Level 2: Discriminating pattern rules (_IMPLICIT_PATTERNS)
-     AND-based regex patterns requiring
-     strong, unambiguous vocabulary
-            │
-            ▼ (no pattern match)
-   Level 3: Context fallback (FALLBACK_PRIORITY)
-     Active diagram type from WorkspaceContext, then the
-     project snapshot in priority order:
-       ClassDiagram > ObjectDiagram > StateMachineDiagram >
-       AgentDiagram > GUINoCodeDiagram > QuantumCircuitDiagram >
-       BPMN > UserDiagram > ComponentDiagram > DeploymentDiagram
+4. Else the request's ``diagram_type``, then the first diagram summary.
+5. Last resort: ``ClassDiagram``.
 
-Level 1: Keyword Matching
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Whole-word matching against the user message (``KEYWORD_TARGETS``); the last
-word of a keyword may be plural, a gerund or numbered (``"personas"``,
-``"process modelling"``, ``"bpmn2"``), so ``"persona"`` does not match
-``"personal"``:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 50 50
-
-   * - Keyword Pattern
-     - Resolved Type
-   * - ``"class diagram"``, ``"class model"``, ``"domain model"``,
-       ``"structural model"``, ``"structural diagram"``
-     - ``ClassDiagram``
-   * - ``"object diagram"``, ``"object model"``
-     - ``ObjectDiagram``
-   * - ``"state machine"``, ``"statemachine"``, ``"state diagram"``
-     - ``StateMachineDiagram``
-   * - ``"agent diagram"``, ``"agent model"``, ``"agent that"``,
-       ``"an agent"``, ``"chatbot"``
-     - ``AgentDiagram``
-   * - ``"gui diagram"``, ``"a gui"``, ``"web ui"``
-     - ``GUINoCodeDiagram``
-   * - ``"quantum circuit"``, ``"quantum"``, ``"qubit"``, ``"grover"``, etc.
-     - ``QuantumCircuitDiagram``
-   * - ``"bpmn"``, ``"business process"``, ``"process diagram"``,
-       ``"process model"``, ``"workflow diagram"``
-     - ``BPMN``
-   * - ``"user profile"``, ``"user model"``, ``"user diagram"``,
-       ``"target user"``, ``"user persona"``, ``"persona"``
-     - ``UserDiagram``
-   * - ``"component diagram"``, ``"component model"``, ``"uml component"``
-     - ``ComponentDiagram``
-   * - ``"deployment diagram"``, ``"deployment model"``
-     - ``DeploymentDiagram``
+``execute_model_operation()`` uses the same function when an operation
+carries no ``diagramType``, and ``modeling_help_body`` uses it when the
+verdict names no diagram. ``resolve_diagram_id(request, diagram_type)``, in
+the same file, returns the id of the tab an operation targets: the active
+tab for the open type, else the type's active index in the snapshot, else its
+first tab.
 
 .. note::
 
-   Component and Deployment keywords are deliberately limited to phrases that
-   **name** the diagram. Generic architecture vocabulary ("system
-   architecture", "software architecture", "subsystem", "service
-   architecture") is ordinary class-diagram phrasing and resolves through the
-   normal levels instead.
-
-Level 2: Discriminating Pattern Rules
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-When no explicit keyword matches, the system uses **discriminating regex
-patterns** (``_IMPLICIT_PATTERNS``) that require strong, unambiguous signals
-using AND-based logic.
-
-.. note::
-
-   This replaced an older **additive weight scoring** system where generic words
-   like "model" (weight=1) + "system" (weight=1) + "application" (weight=1) could
-   accumulate to score 3 for ClassDiagram — three vague words confidently picking
-   a diagram type. The new system requires at least one domain-specific term or a
-   co-occurrence of two related terms.
-
-How patterns work:
-
-- **Single strong signal**: ``"lifecycle"`` alone → StateMachineDiagram. No
-  supporting evidence needed — the word is unambiguous.
-- **Co-occurrence**: ``"state"`` + ``"transition"`` (within 40 characters) →
-  StateMachineDiagram. Neither word alone is sufficient.
-- **No match on generic words**: ``"system"``, ``"model"``, ``"application"``
-  alone produce NO match. The request falls through to Level 3.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
-
-   * - Diagram Type
-     - Discriminating Signals
-   * - ``QuantumCircuitDiagram``
-     - Any of: ``quantum``, ``qubit``, ``qiskit``, ``grover``, ``shor``,
-       ``hadamard``, ``cnot``, ``superposition``, ``entangle``, ``qft``,
-       ``teleportation``, ``bell state``, ``gate``
-   * - ``ObjectDiagram``
-     - ``object instance``, ``instance of``, ``runtime object``, ``instances``
-   * - ``BPMN``
-     - ``bpmn``, ``business process``, ``process diagram/model/flow``,
-       ``gateway``, ``sequence flow``, ``swimlane``, ``pool``, or a
-       create/model/design verb near ``process``
-   * - ``StateMachineDiagram``
-     - ``lifecycle``, ``workflow state``, or ``state``/``status``
-       co-occurring with ``transition``/``flow``/``event``/``process``
-   * - ``UserDiagram``
-     - ``user profile``, ``user persona``, ``target user``, ``user model``,
-       ``persona``, ``audience profile``
-   * - ``AgentDiagram``
-     - ``multi-agent``, ``conversational agent``, ``chatbot``, or ``agent``
-       co-occurring with ``intent``/``training``/``reply``/``response``
-   * - ``GUINoCodeDiagram``
-     - ``gui``, ``user interface``, ``wireframe``, ``no-code``, ``grapesjs``,
-       or ``frontend``/``screen``/``page``/``layout``/``dashboard``
-       co-occurring with ``design``/``create``/``build``
-   * - ``ComponentDiagram`` / ``DeploymentDiagram``
-     - the diagram-naming phrases above, including plurals and a ``uml``
-       prefix (``components diagram``, ``uml deployment model``)
-   * - ``ClassDiagram``
-     - ``structural``, ``domain model``, ``business model``,
-       ``system model``, or ``class``/``entity`` co-occurring with
-       ``attribute``/``method``/``relationship``/``association``/``inheritance``
-
-.. note::
-
-   **Order matters.** Patterns are evaluated in list order, and BPMN is
-   deliberately checked *before* StateMachineDiagram because the word
-   "process" appears in both vocabularies. Quantum is checked first because
-   its vocabulary is the most specific.
-
-Level 3: Context Fallback
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-If no discriminating pattern matches:
-
-1. Use ``active_diagram_type`` from the ``WorkspaceContext``
-2. Check ``project_snapshot`` for existing diagram types in priority order
-3. Use ``diagram_type`` from the request header
-4. Last resort: default to ``ClassDiagram``
-
-.. note::
-
-   When Level 2 produces no match and the matched intent is
-   ``create_complete_system_intent``, the system now escalates to the **LLM
-   planner** (Tier 2) rather than defaulting blindly to ClassDiagram. This
-   ensures ambiguous creation requests like "build a system with states and
-   processes" get LLM-resolved diagram types.
+   Earlier versions resolved the diagram type from keyword tables
+   (``KEYWORD_TARGETS``, ``_IMPLICIT_PATTERNS``) and split requests with a
+   regex and LLM planner. Those are gone: the classifier names every diagram.
+   A new diagram type is taught to the classifier's prompt, not to a table
+   here.
 
 Execution Flow
 --------------
@@ -339,11 +222,9 @@ The orchestration and execution layers work together:
        UM["User Message"] --> PARSE["parse_assistant_request()"]
        PARSE --> IC["Intent Classifier → State Body"]
        IC --> EPO["execute_planned_operations()"]
-       EPO --> PLAN["plan_assistant_operations()"]
-       PLAN --> H["Heuristic operations"]
-       PLAN --> LLM["LLM planner (if complex)"]
-       PLAN --> NORM["Normalize + deduplicate"]
-       NORM --> LOOP{"For each operation"}
+       EPO --> PLAN["plan_assistant_operations()<br/>(verdict targets + then_generate)"]
+       PLAN --> PRE["Add prerequisites, class diagram first"]
+       PRE --> LOOP{"For each operation"}
        LOOP -->|"type == model"| EMO["execute_model_operation()"]
        EMO --> R1["Resolve diagram type"]
        R1 --> R2["Resolve target model"]
