@@ -325,6 +325,19 @@ def _resolve_color(value: Any) -> Optional[str]:
     return text
 
 
+def _classes_of(node: Dict[str, Any]) -> List[str]:
+    """A component's classes: ``attributes.class`` as the agent writes it, and
+    ``classes`` (names or ``{"name": ...}``) as the editor saves it."""
+    attrs = node.get("attributes")
+    cls = attrs.get("class") if isinstance(attrs, dict) else None
+    names = cls.split() if isinstance(cls, str) else []
+    for item in node.get("classes") or []:
+        name = item.get("name") if isinstance(item, dict) else item
+        if isinstance(name, str) and name not in names:
+            names.append(name)
+    return names
+
+
 def _iter_section_components(wrapper: Dict[str, Any]):
     """Yield ``(parent_list, index, component)`` for every top-level section.
 
@@ -338,8 +351,7 @@ def _iter_section_components(wrapper: Dict[str, Any]):
     for comp in list(top):
         if not isinstance(comp, dict):
             continue
-        cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-        if cls == "assistant-main":
+        if comp.get("tagName") == "main" or "assistant-main" in _classes_of(comp):
             inner = comp.get("components")
             if isinstance(inner, list):
                 for child in list(inner):
@@ -365,8 +377,11 @@ def _section_label(comp: Dict[str, Any]) -> str:
     heading = _first_heading(comp)
     if heading:
         return heading
-    cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-    return cls.replace("assistant-", "").replace("-", " ").strip() or "section"
+    return _section_type(comp).replace("-", " ").strip() or "section"
+
+
+def _section_type(comp: Dict[str, Any]) -> str:
+    return " ".join(_classes_of(comp)).replace("assistant-", "")
 
 
 def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
@@ -390,10 +405,13 @@ def _match_section(comp: Dict[str, Any], query: str) -> bool:
     if not q:
         return False
     label = _section_label(comp).lower()
-    if q in label or label in q:
+    if q in label:
         return True
-    cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-    section_type = cls.replace("assistant-", "")
+    # A label taken from the classes is no name the query can contain:
+    # 'the FAQ section' must not match a heading-less 'section'.
+    if _section_has_heading(comp) and label in q:
+        return True
+    section_type = _section_type(comp)
     return bool(section_type) and q in section_type
 
 
@@ -3455,8 +3473,7 @@ def _add_new_pages_to_navs(
             (node, entry) for wrapper, entry in zip(wrappers, page_index)
             if entry["id"] not in new_ids
             for node in wrapper["components"]
-            if isinstance(node, dict) and "assistant-nav-header"
-            in str((node.get("attributes") or {}).get("class", "")).split()
+            if isinstance(node, dict) and "assistant-nav-header" in _classes_of(node)
         ),
         None,
     )

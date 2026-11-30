@@ -305,3 +305,67 @@ class TestModificationSafety:
         labels = _section_labels(result["model"], "Page Management")
         assert "Latest" in labels
         assert "Recent edits" not in labels
+
+
+# ---------------------------------------------------------------------------
+# A GUI saved by the editor: GrapesJS moves ``attributes.class`` to ``classes``
+# ---------------------------------------------------------------------------
+
+
+def _as_editor_saved(node, as_objects=False):
+    """Move every ``attributes.class`` into ``classes``, as GrapesJS ``toJSON`` does."""
+    if isinstance(node, dict):
+        attrs = node.get("attributes")
+        if isinstance(attrs, dict) and "class" in attrs:
+            names = str(attrs.pop("class")).split()
+            node["classes"] = [{"name": n, "active": False} for n in names] if as_objects else names
+            as_objects = not as_objects
+        for value in node.values():
+            _as_editor_saved(value, as_objects)
+    elif isinstance(node, list):
+        for value in node:
+            _as_editor_saved(value, as_objects)
+    return node
+
+
+class TestEditorSavedModel:
+    def test_outline_matches_the_agent_shape(self, handler, model):
+        """The editor-saved outline treated the whole <main> as one section
+        labelled by its first heading."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        assert _section_labels(saved, "Page Management") == _section_labels(model, "Page Management")
+
+    def test_remove_section_removes_only_that_section(self, handler, model):
+        """remove_section once removed the whole <main>, taking every card with it."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "remove_section", "pageName": "Page Management",
+                "sectionTitle": "Recent edits"}
+        applied, _ = handler._apply_modification_spec(saved, spec, _page_names(saved), None)
+        labels = _section_labels(model, "Page Management")
+        labels.remove("Recent edits")
+        assert _section_labels(applied, "Page Management") == labels
+
+    def test_unknown_section_removes_nothing(self, handler, model):
+        """'remove the FAQ section' (no such section) once deleted the nav header,
+        whose fallback label 'section' is contained in the query."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        spec = {"operation": "remove_section", "pageName": "Page Management",
+                "sectionTitle": "the FAQ section"}
+        applied, message = handler._apply_modification_spec(
+            copy.deepcopy(saved), spec, _page_names(saved), None,
+        )
+        assert applied == saved
+        assert "unchanged" in message.lower()
+
+    def test_added_page_gets_the_sibling_nav_header(self, handler, model):
+        """A page added to an editor-saved GUI got no nav header: the sibling
+        header was looked up by ``attributes.class`` only."""
+        saved = _as_editor_saved(copy.deepcopy(model))
+        handler.predict_structured = _batch(
+            {"operation": "add_page", "pageName": "Reports", "newPageName": "Reports"},
+        )
+        result = handler.generate_modification(
+            "add a reports page", saved, raw_request="add a reports page", class_metadata=None,
+        )
+        reports = _ensure_page_wrapper(result["model"]["pages"][-1])
+        assert reports["components"] and reports["components"][0].get("tagName") == "nav"
