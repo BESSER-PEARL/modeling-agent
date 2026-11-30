@@ -105,3 +105,19 @@ def test_buffer_is_bounded_per_session():
     for i in range(6):
         WebSocketPlatform._buffer_reply(s, "sess", _payload(str(i)))
     assert len(s._outbox["sess"]) == 3  # capped, oldest dropped
+
+
+def test_a_reaped_sessions_outbox_is_not_flushed_to_the_next_tab():
+    """Nothing expired the outbox: frames of a session the reaper closed stayed in
+    memory and went to whichever tab next claimed the slot, hours later."""
+    s = _shim()
+    WebSocketPlatform._buffer_reply(s, "sess", _payload("stale reply"))
+    WebSocketPlatform._buffer_reply(s, "other", _payload("pending"))
+
+    WebSocketPlatform.discard_outbox(s, "sess")  # the reaper closed "sess"
+    returning = _FakeConn(conn_id="c3")
+    WebSocketPlatform._flush_outbox(s, "sess", returning)
+
+    assert returning.sent == []
+    assert "sess" not in s._outbox
+    assert len(s._outbox["other"]) == 1

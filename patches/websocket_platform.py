@@ -598,6 +598,11 @@ class WebSocketPlatform(Platform):
             if overflow > 0:
                 del queue[0:overflow]  # drop oldest
 
+    def discard_outbox(self, session_id: str) -> None:
+        """Drop the buffered replies of a closed session: they are stale."""
+        with self._outbox_lock:
+            self._outbox.pop(str(session_id), None)
+
     def _flush_outbox(self, session_id: str, conn: ServerConnection) -> None:
         """Redeliver buffered replies to a freshly-(re)claimed live connection.
 
