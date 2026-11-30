@@ -678,7 +678,9 @@ def execute_model_operation(
         f"request={operation_request[:120]!r}"
     )
 
-    spec_to_stash = original_request_to_stash(
+    # A queued operation carries the user's own words: when it resumes, the
+    # request holds the prompt of the step that asked first.
+    spec_to_stash = operation.get(_ORIGINAL_REQUEST_KEY) or original_request_to_stash(
         request, operation_mode, target_diagram_type,
     )
     resuming_spec = _skip_existing_check or _matches_regen_prompt(session, request)
@@ -716,7 +718,10 @@ def execute_model_operation(
                 from utilities.model_context import compact_model_summary
 
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
-                    return Deferred(operation)
+                    return Deferred(
+                        {**operation, _ORIGINAL_REQUEST_KEY: remember_request}
+                        if remember_request else operation
+                    )
                 summary = compact_model_summary(existing_model, target_diagram_type)
                 stored_operation = {**operation, 'mode': operation_mode}
                 if remember_request:

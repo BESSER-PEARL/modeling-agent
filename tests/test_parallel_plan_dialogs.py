@@ -187,6 +187,38 @@ def test_an_operation_waiting_on_a_question_that_never_opened_still_asks(run_pla
     assert pending_dialogs.current(session) is None
 
 
+def test_a_queued_class_diagram_keeps_the_users_own_request(run_plan, monkeypatch):
+    """A class diagram queued behind the state machine's replace/keep question
+    stored that step's prompt ('a StateMachineDiagram') as the user's spec."""
+    import threading
+    from common.session_keys import ORIGINAL_APP_REQUEST
+    from execution import model_operations
+
+    asked = threading.Event()
+    real_ask = model_operations._build_existing_model_confirmation
+    real_resolve = model_operations.resolve_target_model
+
+    def _ask(*args, **kwargs):
+        real_ask(*args, **kwargs)
+        asked.set()
+
+    def _resolve(request, dtype):
+        if dtype == "ClassDiagram":
+            asked.wait(timeout=5)  # the state machine claims the dialog first
+        return real_resolve(request, dtype)
+
+    monkeypatch.setattr(model_operations, "_build_existing_model_confirmation", _ask)
+    monkeypatch.setattr(model_operations, "resolve_target_model", _resolve)
+    session, _ = run_plan([_op("StateMachineDiagram"), _op("ClassDiagram")])
+    assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)["diagram_type"] == "StateMachineDiagram"
+
+    built = []
+    for _ in range(2):
+        built += _built(_answer(session, "replace", "replace"))
+    assert sorted(built) == ["ClassDiagram", "StateMachineDiagram"]
+    assert session.get(ORIGINAL_APP_REQUEST) == "build it all"
+
+
 class _DeleteAllFactory:
     """Every modify removes all elements, so each op asks the destructive question."""
 
