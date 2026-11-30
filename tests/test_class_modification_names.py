@@ -344,6 +344,18 @@ class TestRenameKeepsRelationshipEdits:
         ], _shop_model(), "rename Customer to Client")
         assert [m["action"] for m in _mods(result)] == ["modify_class"]
 
+    def test_a_relationship_rename_asked_with_the_class_rename_survives(self, handler):
+        """'rename Customer to Client and rename the link between Client and
+        Order to submits' applied only the class rename: 'Updated **Customer**.'"""
+        result = _modify_with(handler, [
+            self._RENAME,
+            {"action": "modify_relationship",
+             "target": {"sourceClass": "Client", "targetClass": "Order"},
+             "changes": {"name": "submits"}},
+        ], _shop_model(), "rename Customer to Client and rename the link between Client and Order to submits")
+        rel_mods = [m for m in _mods(result) if m["action"] == "modify_relationship"]
+        assert [m["changes"]["name"] for m in rel_mods] == ["submits"]
+
     def test_multiplicity_edit_on_the_renamed_class_survives(self, handler):
         result = _modify_with(handler, [
             self._RENAME,

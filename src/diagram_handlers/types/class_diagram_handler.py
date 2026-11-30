@@ -2836,6 +2836,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return []
 
         class_names, attr_names, method_names = self._build_model_index(current_model)
+        # The editor applies ops in order: a class renamed in this batch is found by its new name.
+        class_names |= {
+            m["changes"]["name"].strip().lower() for m in mods
+            if isinstance(m, dict) and m.get("action") == "modify_class"
+            and isinstance(m.get("changes"), dict) and isinstance(m["changes"].get("name"), str)
+        }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
 
         kept: List[Any] = []
@@ -3543,7 +3549,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         def _strip_spurious_relationship_mods(mod_list):
             """Strip the modify_relationship echoes of a modify_class rename
             (relationships are linked by ID and update automatically): an op
-            on the renamed class that changes nothing but a name."""
+            on the renamed class that changes nothing but a name built from a
+            renamed class ('ClientOrder'), not one of its own ('submits')."""
             renamed: set = set()
             for m in mod_list:
                 if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
@@ -3556,8 +3563,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 target = m.get("target") or {}
                 ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
                 changes = m.get("changes") or {}
+                names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
                 return bool(ends & renamed) and all(
-                    v is None for k, v in changes.items() if k not in ("name", "className"))
+                    v is None for k, v in changes.items() if k not in ("name", "className")
+                ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
 
             if renamed:
                 before = len(mod_list)
