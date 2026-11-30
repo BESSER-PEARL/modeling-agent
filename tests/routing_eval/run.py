@@ -146,7 +146,7 @@ def _capturing_post_validate(result, *args, **kwargs):
 
 def plan_steps(verdict: Any, request: AssistantRequest, row: dict) -> List[str]:
     """The steps the agent would run for *verdict*, as README's ``plan`` strings."""
-    from orchestrator import plan_assistant_operations
+    from orchestrator import plan_assistant_operations, verdict_targets
 
     if verdict.intent == "generation_intent":
         return [f"generation:{verdict.generator_type or verdict.generation_route}"]
@@ -155,7 +155,7 @@ def plan_steps(verdict: Any, request: AssistantRequest, row: dict) -> List[str]:
     operations = plan_assistant_operations(
         request=request,
         default_mode=_MODELING_MODES[verdict.intent],
-        targets=[t for t in [verdict.target_diagram_type, *verdict.also_diagram_types] if t],
+        targets=verdict_targets(verdict, request, _MODELING_MODES[verdict.intent]),
         then_generate=verdict.then_generate,
         app_target_kind=verdict.target_kind or (row.get("remembered_target") or {}).get("kind"),
     )

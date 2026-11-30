@@ -570,3 +570,15 @@ class TestSmartGenFollowUpRouting:
         assert result.generation_route == "smart"
         assert result.model_disposition == "reuse_for_generation"
         assert result.refined_instructions.startswith("Add user authentication")
+
+
+def test_then_generate_is_a_generator_and_one_diagram_as_a_string_is_kept():
+    """Review of 2026-11-30: then_generate accepted export / deploy / github,
+    which the planner then dropped without a word; and a JSON-mode answer with
+    "also_diagram_types": "GUINoCodeDiagram" lost the screens step."""
+    verdict = UnifiedClassification.model_validate({
+        "intent": "create_complete_system_intent", "target_diagram_type": "ClassDiagram",
+        "also_diagram_types": "GUINoCodeDiagram", "then_generate": "deploy", "reason": "r",
+    })
+    assert verdict.also_diagram_types == ["GUINoCodeDiagram"]
+    assert verdict.then_generate is None

@@ -13,7 +13,7 @@ from baf.core.session import Session
 
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
-from orchestrator import plan_assistant_operations
+from orchestrator import plan_assistant_operations, verdict_targets
 from codegen.generation_handler import handle_generation_request
 from orchestrator.request_builders import build_request_for_target, build_generation_request
 from utilities.original_request import current_target
@@ -128,11 +128,7 @@ def execute_planned_operations(
     from common.session_keys import UNIFIED_CLASSIFICATION
 
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
-    _targets = [
-        target for target in
-        [getattr(_uc, "target_diagram_type", None), *(getattr(_uc, "also_diagram_types", None) or [])]
-        if target
-    ]
+    _targets = verdict_targets(_uc, request, default_mode)
     _app_target = current_target(session, request) or {}
     operations = plan_assistant_operations(
         request=request,

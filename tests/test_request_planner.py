@@ -496,3 +496,36 @@ class TestExecutePlannedOperationsReadsTheVerdict:
         kwargs = self._planner_kwargs(None)
         assert kwargs["targets"] == []
         assert kwargs["then_generate"] is None
+
+
+class TestVerdictTargets:
+    """Review of 2026-11-30: a verdict that leaves the main diagram unset (stay
+    on the open one) and names a further one lost the open diagram's part."""
+
+    @staticmethod
+    def _verdict(**fields):
+        from routing.unified_classifier import UnifiedClassification
+
+        return UnifiedClassification(intent="modify_model_intent", reason="t", **fields)
+
+    def test_the_open_diagram_leads_when_only_further_diagrams_are_named(self):
+        from orchestrator import verdict_targets
+
+        request = _make_request("add an email to Customer and a support chatbot")
+        targets = verdict_targets(self._verdict(also_diagram_types=["AgentDiagram"]), request, "modify_model")
+        assert targets == ["ClassDiagram", "AgentDiagram"]
+
+    def test_a_new_app_with_only_the_screens_named_still_takes_the_web_app_route(self):
+        from orchestrator import verdict_targets
+
+        request = _editor_request("a bakery site with an order page")
+        targets = verdict_targets(self._verdict(also_diagram_types=["GUINoCodeDiagram"]), request, "complete_system")
+        assert _plan_shape(_plan(request, targets=targets)) == [
+            ("model", "ClassDiagram"), ("model", "GUINoCodeDiagram"), ("generation", "web_app")]
+
+    def test_nothing_named_stays_empty_and_no_verdict_is_fine(self):
+        from orchestrator import verdict_targets
+
+        request = _make_request("add a price")
+        assert verdict_targets(self._verdict(), request, "modify_model") == []
+        assert verdict_targets(None, request, "modify_model") == []

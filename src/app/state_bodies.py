@@ -168,7 +168,9 @@ def _ensure_unified_classification(session: Session) -> bool:
     except UserMessageTooLong:
         return True
     except Exception:
-        logger.exception("unified classifier hook failed; falling back to BAF")
+        logger.exception("unified classifier hook failed; this message has no verdict")
+        # The previous message's verdict must not route or plan this one.
+        session.set(UNIFIED_CLASSIFICATION, None)
     return False
 
 
@@ -491,6 +493,14 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             intent_name, _reconciled_intent,
         )
         intent_name = _reconciled_intent
+
+    # A generation request can fall back into this state: it was typed at an
+    # open question it did not answer, and the dialog let it through. It is
+    # still a generation request, not something to model.
+    if getattr(_uc, "intent", None) == GENERATION_INTENT_NAME and request.message:
+        logger.info("[Modeling] Generation verdict in a modeling state: handing it to generation")
+        _generation_reply(session, request)
+        return
 
     session.set(LAST_MATCHED_INTENT, intent_name)
 
@@ -925,7 +935,11 @@ def generation_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
+    _generation_reply(session, request)
 
+
+def _generation_reply(session: Session, request: AssistantRequest) -> None:
+    """Handle a generation request whose preamble already ran."""
     session.set(LAST_MATCHED_INTENT, GENERATION_INTENT_NAME)
 
     try:

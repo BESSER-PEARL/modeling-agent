@@ -410,3 +410,41 @@ def test_a_voice_transcript_is_parsed_like_a_typed_message_with_the_context_sent
     assert request.context.active_diagram_type == "ObjectDiagram"
     # the context is consumed, so it is not reused for the next message
     assert session.get(VOICE_CONTEXT) is None
+
+
+# ---------------------------------------------------------------------------
+# A verdict that falls back into a modeling state
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("state_intent", [CREATE, MODIFY])
+def test_a_generation_verdict_in_a_modeling_state_generates(state_intent):
+    """Review of 2026-11-30: "generate django" typed at an open replace / keep
+    question falls back into the create state. The planner then planned a
+    class diagram from the words "generate django" instead of running django."""
+    session = FakeSession()
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", generation_route="deterministic", generator_type="django", reason="t"))
+    handled, executed = [], []
+    mode = "complete_system" if state_intent == CREATE else "modify_model"
+    with patch.object(sb, "_common_preamble", return_value=_req("generate django")), \
+         patch.object(sb, "reply_payload"), \
+         patch.object(sb, "handle_generation_request",
+                      side_effect=lambda _s, request: handled.append(request.message) or {"action": "x"}), \
+         patch.object(sb, "execute_planned_operations", side_effect=lambda **kw: executed.append(kw)):
+        sb._modeling_state_body(session, state_intent, mode, "EMPTY")
+    assert handled == ["generate django"]
+    assert executed == []
+
+
+def test_a_failed_classification_leaves_no_verdict_behind():
+    """Review of 2026-11-30: when the classifier hook raised, the previous
+    message's verdict stayed cached and its diagrams and generator planned
+    the new message."""
+    session = FakeSession()
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", then_generate="django", reason="previous message"))
+    with patch.object(sb, "parse_assistant_request", return_value=_req("add a class")), \
+         patch.object(sb, "begin_turn_usage"), \
+         patch.object(sb, "get_or_classify", side_effect=RuntimeError("boom")):
+        assert sb._ensure_unified_classification(session) is False
+    assert session.get(UNIFIED_CLASSIFICATION) is None

@@ -122,6 +122,12 @@ _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "deploy",
     "github",
 ]
+# The generators that can run as a step once a model is built. Export, deploy
+# and the GitHub save are actions of their own.
+_PLAN_GENERATOR_TYPES = Literal[
+    "django", "backend", "web_app", "sql", "sqlalchemy", "python", "java",
+    "pydantic", "jsonschema", "smartdata", "agent", "qiskit", "rest_api", "rdf",
+]
 
 
 # Which diagram the user is talking about, for create_complete_system /
@@ -193,7 +199,7 @@ class UnifiedClassification(BaseModel):
         default_factory=list,
         description="Further diagrams the same message asks to build or edit, in order.",
     )
-    then_generate: Optional[_DETERMINISTIC_GENERATOR_TYPES] = Field(
+    then_generate: Optional[_PLAN_GENERATOR_TYPES] = Field(
         default=None,
         description="create / modify only: the built-in generator the same message asks to run afterwards.",
     )
@@ -261,7 +267,8 @@ class UnifiedClassification(BaseModel):
             logger.warning("Classifier sent %s=%r, not one of its values: reading it as unset", info.field_name, value)
             if info.field_name == "also_diagram_types":
                 known = get_args(_TARGET_DIAGRAM_TYPES)
-                return [item for item in value if item in known] if isinstance(value, list) else []
+                items = value if isinstance(value, list) else [value]
+                return [item for item in items if isinstance(item, str) and item in known]
             return None
 
     @field_validator(

@@ -155,6 +155,20 @@ def _step_request(message: str, diagram_type: str, targets: Sequence[str], web_a
     )
 
 
+def verdict_targets(verdict: Any, request: AssistantRequest, default_mode: str) -> List[str]:
+    """The diagrams a verdict asks for, the main one first.
+
+    A verdict may leave ``target_diagram_type`` unset (stay on the open
+    diagram) and still name further ones: the default diagram then leads, so
+    its part of the request is not dropped.
+    """
+    main = getattr(verdict, "target_diagram_type", None)
+    further = list(getattr(verdict, "also_diagram_types", None) or [])
+    if not main and further:
+        main = default_diagram_type(request, default_mode)
+    return [target for target in [main, *further] if target]
+
+
 def plan_assistant_operations(
     request: AssistantRequest,
     default_mode: str,
