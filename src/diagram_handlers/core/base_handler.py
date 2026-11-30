@@ -962,20 +962,20 @@ class BaseDiagramHandler(ABC):
 
     def _predict_raw(
         self, prompt: str, model: Optional[str] = None, *, max_tokens: Optional[int] = None,
-        images: Sequence[str] = (),
+        images: Sequence[str] = (), system: Optional[str] = None,
     ) -> str:
         """Single free-text LLM call honoring a per-call model override
         (see ``model_config``) on the user's key when one is active.
-        ``images`` (data URLs) go with the prompt."""
+        ``images`` (data URLs) go with the prompt; ``system`` is a static prefix."""
         return self.llm_provider.complete(
             prompt, model=model, temperature=LLM_TEMPERATURE, max_tokens=max_tokens,
-            images=images,
+            images=images, system=system,
         )
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
         self, prompt: str, max_retries: int = 1, *, model: Optional[str] = None,
-        max_tokens: Optional[int] = None, images: Sequence[str] = (),
+        max_tokens: Optional[int] = None, images: Sequence[str] = (), system: Optional[str] = None,
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -990,6 +990,7 @@ class BaseDiagramHandler(ABC):
             max_retries: Number of additional attempts after the first (default 1).
             model: Optional per-call model override (see ``model_config``).
             images: Optional image data URLs sent with the prompt.
+            system: Optional static instruction prefix (cached on an Anthropic key).
 
         Returns:
             Non-empty string response.
@@ -1023,6 +1024,7 @@ class BaseDiagramHandler(ABC):
                 )
                 response = self._predict_raw(
                     effective_prompt, model=model, max_tokens=max_tokens, images=images,
+                    system=system,
                 )
 
                 if response and response.strip():
@@ -1270,15 +1272,15 @@ class BaseDiagramHandler(ABC):
         except Exception as exc:
             logger.debug(f"Could not serialize schema for prompt (best-effort): {exc}")
 
-        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        full_prompt += schema_desc
-        full_prompt += (
-            "\n\nIMPORTANT: Return ONLY valid JSON matching this schema. "
-            "No markdown, no explanation."
-        )
+        # The rules and the schema are the static prefix, ahead of the request.
+        system = (
+            f"{system_prompt}{schema_desc}\n\nIMPORTANT: Return ONLY valid JSON matching "
+            "this schema. No markdown, no explanation."
+        ).strip()
 
         response = self.predict_with_retry(
-            full_prompt, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
+            prompt, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
+            system=system,
         )
         json_text = self.clean_json_response(response)
 

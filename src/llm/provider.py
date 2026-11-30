@@ -178,6 +178,7 @@ class LLMProvider:
         temperature: float = LLM_TEMPERATURE,
         max_tokens: Optional[int] = None,
         images: Sequence[str] = (),
+        system: Optional[str] = None,
     ) -> str:
         """One free-text (or JSON-mode) call, returning the text.
 
@@ -185,6 +186,8 @@ class LLMProvider:
         images) the server call goes through BAF's ``predict`` on the
         instance. ``images`` are data URLs sent with the prompt, routed as
         in :meth:`vision` (the server key when the user's cannot read them).
+        ``system`` is a static instruction prefix: a system message, and a
+        cached system block on an Anthropic key.
         """
         user_client = byok.get_active_client()
         byok_client = _image_capable(user_client, images)
@@ -196,6 +199,7 @@ class LLMProvider:
                 temperature=temperature,
                 reasoning_effort=reasoning_effort_for(model) if model else None,
                 max_tokens=max_tokens,
+                system=system,
                 images=images,
             )
         with _on_server_key(user_client is not None):
@@ -203,9 +207,11 @@ class LLMProvider:
             if images and not model:
                 model = self._model
             if model and client is not None and hasattr(client, 'chat'):
+                messages = [{"role": "system", "content": system}] if system else []
+                messages.append({"role": "user", "content": openai_content(prompt, images)})
                 kwargs: Dict[str, Any] = {
                     "model": model,
-                    "messages": [{"role": "user", "content": openai_content(prompt, images)}],
+                    "messages": messages,
                     "max_completion_tokens": max_tokens or LLM_MAX_TOKENS_LARGE,
                     **sampling_params(model, temperature),
                 }
@@ -214,6 +220,8 @@ class LLMProvider:
                 return self._create(client, kwargs)
             if images:
                 raise LLMPredictionError("This LLM client cannot send images")
+            if system:
+                prompt = f"{system}\n\n{prompt}"
             if json_mode:
                 return self._predict(prompt, parameters=_json_params(self._model))
             return self._predict(prompt)
@@ -305,19 +313,14 @@ class LLMProvider:
             client = byok_client.openai_client
             if client is None:
                 # Anthropic / Mistral / custom endpoint: JSON mode + validation.
-                schema_note = (
+                # Static system prompt + schema form the prefix (a cached
+                # system block on Anthropic), ahead of the per-message content.
+                system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+                system += (
                     "\n\nReturn ONLY a JSON object matching this JSON schema:\n"
                     + json.dumps(schema.model_json_schema())
                 )
-                system = None
-                if byok_client.provider == "anthropic":
-                    # Static system prompt + schema form the cached prefix,
-                    # ahead of the per-message content.
-                    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-                    system += schema_note
-                    prompt = "\n".join(m["content"] for m in messages if m["role"] != "system")
-                else:
-                    prompt = "\n".join(m["content"] for m in messages) + schema_note
+                prompt = "\n".join(m["content"] for m in messages if m["role"] != "system")
                 raw = byok_client.predict_raw(
                     prompt, model=effective_model, json_mode=True,
                     temperature=temperature, max_tokens=max_tokens, system=system,
