@@ -8,12 +8,6 @@ Centralizes magic string keys to prevent typos and enable IDE navigation.
 # write it only through common.pending_dialogs.
 PENDING_DIALOGS = "_pending_dialogs"
 
-# Diagram tracking
-LAST_EXECUTED_DIAGRAM_TYPE = "_last_executed_diagram_type"
-
-# Intent tracking
-LAST_MATCHED_INTENT = "last_matched_intent"
-
 # Greeting state
 HAS_GREETED = "has_greeted"
 

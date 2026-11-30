@@ -39,9 +39,6 @@ from conversation.reply_copy import (
     AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
 )
 from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
-from common.session_keys import (
-    LAST_EXECUTED_DIAGRAM_TYPE,
-)
 from common import pending_dialogs
 from common.pending_dialogs import (
     AI_DESIGN_FAILED,
@@ -1350,8 +1347,6 @@ def execute_model_operation(
         _record_created_model_in_snapshot(
             getattr(request, "context", None), target_diagram_type, result,
         )
-
-    session.set(LAST_EXECUTED_DIAGRAM_TYPE, target_diagram_type)
 
     # ── Mismatch "Update model + generate" resume ────────────────────────
     # When this build is the model-rebuild half of the domain-mismatch

@@ -12,7 +12,7 @@ import pytest
 
 from app import state_bodies as sb
 from common.agent_config import MAX_USER_MESSAGE_CHARS
-from common.session_keys import LAST_MATCHED_INTENT, UNIFIED_CLASSIFICATION
+from common.session_keys import UNIFIED_CLASSIFICATION
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing import guards
 from routing.guards import AUTO_FIX_PREFIX
@@ -134,8 +134,7 @@ def _run_modeling_body(message, state_intent, verdict):
     with patch.object(sb, "_common_preamble", return_value=_req(message)), \
          patch.object(sb, "reply_message", side_effect=lambda _s, m: replies.append(m)), \
          patch.object(sb, "execute_planned_operations",
-                      side_effect=lambda **kw: executed.append(
-                          (session.get(LAST_MATCHED_INTENT), kw["default_mode"]))):
+                      side_effect=lambda **kw: executed.append(kw["default_mode"])):
         sb._modeling_state_body(session, state_intent, mode, "EMPTY")
     return replies, executed
 
@@ -154,7 +153,7 @@ def test_modeling_state_body_answers_each_guard(message, state_intent, verdict, 
 
 def test_modeling_state_body_models_real_requests():
     _, executed = _run_modeling_body("add a price attribute to Product", CREATE, "modify")
-    assert executed == [(MODIFY, "modify_model")]
+    assert executed == ["modify_model"]
 
 
 @pytest.mark.parametrize("message", [
@@ -168,14 +167,14 @@ def test_a_create_verdict_is_modeled_whatever_its_wording(message):
     diagram, and "build it" after a domain was discussed was asked for a domain:
     word lists re-decided a create the classifier had judged clear."""
     _, executed = _run_modeling_body(message, CREATE, "create")
-    assert executed == [(CREATE, "complete_system")]
+    assert executed == ["complete_system"]
 
 
 @pytest.mark.parametrize("state_intent", [CREATE, MODIFY])
 def test_modeling_state_body_models_without_a_verdict(state_intent):
     """No cached verdict at all (the no-hook path) still models the message."""
     _, executed = _run_modeling_body("add a price attribute to Product", state_intent, "none")
-    assert executed == [(state_intent, "complete_system" if state_intent == CREATE else "modify_model")]
+    assert executed == ["complete_system" if state_intent == CREATE else "modify_model"]
 
 
 @pytest.mark.parametrize("message", [

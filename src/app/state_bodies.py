@@ -65,8 +65,6 @@ from routing import guards
 from routing.intents import GENERATION_INTENT_NAME
 from common.session_keys import (
     HAS_GREETED,
-    LAST_EXECUTED_DIAGRAM_TYPE,
-    LAST_MATCHED_INTENT,
     UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
@@ -501,8 +499,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         _generation_reply(session, request)
         return
 
-    session.set(LAST_MATCHED_INTENT, intent_name)
-
     if not request.message:
         reply_message(session, empty_msg)
         return
@@ -541,7 +537,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         # "What's next?" suggestions are delivered as interactive QuickAction
         # buttons via suggestedActions in the result payload (execution.py).
         # No need for a separate text message.
-        session.set(LAST_EXECUTED_DIAGRAM_TYPE, None)
     except Exception as e:
         logger.error(f"❌ Error in {intent_name}: {e}", exc_info=True)
         reply_message(session, "Something went wrong while processing your request. Could you try rephrasing it?")
@@ -576,8 +571,6 @@ def modeling_help_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-
-    session.set(LAST_MATCHED_INTENT, 'modeling_help_intent')
 
     if not request.message:
         reply_message(
@@ -789,8 +782,6 @@ def describe_model_body(session: Session):
 def _answer_model_question(session: Session, request: AssistantRequest) -> None:
     """The describe-model answer: a question about the current project,
     answered from its summary."""
-    session.set(LAST_MATCHED_INTENT, 'describe_model_intent')
-
     if not request.message:
         reply_message(
             session,
@@ -865,8 +856,6 @@ def trace_question_body(session: Session):
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'traceability_question_intent')
-
     if not request.message:
         reply_message(session, _TRACE_QUESTION_EMPTY)
         return
@@ -931,8 +920,6 @@ def generation_body(session: Session):
 
 def _generation_reply(session: Session, request: AssistantRequest) -> None:
     """Handle a generation request whose preamble already ran."""
-    session.set(LAST_MATCHED_INTENT, GENERATION_INTENT_NAME)
-
     try:
         response_payload = handle_generation_request(session, request)
     except UserMessageTooLong as error:
@@ -967,8 +954,6 @@ def uml_rag_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-
-    session.set(LAST_MATCHED_INTENT, 'uml_spec_intent')
 
     user_message = request.message
 
@@ -1050,7 +1035,6 @@ def decline_body(session: Session):
     if pending_dialogs.is_open(session, pending_dialogs.GENERATOR):
         generation_body(session)
         return
-    session.set(LAST_MATCHED_INTENT, 'decline_intent')
     reply_message(session, _DECLINE_ACK)
 
 
@@ -1061,7 +1045,6 @@ def out_of_scope_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'out_of_scope_intent')
     reply_message(session, _OUT_OF_SCOPE_REDIRECT)
 
 
@@ -1072,7 +1055,6 @@ def meta_question_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'meta_question_intent')
     reply_message(session, _META_ANSWER)
 
 
