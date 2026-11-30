@@ -23,9 +23,6 @@ class _TestHandler(BaseDiagramHandler):
     def get_system_prompt(self):
         return "Test prompt"
 
-    def _build_single_element(self, *a, **kw):
-        return {}
-
     def _build_system(self, *a, **kw):
         return {}
 
@@ -285,44 +282,6 @@ class TestValidateModificationSpec:
         }
         with pytest.raises(ValueError, match="All 2 modification entries"):
             handler.validate_modification_spec(spec)
-
-
-# =========================================================================
-# 22. extract_name_from_request
-# =========================================================================
-
-class TestExtractNameFromRequest:
-    def test_create_direct(self, handler):
-        """'create User' extracts 'User'."""
-        assert handler.extract_name_from_request("create User") == "User"
-
-    def test_add_with_article_and_classifier(self, handler):
-        """'add a class Order' -- 'a' is in skip list, so loop continues;
-        no other trigger word matches -> returns default."""
-        result = handler.extract_name_from_request("add a class Order")
-        # The method skips 'a' but doesn't look past the immediate next word
-        # when it's in the skip list; returns default.
-        assert isinstance(result, str)
-
-    def test_make_direct(self, handler):
-        """'make Product' extracts 'Product'."""
-        assert handler.extract_name_from_request("make Product") == "Product"
-
-    def test_generate_with_following_word(self, handler):
-        """'generate Employee record' -- next_word 'Employee' not in skip list,
-        i+2 exists, returns words[i+2].capitalize() = 'Record'."""
-        assert handler.extract_name_from_request("generate Employee record") == "Record"
-
-    def test_no_trigger_returns_default(self, handler):
-        """No trigger word -> returns 'New' (default)."""
-        assert handler.extract_name_from_request("please do something") == "New"
-
-    def test_custom_default(self, handler):
-        assert handler.extract_name_from_request("nothing here", default="Fallback") == "Fallback"
-
-    def test_new_keyword(self, handler):
-        """'new Item' extracts 'Item'."""
-        assert handler.extract_name_from_request("new Item") == "Item"
 
 
 # =========================================================================

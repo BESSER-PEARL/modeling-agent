@@ -11,8 +11,7 @@ Covers three fixes to complete-system generation:
    and class-bound cards spread across DISTINCT numeric fields.
 
 Plus a strict-outputs smoke test: the schema additions must not regress the
-OpenAI strict structured-output shape used by ``generate_single_element`` /
-``GUIModificationSpec`` (a typeless field there 400s EVERY GUI call).
+OpenAI strict structured-output shape of ``GUIModificationSpec`` (a typeless field there 400s EVERY GUI call).
 
 Pure-function style: handlers are built with ``__new__`` so no LLM client is
 touched (see tests/test_gui_modification.py for the established pattern).
@@ -30,7 +29,6 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _build_section_component,
 )
 from schemas.gui_diagram import (
-    SingleGUIElementSpec,
     GUIModificationSpec,
     GUISectionSpec,
     GUIStatItem,
@@ -152,7 +150,7 @@ def test_two_column_left_right_survive_schema_validation():
     )
     assert section.left is not None and section.left.type == "table"
     assert section.right is not None and section.right.type == "pie_chart"
-    # model_dump (what generate_single_element feeds the builder) keeps them.
+    # model_dump (what the section builder is fed) keeps them.
     dumped = section.model_dump()
     assert dumped["left"]["title"] == "Books"
     assert dumped["right"]["title"] == "By genre"
@@ -258,24 +256,7 @@ def test_schema_additions_stay_strict_output_compatible():
     strict structured output — a bad shape 400s EVERY GUI generate/modify."""
     strict = pytest.importorskip("openai.lib._pydantic")
     to_strict = strict.to_strict_json_schema
-    # Must not raise for either strict schema.
-    to_strict(SingleGUIElementSpec)
     to_strict(GUIModificationSpec)
-
-
-def test_single_element_spec_builds_with_two_column_and_stats():
-    spec = SingleGUIElementSpec.model_validate(
-        {
-            "pageName": "Home",
-            "section": {
-                "type": "two_column",
-                "left": {"type": "stats_grid", "stats": [{"label": "A", "value": "1"}]},
-                "right": {"type": "content", "title": "Hi"},
-            },
-        }
-    )
-    assert spec.section.left.stats[0].value == "1"
-    assert spec.section.right.type == "content"
 
 
 def test_modification_spec_builds_with_new_fields():

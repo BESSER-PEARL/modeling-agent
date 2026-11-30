@@ -271,17 +271,6 @@ class GUISectionSpec(BaseModel):
     )
 
 
-class SingleGUIElementSpec(BaseModel):
-    """Schema for a single GUI element (page with one section)."""
-    pageName: str = Field(
-        min_length=1,
-        description="Name of the page this element belongs to",
-    )
-    section: GUISectionSpec = Field(
-        description="The GUI section to add to the page",
-    )
-
-
 class GUIPageSpec(BaseModel):
     pageName: str = Field(
         min_length=1,

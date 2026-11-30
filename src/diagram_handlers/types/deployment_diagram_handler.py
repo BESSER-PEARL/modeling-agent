@@ -14,7 +14,6 @@ from typing import Any, Dict
 from ..core.architecture_handler import ArchitectureDiagramHandler
 from prompts import deployment_diagram as deployment_prompts
 from schemas import DeploymentModificationResponse, SystemDeploymentSpec
-from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -43,25 +42,6 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
 
     def _reasoning_prompt(self, request: str) -> str:
         return deployment_prompts.reasoning_prompt(request)
-
-    # ------------------------------------------------------------------
-    # Single element + fallbacks
-    # ------------------------------------------------------------------
-
-    _STARTER_DEFAULT_NAME = "Server"
-
-    def _starter_element(self, name: str) -> Dict[str, Any]:
-        return inject_complete_system(
-            {
-                "systemName": name,
-                "nodes": [{"id": "node1", "name": name, "stereotype": "node"}],
-                "artifacts": [],
-                "deployComponents": [],
-                "dependencies": [],
-            },
-            self.get_diagram_type(),
-            f"Created a starter **{name}** node. Describe the full deployment topology and I'll build it out!",
-        )
 
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         name = spec.get("systemName") or "deployment"

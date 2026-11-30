@@ -156,7 +156,7 @@ WebSocket message
 Every type must be registered in **all** of these places — a missed one is easy to introduce and easy to miss
 in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
 
-1. `src/schemas/<type>.py` — Pydantic schemas for structured output (single element, complete system,
+1. `src/schemas/<type>.py` — Pydantic schemas for structured output (complete system,
    modification actions with `Literal` names); re-export from `src/schemas/__init__.py`
 2. `src/diagram_handlers/types/<type>_diagram_handler.py` — the handler (see below), with its prompt text in
    `src/prompts/<type>.py`; replies built with `protocol.actions`. Add its cases to
@@ -196,14 +196,14 @@ tab, with phrasing that doesn't literally name the type, and keep those messages
 
 ## Diagram Handlers
 
-Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement four abstract
-methods: `get_diagram_type()` (the WME storage-bucket token), `get_system_prompt()` (design rules),
-`_build_single_element` and `_build_system` (primary path), and, for edits, `_build_modification` /
+Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement three abstract
+methods: `get_diagram_type()` (the WME storage-bucket token), `get_system_prompt()` (design rules) and
+`_build_system` (primary path), and, for edits, `_build_modification` /
 `generate_fallback_modification`. The public
-`generate_complete_system` / `generate_single_element` / `generate_modification` are **template methods** on the
+`generate_complete_system` / `generate_modification` are **template methods** on the
 base class: they run the `_prepare_*` hook (prompt building; a crash there propagates to `model_operations`' error
 reply, and a `ReplyNow` answers without the LLM), then the `_build_*` hook, and turn an `LLMPredictionError` into
-the handler's `_SYSTEM_FAILURE_MESSAGE` / `_SINGLE_FAILURE_MESSAGE` / `_MODIFY_FAILURE_MESSAGE` reply (with
+the handler's `_SYSTEM_FAILURE_MESSAGE` / `_MODIFY_FAILURE_MESSAGE` reply (with
 `_LLM_FAILURE_CODE` / `_MODIFY_FAILURE_CODE`) and any other exception into a `generation_error` reply that
 applies nothing; override the
 `_*_failure_reply` / `_*_crash_reply` hooks only when a handler answers differently. Every hook gets the entry
@@ -264,7 +264,7 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   `llmUsage` once it made an LLM call, stamped in `_send_to_session`.
 - **Every action name is `protocol.actions.Action`** (a `StrEnum`: equal to its string, serialized as it): never
   write an action literal (`tests/test_protocol_actions.py` fails on one outside `protocol/`). Build the repeated
-  envelopes with its builders (`assistant_message`, `inject_element`, `inject_complete_system`, `model_reply`,
+  envelopes with its builders (`assistant_message`, `inject_complete_system`, `model_reply`,
   `show_trace`);
   they keep the key order, and `tests/test_handler_envelopes.py` pins every handler's JSON byte for byte.
 

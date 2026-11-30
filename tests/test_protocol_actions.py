@@ -15,7 +15,6 @@ from protocol.actions import (
     Action,
     assistant_message,
     inject_complete_system,
-    inject_element,
     model_reply,
 )
 
@@ -56,15 +55,6 @@ def test_assistant_message_builder():
     _same_bytes(
         assistant_message("boom", isError=True),
         {"action": "assistant_message", "message": "boom", "isError": True},
-    )
-
-
-def test_inject_element_builder():
-    element = {"className": "Book", "position": {"x": 0, "y": 0}}
-    _same_bytes(
-        inject_element(element, "ClassDiagram", "Added **Book**."),
-        {"action": "inject_element", "element": element, "diagramType": "ClassDiagram",
-         "message": "Added **Book**."},
     )
 
 

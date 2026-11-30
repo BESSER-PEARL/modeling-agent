@@ -211,21 +211,14 @@ def test_a_wrapped_401_is_an_auth_error():
 
 _ENTRY_POINTS = [
     ("complete_system", lambda handler: handler.generate_complete_system(_BUILD, raw_request=_BUILD)),
-    ("single_element", lambda handler: handler.generate_single_element("add a thing")),
     ("modify", lambda handler: handler.generate_modification("rename it", {"elements": {}})),
 ]
 _BUILD = "a library system with books and members"
 
 
-# Their single element is a fixed starter: no model call, so nothing to reject.
-_NO_LLM_SINGLE_ELEMENT = {"BPMNDiagramHandler", "ComponentDiagramHandler", "DeploymentDiagramHandler"}
-
-
 @pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
 @pytest.mark.parametrize("entry", _ENTRY_POINTS, ids=[e[0] for e in _ENTRY_POINTS])
 def test_handlers_hand_a_rejected_key_up_instead_of_replying(rejected_key, handler_class, entry):
-    if entry[0] == "single_element" and handler_class.__name__ in _NO_LLM_SINGLE_ELEMENT:
-        pytest.skip("makes no model call")
     # Not "Please try again or rephrase", and no fallback starter diagram.
     with pytest.raises((anthropic.AuthenticationError, openai.AuthenticationError)):
         entry[1](handler_class(_server_llm()))

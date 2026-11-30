@@ -663,40 +663,6 @@ class BPMNDiagramHandler(BaseDiagramHandler):
                 changes["reflectionReviewerLaneId"] = lane_id
 
     # ------------------------------------------------------------------
-    # Single element + fallbacks (required by BaseDiagramHandler)
-    # ------------------------------------------------------------------
-
-    # v1 has no append-one-node BPMN path on the WME side: a single-element
-    # request becomes a one-task starter process (no LLM call).
-    def _prepare_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs,
-    ) -> str:
-        return self.extract_name_from_request(user_request, "Task")
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        return self._starter_process(prepared)
-
-    def _starter_process(self, name: str) -> Dict[str, Any]:
-        return inject_complete_system(
-            {
-                "systemName": name,
-                "nodes": [
-                    {"id": "start", "name": "Start", "type": "startEvent"},
-                    {"id": "task1", "name": name, "type": "task", "taskType": "default"},
-                    {"id": "end", "name": "End", "type": "endEvent"},
-                ],
-                "flows": [
-                    {"source": "start", "target": "task1", "name": ""},
-                    {"source": "task1", "target": "end", "name": ""},
-                ],
-            },
-            self.get_diagram_type(),
-            f"I created a starter process with a **{name}** task. Describe the full flow and I'll build it out!",
-        )
-
-    # ------------------------------------------------------------------
     # Message builder
     # ------------------------------------------------------------------
 

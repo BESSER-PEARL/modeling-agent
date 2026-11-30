@@ -155,25 +155,6 @@ def test_renamed_page_keeps_its_incoming_links():
     assert link["attributes"]["href"] == "/task-board"
 
 
-def test_single_element_is_wired():
-    from schemas.gui_diagram import SingleGUIElementSpec
-
-    handler = _handler()
-    handler.predict_structured = lambda *a, **k: SingleGUIElementSpec(
-        pageName="Tasks",
-        section={
-            "bind": {"kind": "table", "className": "Task", "title": "Open tasks"},
-            "html": "<section class='ds-section'><h2>Open tasks</h2><a href='#'>Home</a>"
-                    "<div class='ds-card'><!--WIDGET:table--></div></section>",
-        },
-    )
-    res = handler.generate_single_element("add a task table", class_metadata=TASK_METADATA)
-    nodes = _nodes(res["model"], "Tasks")
-    assert _by_text(nodes, "Home")["attributes"]["href"] == "/home"
-    for method_id in ("m-complete", "m-archive"):
-        assert len(_method_buttons(nodes, method_id)) == 1
-
-
 def test_modification_drops_a_stray_widget_marker():
     # A live hotel design saved before surplus markers were handled kept a
     # 'widget-slot' node, and it survives the editor round-trip.

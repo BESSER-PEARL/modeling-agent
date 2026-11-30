@@ -26,7 +26,7 @@ from llm import byok
 from protocol.adapters import parse_assistant_request
 from tests.conftest import FakeSession, make_session
 from tests.test_byok_rejected_key import (
-    ANTHROPIC_401, FAKE_KEY, _BUILD, _ENTRY_POINTS, _IMAGE, _NO_LLM_SINGLE_ELEMENT, _PLANTUML,
+    ANTHROPIC_401, FAKE_KEY, _BUILD, _ENTRY_POINTS, _IMAGE, _PLANTUML,
     _assert_key_rejected, _replies, _sdk_clients, _server_llm, _status_error,
 )
 
@@ -236,8 +236,6 @@ def test_an_unrelated_bad_request_on_the_users_key_does_not_blame_the_key(monkey
 @pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
 @pytest.mark.parametrize("entry", _ENTRY_POINTS, ids=[e[0] for e in _ENTRY_POINTS])
 def test_handlers_hand_a_limited_key_up_instead_of_replying(limited_key, handler_class, entry):
-    if entry[0] == "single_element" and handler_class.__name__ in _NO_LLM_SINGLE_ELEMENT:
-        pytest.skip("makes no model call")
     # Not "Please try again or rephrase", and no fallback starter diagram.
     with pytest.raises((openai.RateLimitError, anthropic.RateLimitError, anthropic.BadRequestError)):
         entry[1](handler_class(_server_llm()))
@@ -312,8 +310,6 @@ def test_a_limit_on_the_server_key_still_offers_the_users_own_key(monkeypatch):
 def test_handlers_hand_a_limited_server_key_up_instead_of_replying(handler_class, entry, error):
     """The shared key at its limit answered "Please try again or rephrase" in
     every handler but one, so users retried into the same limit."""
-    if entry[0] == "single_element" and handler_class.__name__ in _NO_LLM_SINGLE_ELEMENT:
-        pytest.skip("makes no model call")
     with pytest.raises(openai.RateLimitError):
         entry[1](handler_class(_server_llm(error)))
 

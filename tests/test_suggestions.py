@@ -51,26 +51,9 @@ class TestClassDiagramCompleteSytem:
         actions = get_suggested_actions("ClassDiagram", "complete_system", client_mode=client_mode)
         assert not any(a["label"].lower().startswith("generate") for a in actions)
 
-    @pytest.mark.parametrize("mode", ["single_element", "modify_model"])
-    def test_only_a_complete_class_diagram_offers_it(self, mode):
-        actions = get_suggested_actions("ClassDiagram", mode, client_mode="workspace")
+    def test_only_a_complete_class_diagram_offers_it(self):
+        actions = get_suggested_actions("ClassDiagram", "modify_model", client_mode="workspace")
         assert not any(a["label"] == "Generate the code" for a in actions)
-
-
-# ------------------------------------------------------------------
-# 2. ClassDiagram single_element returns different suggestions
-# ------------------------------------------------------------------
-
-class TestClassDiagramSingleElement:
-    def test_differs_from_complete_system(self):
-        complete = get_suggested_actions("ClassDiagram", "complete_system")
-        single = get_suggested_actions("ClassDiagram", "single_element")
-        assert single != complete
-
-    def test_returns_non_empty(self):
-        actions = get_suggested_actions("ClassDiagram", "single_element")
-        assert len(actions) > 0
-        _assert_valid_actions(actions)
 
 
 # ------------------------------------------------------------------
@@ -309,7 +292,6 @@ class TestFormatSuggestionsEmpty:
 class TestSuggestionStructure:
     @pytest.mark.parametrize("diagram_type,mode", [
         ("ClassDiagram", "complete_system"),
-        ("ClassDiagram", "single_element"),
         ("ClassDiagram", "modify_model"),
         ("StateMachineDiagram", "complete_system"),
         ("GUINoCodeDiagram", "complete_system"),
@@ -329,7 +311,6 @@ class TestSuggestionStructure:
 class TestSuggestionLimit:
     @pytest.mark.parametrize("diagram_type,mode", [
         ("ClassDiagram", "complete_system"),
-        ("ClassDiagram", "single_element"),
         ("ClassDiagram", "modify_model"),
         ("StateMachineDiagram", "complete_system"),
         ("GUINoCodeDiagram", "complete_system"),
@@ -371,7 +352,7 @@ _ALL_TYPES = ["ClassDiagram", "StateMachineDiagram", "GUINoCodeDiagram", "AgentD
 
 class TestEveryChipActs:
     @pytest.mark.parametrize("diagram_type", _ALL_TYPES)
-    @pytest.mark.parametrize("mode", ["complete_system", "single_element", "modify_model", "generation"])
+    @pytest.mark.parametrize("mode", ["complete_system", "modify_model", "generation"])
     @pytest.mark.parametrize("available", [None, ["ClassDiagram"]])
     def test_no_chip_sends_an_empty_message(self, diagram_type, mode, available):
         """The editor drops an empty message, so 'Make another change', 'Modify the

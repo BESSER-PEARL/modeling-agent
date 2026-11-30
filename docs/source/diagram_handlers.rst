@@ -58,10 +58,8 @@ Abstract Methods (must override)
      - Return the diagram type string (e.g., ``"ClassDiagram"``)
    * - ``get_system_prompt() -> str``
      - Return the LLM system prompt for this handler
-   * - ``_build_single_element(request, model, *, prepared, **kw) -> dict``
-     - LLM call, repair, layout and reply envelope for one element
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
-     - The same for a complete diagram
+     - LLM call, repair, layout and reply envelope for a complete diagram
 
 Template Methods
 ~~~~~~~~~~~~~~~~
@@ -89,11 +87,6 @@ takes the entry point's arguments.
      - LLM failure: ``_system_failure_reply`` (``_SYSTEM_FAILURE_MESSAGE``,
        ``_LLM_FAILURE_CODE``); other exception: ``_system_crash_reply``
        (``_SYSTEM_CRASH_MESSAGE``, ``generation_error``; nothing is applied)
-   * - ``generate_single_element(request, model, **kw)``
-     - ``_prepare_single_element``, ``_build_single_element``
-     - LLM failure: ``_single_failure_reply`` (``_SINGLE_FAILURE_MESSAGE``,
-       ``_LLM_FAILURE_CODE``); other exception: ``_single_crash_reply``
-       (``_SINGLE_CRASH_MESSAGE``, ``generation_error``; nothing is applied)
    * - ``generate_modification(request, model, **kw)``
      - ``_prepare_modification``, ``_build_modification``
      - LLM failure: ``_modification_failure_reply`` (``_MODIFY_FAILURE_MESSAGE``,
@@ -145,8 +138,6 @@ Shared Concrete Methods
      - Re-prompt the model with the validation error and re-parse
    * - ``repair_json_response()`` / ``parse_and_validate_with_repair()``
      - Last-resort JSON repair via LLM
-   * - ``apply_single_layout()``
-     - Layout positioning for single elements
    * - ``apply_system_layout()``
      - Layout positioning for complete systems
    * - ``_error_response()``
@@ -852,9 +843,9 @@ Class diagrams get a dedicated layered layout rather than a plain grid:
 ``layout_class_system()`` runs a Sugiyama pipeline (build graph → remove
 cycles → assign layers → minimize crossings → assign coordinates) so
 inheritance and association structure is legible. Per-type entry points
-exist for each handler — ``layout_class_single`` / ``_system``,
-``layout_object_*``, ``layout_state_*``, ``layout_agent_*``,
-``layout_user_*`` — dispatched by the public ``apply_layout()``.
+exist for each handler — ``layout_class_system``, ``layout_object_system``,
+``layout_state_system``, ``layout_agent_system``, ``layout_user_system`` —
+dispatched by the public ``apply_layout()``.
 
 DiagramHandlerFactory
 ---------------------
@@ -909,13 +900,12 @@ one produces a stale-list bug that manual testing tends not to catch, because
 testing from inside the new diagram's own tab never exercises routing or
 discoverability.
 
-1. **Schemas** — add ``src/schemas/<type>.py`` (single-element spec,
-   complete-system spec, modification actions) and export them from
+1. **Schemas** — add ``src/schemas/<type>.py`` (complete-system spec,
+   modification actions) and export them from
    ``src/schemas/__init__.py``.
 2. **Handler** — add ``src/diagram_handlers/types/<type>_diagram_handler.py``
-   extending ``BaseDiagramHandler`` and implementing the 4 abstract methods:
-   ``get_diagram_type``, ``get_system_prompt``, ``_build_single_element`` and
-   ``_build_system``, with the ``_prepare_*`` hooks for the work
+   extending ``BaseDiagramHandler`` and implementing the 3 abstract methods:
+   ``get_diagram_type``, ``get_system_prompt`` and ``_build_system``, with the ``_prepare_*`` hooks for the work
    before the LLM call. Implement ``_build_modification`` and
    ``generate_fallback_modification`` for edits, and set the failure texts
    (``_SYSTEM_FAILURE_MESSAGE`` …, see `Template Methods`_). Build replies with

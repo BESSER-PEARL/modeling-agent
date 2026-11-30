@@ -26,7 +26,7 @@ from common.errors import ErrorCode, non_recoverable_cause, partial_result_reaso
 from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
-from schemas import SingleClassSpec, SystemClassSpec, ClassModificationResponse
+from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import RecoveredEnumerationsSpec
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
@@ -35,7 +35,7 @@ from schemas.compact_class_diagram import (
 )
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
-from protocol.actions import Action, assistant_message, inject_complete_system, inject_element
+from protocol.actions import Action, assistant_message, inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,6 @@ _VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 class ClassDiagramHandler(BaseDiagramHandler):
     """Handler for Class Diagram generation"""
 
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that class. Please try again or rephrase your request."
     _LLM_FAILURE_CODE = "llm_failure"
     _MODIFY_FAILURE_CODE = "llm_failure"
 
@@ -98,34 +97,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def get_system_prompt(self) -> str:
         return class_prompts.SYSTEM_PROMPT
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
-        return self.get_system_prompt(), f"Create a class specification for: {user_request}"
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate a single class element with structured outputs and deterministic positioning."""
-
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt,
-            SingleClassSpec,
-            system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        simple_spec = parsed.model_dump()
-        self._strip_surrogate_ids([simple_spec], kwargs.get("raw_request") or user_request)
-
-        # Remove any position the LLM might have hallucinated, then apply layout engine
-        simple_spec.pop("position", None)
-        self.apply_single_layout(simple_spec, existing_model)
-
-        message = self._build_single_element_message(simple_spec)
-
-        return inject_element(simple_spec, self.get_diagram_type(), message)
 
     def _get_system_generation_prompt(self) -> str:
         """Return the system prompt for complete class diagram generation."""
@@ -392,12 +363,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return super()._system_failure_reply(exc, user_request, existing_model, **kwargs)
         return self._incremental_system_fallback(
             user_request, existing_model, raw_request=kwargs.get("raw_request"), failure=exc,
-        )
-
-    def _single_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
-        return self._error_response(
-            "I had trouble generating that class. Could you try rephrasing?",
-            code="generation_error",
         )
 
     # ------------------------------------------------------------------
@@ -2637,22 +2602,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
-
-    def _build_single_element_message(self, spec: Dict[str, Any]) -> str:
-        """Build a descriptive message for a single class creation."""
-        name = spec.get("className", "Class")
-        attrs = spec.get("attributes", [])
-        methods = spec.get("methods", [])
-        attr_names = [a.get("name", "") for a in attrs[:5]]
-        parts = [f"Added **{name}**"]
-        if attr_names:
-            parts.append(f" — it keeps track of {', '.join(f'`{n}`' for n in attr_names)}")
-            if len(attrs) > 5:
-                parts.append(f" (+{len(attrs) - 5} more)")
-        if methods:
-            parts.append(f" and can do {len(methods)} thing(s)")
-        parts.append(". Want to add more details or connect it to something else?")
-        return "".join(parts)
 
     def _build_system_message(
         self, spec: Dict[str, Any], relaxations: Sequence[Dict[str, Any]] = (),

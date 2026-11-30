@@ -18,8 +18,8 @@ the new diagram's own tab never exercises routing or discoverability, because
 ``context.activeDiagramType`` already gives the answer away. Test from a
 *different* tab, with phrasing that does not literally name the type.
 
-0. **Create the schemas** in ``src/schemas/<type>.py`` (single-element spec,
-   complete-system spec, modification actions with ``Literal`` action names)
+0. **Create the schemas** in ``src/schemas/<type>.py`` (complete-system spec,
+   modification actions with ``Literal`` action names)
    and re-export them from ``src/schemas/__init__.py``.
 
 1. **Create the handler** in ``src/diagram_handlers/types/``, with its prompt
@@ -41,7 +41,6 @@ the new diagram's own tab never exercises routing or discoverability, because
           # propagates), the _build_* hooks call the LLM, and their failures
           # become replies. Build replies with protocol.actions.
           def _prepare_system(self, user_request: str, existing_model=None, **kwargs): ...
-          def _build_single_element(self, user_request: str, existing_model=None, *, prepared=None, **kwargs) -> dict: ...
           def _build_system(self, user_request: str, existing_model=None, *, prepared=None, **kwargs) -> dict: ...
           def _build_modification(self, user_request: str, current_model=None, *, prepared=None, **kwargs) -> dict: ...
           def generate_fallback_modification(self, request: str) -> dict: ...

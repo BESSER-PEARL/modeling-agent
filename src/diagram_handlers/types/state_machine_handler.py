@@ -14,12 +14,12 @@ from typing import Dict, Any, Optional, Tuple
 from ..core.base_handler import (
     BaseDiagramHandler,
 )
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
+from llm.model_config import MODEL_GENERATION_LARGE, MODEL_REASONING
 from prompts import state_machine as state_machine_prompts
-from schemas import SingleStateSpec as SingleStateSchema, SystemStateMachineSpec, StateMachineModificationResponse
+from schemas import SystemStateMachineSpec, StateMachineModificationResponse
 from utilities.model_context import detailed_model_summary
 from common.errors import ErrorCode
-from protocol.actions import inject_complete_system, inject_element
+from protocol.actions import inject_complete_system
 
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,6 @@ class StateMachineHandler(BaseDiagramHandler):
     """Handler for State Machine Diagram generation"""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that state machine. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that state. Please try again or rephrase your request."
     _LLM_FAILURE_CODE = "llm_failure"
 
     def get_diagram_type(self) -> str:
@@ -37,35 +36,6 @@ class StateMachineHandler(BaseDiagramHandler):
 
     def get_system_prompt(self) -> str:
         return state_machine_prompts.SYSTEM_PROMPT
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
-        return self.get_system_prompt(), f"Create a state specification for: {user_request}"
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate a single state with structured outputs and deterministic positioning."""
-
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt,
-            SingleStateSchema,
-            system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        state_spec = parsed.model_dump()
-
-        # Remove any hallucinated position and apply deterministic layout
-        state_spec.pop("position", None)
-        self.apply_single_layout(state_spec, existing_model)
-
-        return inject_element(
-            state_spec,
-            "StateMachineDiagram",
-            self._build_single_state_message(state_spec),
-        )
 
     def _get_system_generation_prompt(self) -> str:
         """Return the enhanced system prompt for complete state machine generation."""
@@ -232,17 +202,6 @@ class StateMachineHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
-
-    def _build_single_state_message(self, spec: Dict[str, Any]) -> str:
-        """Build a descriptive message for a single state creation."""
-        name = spec.get("stateName", "State")
-        state_type = spec.get("stateType", "regular")
-        entry = spec.get("entryAction", "")
-        msg = f"Created a **{name}** state (type: {state_type})"
-        if entry:
-            msg += f" with entry action: *{entry}*"
-        msg += ". You can ask me to add transitions, guards, or more states!"
-        return msg
 
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         """Build a descriptive message for a complete state machine."""

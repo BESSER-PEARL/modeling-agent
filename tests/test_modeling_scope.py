@@ -181,7 +181,7 @@ _DIAGRAM_TYPES = [
     "ObjectDiagram", "QuantumCircuitDiagram", "BPMN", "UserDiagram",
     "ComponentDiagram", "DeploymentDiagram", "UnknownDiagram",
 ]
-_MODES = ["complete_system", "single_element", "modify_model"]
+_MODES = ["complete_system", "modify_model"]
 
 
 @pytest.mark.parametrize("diagram_type", _DIAGRAM_TYPES)

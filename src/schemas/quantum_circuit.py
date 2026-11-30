@@ -41,13 +41,6 @@ class QuantumOperationSpec(BaseModel):
     )
 
 
-class SingleQuantumGateSpec(BaseModel):
-    """Schema for a single quantum gate operation."""
-    operation: QuantumOperationSpec = Field(
-        description="The quantum gate operation to perform",
-    )
-
-
 class SystemQuantumCircuitSpec(BaseModel):
     """Schema for a complete quantum circuit system."""
     qubitCount: int = Field(

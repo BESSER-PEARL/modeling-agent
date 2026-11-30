@@ -38,7 +38,6 @@ from prompts import gui as gui_prompts
 from schemas import (
     AuthoredSystemGUISpec,
     GUIModificationBatchSpec,
-    SingleGUIElementSpec,
 )
 from utilities.class_metadata import format_class_metadata_for_prompt
 from protocol.actions import Action, model_reply
@@ -3696,7 +3695,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     """Handler for GUI no-code diagram generation."""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that GUI. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that GUI element. Please try again or rephrase your request."
 
     def get_diagram_type(self) -> str:
         return "GUINoCodeDiagram"
@@ -3834,44 +3832,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             )
         msg += " Want me to add more screens or change the layout?"
         return msg
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> str:
-        class_metadata: Optional[List[Dict[str, Any]]] = kwargs.get("class_metadata")
-        class_info = ""
-        if class_metadata:
-            class_info = format_class_metadata_for_prompt(class_metadata)
-        return self.get_system_prompt(class_info=class_info)
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        class_metadata: Optional[List[Dict[str, Any]]] = kwargs.get("class_metadata")
-        prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            f"User Request: {user_request}",
-            SingleGUIElementSpec,
-            system_prompt=prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        spec = parsed.model_dump()
-
-        page_name = _sanitize_page_name(spec.get("pageName"), fallback="Home")
-        section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else {}
-        if _has_unusable_filter(section_spec.get("bind"), class_metadata):
-            return self._error_response(_UNUSABLE_FILTER_MESSAGE)
-        section_component = _build_section_component(section_spec, class_metadata)
-
-        model = _default_gui_model()
-        model = self._append_section(model, page_name, section_component)
-        self._wire_model_safely(model, class_metadata)
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            f"Added a new UI section to the **{page_name}** page.",
-        )
 
     def _structured_max_tokens(self, response_schema) -> int:
         # Multi-page authored GUIs (and batches carrying authored HTML) need

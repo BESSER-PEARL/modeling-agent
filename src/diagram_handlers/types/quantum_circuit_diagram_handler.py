@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..core.base_handler import BaseDiagramHandler
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import quantum_circuit as quantum_prompts
-from schemas import SingleQuantumGateSpec, SystemQuantumCircuitSpec, QuantumModificationSpec
+from schemas import SystemQuantumCircuitSpec, QuantumModificationSpec
 from utilities.model_context import detailed_model_summary
 from protocol.actions import Action, model_reply
 
@@ -348,7 +348,6 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
     """Handler for Quantum circuit diagram generation."""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that quantum circuit. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that quantum gate. Please try again or rephrase your request."
     _MODIFY_FAILURE_MESSAGE = "I couldn't process that circuit modification. Please try again or rephrase your request."
 
     def get_diagram_type(self) -> str:
@@ -417,41 +416,6 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         normalized["classicalBitCount"] = max(existing_cbits, len(measured_rows))
         normalized["gateMetadata"] = gate_metadata
         return normalized
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> str:
-        return self.get_system_prompt()
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_request, SingleQuantumGateSpec, system_prompt=prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        spec = parsed.model_dump()
-
-        operation = spec.get("operation")
-        model = self._apply_operations(_default_quantum_model(), [operation], append=False)
-
-        gate_name = _normalize_gate_name(operation.get("gate", "H"))
-        row = operation.get("row", 0)
-        gate_desc = gate_name
-        if gate_name in {"CNOT", "CZ", "CY"}:
-            ctrl = operation.get("controlRow", 0)
-            tgt = operation.get("targetRow", 1)
-            gate_desc = f"{gate_name} (control=q{ctrl}, target=q{tgt})"
-        else:
-            gate_desc = f"{gate_name} on q{row}"
-
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            f"Added **{gate_desc}** to the circuit. Ask me to add more gates or build a complete algorithm!",
-        )
 
     _ALGORITHM_KEYWORDS = {
         "bell": ["bell state", "bell pair", "entangle two", "entangled pair"],

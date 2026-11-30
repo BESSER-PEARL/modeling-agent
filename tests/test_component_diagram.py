@@ -26,14 +26,6 @@ def test_component_modification_target_fields():
     assert t.elementName is None
 
 
-def test_component_single_element_envelope():
-    from diagram_handlers.types.component_diagram_handler import ComponentDiagramHandler
-    r = ComponentDiagramHandler(None).generate_single_element("OrderService")
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "ComponentDiagram"
-    assert r["systemSpec"]["components"][0]["stereotype"] == "solution"
-
-
 # ---------------------------------------------------------------------------
 # Model summary
 # ---------------------------------------------------------------------------

@@ -196,17 +196,12 @@ class BaseDiagramHandler(ABC):
 
     #: Reply when the LLM call of ``generate_complete_system`` fails.
     _SYSTEM_FAILURE_MESSAGE: str = "I couldn't generate that diagram. Please try again or rephrase your request."
-    #: Reply when the LLM call of ``generate_single_element`` fails.
-    _SINGLE_FAILURE_MESSAGE: str = "I couldn't generate that element. Please try again or rephrase your request."
     #: ``errorCode`` of those replies; None keeps ``_error_response``'s default.
     _LLM_FAILURE_CODE: Optional[str] = None
-    #: Reply when ``_build_system`` / ``_build_single_element`` crashes; nothing is applied.
+    #: Reply when ``_build_system`` crashes; nothing is applied.
     _SYSTEM_CRASH_MESSAGE: str = (
         "Something went wrong while building that diagram, so your current diagram is unchanged. "
         "Please try again."
-    )
-    _SINGLE_CRASH_MESSAGE: str = (
-        "Something went wrong while building that element, so your diagram is unchanged. Please try again."
     )
 
     def generate_complete_system(
@@ -250,47 +245,6 @@ class BaseDiagramHandler(ABC):
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
         return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
-
-    def generate_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate one element (template method around ``_build_single_element``)."""
-        tag = self.get_diagram_type()
-        prepared = self._prepare_single_element(user_request, existing_model, **kwargs)
-        if isinstance(prepared, ReplyNow):
-            return prepared.reply
-        try:
-            return self._build_single_element(user_request, existing_model, prepared=prepared, **kwargs)
-        except LLMPredictionError as exc:
-            _raise_if_provider_fault(exc)
-            logger.error(f"[{tag}] generate_single_element LLM FAILED: {exc}")
-            return self._single_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
-        except Exception as exc:
-            _raise_if_provider_fault(exc)
-            logger.error(f"[{tag}] generate_single_element FAILED: {exc}", exc_info=True)
-            return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
-
-    def _prepare_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Any:
-        """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
-        return None
-
-    @abstractmethod
-    def _build_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
-    ) -> Dict[str, Any]:
-        """LLM → repair → layout → reply envelope for one element."""
-
-    def _single_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
-        return self._error_response(self._SINGLE_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
-
-    def _single_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
-        return self._error_response(self._SINGLE_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def _error_response(
         self,
@@ -965,19 +919,11 @@ class BaseDiagramHandler(ABC):
     # Layout helpers – deterministic positioning after LLM generation
     # ------------------------------------------------------------------
 
-    def apply_single_layout(
-        self, spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """Apply the deterministic layout engine to a single-element spec."""
-        return apply_layout(spec, self.get_diagram_type(), mode="single",
-                            existing_model=existing_model)
-
     def apply_system_layout(
         self, system_spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Apply the deterministic layout engine to a complete-system spec."""
-        return apply_layout(system_spec, self.get_diagram_type(), mode="system",
-                            existing_model=existing_model)
+        return apply_layout(system_spec, self.get_diagram_type(), existing_model=existing_model)
 
     # ------------------------------------------------------------------
     # LLM call with retry
@@ -1094,11 +1040,9 @@ class BaseDiagramHandler(ABC):
     # Structured output via OpenAI .parse() — eliminates JSON repair
     # ------------------------------------------------------------------
 
-    # Schema names that produce small outputs (single element or modification).
+    # Schema names that produce small outputs (modifications).
     # These get a lower max_completion_tokens to speed up the API call.
     _SMALL_OUTPUT_SCHEMAS = {
-        "SingleClassSpec", "SingleObjectSpec", "SingleStateSpec",
-        "SingleGUIElementSpec", "SingleQuantumGateSpec", "AgentSingleElementSpec",
         "ObjectModificationResponse",
         "StateMachineModificationResponse", "GUIModificationSpec",
         "QuantumModificationSpec", "AgentModificationResponse",
@@ -1584,19 +1528,6 @@ class BaseDiagramHandler(ABC):
             raise ValueError("; ".join(inner_errors))
 
         return spec
-
-    def extract_name_from_request(self, request: str, default: str = "New") -> str:
-        """Extract a name from user request"""
-        words = request.split()
-        for i, word in enumerate(words):
-            if word.lower() in ['create', 'add', 'make', 'new', 'generate']:
-                if i + 1 < len(words):
-                    next_word = words[i + 1]
-                    if next_word.lower() not in ['a', 'an', 'the', 'class', 'object', 'state', 'agent']:
-                        if i + 2 < len(words):
-                            return words[i + 2].capitalize()
-                        return next_word.capitalize()
-        return default
 
     # ------------------------------------------------------------------
     # Two-pass generation (design reasoning → structured JSON)

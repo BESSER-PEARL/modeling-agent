@@ -55,7 +55,6 @@ def test_normalize_state_spec_wraps_code_replies():
             "stateName": "logState",
             "replies": [{"text": "print(session.event.message)", "replyType": "code"}],
         },
-        "add a function that logs the message",
     )
     reply = spec["replies"][0]
     assert reply["replyType"] == "code"
@@ -68,7 +67,6 @@ def test_normalize_state_spec_leaves_text_replies_unwrapped():
     handler = AgentDiagramHandler(None)
     spec = handler._normalize_state_spec(
         {"stateName": "greet", "replies": [{"text": "Hello!", "replyType": "text"}]},
-        "add a greeting",
     )
     assert spec["replies"][0]["text"] == "Hello!"
 
@@ -226,9 +224,9 @@ def test_normalize_transition_keeps_custom_condition_code():
 def test_normalize_intent_keeps_intent_description():
     h = _handler()
     intent = h._normalize_intent_spec(
-        {"intentName": "Greet", "intentDescription": "User says hi", "trainingPhrases": ["hi"]}, "")
+        {"intentName": "Greet", "intentDescription": "User says hi", "trainingPhrases": ["hi"]})
     assert intent["intentDescription"] == "User says hi"
-    no_desc = h._normalize_intent_spec({"intentName": "Greet", "trainingPhrases": ["hi"]}, "")
+    no_desc = h._normalize_intent_spec({"intentName": "Greet", "trainingPhrases": ["hi"]})
     assert "intentDescription" not in no_desc
 
 
@@ -244,7 +242,6 @@ def test_normalize_system_spec_keeps_named_components():
             "workspaces": [{"name": "ws", "path": "/data"}],
             "guis": [{"gui_id": "orderForm"}, {"gui_id": ""}],
         },
-        "build a shop agent",
     )
     assert [c["name"] for c in spec["llms"]] == ["gpt"]  # unnamed dropped
     assert spec["ragElements"][0]["name"] == "faq"
@@ -324,20 +321,6 @@ def test_layout_old_format_still_places_intents_above_states():
     assert all("position" in i for i in spec["intents"])
     max_intent_y = max(i["position"]["y"] for i in spec["intents"])
     assert min(s["position"]["y"] for s in spec["states"]) > max_intent_y
-
-
-def test_layout_single_intent_new_vs_old_format():
-    from diagram_handlers.core.layout_engine import layout_agent_single
-    new_spec = layout_agent_single({"type": "intent", "intentName": "Greet", "position": {"x": 1, "y": 1}},
-                                   {"elements": {}, "components": {}})
-    assert "position" not in new_spec
-    old_spec = layout_agent_single(
-        {"type": "intent", "intentName": "Greet"},
-        {"elements": {"i0": {"type": "AgentIntent", "name": "X", "bounds": {"x": 0, "y": 0, "width": 10, "height": 10}}}},
-    )
-    assert "position" in old_spec
-    state_spec = layout_agent_single({"type": "state", "stateName": "s"}, None)
-    assert "position" in state_spec
 
 
 def test_modify_prompt_documents_transition_target_fields():

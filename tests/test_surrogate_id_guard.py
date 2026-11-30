@@ -14,7 +14,6 @@ import pytest
 import diagram_handlers.types.class_diagram_handler as handler_mod
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from prompts import class_diagram as class_prompts
-from schemas import SingleClassSpec
 from schemas.compact_class_diagram import (
     CompactClassSpec,
     CompactRelationshipSpec,
@@ -163,15 +162,6 @@ class TestGeneratedSystem:
 
         assert _names(result["systemSpec"]["classes"], "Book") == ["id", "isbn", "title"]
         assert "does not have" not in result["message"]
-
-
-def test_single_class_carries_no_id(handler, monkeypatch):
-    monkeypatch.setattr(handler, "predict_structured", lambda *a, **k: SingleClassSpec(
-        className="Product",
-        attributes=[{"name": "id", "type": "str"}, {"name": "price", "type": "float"}],
-    ))
-    result = handler.generate_single_element("create a Product class")
-    assert [a["name"] for a in result["element"]["attributes"]] == ["price"]
 
 
 class TestAddClassModification:

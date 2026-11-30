@@ -20,7 +20,7 @@ import re
 from collections import defaultdict, deque
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..core.base_handler import BaseDiagramHandler, ReplyNow
+from ..core.base_handler import BaseDiagramHandler
 from prompts import user_profile as user_profile_prompts
 from schemas import (
     SystemUserProfileSpec,
@@ -652,14 +652,6 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # metamodel links, so even a "single" request produces a complete,
     # structured profile rather than an isolated box: the complete-system
     # flow answers it, failure replies included.
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                **kwargs) -> ReplyNow:
-        return ReplyNow(self.generate_complete_system(user_request, existing_model, **kwargs))
-
-    def _build_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                              *, prepared=None, **kwargs) -> Dict[str, Any]:
-        raise AssertionError("unreachable: _prepare_single_element always replies")
-
     def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None,
                         **kwargs) -> tuple:
         """``(elements, classes, class_relationships, system_prompt, user_prompt)``."""
@@ -724,24 +716,6 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
     # Message builders
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _attr_preview(attr: Dict[str, Any]) -> str:
-        op = attr.get("operator", "==")
-        display = "=" if op == "==" else op
-        return f'`{attr.get("name", "")} {display} {attr.get("value", "")}`'
-
-    def _build_single_message(self, spec: Dict[str, Any]) -> str:
-        cls = spec.get("className", "Profile")
-        attrs = spec.get("attributes", [])
-        msg = f"Created a **{cls}** profile box"
-        if attrs:
-            preview = [self._attr_preview(a) for a in attrs[:4]]
-            msg += f" with criteria: {', '.join(preview)}"
-            if len(attrs) > 4:
-                msg += f" (+{len(attrs) - 4} more)"
-        msg += ". You can ask me to add more boxes or refine the criteria!"
-        return msg
 
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         system_name = spec.get("systemName", "UserProfile")

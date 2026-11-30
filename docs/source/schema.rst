@@ -851,8 +851,6 @@ StateMachine Schemas
 
    * - Schema
      - Purpose
-   * - ``SingleStateSpec``
-     - One state (``stateName`` max 30 chars)
    * - ``SystemStateMachineSpec``
      - Complete state machine (states + transitions + codeBlocks)
    * - ``StateMachineModification``
@@ -915,9 +913,6 @@ AgentDiagram Schemas
    * - ``AgentLLMSpec``, ``AgentRagSpec``, ``AgentToolSpec``,
        ``AgentSkillSpec``, ``AgentWorkspaceSpec``, ``AgentGUISpec``
      - Component specs (fields listed in :doc:`diagram_handlers`)
-   * - ``AgentSingleElementSpec``
-     - One element: ``type`` is ``state``, ``intent``, or ``initial``, with the
-       matching state / intent fields
    * - ``AgentTransitionSpec``
      - ``source``, ``target``, ``condition``
        (``Literal["when_intent_matched", "when_no_intent_matched", "auto"]``),
@@ -954,8 +949,7 @@ GUINoCode & QuantumCircuit Schemas
 **Location:** ``src/schemas/gui_diagram.py``, ``src/schemas/quantum_circuit.py``
 
 Quantum circuits define ``SystemQuantumCircuitSpec`` over
-``QuantumOperationSpec`` entries, with ``SingleQuantumGateSpec`` for a single
-gate and ``QuantumModificationSpec`` for edits.
+``QuantumOperationSpec`` entries, with ``QuantumModificationSpec`` for edits.
 
 The GUI schemas come in two families:
 

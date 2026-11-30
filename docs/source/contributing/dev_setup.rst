@@ -150,4 +150,4 @@ Key Module Responsibilities
        cross-validation logic.
    * - ``src/diagram_handlers/``
      - One handler per diagram type. Each handler knows how to generate
-       single elements, complete systems, and fallback responses for its type.
+       complete systems, apply modifications, and answer a failed edit for its type.

@@ -970,7 +970,7 @@ def _validate_agent_diagram_spec(
         "intents": validated_intents,
         "states": validated_states,
         "transitions": [t for t in transitions if isinstance(t, dict)],
-    }, filename)
+    })
     intents, states, transitions = (
         system_spec["intents"], system_spec["states"], system_spec["transitions"],
     )

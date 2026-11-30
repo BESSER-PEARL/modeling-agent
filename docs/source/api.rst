@@ -276,29 +276,29 @@ Diagram Handlers
 ``src/diagram_handlers/core/base_handler.py``
   Abstract base handler with shared infrastructure:
 
-  - ``BaseDiagramHandler`` (abstract class; 6 abstract methods)
+  - ``BaseDiagramHandler`` (abstract class; 3 abstract methods)
   - ``predict_with_retry(prompt, max_retries=1, *, model=None, ...)``
   - ``predict_structured(prompt, response_schema, *, system_prompt, temperature, model)``
   - ``predict_two_pass_structured(user_request, system_prompt, reasoning_prompt, response_schema, ...)``
   - ``predict_two_pass(...)``
-  - ``generate_complete_system`` / ``generate_single_element`` /
-    ``generate_modification`` — template methods over the ``_prepare_*`` and
-    ``_build_system`` / ``_build_single_element`` / ``_build_modification`` hooks
+  - ``generate_complete_system`` / ``generate_modification`` — template
+    methods over the ``_prepare_*`` and ``_build_system`` /
+    ``_build_modification`` hooks
   - ``self_correct(...)`` / ``parse_validate_or_correct(...)``
   - ``repair_json_response(malformed_json, schema_hint)`` /
     ``parse_and_validate_with_repair(...)``
-  - ``apply_single_layout(...)`` / ``apply_system_layout(...)``
+  - ``apply_system_layout(...)``
   - ``LLMPredictionError``, ``validate_spec``
 
 ``src/diagram_handlers/core/layout_engine.py``
   Deterministic canvas layout. Public entry point plus per-type layouts:
 
-  - ``apply_layout(...)`` — dispatches by diagram type and mode
-  - ``layout_class_single`` / ``layout_class_system`` (Sugiyama layered layout)
-  - ``layout_object_single`` / ``layout_object_system``
-  - ``layout_state_single`` / ``layout_state_system``
-  - ``layout_agent_single`` / ``layout_agent_system``
-  - ``layout_user_single`` / ``layout_user_system``
+  - ``apply_layout(...)`` — dispatches by diagram type
+  - ``layout_class_system`` (Sugiyama layered layout)
+  - ``layout_object_system``
+  - ``layout_state_system``
+  - ``layout_agent_system``
+  - ``layout_user_system``
   - ``estimate_class_size`` / ``estimate_object_size`` / ``estimate_state_size`` /
     ``estimate_agent_element_size``
   - ``extract_occupied_rects(...)``
@@ -512,7 +512,7 @@ Protocol Layer
   The wire action names and the repeated envelopes:
 
   - ``Action`` — ``StrEnum`` of every inbound and outbound ``action``
-  - ``assistant_message(message, **fields)``, ``inject_element(...)``,
+  - ``assistant_message(message, **fields)``,
     ``inject_complete_system(...)``, ``model_reply(action, ...)``
 
 ``src/protocol/message_limits.py``

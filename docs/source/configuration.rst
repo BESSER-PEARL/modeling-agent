@@ -511,7 +511,7 @@ Output caps, reasoning effort and the two-pass gate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - **Output caps** (``src/common/agent_config.py``): ``LLM_MAX_TOKENS_LARGE`` 8192 for
-  complete-system schemas, ``LLM_MAX_TOKENS_SMALL`` 2048 for single-element and
+  complete-system schemas, ``LLM_MAX_TOKENS_SMALL`` 2048 for
   modification schemas, ``LLM_MAX_TOKENS_TEXT`` 4096 for free text, and
   ``GUI_COMPLETE_SYSTEM_MAX_TOKENS`` 16384 for multi-page GUI output. The
   classifier gets 800 tokens on a non-reasoning model and 4000 on a reasoning

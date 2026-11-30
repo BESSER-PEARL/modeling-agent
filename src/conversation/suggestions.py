@@ -48,12 +48,6 @@ _CLASS_DIAGRAM_COMPLETE = [
     _REVIEW_MODEL,
 ]
 
-_CLASS_DIAGRAM_SINGLE = [
-    ("Add another class", "create another class"),
-    ("Add a relationship", "add a relationship between classes"),
-    ("Describe my diagram", "describe my diagram"),
-]
-
 _CLASS_DIAGRAM_MODIFY = [
     ("Describe my diagram", "describe my diagram"),
     _REVIEW_MODEL,
@@ -290,8 +284,6 @@ def _suggestions_for_class_diagram(
     operation_mode: str,
     available_diagrams: Optional[List[str]],
 ) -> List[Dict[str, str]]:
-    if operation_mode == "single_element":
-        return _build_actions(_CLASS_DIAGRAM_SINGLE)
     if operation_mode == "modify_model":
         return _build_actions(_CLASS_DIAGRAM_MODIFY)
     # complete_system or other

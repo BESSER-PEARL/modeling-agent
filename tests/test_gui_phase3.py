@@ -34,7 +34,6 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _section_has_heading,
 )
 from schemas.gui_diagram import (
-    SingleGUIElementSpec,
     GUIModificationSpec,
     GUISectionSpec,
     GUIBindSpec,
@@ -359,7 +358,6 @@ def test_new_fields_stay_strict_output_compatible():
     a bad shape 400s EVERY GUI generate/modify call."""
     strict = pytest.importorskip("openai.lib._pydantic")
     to_strict = strict.to_strict_json_schema
-    to_strict(SingleGUIElementSpec)
     to_strict(GUIModificationSpec)
 
 
@@ -383,8 +381,8 @@ def test_system_spec_accepts_domain():
     assert spec.domain == "health"
 
 
-def test_single_element_with_html_section(handler):
-    """generate_single_element must work with an html-only strict section."""
+def test_html_only_section_builds(handler):
+    """An html-only strict section builds a component."""
     section = GUISectionSpec.model_validate(
         {"html": "<section class='ds-section'><h2 class='ds-heading'>Note</h2><p>hello</p></section>"}
     )

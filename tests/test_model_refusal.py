@@ -167,7 +167,7 @@ def test_anthropic_refusal_is_not_retried_and_reaches_the_user(with_byok):
     client = _anthropic_byok(_anthropic_message(stop_reason="refusal", category="cyber"))
     with_byok(client)
 
-    result = ClassDiagramHandler(_ServerLLM()).generate_single_element("a Malware class")
+    result = ClassDiagramHandler(_ServerLLM()).generate_complete_system("a Malware class")
 
     assert client._client.calls == 1, "a refusal must not be retried"
     assert result["action"] == "assistant_message"
@@ -193,7 +193,7 @@ def test_anthropic_normal_structured_response_is_unchanged(with_byok):
 def test_openai_structured_refusal_reaches_the_user_as_a_refusal():
     sdk = _OpenAISDK(_openai_choice(refusal="I'm sorry, I can't help with that."))
 
-    result = ClassDiagramHandler(_ServerLLM(sdk)).generate_single_element("a Weapon class")
+    result = ClassDiagramHandler(_ServerLLM(sdk)).generate_complete_system("a Weapon class")
 
     assert sdk.calls == 1
     assert result["errorCode"] == "model_refusal"

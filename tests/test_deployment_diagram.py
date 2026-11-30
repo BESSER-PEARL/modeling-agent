@@ -27,14 +27,6 @@ def test_deployment_modification_target_fields():
     assert t.elementName is None
 
 
-def test_deployment_single_element_envelope():
-    from diagram_handlers.types.deployment_diagram_handler import DeploymentDiagramHandler
-    r = DeploymentDiagramHandler(None).generate_single_element("ProductionServer")
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "DeploymentDiagram"
-    assert r["systemSpec"]["nodes"][0]["stereotype"] == "node"
-
-
 # ---------------------------------------------------------------------------
 # Model summary
 # ---------------------------------------------------------------------------

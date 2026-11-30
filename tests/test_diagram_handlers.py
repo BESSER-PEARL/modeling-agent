@@ -214,18 +214,6 @@ def test_a_crash_building_a_diagram_injects_no_starter(handler_class, monkeypatc
 
 
 @pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
-def test_a_crash_building_an_element_injects_no_starter(handler_class, monkeypatch):
-    """A crash while adding one element injected a placeholder element or a
-    starter diagram into the user's canvas."""
-    handler = _crashing(handler_class, monkeypatch, "_build_single_element")
-
-    reply = handler.generate_single_element("add a Refund step", _EXISTING)
-
-    assert reply["action"] == "assistant_message"
-    assert reply["errorCode"] == "generation_error"
-
-
-@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
 def test_a_crashing_edit_sends_no_placeholder_change(handler_class, monkeypatch):
     """A crashing edit sent the editor a rename of an element called 'Unknown'
     (to 'ModifiedState', 'ModifiedObject' or 'ModifiedProfile')."""
