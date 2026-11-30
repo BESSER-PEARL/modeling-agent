@@ -50,7 +50,7 @@ DEFAULT_GUI_VERSION = "0.21.13"
 # multi-page output. The shared free-text budget (LLM_MAX_TOKENS_LARGE = 8192)
 # truncates ambitious requests mid-stream — exactly the requests users care
 # about — collapsing the whole app to a one-line "Welcome" stub. Give this
-# path a much larger cap. Scoped here (passed explicitly to predict_two_pass)
+# path a much larger cap. Scoped here (this handler's _structured_max_tokens)
 # so no other handler's budget changes.
 GUI_COMPLETE_SYSTEM_MAX_TOKENS = 16384
 

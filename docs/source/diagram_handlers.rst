@@ -60,6 +60,8 @@ Abstract Methods (must override)
      - Return the LLM system prompt for this handler
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
      - LLM call, repair, layout and reply envelope for a complete diagram
+   * - ``_build_modification(request, model, *, prepared, **kw) -> dict``
+     - LLM call, validation and ``modify_model`` envelope for an edit
 
 Template Methods
 ~~~~~~~~~~~~~~~~
@@ -132,12 +134,6 @@ Shared Concrete Methods
      - Two-pass generation: free-text reasoning, then a structured pass.
        Skips the reasoning pass for raw requests shorter than
        ``_TWO_PASS_MIN_LENGTH`` (250 chars).
-   * - ``predict_two_pass()``
-     - Older free-text two-pass variant (reasoning then JSON)
-   * - ``self_correct()`` / ``parse_validate_or_correct()``
-     - Re-prompt the model with the validation error and re-parse
-   * - ``repair_json_response()`` / ``parse_and_validate_with_repair()``
-     - Last-resort JSON repair via LLM
    * - ``apply_system_layout()``
      - Layout positioning for complete systems
    * - ``_error_response()``
@@ -904,11 +900,12 @@ discoverability.
    modification actions) and export them from
    ``src/schemas/__init__.py``.
 2. **Handler** — add ``src/diagram_handlers/types/<type>_diagram_handler.py``
-   extending ``BaseDiagramHandler`` and implementing the 3 abstract methods:
-   ``get_diagram_type``, ``get_system_prompt`` and ``_build_system``, with the ``_prepare_*`` hooks for the work
-   before the LLM call. Implement ``_build_modification`` and
-   ``generate_fallback_modification`` for edits, and set the failure texts
-   (``_SYSTEM_FAILURE_MESSAGE`` …, see `Template Methods`_). Build replies with
+   extending ``BaseDiagramHandler`` and implementing the 4 abstract methods:
+   ``get_diagram_type``, ``get_system_prompt``, ``_build_system`` and
+   ``_build_modification``, with the ``_prepare_*`` hooks for the work
+   before the LLM call. Implement ``generate_fallback_modification`` for
+   edits, and set the failure texts (``_SYSTEM_FAILURE_MESSAGE`` …, see
+   `Template Methods`_). Build replies with
    ``protocol.actions``, never action string literals. Its prompt text goes in
    ``src/prompts/<type>.py``, not in the handler.
 3. **Factory** — add the class to ``HANDLER_CLASSES`` in

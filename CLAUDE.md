@@ -196,10 +196,9 @@ tab, with phrasing that doesn't literally name the type, and keep those messages
 
 ## Diagram Handlers
 
-Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement three abstract
-methods: `get_diagram_type()` (the WME storage-bucket token), `get_system_prompt()` (design rules) and
-`_build_system` (primary path), and, for edits, `_build_modification` /
-`generate_fallback_modification`. The public
+Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement four abstract
+methods: `get_diagram_type()` (the WME storage-bucket token), `get_system_prompt()` (design rules),
+`_build_system` (primary path) and `_build_modification` (edits), plus `generate_fallback_modification`. The public
 `generate_complete_system` / `generate_modification` are **template methods** on the
 base class: they run the `_prepare_*` hook (prompt building; a crash there propagates to `model_operations`' error
 reply, and a `ReplyNow` answers without the LLM), then the `_build_*` hook, and turn an `LLMPredictionError` into

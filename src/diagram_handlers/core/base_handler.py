@@ -13,7 +13,6 @@ import logging
 import random
 import sys
 import time
-import uuid
 from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Type
 from abc import ABC, abstractmethod
 
@@ -22,7 +21,7 @@ from pydantic import BaseModel
 from common.agent_config import LLM_MAX_TOKENS_SMALL, LLM_MAX_TOKENS_LARGE, LLM_TEMPERATURE
 from common.settings import AgentSettings
 from llm.byok import is_active as byok_is_active, user_key_fault
-from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
+from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
 from llm.retry import is_transient
 from .layout_engine import apply_layout
@@ -98,18 +97,6 @@ SINGLE_CLASS_OPTIONAL = {"attributes": list, "methods": list}
 
 SYSTEM_CLASS_REQUIRED = {"classes": list}
 SYSTEM_CLASS_OPTIONAL = {"systemName": str, "relationships": list}
-
-SINGLE_OBJECT_REQUIRED = {"objectName": str, "className": str}
-SINGLE_OBJECT_OPTIONAL = {"classId": str, "attributes": list}
-
-SYSTEM_OBJECT_REQUIRED = {"objects": list}
-SYSTEM_OBJECT_OPTIONAL = {"systemName": str, "links": list}
-
-SINGLE_STATE_REQUIRED = {"stateName": str}
-SINGLE_STATE_OPTIONAL = {"stateType": str, "entryAction": str, "exitAction": str, "doActivity": str}
-
-SYSTEM_STATE_REQUIRED = {"states": list}
-SYSTEM_STATE_OPTIONAL = {"systemName": str, "transitions": list}
 
 MODIFICATION_REQUIRED = {"modification": dict}
 MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
@@ -581,21 +568,11 @@ class BaseDiagramHandler(ABC):
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
+    @abstractmethod
     def _build_modification(
         self, user_request: str, current_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
     ) -> Dict[str, Any]:
-        """LLM → validate → ``modify_model`` envelope. The default is a
-        placeholder for diagram types without modification support."""
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_element",
-                "target": {"elementName": "unknown"},
-                "changes": {"name": "modified"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "Modification not implemented for this diagram type."
-        }
+        """LLM → validate → ``modify_model`` envelope."""
 
     def _modification_failure_reply(
         self, exc: Exception, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
@@ -1430,10 +1407,6 @@ class BaseDiagramHandler(ABC):
         # No JSON opener found — return text as-is and let the caller handle it
         return text
 
-    def generate_uuid(self) -> str:
-        """Generate a unique UUID"""
-        return str(uuid.uuid4())
-
     def parse_json_safely(self, json_text: str) -> Optional[Dict[str, Any]]:
         """Parse JSON with error handling"""
         try:
@@ -1533,241 +1506,7 @@ class BaseDiagramHandler(ABC):
     # Two-pass generation (design reasoning → structured JSON)
     # ------------------------------------------------------------------
 
-    def predict_two_pass(
-        self,
-        user_request: str,
-        system_prompt: str,
-        reasoning_prompt: str,
-        *,
-        model: Optional[str] = None,
-        reasoning_model: Optional[str] = None,
-        max_tokens: Optional[int] = None,
-    ) -> str:
-        """Two-pass LLM generation: first reason about the design, then generate JSON.
-
-        Pass 1 (reasoning): The LLM thinks step-by-step about what the domain
-        needs — which entities, attributes, and relationships make sense.
-        This pass uses free-text output (no JSON mode).
-
-        Pass 2 (structured): The LLM converts the reasoning into the target
-        JSON schema.  The reasoning from pass 1 is included as context.
-
-        ``model`` / ``reasoning_model`` are optional per-call overrides for
-        the JSON and reasoning passes respectively (see ``model_config``).
-
-        Returns the raw JSON string from pass 2.
-        """
-        # Pass 1: Design reasoning (free-text) — delegates to predict_with_retry
-        # which handles retry and backoff internally.
-        logger.info(f"[{self.get_diagram_type()}] Two-pass: starting reasoning pass")
-        try:
-            reasoning = self.predict_with_retry(
-                reasoning_prompt, max_retries=1, model=reasoning_model,
-            )
-        except ModelRefusal:
-            raise  # the single-pass fallback would only be declined again
-        except Exception as exc:
-            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
-                raise  # the single-pass call would fail the same way
-            logger.warning(
-                f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
-                "falling back to single-pass"
-            )
-            return self.predict_with_retry(
-                f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
-            )
-
-        if not reasoning or not reasoning.strip():
-            logger.warning(f"[{self.get_diagram_type()}] Reasoning pass returned empty, falling back")
-            return self.predict_with_retry(
-                f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
-            )
-
-        logger.info(
-            f"[{self.get_diagram_type()}] Two-pass: reasoning complete "
-            f"({len(reasoning)} chars), starting JSON pass"
-        )
-
-        # Pass 2: Structured JSON generation using the reasoning as context
-        structured_prompt = (
-            f"{system_prompt}\n\n"
-            f"Design analysis (use this as your guide):\n{reasoning}\n\n"
-            f"User Request: {user_request}\n\n"
-            "Now convert the design analysis above into the exact JSON format specified. "
-            "Return ONLY the JSON, no explanations."
-        )
-
-        return self.predict_with_retry(structured_prompt, model=model, max_tokens=max_tokens)
-
     # ------------------------------------------------------------------
     # Error recovery: JSON repair
     # ------------------------------------------------------------------
 
-    def self_correct(
-        self,
-        original_response: str,
-        validation_errors: List[str],
-        system_prompt: str,
-        user_request: str,
-    ) -> Optional[str]:
-        """Self-correcting error recovery: show the LLM its validation errors
-        and ask it to fix them.
-
-        This is called when a generated spec passes JSON parsing but fails
-        schema or domain validation.  Instead of falling back to a static
-        template, the LLM gets a second chance with explicit feedback about
-        what went wrong.
-
-        Returns the corrected JSON string, or ``None`` if correction fails.
-        """
-        error_list = "\n".join(f"- {e}" for e in validation_errors[:10])
-        correction_prompt = (
-            f"{system_prompt}\n\n"
-            f"Your previous response had these validation errors:\n{error_list}\n\n"
-            f"Original user request: {user_request}\n\n"
-            f"Your previous (invalid) response:\n{original_response[:3000]}\n\n"
-            "Fix ALL the validation errors listed above and return the corrected JSON. "
-            "Return ONLY valid JSON, no explanations."
-        )
-
-        try:
-            logger.info(
-                f"[{self.get_diagram_type()}] Self-correcting: "
-                f"{len(validation_errors)} error(s) to fix"
-            )
-            # Mechanical fix-up → cheapest tier (see model_config).
-            corrected = self._predict_raw(correction_prompt, model=MODEL_CLASSIFIER)
-
-            if corrected and corrected.strip():
-                cleaned = self.clean_json_response(corrected)
-                # Verify it parses
-                json.loads(cleaned)
-                logger.info(f"[{self.get_diagram_type()}] Self-correction succeeded")
-                return cleaned
-        except Exception as exc:
-            logger.warning(f"[{self.get_diagram_type()}] Self-correction failed: {exc}")
-        return None
-
-    def parse_validate_or_correct(
-        self,
-        raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
-        label: str = "LLM response",
-        system_prompt: str = "",
-        user_request: str = "",
-    ) -> Dict[str, Any]:
-        """Parse, validate, and self-correct if validation fails.
-
-        This is the most resilient parsing pipeline:
-        1. Clean + parse JSON
-        2. Validate against schema
-        3. If validation fails, try self-correction (LLM fixes its own errors)
-        4. If that fails, try JSON repair
-        5. If everything fails, raise ValueError
-
-        Returns the validated dict.
-        """
-        json_text = self.clean_json_response(raw_response)
-        spec = self.parse_json_safely(json_text)
-
-        if spec is None:
-            # Try repair first
-            schema_hint = f"Required keys: {list(required_keys.keys())}"
-            repaired = self.repair_json_response(json_text, schema_hint)
-            if repaired:
-                spec = self.parse_json_safely(repaired)
-            if spec is None:
-                raise ValueError(f"Could not parse JSON: {json_text[:200]}")
-
-        errors = validate_spec(spec, required_keys, optional_keys, label=label)
-        if not errors:
-            return spec
-
-        # Try self-correction
-        if system_prompt and user_request:
-            corrected_json = self.self_correct(
-                raw_response, errors, system_prompt, user_request,
-            )
-            if corrected_json:
-                corrected_spec = self.parse_json_safely(corrected_json)
-                if corrected_spec is not None:
-                    retry_errors = validate_spec(
-                        corrected_spec, required_keys, optional_keys, label=label,
-                    )
-                    if not retry_errors:
-                        return corrected_spec
-                    logger.warning(
-                        f"[{self.get_diagram_type()}] Self-corrected response still has errors: "
-                        f"{retry_errors}"
-                    )
-
-        joined = "; ".join(errors)
-        logger.warning(f"[{self.get_diagram_type()}] Schema validation failed: {joined}")
-        raise ValueError(f"Schema validation failed: {joined}")
-
-    def repair_json_response(self, malformed_json: str, schema_hint: str) -> Optional[str]:
-        """Attempt to repair malformed JSON by sending it back to the LLM.
-
-        This is a last-resort recovery step when ``parse_json_safely`` fails.
-        The LLM receives the broken JSON and the expected schema, and tries
-        to fix syntax errors.
-
-        Returns the repaired JSON string, or ``None`` if repair also fails.
-        """
-        repair_prompt = (
-            "The following JSON is malformed and could not be parsed. "
-            "Fix the syntax errors and return ONLY the corrected JSON, nothing else.\n\n"
-            f"Expected schema: {schema_hint}\n\n"
-            f"Malformed JSON:\n{malformed_json[:3000]}"
-        )
-        try:
-            # Mechanical fix-up → cheapest tier (see model_config).
-            response = self._predict_raw(repair_prompt, model=MODEL_CLASSIFIER)
-            if response and response.strip():
-                cleaned = self.clean_json_response(response)
-                # Verify it actually parses
-                import json as _json
-                _json.loads(cleaned)
-                logger.info(f"[{self.get_diagram_type()}] JSON repair succeeded")
-                return cleaned
-        except Exception as exc:
-            logger.warning(f"[{self.get_diagram_type()}] JSON repair failed: {exc}")
-        return None
-
-    def parse_and_validate_with_repair(
-        self,
-        raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
-        label: str = "LLM response",
-    ) -> Dict[str, Any]:
-        """Like ``parse_and_validate`` but attempts JSON repair on parse failure.
-
-        Falls back to ``repair_json_response`` when the initial parse fails,
-        giving the LLM a second chance to produce valid JSON.
-        """
-        json_text = self.clean_json_response(raw_response)
-        spec = self.parse_json_safely(json_text)
-
-        if spec is None:
-            # Attempt repair
-            schema_hint = f"Required keys: {list(required_keys.keys())}"
-            if optional_keys:
-                schema_hint += f", Optional keys: {list(optional_keys.keys())}"
-            repaired = self.repair_json_response(json_text, schema_hint)
-            if repaired:
-                spec = self.parse_json_safely(repaired)
-
-        if spec is None:
-            raise ValueError(f"Could not parse JSON from LLM response (even after repair): {json_text[:200]}")
-
-        errors = validate_spec(spec, required_keys, optional_keys, label=label)
-        if errors:
-            joined = "; ".join(errors)
-            logger.warning(f"[{self.get_diagram_type()}] Schema validation failed: {joined}")
-            raise ValueError(f"Schema validation failed: {joined}")
-
-        return spec

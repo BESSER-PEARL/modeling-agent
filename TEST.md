@@ -154,7 +154,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_agent_orphan_transition.py` | 17 | Agent `_validate_modifications` same-batch pending-rescue + orphan backstop + inherited friendly-message helpers. |
 | `test_bpmn.py` | 35 | BPMN end-to-end — routing, schemas, `_validate_and_refine` structural repair, add/remove modifications, suggestions. |
 | `test_base_handler.py` | 38 | `BaseDiagramHandler` utilities in depth — `validate_spec`, `clean_json_response`, `parse_json_safely`, `classify_error`, `validate_modification_spec`. |
-| `test_diagram_handlers.py` | 42 | `DiagramHandlerFactory` (+ `get_diagram_type_info` / metadata) plus a slice of the base-handler utilities. |
+| `test_diagram_handlers.py` | 41 | `DiagramHandlerFactory` (+ `get_diagram_type_info` / metadata) plus a slice of the base-handler utilities. |
 | `test_model_helpers.py` | 101 | `utilities.model_context` (compact/detailed summaries across all types, `is_diagram_nontrivial`) + `utilities.model_resolution` resolvers. |
 | `test_modification_crash_reply.py` | 3 | A modification that crashes after the LLM call leaves the diagram alone. |
 | `test_model_context.py` | 4 | The model summary an edit prompt carries lists every relationship of a mid-size model. |

@@ -26,6 +26,9 @@ class _TestHandler(BaseDiagramHandler):
     def _build_system(self, *a, **kw):
         return {}
 
+    def _build_modification(self, *a, **kw):
+        return {}
+
 
 class _FakeLLM:
     """Minimal LLM stub with a .predict() method."""

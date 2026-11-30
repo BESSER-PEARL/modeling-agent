@@ -172,13 +172,6 @@ class TestBaseDiagramHandlerUtils:
         with pytest.raises(LLMPredictionError):
             h.predict_with_retry("test prompt", max_retries=1)
 
-    def test_generate_uuid(self):
-        h = self._handler()
-        uid = h.generate_uuid()
-        assert len(uid) == 36  # UUID format
-        assert uid.count("-") == 4
-
-
 # ---------------------------------------------------------------------------
 # A crash after the LLM call leaves the user's diagram alone
 # ---------------------------------------------------------------------------
