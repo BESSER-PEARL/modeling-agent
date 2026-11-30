@@ -61,7 +61,6 @@ INITIAL_NODE_SIZE = 45
 # Spacing & margins
 H_GAP = 100         # horizontal gap between elements
 V_GAP = 80          # vertical gap between elements
-REL_EXTRA_GAP = 60  # additional gap between classes connected by a relationship
 MARGIN = 40         # minimum margin from any existing occupied rect
 GRID_SNAP = 20      # snap coordinates to multiples of this value
 
@@ -121,17 +120,6 @@ class Rect:
 def _snap(value: int) -> int:
     """Snap a coordinate value to the nearest grid multiple."""
     return round(value / GRID_SNAP) * GRID_SNAP
-
-
-@dataclass
-class LayoutItem:
-    """An element waiting to be positioned."""
-    key: str                          # logical name / id used for edge references
-    width: int
-    height: int
-    group: str = ""                   # optional grouping hint (e.g. "parent", "child")
-    order_hint: int = 0               # optional ordering priority (lower = placed first)
-    position: Optional[Tuple[int, int]] = None  # assigned by layout engine
 
 
 # ---------------------------------------------------------------------------
@@ -317,51 +305,6 @@ def _collides(rect: Rect, occupied: List[Rect]) -> bool:
     """Check whether *rect* overlaps any occupied rectangle (with margin)."""
     expanded = rect.expanded(MARGIN)
     return any(expanded.overlaps(occ) for occ in occupied)
-
-
-# ---------------------------------------------------------------------------
-# Grid helpers for relationship-aware layout
-# ---------------------------------------------------------------------------
-
-def _nearest_free_grid_cell(
-    grid: Dict[Tuple[int, int], str],
-    preferred_row: int,
-    preferred_col: int,
-) -> Tuple[int, int]:
-    """Return the free grid cell closest to *(preferred_row, preferred_col)*.
-
-    Ties are broken by preferring non-negative coordinates (grow right and
-    down rather than left and up) and then by (row, col) order.
-    """
-    if (preferred_row, preferred_col) not in grid:
-        return (preferred_row, preferred_col)
-    for ring in range(1, 30):
-        best: Optional[Tuple[int, int]] = None
-        best_key: Optional[Tuple] = None
-        for dr in range(-ring, ring + 1):
-            for dc in range(-ring, ring + 1):
-                if abs(dr) != ring and abs(dc) != ring:
-                    continue
-                r = preferred_row + dr
-                c = preferred_col + dc
-                if (r, c) in grid:
-                    continue
-                dist = abs(dr) + abs(dc)
-                neg_row = 0 if r >= 0 else 1
-                neg_col = 0 if c >= 0 else 1
-                key = (dist, neg_row, neg_col, r, c)
-                if best_key is None or key < best_key:
-                    best = (r, c)
-                    best_key = key
-        if best is not None:
-            return best
-    return (preferred_row, preferred_col)
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------

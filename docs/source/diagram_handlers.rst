@@ -825,9 +825,6 @@ Parameters
    * - ``V_GAP``
      - 80px
      - Vertical gap between elements
-   * - ``REL_EXTRA_GAP``
-     - 60px
-     - Additional gap between classes joined by a relationship
    * - ``MARGIN``
      - 40px
      - Minimum clearance from any occupied rectangle

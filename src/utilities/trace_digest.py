@@ -24,8 +24,6 @@ from typing import Any, Dict, List, Optional
 
 from common.agent_config import TRACE_DIGEST_PROMPT_MAX_CHARS
 
-# The tag the prompt wraps the record in (prompts.traceability).
-RECORD_TAG = "trace_record"
 _SPACE_RE = re.compile(r"\s+")
 # What a "<" or ">" in a value becomes.
 _ANGLE_BRACKETS = str.maketrans({"<": "‹", ">": "›"})
@@ -40,9 +38,6 @@ OUT_OF_DATE_MEANING = {
     "TARGET_CHANGED": "the target was edited after the link was made",
     "UPSTREAM_CHANGED": "something the source was derived from changed",
 }
-
-# Room kept for the "not shown" line of a section the budget cuts.
-_OMITTED_NOTE_RESERVE = 100
 
 
 def _visible(text: str) -> str:

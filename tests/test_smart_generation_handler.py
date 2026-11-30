@@ -96,7 +96,7 @@ class TestClassificationFallback:
         return a safe classification (menu fallback), never crash."""
         import codegen.generation_handler as gen_mod
         from codegen.generation_handler import _get_classification_from_cache_or_classify
-        monkeypatch.setattr(gen_mod, "_get_llm_provider", None, raising=False)
+        monkeypatch.setattr(gen_mod, "_get_llm_provider", lambda: None)
         session = FakeSession()
         result = _get_classification_from_cache_or_classify(
             session, _make_request("generate django"))

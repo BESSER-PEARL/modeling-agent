@@ -296,8 +296,8 @@ Diagram Handlers
   - ``estimate_class_size`` / ``estimate_object_size`` / ``estimate_state_size`` /
     ``estimate_agent_element_size``
   - ``extract_occupied_rects(...)``
-  - Constants: ``H_GAP``, ``V_GAP``, ``REL_EXTRA_GAP``, ``MARGIN``,
-    ``GRID_SNAP``, ``CANVAS_MIN_X`` … ``CANVAS_MAX_Y``
+  - Constants: ``H_GAP``, ``V_GAP``, ``MARGIN``, ``GRID_SNAP``,
+    ``CANVAS_MIN_X`` … ``CANVAS_MAX_Y``
 
 ``src/prompts/``
   The prompt text, one module per diagram type or state (``class_diagram``,

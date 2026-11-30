@@ -61,12 +61,7 @@ from routing.unified_classifier import (
 )
 from protocol.actions import Action
 
-try:
-    from llm.provider import get_provider as _get_llm_provider
-except ImportError:  # pragma: no cover — keeps the module importable in
-    # test environments where the BAF stack isn't set up. Non-ImportError
-    # failures (real bugs in llm.provider) are NOT swallowed.
-    _get_llm_provider = None  # type: ignore[assignment]
+from llm.provider import get_provider as _get_llm_provider
 
 
 def _classification_to_legacy(cls_obj: UnifiedClassification):
@@ -797,7 +792,7 @@ def _get_classification_from_cache_or_classify(session, request):
     cached: Optional[UnifiedClassification] = session.get(UNIFIED_CLASSIFICATION)
     if cached is not None:
         return _classification_to_legacy(cached)
-    llm_provider = _get_llm_provider() if _get_llm_provider else None
+    llm_provider = _get_llm_provider()
     return _classification_to_legacy(
         _unified_classify_message(request, llm_provider))
 
