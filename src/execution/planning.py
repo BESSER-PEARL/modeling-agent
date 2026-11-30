@@ -157,10 +157,11 @@ def execute_planned_operations(
     # then drives the "generate the web app?" prompt once the GUI is built; the
     # user triggers generation explicitly afterwards. Explicit non-GUI plans
     # ("create X and generate django") have no GUINoCodeDiagram op, so their
-    # generation is untouched and still runs.
+    # generation is untouched and still runs. Screens plus another generator
+    # (django, sql, ...) take the general pause below.
     _webapp_build = (
         any(isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram" for op in operations)
-        and any(isinstance(op, dict) and op.get("type") == "generation" for op in operations)
+        and any(op.get("generatorType") == "web_app" for op in gen_ops)
     )
     # The flag belongs to this plan: one left by an earlier web-app plan that
     # failed or was abandoned must not announce screens for this one.

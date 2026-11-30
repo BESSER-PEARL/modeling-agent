@@ -151,6 +151,22 @@ class TestMixedPlanPause:
         assert stash.get("dialect") == "postgresql"
         assert stash.get(PLAN_GENERATION_CONFIRM_FLAG) is True
 
+    def test_screens_plus_django_pauses_django_not_a_web_app(self):
+        """'A library app with a books page ... and generate a Django backend'
+        was answered with the web-app prompt; the Django request was dropped."""
+        plan = [
+            {"type": "model", "diagramType": "ClassDiagram",
+             "mode": "complete_system", "request": "design a library"},
+            {"type": "model", "diagramType": "GUINoCodeDiagram",
+             "mode": "complete_system", "request": "books and members pages"},
+            {"type": "generation", "generatorType": "django", "config": {}},
+        ]
+        gen, prompt, session = _run_plan(plan)
+        assert not gen.called
+        assert not prompt.called, "no web-app prompt for a Django request"
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+        assert pending_dialogs.get(session, pending_dialogs.PENDING_WEBAPP_GENERATE) is None
+
     def test_generation_only_plan_dispatches_immediately(self):
         """Direct generation (no modeling step) keeps its current behavior."""
         plan = [{"type": "generation", "generatorType": "pydantic", "config": {}}]
