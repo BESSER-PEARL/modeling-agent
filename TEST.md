@@ -114,7 +114,7 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,534** in all. Without BAF 4.5 the
+collects per file, each parametrized case counted: **5,535** in all. Without BAF 4.5 the
 eight files that import `patches.websocket_platform` are skipped at import, leaving 5,495.
 
 ### Routing, classification & planning
@@ -180,7 +180,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_generation_handler.py` | 62 | `generation_handler` — config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
 | `test_smart_generation_handler.py` | 21 | Generation sub-routing via the unified classifier (fallback safety, dispatch) and `build_trigger_smart_generator_payload`. |
 | `test_pending_dialogs.py` | 20 | `common.pending_dialogs`: every slot under one session key, `PRECEDENCE` shared by `resume_pending` and the classifier's pending question, resume fall-through, thread-safe puts, and no slot read as a session key in `src/`. |
-| `test_routing_cleanup.py` | 46 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, structured smart-gen recency. |
+| `test_routing_cleanup.py` | 47 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, a fallback verdict matching no intent, structured smart-gen recency. |
 | `test_followup_contract.py` | 39 | A retry, fix or follow-up reaches the Spec-Driven Agent with the user's newest message under the heading BESSER's requirements ledger parses; the contract half runs against BESSER when it is importable (CI fails on a skip). |
 | `test_smart_generation_handler_gate.py` | 36 | The "confirm-before-smart" gate — never fires on first contact; stashes with a 30-min TTL; explicit/natural confirm fires, cancel/mixed never do. |
 | `test_smart_generator_result_event.py` | 50 | `generator_result` frontend event with `metadata.smart=True` — hides cost/internal name, records outcome to memory, maps error codes to tone. |

@@ -203,6 +203,17 @@ class TestPendingFlowGate:
         assert json_intent_matches(
             session, {"intent_name": "create_complete_system_intent"}) is False
 
+    def test_fallback_verdict_matches_no_intent(self):
+        """A fallback verdict goes to the state's fallback, whatever BAF predicted."""
+        from conversation.session_helpers import json_no_intent_matched
+
+        session = self._session(None, _uc("fallback_intent"))
+        session.event.predicted_intent = types.SimpleNamespace(
+            intent=types.SimpleNamespace(name="generation_intent"))
+        assert json_intent_matches(
+            session, {"intent_name": "generation_intent"}) is False
+        assert json_no_intent_matched(session) is True
+
 
 class TestPendingFlowContext:
     """_pending_flow_context derives the pending question from the existing
