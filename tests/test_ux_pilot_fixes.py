@@ -539,6 +539,11 @@ def test_what_did_we_generate_is_not_answered_with_another_projects_run():
     )
     _confirm_run(session, "proj-A")
     _finish_run(session)
+    # The classifier marks a question about the last run (about_last_run).
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", about_last_run=True, reason="asks what the last run produced"))
 
     session.event = _project_session("what did we generate?", "proj-A").event
     same = handle_generation_request(session, parse_assistant_request(session))
