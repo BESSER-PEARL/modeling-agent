@@ -26,7 +26,6 @@ from codegen.generation_handler import (
 )
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.types import AssistantRequest, WorkspaceContext
-from orchestrator.request_builders import build_generation_request
 
 from tests.conftest import FakeSession
 
@@ -130,24 +129,6 @@ class TestSnapshotBridgeHelper:
         assert _elements_from_result({"systemSpec": {"classes": []}}) == {}
         # editor-model style
         assert _elements_from_result({"model": {"elements": {"a": {}}}}) == {"a": {}}
-
-    def test_bridged_snapshot_flows_into_generation_request(self):
-        """The bridge mutates the shared snapshot, so build_generation_request
-        (which copies the snapshot by reference) carries it to the generate step."""
-        ctx = _ctx({"name": "P", "diagrams": {}})
-        _record_created_model_in_snapshot(ctx, "ClassDiagram", _CLASS_CREATE_PAYLOAD)
-        assert _missing_generator_prerequisites(ctx, "web_app") == [
-            "GUINoCodeDiagram",
-        ]
-        _record_created_model_in_snapshot(
-            ctx, "GUINoCodeDiagram", _GUI_CREATE_PAYLOAD,
-        )
-        base = AssistantRequest(
-            message="generate web_app", diagram_type="ClassDiagram",
-            current_model=None, context=ctx,
-        )
-        gen_req = build_generation_request(base, generator_type="web_app")
-        assert _missing_generator_prerequisites(gen_req.context, "web_app") == []
 
 
 # ---------------------------------------------------------------------------

@@ -790,27 +790,13 @@ def _build_mismatch_confirmation(
 
 
 def _get_classification_from_cache_or_classify(session, request):
-    """Adapt the unified classifier's verdict for generation dispatch.
-
-    The per-event cache is trusted only for GENERATION verdicts; anything
-    else re-classifies this request's own text (see inline comment).
-
-    The unified classifier is the SINGLE rulebook for generation
-    sub-routing. The legacy generation-only classifier (a second prompt
-    that had drifted out of sync — e.g. it contradicted the SQL-dialect
-    and rest_api/backend deterministic rules) is retired; whatever the
-    unified call decided is adapted via ``_classification_to_legacy``.
+    """The cached verdict of this message, adapted for generation dispatch
+    (``routing.guards.generation_route`` maps a non-generation verdict to
+    ``modeling`` or ``other``). Classifies only when nothing is cached.
     """
     cached: Optional[UnifiedClassification] = session.get(UNIFIED_CLASSIFICATION)
-    if cached is not None and cached.intent == "generation_intent":
+    if cached is not None:
         return _classification_to_legacy(cached)
-    # Empty or NON-generation cache: the per-event cache belongs to the
-    # ORIGINAL user message, and internally synthesized sub-requests (the
-    # planner's Phase-2 "generate django" step of a compound "create X and
-    # generate Y" plan) share that event — adapting the original create
-    # verdict for them routed the generation back into modeling and RECURSED
-    # instead of generating. Classify THIS request's own text directly
-    # (uncached; one classifier-tier call).
     llm_provider = _get_llm_provider() if _get_llm_provider else None
     return _classification_to_legacy(
         _unified_classify_message(request, llm_provider))
@@ -999,27 +985,8 @@ def _validate_config(generator_type: str, config: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _build_config_prompt(
-    generator_type: str,
-    missing_fields: List[str],
-    request: Optional[AssistantRequest] = None,
-) -> str:
-    # Build suggested defaults from the project context
-    suggested_project = "my_project"
-    suggested_app = "core_app"
-    if request is not None:
-        suggested_project = _extract_project_name_from_context(request)
-        suggested_app = _extract_app_name_from_context(request)
-
-    if generator_type == "django":
-        return (
-            "To generate your **Django** project, I need a few details:\n\n"
-            f"- **Project name** — the top-level Django project (suggested: `{suggested_project}`)\n"
-            f"- **App name** — the Django app inside it (suggested: `{suggested_app}`)\n"
-            "- **Containerization** — include Docker setup? (`true` / `false`)\n\n"
-            f"You can provide them like: `project_name={suggested_project} app_name={suggested_app} containerization=true`\n\n"
-            "Or just say **use defaults** to accept the suggested values."
-        )
+def _build_config_prompt(generator_type: str, missing_fields: List[str]) -> str:
+    """The question for a generator's missing ``GENERATOR_REQUIRED_FIELDS``."""
     if generator_type == "sql":
         return (
             "Which **SQL dialect** should I target?\n\n"
@@ -1034,16 +1001,6 @@ def _build_config_prompt(
         return (
             "Which **JSON Schema mode** would you like?\n\n"
             f"Options: {', '.join(f'`{m}`' for m in MODE_VALUES)}"
-        )
-    if generator_type == "backend":
-        return (
-            "Which **backend framework** should I use?\n\n"
-            "Options: `fastapi`, `flask`, or `django`"
-        )
-    if generator_type == "smartdata":
-        return (
-            "Which **output format** for SmartData?\n\n"
-            "Options: `json` or `rdf`"
         )
     if generator_type == "qiskit":
         return (
@@ -2053,7 +2010,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         else:
             _set_pending_state(session, generator_type, config)
-            prompt = _build_config_prompt(generator_type, missing_fields, request=request)
+            prompt = _build_config_prompt(generator_type, missing_fields)
             if config_attempts >= 2:
                 prompt += "\n\n*Or just say **use defaults** to proceed with suggested values.*"
             return {

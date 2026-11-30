@@ -114,8 +114,8 @@ Environment knobs (defaults in parentheses):
 ## Inventory
 
 Counts below are the tests `python -m pytest tests --collect-only -q --ignore=tests/live`
-collects per file, each parametrized case counted: **5,585** in all. Without BAF 4.5 the
-eight files that import `patches.websocket_platform` are skipped at import, leaving 5,544.
+collects per file, each parametrized case counted: **5,574** in all. Without BAF 4.5 the
+eight files that import `patches.websocket_platform` are skipped at import, leaving 5,533.
 
 ### Routing, classification & planning
 
@@ -177,18 +177,18 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 
 | File | Tests | What it verifies |
 | --- | --- | --- |
-| `test_generation_handler.py` | 79 | `generation_handler` — `detect_generator_type`, config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
+| `test_generation_handler.py` | 76 | `generation_handler` — `detect_generator_type`, config parse/prompt, `should_route_to_generation` gatekeeper, dispatch, Django→SQL pivot-mid-config fix. |
 | `test_smart_generation_handler.py` | 21 | Generation sub-routing via the unified classifier (fallback safety, dispatch) and `build_trigger_smart_generator_payload`. |
 | `test_pending_dialogs.py` | 20 | `common.pending_dialogs`: every slot under one session key, `PRECEDENCE` shared by `resume_pending` and the classifier's pending question, resume fall-through, thread-safe puts, and no slot read as a session key in `src/`. |
 | `test_routing_cleanup.py` | 46 | Behavioral pins for the routing cleanup: confirmation pivots, config-flow suppression + cancel, structured smart-gen recency. |
 | `test_followup_contract.py` | 39 | A retry, fix or follow-up reaches the Spec-Driven Agent with the user's newest message under the heading BESSER's requirements ledger parses; the contract half runs against BESSER when it is importable (CI fails on a skip). |
 | `test_smart_generation_handler_gate.py` | 36 | The "confirm-before-smart" gate — never fires on first contact; stashes with a 30-min TTL; explicit/natural confirm fires, cancel/mixed never do. |
 | `test_smart_generator_result_event.py` | 50 | `generator_result` frontend event with `metadata.smart=True` — hides cost/internal name, records outcome to memory, maps error codes to tone. |
-| `test_webapp_generation_gate.py` | 90 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
-| `test_empty_workspace_bridge.py` | 12 | Same-turn create→generate bridging — an in-turn create is written back into the snapshot so a later generate step isn't wrongly refused as "empty workspace". |
+| `test_webapp_generation_gate.py` | 89 | The web-app auto-generation **pause** — a GUI-create + `web_app` plan has the generation op stripped at source (`execution/planning.py`) and shows a generate nudge. Distinct from the smart-gen gate. |
+| `test_empty_workspace_bridge.py` | 11 | Same-turn create→generate bridging — an in-turn create is written back into the snapshot so a later generate step isn't wrongly refused as "empty workspace". |
 | `test_confirmation.py` | 64 | `confirmation.py` — `keyword_matches` (whole-word `\b`-bounded), `utilities.model_utils.model_has_elements`, and the REPLACE/KEEP/CANCEL/NEW_TAB keyword lists. |
 | `test_suggestions.py` | 138 | `suggestions.get_suggested_actions` per diagram type/mode + `format_suggestions_as_text`, with `{label,prompt}`-only and ≤4-suggestions invariants. |
-| `test_post_generation_chips.py` | 7 | The chips offered after a planned generation. |
+| `test_post_generation_chips.py` | 2 | The chips offered after a generation: one that edits the model is not labelled as a generation. |
 
 ### Protocol, memory, LLM & tracking
 
@@ -284,7 +284,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_mandatory_cycle_guard.py` | 21 | Mandatory creation cycles (neither instance can be created first) are broken before BESSER's model-contract check rejects them. |
 | `test_member_name_lookup.py` | 18 | A method must be findable by its bare name. |
 | `test_member_name_replies.py` | 22 | Modification replies name the member the change is about, never junk from `target.attributeName`. |
-| `test_mixed_plan_generation_pause.py` | 33 | Mixed "design X and generate Y" plans pause before generating — for EVERY generator type, not just web_app. |
+| `test_mixed_plan_generation_pause.py` | 32 | Mixed "design X and generate Y" plans pause before generating — for EVERY generator type, not just web_app. |
 | `test_model_catalog.py` | 12 | The deployment's model catalog: gateway endpoints and rates, shared with BESSER. |
 | `test_model_refusal.py` | 21 | A model that declines a request must be reported as a refusal, not a failure. |
 | `test_modeling_scope.py` | 93 | The modeling assistant models; it does not push code generation in its replies or suggestions. |

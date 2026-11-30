@@ -161,7 +161,6 @@ Orchestration (``src/orchestrator/``)
   Derived request factories:
 
   - ``build_request_for_target(request, target_type, ...)``
-  - ``build_generation_request(request, generator_type, config, message_override)``
 
 Conversation (``src/conversation/``)
 ------------------------------------

@@ -291,10 +291,11 @@ Execution Engine
 **execute_planned_operations():**
 
 1. Calls ``plan_assistant_operations()`` to get operation list
-2. Loops over operations:
-
-   - ``type == "model"`` → ``execute_model_operation()``
-   - ``type == "generation"`` → ``handle_generation_request()``
+2. Loops over the model operations (``execute_model_operation()``). Every
+   plan has one, so its generation step never runs here: a web-app plan asks
+   "generate the web app?" once the screens are built, any other plan stashes
+   the generator and asks first (the plan pause); the answer reaches
+   ``handle_generation_request()``.
 
 3. If an operation returns ``None`` (pending confirmation), saves remaining ops
 

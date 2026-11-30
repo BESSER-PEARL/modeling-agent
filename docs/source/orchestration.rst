@@ -232,10 +232,7 @@ The orchestration and execution layers work together:
        R3 --> R4["Dispatch to handler"]
        R4 --> R5["Apply layout"]
        R5 --> R6["Send reply"]
-       LOOP -->|"type == generation"| HGR["handle_generation_request()"]
-       HGR --> G1["Match generator type"]
-       G1 --> G2["Parse inline config"]
-       G2 --> G3["Return trigger payload"]
+       LOOP -->|"type == generation"| PAUSE["Stash it and ask first<br/>(web-app prompt or plan pause)"]
 
 Common Preamble
 ---------------

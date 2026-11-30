@@ -1,18 +1,16 @@
 """
 Request Builders
 ----------------
-Functions that create or re-target ``AssistantRequest`` objects for
-cross-diagram orchestration and code-generation workflows.
+Re-targets an ``AssistantRequest`` to another diagram for cross-diagram
+orchestration.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from protocol.types import AssistantRequest, WorkspaceContext
-from routing.generation_signals import detect_generator_type
 from utilities.model_resolution import resolve_target_model
 
 from .workspace_orchestrator import resolve_diagram_id
-from protocol.actions import Action
 
 
 def build_request_for_target(
@@ -61,63 +59,5 @@ def build_request_for_target(
         diagram_id=resolved_diagram_id,
         current_model=resolved_model,
         context=context,
-        raw_payload=raw_payload,
-    )
-
-
-def build_generation_request(
-    base_request: AssistantRequest,
-    generator_type: str,
-    config: Optional[Dict[str, Any]] = None,
-    message_override: Optional[str] = None,
-) -> AssistantRequest:
-    """Build a synthetic AssistantRequest suitable for generation handlers."""
-    config = config or {}
-    override_message = message_override.strip() if isinstance(message_override, str) else ""
-    if override_message:
-        message = override_message if detect_generator_type(override_message) else f"generate {generator_type} {override_message}"
-    else:
-        inline_config: List[str] = []
-        for key, value in config.items():
-            if value is None:
-                continue
-            inline_config.append(f"{key}={value}")
-        inline = " ".join(inline_config).strip()
-        message = f"generate {generator_type}" + (f" {inline}" if inline else "")
-
-    # Derive the model from current_model (already resolved from snapshot by the adapter).
-    resolved_model = base_request.current_model if isinstance(base_request.current_model, dict) else None
-
-    raw_payload = {
-        "action": Action.USER_MESSAGE,
-        "protocolVersion": "2.0",
-        "clientMode": base_request.client_mode,
-        "sessionId": base_request.session_id,
-        "message": message,
-        "context": {
-            "activeDiagramType": base_request.context.active_diagram_type,
-            "activeDiagramId": base_request.context.active_diagram_id,
-            "projectSnapshot": base_request.context.project_snapshot,
-            "diagramSummaries": base_request.context.diagram_summaries,
-        },
-    }
-
-    return AssistantRequest(
-        action=Action.USER_MESSAGE,
-        protocol_version="2.0",
-        client_mode=base_request.client_mode,
-        session_id=base_request.session_id,
-        message=message,
-        diagram_type=base_request.context.active_diagram_type or base_request.diagram_type,
-        diagram_id=base_request.context.active_diagram_id or base_request.diagram_id,
-        current_model=resolved_model,
-        context=WorkspaceContext(
-            active_diagram_type=base_request.context.active_diagram_type or base_request.diagram_type,
-            active_diagram_id=base_request.context.active_diagram_id or base_request.diagram_id,
-            active_model=resolved_model,
-            project_snapshot=base_request.context.project_snapshot,
-            diagram_summaries=base_request.context.diagram_summaries,
-            current_diagram_indices=base_request.context.current_diagram_indices,
-        ),
         raw_payload=raw_payload,
     )

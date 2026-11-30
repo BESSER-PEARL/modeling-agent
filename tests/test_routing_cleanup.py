@@ -367,31 +367,26 @@ class _CountingProvider:
         return self.result
 
 
-class TestSyntheticSubRequestClassification:
-    """A compound "create X and generate Y" plan dispatches a synthetic
-    'generate django' sub-request that SHARES the original message's cached
-    create verdict. Adapting that verdict routed the generation back into
-    modeling (recursion); the cache must only be trusted for GENERATION
-    verdicts — anything else re-classifies the sub-request's own text."""
+class TestCachedVerdictDispatch:
+    """The generation handler dispatches on the message's cached verdict,
+    whatever its intent; it classifies only when nothing is cached."""
 
-    def test_non_generation_cache_triggers_fresh_classification(self, monkeypatch):
+    def test_non_generation_cache_is_used_without_llm_call(self, monkeypatch):
+        """A create verdict reaching the handler (a pending flow) goes to
+        modeling; it is not re-classified without its context."""
         import codegen.generation_handler as gen_mod
         from codegen.generation_handler import (
             _get_classification_from_cache_or_classify,
         )
         session = FakeSession()
         session.set(UNIFIED_CLASSIFICATION, _uc("create_complete_system_intent"))
-        provider = _CountingProvider(UnifiedClassification(
-            intent="generation_intent", generation_route="deterministic",
-            generator_type="django", reason="fresh sub-request verdict",
-        ))
+        provider = _CountingProvider(None)
         monkeypatch.setattr(gen_mod, "_get_llm_provider", lambda: provider,
                             raising=False)
         result = _get_classification_from_cache_or_classify(
-            session, _req("generate django"))
-        assert provider.calls == 1            # fresh classify, not the cache
-        assert result.route == "deterministic"
-        assert result.generator_type == "django"
+            session, _req("create a library system"))
+        assert provider.calls == 0
+        assert result.route == "modeling"
 
     def test_create_verdict_with_noise_route_goes_to_modeling(self, monkeypatch):
         """The LLM fills generation_route='other' even on CREATE verdicts —

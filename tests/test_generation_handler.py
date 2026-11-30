@@ -7,7 +7,6 @@ from codegen.generation_handler import (
     parse_inline_generator_config,
     _required_missing,
     _normalize_defaults,
-    _build_config_prompt,
     handle_generation_request,
     should_route_to_generation,
 )
@@ -237,24 +236,6 @@ class TestNormalizeDefaults:
         request = _make_request("")
         config = _normalize_defaults("smartdata", request, {})
         assert config["output_format"] == "json"
-
-
-# ---------------------------------------------------------------------------
-# _build_config_prompt
-# ---------------------------------------------------------------------------
-
-class TestBuildConfigPrompt:
-    def test_django_prompt(self):
-        prompt = _build_config_prompt("django", ["project_name"])
-        assert "project_name" in prompt
-
-    def test_backend_prompt(self):
-        prompt = _build_config_prompt("backend", [])
-        assert "framework" in prompt.lower() or "backend" in prompt.lower()
-
-    def test_smartdata_prompt(self):
-        prompt = _build_config_prompt("smartdata", [])
-        assert "format" in prompt.lower() or "smartdata" in prompt.lower()
 
 
 # ---------------------------------------------------------------------------

@@ -102,7 +102,6 @@ def _arm_paused_generation(session, generator_type="pydantic", config=None):
 # ---------------------------------------------------------------------------
 
 def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
-    gen = MagicMock(return_value={"action": "trigger_generator"})
     prompt = MagicMock()
     session = FakeSession()
     if model_op_raises:
@@ -114,13 +113,12 @@ def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", gen), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
             session, MagicMock(), "complete_system", "create_complete_system_intent",
         )
-    return gen, prompt, session
+    return prompt, session
 
 
 class TestMixedPlanPause:
@@ -131,8 +129,7 @@ class TestMixedPlanPause:
              "mode": "complete_system", "request": "design a hospital system"},
             {"type": "generation", "generatorType": "pydantic", "config": {}},
         ]
-        gen, prompt, session = _run_plan(plan)
-        assert not gen.called, "generation must wait for the user's answer"
+        prompt, session = _run_plan(plan)
         assert not prompt.called
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "pydantic"
         stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
@@ -147,8 +144,7 @@ class TestMixedPlanPause:
             {"type": "generation", "generatorType": "sql",
              "config": {"dialect": "postgresql"}},
         ]
-        gen, _prompt, session = _run_plan(plan)
-        assert not gen.called
+        _prompt, session = _run_plan(plan)
         stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
         assert stash.get("dialect") == "postgresql"
         assert stash.get(PLAN_GENERATION_CONFIRM_FLAG) is True
@@ -163,18 +159,10 @@ class TestMixedPlanPause:
              "mode": "complete_system", "request": "books and members pages"},
             {"type": "generation", "generatorType": "django", "config": {}},
         ]
-        gen, prompt, session = _run_plan(plan)
-        assert not gen.called
+        prompt, session = _run_plan(plan)
         assert not prompt.called, "no web-app prompt for a Django request"
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
         assert pending_dialogs.get(session, pending_dialogs.PENDING_WEBAPP_GENERATE) is None
-
-    def test_generation_only_plan_dispatches_immediately(self):
-        """Direct generation (no modeling step) keeps its current behavior."""
-        plan = [{"type": "generation", "generatorType": "pydantic", "config": {}}]
-        gen, _prompt, session = _run_plan(plan)
-        assert gen.called
-        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
     def test_model_op_failure_clears_paused_generation(self):
         """A broken build must never leave a generator armed to fire later."""
@@ -183,8 +171,7 @@ class TestMixedPlanPause:
              "mode": "complete_system", "request": "design a hospital system"},
             {"type": "generation", "generatorType": "pydantic", "config": {}},
         ]
-        gen, _prompt, session = _run_plan(plan, model_op_raises=True)
-        assert not gen.called
+        _prompt, session = _run_plan(plan, model_op_raises=True)
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
         assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
 

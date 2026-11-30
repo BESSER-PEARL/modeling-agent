@@ -805,42 +805,6 @@ def _resume_remaining_ops(
                     "Something went wrong while processing a follow-up operation. "
                     "Please try again.",
                 )
-        elif op_type == 'generation':
-            from codegen.generation_handler import handle_generation_request
-            from orchestrator.request_builders import build_generation_request
-            from conversation.session_helpers import reply_payload
-
-            # Defensive net: a web-app plan's generation is normally STRIPPED at
-            # the source (planning.execute_planned_operations), so a generation op
-            # rarely survives into a post-GUI resume. But if one ever does, defer
-            # it — never auto-run generation right after a GUI build.
-            if stored_diagram_type == 'GUINoCodeDiagram':
-                logger.info("[GUIChoice] Deferring web-app generation — asking the user to generate")
-                pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
-                emit_webapp_generate_prompt(session)
-                break  # Stop here; the user drives generation explicitly.
-
-            gen_type = remaining_op.get('generatorType')
-            if isinstance(gen_type, str) and gen_type:
-                gen_req = build_generation_request(
-                    resume_request,
-                    generator_type=gen_type,
-                    config=remaining_op.get('config') if isinstance(remaining_op.get('config'), dict) else {},
-                )
-                try:
-                    gen_response = handle_generation_request(session, gen_req)
-                    if isinstance(gen_response, dict):
-                        reply_payload(session, gen_response)
-                except Exception as exc:
-                    logger.error(
-                        f"[PendingConfirm] Error executing remaining generation: {exc}",
-                        exc_info=True,
-                    )
-                    reply_message(
-                        session,
-                        "Something went wrong while running code generation. "
-                        "Please try again.",
-                    )
 
     # Web-app pause (GUI-choice path): the GUI was just built and its generation
     # was stripped at the plan source, so show the "generate the web app?" prompt

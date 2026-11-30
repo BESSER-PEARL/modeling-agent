@@ -38,10 +38,8 @@ class _FakeSession:
 def _run(plan):
     """Drive execute_planned_operations with a fixed plan (GUI op does not halt).
 
-    Returns (handle_generation_request_mock, emit_webapp_generate_prompt_mock,
-    session).
+    Returns (emit_webapp_generate_prompt_mock, session).
     """
-    gen = MagicMock(return_value={"action": "trigger_generator"})
     prompt = MagicMock()
     session = _FakeSession()
     with patch.object(planning, "plan_assistant_operations", return_value=plan), \
@@ -49,13 +47,12 @@ def _run(plan):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", gen), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
             session, MagicMock(), "complete_system", "create_complete_system_intent"
         )
-    return gen, prompt, session
+    return prompt, session
 
 
 def test_webapp_plan_strips_generation_and_shows_prompt():
@@ -64,10 +61,8 @@ def test_webapp_plan_strips_generation_and_shows_prompt():
          "mode": "complete_system", "request": "create a GUI"},
         {"type": "generation", "generatorType": "web_app", "config": {}},
     ]
-    gen, prompt, session = _run(plan)
-    # web_app generation was stripped — it must NEVER auto-run
-    assert not gen.called
-    # and the user is shown the "generate the web app?" prompt
+    prompt, session = _run(plan)
+    # web_app generation was stripped: the user is asked "generate the web app?"
     assert prompt.called
     # the web-app pause keeps its own mechanism — no generic stash armed
     from common.pending_dialogs import PENDING_GENERATOR_TYPE
@@ -88,25 +83,11 @@ def test_explicit_non_gui_mixed_plan_pauses_generation():
          "mode": "complete_system", "request": "create classes"},
         {"type": "generation", "generatorType": "django", "config": {}},
     ]
-    gen, prompt, session = _run(plan)
-    assert not gen.called      # django generation must NOT auto-run
-    assert not prompt.called   # and the web-app prompt stays web-app-only
+    prompt, session = _run(plan)
+    assert not prompt.called   # the web-app prompt stays web-app-only
     assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
     stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
     assert isinstance(stash, dict) and stash.get(PLAN_GENERATION_CONFIRM_FLAG) is True
-
-
-def test_direct_generation_only_plan_still_runs():
-    # A DIRECT generation request (no modeling step in the plan) keeps its
-    # current behavior: the generator runs immediately, nothing is stashed.
-    from common.pending_dialogs import PENDING_GENERATOR_TYPE
-    plan = [
-        {"type": "generation", "generatorType": "django", "config": {}},
-    ]
-    gen, prompt, session = _run(plan)
-    assert gen.called
-    assert not prompt.called
-    assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +186,6 @@ def _run_plan(plan, execute, session=None):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", MagicMock()), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
