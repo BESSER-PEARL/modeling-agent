@@ -497,7 +497,7 @@ def test_how_to_run_downloaded_code_is_still_answered_by_the_help_prompt():
 def test_a_hello_verdict_is_greeted_not_given_a_canned_reply():
     replies, _ = _run_text_body(
         sb.greetings_body, "hi, can you help me", UnifiedClassification(intent="hello_intent", reason="r"))
-    assert replies == ["Welcome back! What would you like to work on?"]
+    assert replies == ["Happy to help. What would you like to work on next?"]
 
 
 @pytest.mark.parametrize("body", [sb.modeling_help_body, sb.greetings_body, sb.global_fallback_body])
@@ -516,3 +516,13 @@ def test_an_unplaced_message_before_any_hello_is_answered_not_greeted():
         sb.greetings_body, "and what about the other one?", _VERDICTS["fallback"], greeted=False)
     assert replies == []
     assert len(prompts) == 1 and "and what about the other one?" in prompts[0]
+
+
+@pytest.mark.parametrize("message", ["thanks, looks great", "merci !"])
+def test_thanks_after_the_greeting_is_not_welcomed_back(message):
+    """hello_intent also covers thanks, and every hello after the first got
+    "Welcome back! What would you like to work on?", even right after a build."""
+    replies, prompts = _run_text_body(
+        sb.greetings_body, message, UnifiedClassification(intent="hello_intent", reason="r"))
+    assert len(replies) == 1 and prompts == []
+    assert "welcome back" not in replies[0].lower()

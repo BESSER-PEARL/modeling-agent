@@ -439,7 +439,7 @@ def greetings_body(session: Session):
         session.set(HAS_GREETED, True)
         return
 
-    reply_message(session, "Welcome back! What would you like to work on?")
+    reply_message(session, "Happy to help. What would you like to work on next?")
 
 
 # ------------------------------------------------------------------
