@@ -1122,6 +1122,67 @@ def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
 
 
+def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
+    """Answer the open Spec-Driven card: a reply text, the run's trigger payload,
+    or None when the message is neither a yes nor a no to it."""
+    decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
+    if decision == "ask":
+        return _MISMATCH_WHICH_ONE
+
+    if decision is None:
+        # The classifier may cancel on the user's behalf ("rather not") but
+        # NEVER confirm: a run spends the user's API key, so confirmation comes
+        # from the exact-phrase list (or the button) only.
+        _uc = session.get(UNIFIED_CLASSIFICATION)
+        if (getattr(_uc, "pending_flow_action", None) == "answer"
+                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
+            decision = "cancel"
+
+    if decision == "cancel":
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "Cancelled. Your model is unchanged."
+
+    if decision != "confirm":
+        return None
+
+    # The only place a trigger_smart_generator payload is built: every other
+    # path stashes the run and asks first.
+    from codegen.smart_generation_handler import GenerationClassification
+    stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
+    stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
+    stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+    stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
+    if _pending_smart_gen_project_changed(session):
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "The open project changed. Please prepare generation for this project again."
+    if not _smart_gen_stash_is_fresh(stashed_ts):
+        # A stash older than the TTL may belong to a dialog the user no longer means.
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "That generation request expired — please ask again and I'll prepare a fresh run."
+    _clear_pending_smart_gen(session)
+    if not stashed_instructions.strip():
+        return None
+    session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
+    return build_trigger_smart_generator_payload(
+        GenerationClassification(
+            route="smart",
+            refined_instructions=stashed_instructions,
+            provider=stashed_provider,
+            reason="user confirmed the run",
+        ),
+        reason_prefix="generating with current model",
+        original_request=stashed_original,
+        mode=stashed_mode,
+        previous_result_gone=_run_starts_from_the_model(session),
+        remember_newest=stashed_remember_newest,
+    )
+
+
 def handle_pending_smart_gen_confirmation(session: Session) -> bool:
     """Intercept a pending smart-gen confirm/cancel before intent routing.
 
@@ -1139,78 +1200,20 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
     from protocol.adapters import parse_assistant_request
 
     request = parse_assistant_request(session)
-    msg_lower = (request.message or "").strip().lower()
-
-    decision = _pending_smart_gen_decision(session, msg_lower)
-    if decision == "ask":
-        reply_message(session, _MISMATCH_WHICH_ONE)
+    answer = _answer_pending_smart_gen(session, request.message)
+    if isinstance(answer, str):
+        reply_message(session, answer)
         return True
-
-    if decision is None:
-        # Allow the classifier to cancel on the user's behalf (novel phrasings
-        # like "rather not"), but NEVER confirm: firing the generator spends a
-        # run on the user's API key, so confirmation must come from the
-        # exact-phrase list only.
-        _uc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc, "pending_flow_action", None) == "answer"
-                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
-            decision = "cancel"
+    if answer is not None:
+        reply_payload(session, answer)
+        return True
 
     # Closed so a later bare "ok" cannot start it and the classifier stops being asked about it.
-    if decision is None and not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)):
+    if not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)):
         _drop_pending_smart_gen(session)
         return False
-    if decision is None and _abandons_prepared_run(session, request.message):
+    if _abandons_prepared_run(session, request.message):
         _clear_pending_smart_gen(session)
-        return False
-
-    if decision == "cancel":
-        _drop_pending_smart_gen(session)
-        _clear_pending_state(session)
-        reply_message(session, "Cancelled. Your model is unchanged.")
-        return True
-
-    if decision == "confirm":
-        from codegen.smart_generation_handler import GenerationClassification
-        stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
-        stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
-        stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
-        stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
-        stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
-        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
-        if _pending_smart_gen_project_changed(session):
-            _drop_pending_smart_gen(session)
-            _clear_pending_state(session)
-            reply_message(session, "The open project changed. Please prepare generation for this project again.")
-            return True
-        if not _smart_gen_stash_is_fresh(stashed_ts):
-            _drop_pending_smart_gen(session)
-            _clear_pending_state(session)
-            reply_message(
-                session,
-                "That generation request expired — please ask again "
-                "and I'll prepare a fresh run.",
-            )
-            return True
-        _clear_pending_smart_gen(session)
-        if stashed_instructions.strip():
-            session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
-            payload = build_trigger_smart_generator_payload(
-                GenerationClassification(
-                    route="smart",
-                    refined_instructions=stashed_instructions,
-                    provider=stashed_provider,
-                    reason="user confirmed the run",
-                ),
-                reason_prefix="generating with current model",
-                original_request=stashed_original,
-                mode=stashed_mode,
-                previous_result_gone=_run_starts_from_the_model(session),
-                remember_newest=stashed_remember_newest,
-            )
-            reply_payload(session, payload)
-            return True
-
     return False
 
 
@@ -1642,85 +1645,16 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         )
         return _build_github_import_payload(_gh_owner, _gh_repo, _gh_branch)
 
-    # Pending smart-generation confirmation: short-circuit the classifier only
-    # for an unambiguous whole yes/no/cancel reply. Qualified or mixed replies
-    # are deliberately not treated as approval to spend the user's API key.
+    # Pending smart-generation confirmation: only an unambiguous whole
+    # yes/no/cancel reply (or the classifier's cancel) answers it.
     msg_lower = (request.message or "").strip().lower()
     has_pending_smart_gen = bool(pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS))
-    smart_gen_decision = (
-        _pending_smart_gen_decision(session, msg_lower) if has_pending_smart_gen else None
-    )
-    if smart_gen_decision == "ask":
-        return {"action": Action.ASSISTANT_MESSAGE, "message": _MISMATCH_WHICH_ONE}
-    if has_pending_smart_gen and smart_gen_decision is None:
-        # ActiveFlow: the classifier may CANCEL on the user's behalf (novel
-        # phrasings like "rather not" — cancelling is always safe) but must
-        # NEVER CONFIRM: firing the generator SPENDS a run (the user's own
-        # API key on BYOK), so confirmation stays exact-phrase/button-only
-        # (an LLM can read e.g. "fast", meant for the GUI choice, as an eager
-        # confirm).
-        _uc_sc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc_sc, "pending_flow_action", None) == "answer"
-                and getattr(_uc_sc, "pending_flow_answer", None) == "cancel"):
-            smart_gen_decision = "cancel"
-
-    if smart_gen_decision == "cancel":
-        _drop_pending_smart_gen(session)
-        _clear_pending_state(session)
-        return {
-            "action": Action.ASSISTANT_MESSAGE,
-            "message": "Cancelled. Your model is unchanged.",
-        }
-
-    if smart_gen_decision == "confirm":
-        # Explicit user confirmation: fire the smart-gen handoff with the
-        # previously-stashed instructions / provider. This is the ONLY
-        # place a trigger_smart_generator payload is emitted — every
-        # other path stashes + asks first (the run spends the
-        # user's own API key).
-        from codegen.smart_generation_handler import GenerationClassification
-        stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
-        stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
-        stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
-        stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
-        stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
-        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
-        if _pending_smart_gen_project_changed(session):
-            _drop_pending_smart_gen(session)
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": "The open project changed. Please prepare generation for this project again.",
-            }
-        if not _smart_gen_stash_is_fresh(stashed_ts):
-            # Reject stale confirmations: a stash older than the TTL may
-            # belong to a long-abandoned dialog the user no longer means.
-            _drop_pending_smart_gen(session)
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "That generation request expired — please ask again "
-                    "and I'll prepare a fresh run."
-                ),
-            }
-        _clear_pending_smart_gen(session)
-        if stashed_instructions.strip():
-            session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
-            return build_trigger_smart_generator_payload(
-                GenerationClassification(
-                    route="smart",
-                    refined_instructions=stashed_instructions,
-                    provider=stashed_provider,
-                    reason="user confirmed the run",
-                ),
-                reason_prefix="generating with current model",
-                original_request=stashed_original,
-                mode=stashed_mode,
-                previous_result_gone=_run_starts_from_the_model(session),
-                remember_newest=stashed_remember_newest,
-            )
-        # Fall through to normal classification if the stash was empty.
+    if has_pending_smart_gen:
+        answer = _answer_pending_smart_gen(session, request.message)
+        if isinstance(answer, str):
+            return {"action": Action.ASSISTANT_MESSAGE, "message": answer}
+        if answer is not None:
+            return answer
 
     # Typed "Update model + generate": users sometimes TYPE the mismatch
     # button's label instead of clicking it. The raw label would re-classify as
