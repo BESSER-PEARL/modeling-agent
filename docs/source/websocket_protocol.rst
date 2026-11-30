@@ -1109,9 +1109,9 @@ Traceability page on that view (and artifact):
   ``trace_view`` verdict; ``lineage`` when the classifier gave none but the
   question names one artifact. No view and no artifact: no ``show_trace``.
 * ``artifactId`` — optional. Only ever the ``artifactId`` of an entry of the
-  request's ``traceDigest.focus``: the one entry, or the one entry the message
-  names (a member over its owner, ``Book.isbn`` over ``Book``); absent when
-  several are named. Never taken from the model's answer or the message text.
+  request's ``traceDigest.focus`` when it holds exactly one (the editor has
+  already matched the message); absent when it holds several. Never taken from
+  the model's answer or the message text.
 * ``message`` — a short button label in the user's language; not recorded in
   the conversation memory. Its template is translated with a slot for the
   element name, which is put in afterwards (never translated; one cached

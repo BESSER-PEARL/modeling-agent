@@ -914,7 +914,7 @@ def _offer_trace_view(session: Session, request: AssistantRequest) -> None:
     """After the answer, a ``show_trace`` button when it centres on one view
     (the classifier's ``trace_view``) or one artifact of the digest's focus.
     The artifact id is only ever the digest's own, never the model's."""
-    artifact = pick_focus_artifact(request.context.trace_digest, request.message)
+    artifact = pick_focus_artifact(request.context.trace_digest)
     view = getattr(session.get(UNIFIED_CLASSIFICATION), "trace_view", None)
     if view is None and artifact is not None:
         view = "lineage"

@@ -410,17 +410,18 @@ def _focus(*names):
 
 @pytest.mark.parametrize("names,message,picked", [
     (("Book",), "where does it come from?", "id-Book"),          # the editor's one match
-    (("Book", "Book.isbn"), "who created Book.isbn?", "id-Book.isbn"),  # the longest name wins
-    (("Book", "Member"), "which code came from book?", "id-Book"),
-    (("Book", "Member"), "compare Book and Member", None),         # two: no single artifact
-    (("Book", "Member"), "what is out of date?", None),
-    (("Book", "Book"), "why does Book exist?", None),              # a tie is no answer
+    (("Book.isbn", "Member"), "Which code came from the isbn of Book, and is Member out of date?", None),
+    (("Loan Item", "Member"), "Is the loan  item derived from Member?", None),
+    (("Book", "Book"), "why does Book exist?", None),              # two of one name
     ((), "why does Book exist?", None),
 ])
 def test_pick_focus_artifact(names, message, picked):
-    artifact = pick_focus_artifact(_focus(*names), message)
+    """The editor already matched the message: several focus entries mean several
+    named artifacts, so no single one gets the show_trace button (it opened
+    Member alone for a question about "the isbn of Book" and Member)."""
+    artifact = pick_focus_artifact(_focus(*names))
     assert (artifact or {}).get("artifactId") == picked
 
 
 def test_no_digest_picks_nothing():
-    assert pick_focus_artifact(None, "Book") is None
+    assert pick_focus_artifact(None) is None
