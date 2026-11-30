@@ -11,6 +11,7 @@ from ..core.base_handler import (
     BaseDiagramHandler,
     ModelRefusal,
     ReplyNow,
+    _after_transport_retries,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
@@ -386,6 +387,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         provider_error = non_recoverable_cause(exc)
         if provider_error is not None:
             raise provider_error from None
+        # The client already retried this outage: per-class calls fail the same way.
+        if _after_transport_retries(exc):
+            return super()._system_failure_reply(exc, user_request, existing_model, **kwargs)
         return self._incremental_system_fallback(
             user_request, existing_model, raw_request=kwargs.get("raw_request"), failure=exc,
         )

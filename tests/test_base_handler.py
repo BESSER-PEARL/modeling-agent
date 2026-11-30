@@ -395,3 +395,39 @@ def test_a_transport_failure_of_a_structured_call_is_not_retried_by_the_handler(
         handler.predict_structured("make it", SystemStateMachineSpec, max_retries=1)
 
     assert len(calls) == 1
+
+
+def test_a_class_diagram_during_an_outage_builds_no_stub_classes(monkeypatch):
+    """During a 503 outage a class diagram went on to the per-class fallback:
+    one more failing call per class, then name-only stub classes the reply
+    blamed on a malformed answer."""
+    from types import SimpleNamespace
+
+    import httpx
+    import openai
+
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+    from llm import retry
+
+    calls = []
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+
+    def outage(*_args, **_kwargs):
+        calls.append(1)
+        raise openai.InternalServerError("upstream 503", response=httpx.Response(503, request=request), body=None)
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=outage)),
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=outage))),
+    )
+    retry.patch_openai_client_for_retry(client, label="test")
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    # BAF's predict() goes through the same patched create.
+    llm = SimpleNamespace(name="gpt-x", client=client, predict=lambda *a, **k: client.chat.completions.create())
+    request_text = "Create a library system with members, books, loans, and authors"
+
+    reply = ClassDiagramHandler(llm).generate_complete_system(request_text, raw_request=request_text)
+
+    assert reply["action"] == "assistant_message"
+    assert "systemSpec" not in reply
+    assert len(calls) == retry.MAX_ATTEMPTS
