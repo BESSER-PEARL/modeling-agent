@@ -83,6 +83,8 @@ NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1/"
 # which would let a hung BYOK call stall a whole turn. 120 s was too short
 # for a long-spec reasoning pass on slower providers.
 _SDK_TIMEOUT_SECONDS = 300.0
+# The SDK retries a read timeout too: its default of 2 made a hung call wait 15 minutes.
+_SDK_MAX_RETRIES = 1
 
 
 class BYOKError(RuntimeError):
@@ -330,7 +332,10 @@ class BYOKClient:
                 raise BYOKError(
                     "The 'openai' SDK is required for OpenAI/Mistral BYOK."
                 ) from exc
-            client_kwargs = {"api_key": api_key, "timeout": _SDK_TIMEOUT_SECONDS}
+            client_kwargs = {
+                "api_key": api_key, "timeout": _SDK_TIMEOUT_SECONDS,
+                "max_retries": _SDK_MAX_RETRIES,
+            }
             if base_url:
                 # A catalog gateway (e.g. PIA) or the 'local' provider: a
                 # custom OpenAI-compatible endpoint.
@@ -349,7 +354,9 @@ class BYOKClient:
                     "unavailable. Install it with `pip install anthropic`, or use "
                     "an OpenAI or Mistral key instead."
                 ) from exc
-            self._client = anthropic.Anthropic(api_key=api_key, timeout=_SDK_TIMEOUT_SECONDS)
+            self._client = anthropic.Anthropic(
+                api_key=api_key, timeout=_SDK_TIMEOUT_SECONDS, max_retries=_SDK_MAX_RETRIES,
+            )
 
     @property
     def openai_client(self):

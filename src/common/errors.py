@@ -87,10 +87,11 @@ def raise_if_openai_refusal(choice: Any) -> None:
 
 
 # Provider errors that a retry or a degraded re-generation cannot fix: the
-# same request fails again, so they must reach the user instead.
+# same request fails again, so they must reach the user instead. A timeout
+# reaches here only after the client's own retries, so another call waits again.
 _NON_RECOVERABLE_ERRORS = frozenset({
     "RateLimitError", "AuthenticationError", "PermissionDeniedError",
-    "BadRequestError", "LengthFinishReasonError",
+    "BadRequestError", "LengthFinishReasonError", "APITimeoutError",
 })
 
 

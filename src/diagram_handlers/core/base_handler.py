@@ -1235,7 +1235,10 @@ class BaseDiagramHandler(ABC):
             except Exception as exc:
                 # Non-retryable errors: bail immediately instead of wasting retries
                 exc_name = type(exc).__name__
-                if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
+                if (
+                    "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name
+                    or "429" in str(exc) or non_recoverable_cause(exc) is not None
+                ):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
                 logger.warning(
