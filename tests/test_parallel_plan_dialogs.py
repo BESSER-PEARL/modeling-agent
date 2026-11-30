@@ -109,6 +109,18 @@ def _op(dtype):
     return {"type": "model", "diagramType": dtype, "mode": "complete_system", "request": f"a {dtype}"}
 
 
+def test_a_parallel_plan_reports_its_steps_before_their_results(run_plan):
+    """Each 'Step k/N: Creating ...' line came after that diagram's result, so the
+    turn ended on a progress frame and the editor later said it was still working."""
+    session, frames = run_plan([_op("BPMN"), _op("QuantumCircuitDiagram")])
+    assert sorted(_built(frames)) == ["BPMN", "QuantumCircuitDiagram"]
+    assert frames[-1]["action"] != "progress"
+    steps = [i for i, f in enumerate(frames) if f["action"] == "progress" and f.get("step")]
+    results = [i for i, f in enumerate(frames) if f["action"] == "inject_complete_system"]
+    assert [frames[i]["step"] for i in steps] == [1, 2]
+    assert max(steps) < min(results)
+
+
 def test_two_replace_keep_questions_are_asked_one_after_the_other(run_plan):
     session, frames = run_plan([_op("StateMachineDiagram"), _op("AgentDiagram")])
     assert len(_questions(frames)) == 1

@@ -247,6 +247,13 @@ def execute_planned_operations(
                     results.append((op, None, exc))
             return results
 
+        # Steps are announced before they run: a line sent after a result would
+        # end the turn on a progress frame.
+        for op in operations:
+            if isinstance(op, dict) and op.get("type") == "model":
+                step_counter += 1
+                _report_progress(session, step_counter - 1, total_steps, op)
+
         with pending_dialogs.one_per_plan() as plan_dialog, concurrent.futures.ThreadPoolExecutor(
             max_workers=min(len(model_groups), 4),
         ) as executor:
@@ -262,8 +269,6 @@ def execute_planned_operations(
                     group_results = future.result()
                 except Exception as exc:
                     for op in group:
-                        step_counter += 1
-                        _report_progress(session, step_counter - 1, total_steps, op)
                         error_code = _classify_error(exc)
                         error_payload = _build_error_payload(op, exc, error_code)
                         reply_payload(session, error_payload)
@@ -272,9 +277,6 @@ def execute_planned_operations(
                     continue
 
                 for op, executed_target, error in group_results:
-                    step_counter += 1
-                    _report_progress(session, step_counter - 1, total_steps, op)
-
                     if error is not None:
                         error_code = _classify_error(error)
                         error_payload = _build_error_payload(op, error, error_code)
