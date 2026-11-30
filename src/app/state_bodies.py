@@ -18,6 +18,7 @@ from baf.library.transition.events.base_events import ReceiveMessageEvent
 from baf.nlp.rag.rag import RAGMessage
 
 from common.agent_config import LLM_MAX_TOKENS_TEXT, LLM_TEXT_TEMPERATURE, TRACE_QA_PROJECT_SUMMARY_MAX_CHARS
+from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
@@ -1043,16 +1044,20 @@ def _record_rag_estimate(rag_message: RAGMessage, question: str) -> None:
 
 
 def _uml_llm_reply(session: Session, prompt: str, *, note: str = "") -> None:
-    """Answer from the LLM. BAF only logs what a state body raises, so a failing
-    user key must reply here or the turn ends in silence."""
+    """Answer from the LLM. BAF only logs what a state body raises, so a failed
+    call must reply here or the turn ends in silence."""
     try:
         answer = _text_reply(ctx.gpt_text, prompt)
     except Exception as e:
+        logger.error(f"❌ UML answer failed: {type(e).__name__}: {e}")
         key_reply = user_key_reply(e)
-        if key_reply is None:
-            raise
-        logger.error(f"❌ UML answer failed on the user's key: {type(e).__name__}")
-        reply_payload(session, key_reply)
+        if key_reply is not None:
+            reply_payload(session, key_reply)
+        elif isinstance(e, ModelRefusal):
+            reply_message(session, e.user_message())
+        else:
+            hint = get_recovery_hint(classify_error(e))
+            reply_message(session, f"{hint['message']} Please {hint['recovery']}.")
         return
     reply_message(session, note + answer)
 
