@@ -24,7 +24,7 @@ Scope
 ``llm.provider.LLMProvider`` asks :func:`get_active_client` on every call,
 so these run on the user's key when one is active: free text and JSON mode,
 structured output (``.parse()`` on the user's OpenAI client, JSON mode for the
-other providers) and streaming (one chunk). A call with images (file
+other providers) and streaming (one chunk on Anthropic). A call with images (file
 conversion, a GUI mockup) uses the user's key only when the provider can read
 images (the ``vision`` entry of the tier table, ``BYOKClient.vision_model``);
 otherwise it runs on the server key.
@@ -446,19 +446,39 @@ class BYOKClient:
             prompt, target, json_mode, temp, reasoning_effort, cap, images, timeout,
         )
 
+    def stream(
+        self, prompt: str, *, model: Optional[str], temperature: float, max_tokens: int,
+    ):
+        """Open a streamed completion on an OpenAI-compatible provider, as
+        ``(events, model called)``. ``None`` on Anthropic, whose stream has
+        another shape, or when the endpoint refuses the streaming options."""
+        if self.provider == "anthropic":
+            return None
+        import openai
+
+        target = resolve_model(self.provider, model, self._user_model)
+        kwargs = self._openai_kwargs(prompt, target, False, temperature, None, max_tokens)
+        kwargs.update(stream=True, stream_options={"include_usage": True})
+        try:
+            return self._client.chat.completions.create(**kwargs), target
+        except (openai.BadRequestError, openai.UnprocessableEntityError) as exc:
+            logger.warning("BYOK %s: streaming refused, answering in one chunk: %s", self.provider, exc)
+            return None
+
     # -- provider implementations ------------------------------------------
 
-    def _openai_call(
+    def _openai_kwargs(
         self,
         prompt: str,
         model: str,
         json_mode: bool,
         temperature: float,
         reasoning_effort: Optional[str],
-        max_tokens: int = LLM_MAX_TOKENS_LARGE,
+        max_tokens: int,
         images: Sequence[str] = (),
         timeout: Optional[float] = None,
-    ) -> str:
+    ) -> dict:
+        """``chat.completions.create`` arguments with this provider's parameter rules."""
         kwargs = {
             "model": model,
             "messages": [{"role": "user", "content": openai_content(prompt, images)}],
@@ -480,6 +500,22 @@ class BYOKClient:
             effort = reasoning_effort_for(model) and (reasoning_effort or reasoning_effort_for(model))
             if effort:
                 kwargs["reasoning_effort"] = effort
+        return kwargs
+
+    def _openai_call(
+        self,
+        prompt: str,
+        model: str,
+        json_mode: bool,
+        temperature: float,
+        reasoning_effort: Optional[str],
+        max_tokens: int = LLM_MAX_TOKENS_LARGE,
+        images: Sequence[str] = (),
+        timeout: Optional[float] = None,
+    ) -> str:
+        kwargs = self._openai_kwargs(
+            prompt, model, json_mode, temperature, reasoning_effort, max_tokens, images, timeout,
+        )
         completion = self._client.chat.completions.create(**kwargs)
         self._track_openai(getattr(completion, "usage", None), model)
         if not completion.choices:

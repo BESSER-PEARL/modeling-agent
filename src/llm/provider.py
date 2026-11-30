@@ -387,18 +387,25 @@ class LLMProvider:
         """A reply as text chunks.
 
         The request is sent before this returns, so a failed call raises
-        here, not mid-iteration. A BYOK reply (whose providers do not share
-        OpenAI's chunk shape) and a client-less instance come as one chunk.
-        Iteration raises ``ModelRefusal`` at the end when the model declined.
+        here, not mid-iteration. An Anthropic key's reply (another chunk
+        shape) and a client-less instance come as one chunk. Iteration raises
+        ``ModelRefusal`` at the end when the model declined.
         """
         byok_client = byok.get_active_client()
         if byok_client is not None:
-            # The free-text BYOK shape has no system/user split.
-            text = byok_client.predict_raw(
+            streamed = byok_client.stream(
                 f"{system_prompt}\n\n{prompt}" if system_prompt else prompt,
+                model=model, temperature=temperature, max_tokens=max_tokens,
+            )
+            if streamed is not None:
+                return self._stream_chunks(*streamed)
+            text = byok_client.predict_raw(
+                prompt,
                 model=model,
                 json_mode=False,
                 temperature=temperature,
+                max_tokens=max_tokens,
+                system=system_prompt or None,
             )
             return iter([text] if text else [])
         client = self.client
