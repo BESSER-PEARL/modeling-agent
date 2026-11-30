@@ -522,3 +522,31 @@ def test_the_model_is_called_outside_the_lock(content):
     )
 
     assert held_during_call == [False]
+
+
+# ── The typed message and the requested diagram type ─────────────────────────
+
+
+@pytest.mark.parametrize("pages", [
+    [_text("The customer places an order, then the clerk checks the stock.")],
+    [RED_SQUARE],
+])
+def test_a_pdf_is_converted_to_the_requested_type_with_the_typed_message(pages):
+    """'Turn this requirements PDF into a BPMN process' built whatever the
+    auto-detect prompt chose, and the typed message was never sent."""
+    sent = []
+
+    def vision(prompt, images, timeout):
+        sent.append(prompt)
+        return SPEC
+
+    convert_file_to_diagram_spec(
+        file_content_b64=base64.b64encode(_pdf(*pages)).decode(), filename="doc.pdf",
+        llm_predict=lambda prompt: sent.append(prompt) or SPEC, llm_vision_predict=vision,
+        target_diagram_type="BPMN", user_message="Only the ordering part",
+    )
+
+    (prompt,) = sent
+    assert "BPMN Process Diagram" in prompt
+    assert "Supported formats" not in prompt and "BEST-FIT" not in prompt
+    assert "Only the ordering part" in prompt

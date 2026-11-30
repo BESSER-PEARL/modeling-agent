@@ -291,6 +291,17 @@ def auto_detect_image_prompt(detect_mockup: bool, mockup_type: str) -> str:
     )
 
 
+def user_instructions(user_message: str) -> str:
+    """Appended to a conversion prompt: the message the user sent with the file."""
+    if not (user_message or "").strip():
+        return ""
+    return (
+        "\n\nThe user sent this file with the message below. Follow it where it "
+        "applies to the conversion (for example, which part to model):\n"
+        f"{user_message.strip()}\n"
+    )
+
+
 def _get_schema_for_type(diagram_type: str) -> str:
     """Return the JSON schema string for a given diagram type."""
     return {

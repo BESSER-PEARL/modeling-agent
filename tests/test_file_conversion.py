@@ -1030,3 +1030,73 @@ def test_a_converter_crash_is_an_error_reply_for_that_file_only(monkeypatch):
     assert error["code"] == "file_conversion_error"
     assert "broken.puml" in error["message"]
     assert injected == converted
+
+
+# ── The typed message and the requested diagram type ────────────────────────
+
+
+class TestRequestedTypeAndInstructions:
+    """'Turn this requirements PDF into a BPMN process' built a class diagram,
+    and 'only model the billing part' never reached the conversion: the
+    requested type reached only images, and no prompt carried the message."""
+
+    _BPMN_SCHEMA_ONLY = "into a BPMN Process Diagram specification"
+    _AUTO_DETECT = "determine which diagram type best represents"
+
+    @staticmethod
+    def _text_prompt(text: str, filename: str, **kwargs) -> str:
+        prompts = []
+
+        def predict(prompt):
+            prompts.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        convert_file_to_diagram_spec(
+            file_content_b64=_make_b64(text), filename=filename, llm_predict=predict, **kwargs,
+        )
+        return prompts[0]
+
+    @pytest.mark.parametrize("filename, text", [
+        ("spec.txt", "The clerk checks the order, then the warehouse ships it."),
+        ("graph.ttl", "@prefix ex: <http://ex.org/> .\nex:Order a ex:Class ."),
+        ("model.xmi", '<?xml version="1.0"?>\n<xmi:XMI><uml:Class name="Order"/></xmi:XMI>'),
+        ("model.puml", "@startuml\nclass Order {}\n@enduml"),
+    ])
+    def test_the_requested_type_is_the_one_converted(self, filename, text):
+        prompt = self._text_prompt(text, filename, target_diagram_type="BPMN")
+
+        assert self._BPMN_SCHEMA_ONLY in prompt
+        assert self._AUTO_DETECT not in prompt
+
+    def test_a_type_the_converter_cannot_build_keeps_auto_detect(self):
+        prompt = self._text_prompt("Some notes.", "notes.txt", target_diagram_type="GUINoCodeDiagram")
+
+        assert self._AUTO_DETECT in prompt
+
+    def test_without_a_requested_type_plantuml_keeps_its_keyword_type(self):
+        prompt = self._text_prompt("@startuml\n[*] --> Idle\nstate Idle\n@enduml", "flow.puml")
+
+        assert "into a UML State Machine Diagram specification" in prompt
+
+    def test_the_typed_message_reaches_a_text_conversion(self):
+        prompt = self._text_prompt(
+            "Billing and shipping requirements.", "spec.txt", user_message="Only model the billing part",
+        )
+
+        assert "Only model the billing part" in prompt
+
+    def test_the_typed_message_and_type_reach_an_image_conversion(self):
+        sent = []
+
+        def vision(prompt, images, timeout):
+            sent.append(prompt)
+            return _mock_llm_predict(prompt)
+
+        convert_file_to_diagram_spec(
+            file_content_b64=TestConvertFileImage._PNG_B64, filename="board.png",
+            llm_predict=_mock_llm_predict, llm_vision_predict=vision,
+            target_diagram_type="StateMachineDiagram", user_message="Ignore the legend",
+        )
+
+        assert "Analyze this image of a UML State Machine Diagram" in sent[0]
+        assert "Ignore the legend" in sent[0]

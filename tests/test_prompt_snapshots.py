@@ -157,6 +157,7 @@ EXPECTED = {
     "file_conversion.image_prompt[target_diagram_type='ObjectDiagram']": "e207b8cb24a8e296",
     "file_conversion.image_prompt[target_diagram_type='StateMachineDiagram']": "956c19833e7c3801",
     "file_conversion.image_prompt[target_diagram_type='UnknownDiagram']": "2340d62e7bd3eea6",
+    "file_conversion.user_instructions": "52e99feb391acf73",
     "fragments.ARCHITECTURE_MODIFY_SHARED_RULES": "86834cf1d9ba317c",
     "fragments.CHANGES_FIELD_RULE": "1eb461fcf1feea0f",
     "fragments.DELETE_CLASS_CASCADE_RULE": "12d5b78ad5cc3271",

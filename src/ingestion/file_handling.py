@@ -129,6 +129,7 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
                 llm_predict=lambda prompt: _predict_json(prompt, model=MODEL_GENERATION_SMALL),
                 llm_vision_predict=vision_predict,
                 target_diagram_type=requested_type,
+                user_message=request.message or "",
             )
         except Exception:
             logger.exception("[FileConversion] Converting %s failed", attachment.filename)

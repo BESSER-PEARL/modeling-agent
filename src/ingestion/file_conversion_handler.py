@@ -208,6 +208,16 @@ def _build_image_prompt(
     return file_prompts.auto_detect_image_prompt(detect_mockup, _GUI_DIAGRAM_TYPE)
 
 
+def _text_prompt(source_label: str, requested_type: Optional[str], user_message: str) -> str:
+    """The requested type's conversion prompt, else the auto-detect one,
+    followed by the message the user sent with the file."""
+    if requested_type:
+        prompt = file_prompts.conversion_prompt(source_label, requested_type)
+    else:
+        prompt = file_prompts.auto_detect_prompt(source_label)
+    return prompt + file_prompts.user_instructions(user_message)
+
+
 # ── Conversion logic ──────────────────────────────────────────────────────────
 
 def convert_file_to_diagram_spec(
@@ -216,6 +226,7 @@ def convert_file_to_diagram_spec(
     llm_predict: callable,
     llm_vision_predict: Optional[callable] = None,
     target_diagram_type: Optional[str] = None,
+    user_message: str = "",
 ) -> Dict[str, Any]:
     """Convert an uploaded file to the best-fit diagram specification.
 
@@ -230,7 +241,9 @@ def convert_file_to_diagram_spec(
             for images and scanned PDFs (``LLMProvider.vision``), or None
             when no key can serve a vision call.
         target_diagram_type: The diagram type the user's message asked for,
-            if any; an image is then read as that type instead of detected.
+            if any; a type the converter can build is used instead of the
+            detected one.
+        user_message: What the user typed with the file, added to the prompt.
 
     Returns:
         A dict with action='inject_complete_system' and the system spec,
@@ -249,23 +262,28 @@ def convert_file_to_diagram_spec(
 
     file_type = detect_file_type(filename, content_text)
     logger.info(f"[FileConversion] Detected file type: {file_type} for file: {filename}")
+    requested = target_diagram_type if target_diagram_type in CONVERTIBLE_DIAGRAM_TYPES else None
 
     if file_type == "plantuml":
-        return _convert_plantuml(content_text, filename, llm_predict)
+        return _convert_plantuml(content_text, filename, llm_predict, requested, user_message)
     elif file_type == "knowledge_graph":
-        return _convert_knowledge_graph(content_text, filename, llm_predict)
+        return _convert_knowledge_graph(content_text, filename, llm_predict, requested, user_message)
     elif file_type == "image":
         return _convert_image(
-            file_content_b64, filename, llm_vision_predict, target_diagram_type,
+            file_content_b64, filename, llm_vision_predict, requested, user_message,
         )
     elif file_type == "pdf":
-        return _convert_pdf(raw_bytes, filename, llm_predict, llm_vision_predict)
+        return _convert_pdf(
+            raw_bytes, filename, llm_predict, llm_vision_predict, requested, user_message,
+        )
     elif file_type == "xmi":
-        return _convert_xmi(content_text, filename, llm_predict)
+        return _convert_xmi(content_text, filename, llm_predict, requested, user_message)
     else:
         # Try to convert as text if we have text content
         if content_text:
-            return _convert_generic_text(content_text, filename, llm_predict)
+            return _convert_generic_text(
+                content_text, filename, llm_predict, requested, user_message,
+            )
         return _error_response(
             f"Could not determine the file type for '{filename}'. "
             "Supported formats: PlantUML (.puml), XMI/UML (.xmi, .uml, .ecore), "
@@ -276,16 +294,18 @@ def convert_file_to_diagram_spec(
 
 def _convert_plantuml(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
-    """Convert PlantUML text to the best-fit diagram spec via LLM."""
-    diagram_type = detect_plantuml_diagram_type(content)
-    prompt = file_prompts.conversion_prompt("PlantUML diagram", diagram_type)
+    """Convert PlantUML text to the requested or best-fit diagram spec via LLM."""
+    diagram_type = requested_type or detect_plantuml_diagram_type(content)
+    prompt = _text_prompt("PlantUML diagram", diagram_type, user_message)
     prompt += f"\n\nPlantUML Code:\n```\n{content}\n```"
     return _run_llm_conversion(prompt, filename, "PlantUML", diagram_type, llm_predict)
 
 
 def _convert_knowledge_graph(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Convert a Knowledge Graph file to the best-fit diagram spec via LLM.
 
@@ -294,31 +314,33 @@ def _convert_knowledge_graph(
     """
     if len(content) > 30_000:
         content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
-    prompt = file_prompts.auto_detect_prompt("Knowledge Graph data")
+    prompt = _text_prompt("Knowledge Graph data", requested_type, user_message)
     prompt += f"\n\nKnowledge Graph Data:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "Knowledge Graph", None, llm_predict)
+    return _run_llm_conversion(prompt, filename, "Knowledge Graph", requested_type, llm_predict)
 
 
 def _convert_generic_text(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Attempt to convert any text file to the best-fit diagram via LLM."""
     if len(content) > 30_000:
         content = content[:30_000] + "\n\n... [truncated]"
-    prompt = file_prompts.auto_detect_prompt(f"text file ('{filename}')")
+    prompt = _text_prompt(f"text file ('{filename}')", requested_type, user_message)
     prompt += f"\n\nFile Content:\n```\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "text file", None, llm_predict)
+    return _run_llm_conversion(prompt, filename, "text file", requested_type, llm_predict)
 
 
 def _convert_xmi(
     content: str, filename: str, llm_predict: callable,
+    requested_type: Optional[str], user_message: str,
 ) -> Dict[str, Any]:
     """Convert an XMI/UML interchange file to the best-fit diagram spec via LLM."""
     if len(content) > 30_000:
         content = content[:30_000] + "\n\n... [truncated — file too large, showing first 30KB]"
-    prompt = file_prompts.auto_detect_prompt("XMI/UML interchange file")
+    prompt = _text_prompt("XMI/UML interchange file", requested_type, user_message)
     prompt += f"\n\n{file_prompts.XMI_NOTE}XMI Content:\n```xml\n{content}\n```"
-    return _run_llm_conversion(prompt, filename, "XMI", None, llm_predict)
+    return _run_llm_conversion(prompt, filename, "XMI", requested_type, llm_predict)
 
 
 # Long side of a rendered page; keeps Letter and A4 at 200 dpi, and a page as
@@ -347,9 +369,11 @@ def _convert_pdf(
     pdf_bytes: bytes,
     filename: str,
     llm_predict: callable,
-    llm_vision_predict: Optional[callable] = None,
+    llm_vision_predict: Optional[callable],
+    requested_type: Optional[str],
+    user_message: str,
 ) -> Dict[str, Any]:
-    """Convert a PDF document to the best-fit diagram spec.
+    """Convert a PDF document to the requested or best-fit diagram spec.
 
     Strategy:
       1. Extract text from all pages using pypdfium2.
@@ -416,9 +440,11 @@ def _convert_pdf(
     if len(full_text) > 50:
         if len(full_text) > 30_000:
             full_text = full_text[:30_000] + "\n\n... [truncated — showing first 30KB]"
-        prompt = file_prompts.auto_detect_prompt(f"PDF document ('{filename}', {page_count} page(s))")
+        prompt = _text_prompt(
+            f"PDF document ('{filename}', {page_count} page(s))", requested_type, user_message,
+        )
         prompt += f"\n\nExtracted PDF Content:\n```\n{full_text}\n```"
-        return _run_llm_conversion(prompt, filename, "PDF", None, llm_predict)
+        return _run_llm_conversion(prompt, filename, "PDF", requested_type, llm_predict)
 
     # Low text content — PDF likely contains diagrams/images.
     if not llm_vision_predict:
@@ -436,7 +462,7 @@ def _convert_pdf(
 
     try:
         raw_text = llm_vision_predict(
-            _build_image_prompt(),  # auto-detect from image
+            _build_image_prompt(requested_type) + file_prompts.user_instructions(user_message),
             [data_url("image/png", img_b64) for img_b64 in images_b64],
             timeout=90,
         )
@@ -450,7 +476,7 @@ def _convert_pdf(
             "Please make sure the PDF contains clear UML diagrams."
         )
 
-    return _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=None)
+    return _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=requested_type)
 
 
 def _vision_model() -> str:
@@ -467,8 +493,9 @@ def _vision_user_key_reply(error: Exception) -> Optional[Dict[str, Any]]:
 def _convert_image(
     image_b64: str,
     filename: str,
-    llm_vision_predict: Optional[callable] = None,
-    target_diagram_type: Optional[str] = None,
+    llm_vision_predict: Optional[callable],
+    target_diagram_type: Optional[str],
+    user_message: str,
 ) -> Dict[str, Any]:
     """Convert an image of a UML diagram to the best-fit diagram spec.
 
@@ -481,7 +508,10 @@ def _convert_image(
             "available: add an OpenAI, Anthropic or Mistral API key in the assistant settings."
         )
 
-    vision_prompt = _build_image_prompt(target_diagram_type, detect_mockup=True)
+    vision_prompt = (
+        _build_image_prompt(target_diagram_type, detect_mockup=True)
+        + file_prompts.user_instructions(user_message)
+    )
     image = data_url(image_mime_type(filename), image_b64)
 
     # The vision model intermittently returns null content (a transient empty
