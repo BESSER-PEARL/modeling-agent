@@ -15,6 +15,7 @@ from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
 from orchestrator import plan_assistant_operations, verdict_targets
 from orchestrator.request_builders import build_request_for_target
+from routing.generation_signals import GENERATOR_PREREQUISITES
 from utilities.original_request import current_target
 from common.errors import ErrorCode, ModelRefusal, classify_error, build_error_response
 from common import pending_dialogs
@@ -59,15 +60,20 @@ def _classify_error(error: Exception) -> str:
     return classify_error(error).value
 
 
-def _clear_paused_plan_generation(session: Session) -> None:
+def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] = None) -> None:
     """Drop a plan-paused generation stash after a model-op failure.
 
     Only clears the pending-generation state when it carries the plan-pause
     marker — a user-driven config flow (no marker) is never touched. A
     broken build must never leave a generator armed to fire on a later,
-    unrelated affirmative."""
+    unrelated affirmative. A failed *failed_type* the generator is not built
+    from leaves it armed: its question was already asked."""
     config = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
     if isinstance(config, dict) and config.get(PLAN_GENERATION_CONFIRM_FLAG):
+        needed = set(GENERATOR_PREREQUISITES.get(pending_dialogs.get(session, PENDING_GENERATOR_TYPE), ()))
+        needed |= {source for diagram in needed for source in _DIAGRAM_DEPENDENCIES.get(diagram, ())}
+        if failed_type and needed and failed_type not in needed:
+            return
         pending_dialogs.put(session, PENDING_GENERATOR_TYPE, None)
         pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, None)
         logger.info("[PlannedOps] Cleared paused generation after a model-op failure")
@@ -223,7 +229,7 @@ def execute_planned_operations(
 
     def _step_failed(operation: dict) -> None:
         failed_types.add(operation.get("diagramType"))
-        _clear_paused_plan_generation(session)
+        _clear_paused_plan_generation(session, operation.get("diagramType"))
         if operation.get("diagramType") == "GUINoCodeDiagram":
             pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
 

@@ -279,8 +279,22 @@ class TestFailedModelStep:
         assert not prompt.called, "a plan with a failed step is not announced as built"
 
     def test_a_failed_resumed_step_disarms_the_paused_generator(self, monkeypatch):
-        """'design X, a state machine and generate django', answered 'replace':
-        the queued state machine failed, yet Django stayed armed for the next 'ok'."""
+        """'design X with screens and generate a web app', answered 'replace':
+        the queued screens failed, yet the web app stayed armed for the next 'ok'."""
+        from app import confirmation
+
+        _install_handlers({"GUINoCodeDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "web_app")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        confirmation._resume_remaining_ops(
+            session, [_model_op("GUINoCodeDiagram")],
+            _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+
+    def test_a_failed_resumed_step_the_generator_does_not_need_keeps_it_armed(self, monkeypatch):
         from app import confirmation
 
         _install_handlers({"StateMachineDiagram": _LLM_FAILURE}, monkeypatch)
@@ -291,8 +305,19 @@ class TestFailedModelStep:
             session, [_model_op("StateMachineDiagram")],
             _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
         )
-        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
-        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+
+    def test_a_failed_step_the_generator_does_not_need_keeps_it_armed(self, monkeypatch):
+        """'an order system with its lifecycle state machine and a Django backend':
+        the class reply asked 'continue with generating your Django app?', the state
+        machine failed, and the answer 'ok' then found no open question."""
+        session, _ = _run_real_plan(
+            [_model_op("ClassDiagram"), _model_op("StateMachineDiagram"),
+             {"type": "generation", "generatorType": "django", "config": {"dialect": "sqlite"}}],
+            {"StateMachineDiagram": _LLM_FAILURE}, monkeypatch,
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)["dialect"] == "sqlite"
 
     @pytest.mark.parametrize("answer", ["replace", "keep", "new_tab"])
     def test_a_failed_build_after_replace_or_keep_skips_its_dependents(self, monkeypatch, answer):

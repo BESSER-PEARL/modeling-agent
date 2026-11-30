@@ -630,7 +630,7 @@ def _failed_types(session: Session, result: Any, diagram_type: str) -> set:
     a failure disarms the plan-paused generator."""
     if result is not FAILED:
         return set()
-    _clear_paused_plan_generation(session)
+    _clear_paused_plan_generation(session, diagram_type)
     return {diagram_type}
 
 
@@ -746,7 +746,7 @@ def _resume_remaining_ops(
                 logger.info("[PendingConfirm] Skipping %s: the diagram it is built from failed", op_diagram)
                 all_built = False
                 failed.add(op_diagram)
-                _clear_paused_plan_generation(session)
+                _clear_paused_plan_generation(session, op_diagram)
                 continue
             try:
                 result = execute_model_operation(
@@ -759,7 +759,7 @@ def _resume_remaining_ops(
                     # Its failure is already said; the steps after it still run.
                     all_built = False
                     failed.add(op_diagram)
-                    _clear_paused_plan_generation(session)
+                    _clear_paused_plan_generation(session, op_diagram)
                     continue
                 if result is None:
                     all_built = False
@@ -792,7 +792,7 @@ def _resume_remaining_ops(
             except Exception as exc:
                 all_built = False
                 failed.add(op_diagram)
-                _clear_paused_plan_generation(session)
+                _clear_paused_plan_generation(session, op_diagram)
                 logger.error(
                     f"[PendingConfirm] Error executing remaining operation "
                     f"{remaining_op}: {exc}",
