@@ -4341,8 +4341,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """add_relationship ops re-creating the absorbed class's links on the survivor.
 
         A link between the two merged classes is dropped (it would become a
-        self-association). Source role names and explicit navigability are not
-        expressible in add_relationship and are not carried over.
+        self-association), and so is one to a non-class element (an OCL
+        constraint box). Source role names and explicit navigability are not
+        expressible in add_relationship and are not carried over. The editor
+        writes changes.name to the target end, so the end name is kept and the
+        relationship label becomes that name.
         """
         if absorbed_id is None or not isinstance(current_model, dict):
             return []
@@ -4355,6 +4358,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
             src = (rel.get("source") or {}).get("element")
             tgt = (rel.get("target") or {}).get("element")
             if absorbed_id not in (src, tgt) or {src, tgt} == {absorbed_id, survivor_id}:
+                continue
+            if rel.get("type") == "ClassOCLLink" or any(
+                    end != absorbed_id and (elements.get(end) or {}).get("type") not in self._CLASS_LIKE_TYPES
+                    for end in (src, tgt)):
                 continue
             names = [
                 survivor if end == absorbed_id else (elements.get(end) or {}).get("name")
@@ -4370,7 +4377,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     "relationshipType": re.sub(r"^Class", "", rel.get("type") or "") or "Association",
                     "sourceMultiplicity": (rel.get("source") or {}).get("multiplicity") or "1",
                     "targetMultiplicity": (rel.get("target") or {}).get("multiplicity") or "1",
-                    "name": rel.get("name") or (rel.get("target") or {}).get("role") or "",
+                    "name": (rel.get("target") or {}).get("role") or rel.get("name") or "",
                 },
             })
         return out
