@@ -35,3 +35,12 @@ tests/
 
 # Config (will be created at runtime)
 config.yaml
+
+# Local secrets, logs and state (never ship a developer's key or transcripts)
+.env
+.env.*
+*.log
+uml_vector_store/
+.hypothesis/
+.import_linter_cache/
+.ruff_cache/
