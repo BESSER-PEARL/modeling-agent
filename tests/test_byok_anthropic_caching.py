@@ -83,10 +83,53 @@ def test_static_prefix_is_a_cached_system_block_before_the_dynamic_content():
     assert SYSTEM not in user
 
 
-def test_openai_compatible_byok_prompt_is_unchanged():
+def test_openai_compatible_byok_prompt_puts_the_schema_in_the_static_prefix():
+    # The schema after the message kept it out of the provider's prefix cache.
     _parse("mistral", "first message")
 
     (call,) = _FakeOpenAI.calls
     assert [m["role"] for m in call["messages"]] == ["user"]
     content = call["messages"][0]["content"]
-    assert content.startswith(SYSTEM + "\nfirst message\n\nReturn ONLY a JSON object")
+    assert content.startswith(SYSTEM + "\n\nReturn ONLY a JSON object")
+    assert content.endswith("\nfirst message")
+
+
+# ---------------------------------------------------------------------------
+# Handler generation on a key without Structured Outputs (the JSON fallback)
+# ---------------------------------------------------------------------------
+
+def _generate(provider_name, request):
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+
+    token = byok.set_current(provider_name, "test-key")
+    try:
+        return ClassDiagramHandler(SimpleNamespace(client=None, name="gpt-4o-mini")).predict_structured(
+            request, _Out, system_prompt=SYSTEM, model="gpt-4o-mini",
+        )
+    finally:
+        byok.reset_current(token)
+
+
+def test_handler_generation_caches_the_rules_and_schema_on_an_anthropic_key():
+    # Before the fix the rules and the schema rode uncached in the user turn.
+    _generate("anthropic", "Create a library")
+    _generate("anthropic", "Create a shop")
+
+    first, second = _FakeAnthropic.calls
+    block = first["system"][0]
+    assert block["cache_control"] == {"type": "ephemeral"}
+    assert block["text"].startswith(SYSTEM)
+    assert '"intent"' in block["text"]
+    assert second["system"] == first["system"]
+    user = first["messages"][0]["content"]
+    assert user.startswith("Create a library")
+    assert SYSTEM not in user and '"intent"' not in user
+
+
+def test_handler_generation_puts_the_schema_before_the_request_elsewhere():
+    _generate("mistral", "Create a library")
+
+    (call,) = _FakeOpenAI.calls
+    content = call["messages"][0]["content"]
+    assert content.startswith(SYSTEM)
+    assert content.index('"intent"') < content.index("Create a library")

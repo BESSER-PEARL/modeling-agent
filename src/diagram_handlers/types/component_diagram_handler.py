@@ -15,7 +15,6 @@ from typing import Any, Dict
 from ..core.architecture_handler import ArchitectureDiagramHandler
 from prompts import component_diagram as component_prompts
 from schemas import ComponentModificationResponse, SystemComponentSpec
-from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -40,49 +39,6 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
 
     def _reasoning_prompt(self, request: str) -> str:
         return component_prompts.reasoning_prompt(request)
-
-    # ------------------------------------------------------------------
-    # Single element + fallbacks
-    # ------------------------------------------------------------------
-
-    _STARTER_DEFAULT_NAME = "Component"
-
-    def _starter_element(self, name: str) -> Dict[str, Any]:
-        return inject_complete_system(
-            {
-                "systemName": name,
-                "subsystems": [],
-                "components": [{"id": "comp1", "name": name, "owner": None, "stereotype": "solution"}],
-                "dependencies": [],
-            },
-            self.get_diagram_type(),
-            f"Created a starter **{name}** component. Describe the full architecture and I'll build it out!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        fallback = {
-            "systemName": "BasicSystem",
-            "subsystems": [
-                {"id": "backend", "name": "Backend", "owner": None, "stereotype": "subsystem"},
-                {"id": "frontend", "name": "Frontend", "owner": None, "stereotype": "subsystem"},
-            ],
-            "components": [
-                {"id": "api", "name": "API", "owner": "backend", "stereotype": "solution"},
-                {"id": "ui", "name": "UI", "owner": "frontend", "stereotype": "solution"},
-            ],
-            "dependencies": [
-                {"source": "ui", "target": "api", "stereotype": "uses"},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter component diagram. Describe your architecture "
-                "(e.g. *'a microservices system with user service, order service, and a database'*) "
-                "and I'll build a richer model!"
-            ),
-        )
 
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         name = spec.get("systemName") or "architecture"

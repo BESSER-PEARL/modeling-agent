@@ -2,7 +2,7 @@
 Token & Cost Tracker
 --------------------
 Thread-safe singleton that accumulates token usage and estimated cost
-across all LLM calls.  Supports per-session and global aggregation.
+across all LLM calls.
 
 Usage::
 
@@ -11,8 +11,7 @@ Usage::
     tracker = get_tracker()
     tracker.record(prompt_tokens=120, completion_tokens=80, model="gpt-6-luna")
 
-    print(tracker.summary())           # global totals
-    print(tracker.session_summary(sid)) # per-session totals
+    print(tracker.summary())  # totals since start
 """
 
 import json
@@ -189,14 +188,13 @@ def _warn_unknown_model(model: str) -> None:
 
 @dataclass
 class _UsageBucket:
-    """Accumulates token counts and cost for a scope (global or session)."""
+    """Accumulates token counts and cost."""
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     cached_prompt_tokens: int = 0
     estimated_cost_usd: float = 0.0
     call_count: int = 0
-    cache_hits: int = 0
     first_call_ts: float = field(default_factory=time.time)
     last_call_ts: float = field(default_factory=time.time)
 
@@ -206,12 +204,11 @@ _ESTIMATED_CHARS_PER_TOKEN = 4
 
 
 class TokenTracker:
-    """Thread-safe token/cost tracker with per-session granularity."""
+    """Thread-safe token/cost tracker of the process's totals."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._global = _UsageBucket()
-        self._sessions: Dict[str, _UsageBucket] = {}
         self._last_summary_ts = time.time()
 
     # ------------------------------------------------------------------
@@ -224,8 +221,6 @@ class TokenTracker:
         completion_tokens: int = 0,
         *,
         model: str,
-        session_id: Optional[str] = None,
-        cached: bool = False,
         cached_prompt_tokens: int = 0,
         cache_write_tokens: int = 0,
         provider: Optional[str] = None,
@@ -269,21 +264,6 @@ class TokenTracker:
             self._global.estimated_cost_usd += cost
             self._global.call_count += 1
             self._global.last_call_ts = now
-            if cached:
-                self._global.cache_hits += 1
-
-            # Per-session bucket
-            if session_id:
-                bucket = self._sessions.setdefault(session_id, _UsageBucket())
-                bucket.prompt_tokens += prompt_tokens
-                bucket.completion_tokens += completion_tokens
-                bucket.total_tokens += total
-                bucket.cached_prompt_tokens += cached_prompt_tokens
-                bucket.estimated_cost_usd += cost
-                bucket.call_count += 1
-                bucket.last_call_ts = now
-                if cached:
-                    bucket.cache_hits += 1
 
             log_summary = (
                 _SUMMARY_INTERVAL_SECONDS > 0
@@ -303,7 +283,7 @@ class TokenTracker:
 
         logger.debug(
             f"[TokenTracker] +{total} tokens (p={prompt_tokens}, c={completion_tokens}) "
-            f"${cost:.6f} model={model} session={session_id or 'global'}"
+            f"${cost:.6f} model={model}"
         )
 
     def record_estimate(
@@ -329,7 +309,6 @@ class TokenTracker:
         self,
         usage,
         model: str,
-        session_id: Optional[str] = None,
     ) -> None:
         """Record from an OpenAI ``CompletionUsage`` object (or any obj with
         ``prompt_tokens`` and ``completion_tokens`` attributes)."""
@@ -340,7 +319,6 @@ class TokenTracker:
             prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
             completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
             model=model,
-            session_id=session_id,
             cached_prompt_tokens=getattr(details, "cached_tokens", 0) or 0,
         )
 
@@ -359,36 +337,7 @@ class TokenTracker:
                 "cached_prompt_tokens": g.cached_prompt_tokens,
                 "estimated_cost_usd": round(g.estimated_cost_usd, 6),
                 "call_count": g.call_count,
-                "cache_hits": g.cache_hits,
-                "active_sessions": len(self._sessions),
             }
-
-    def session_summary(self, session_id: str) -> Dict:
-        """Return usage summary for a specific session."""
-        with self._lock:
-            bucket = self._sessions.get(session_id)
-            if not bucket:
-                return {"session_id": session_id, "total_tokens": 0, "call_count": 0}
-            return {
-                "session_id": session_id,
-                "prompt_tokens": bucket.prompt_tokens,
-                "completion_tokens": bucket.completion_tokens,
-                "total_tokens": bucket.total_tokens,
-                "estimated_cost_usd": round(bucket.estimated_cost_usd, 6),
-                "call_count": bucket.call_count,
-                "cache_hits": bucket.cache_hits,
-            }
-
-    def reset_session(self, session_id: str) -> None:
-        """Clear usage data for a session (e.g. on disconnect)."""
-        with self._lock:
-            self._sessions.pop(session_id, None)
-
-    def reset_all(self) -> None:
-        """Clear all usage data."""
-        with self._lock:
-            self._global = _UsageBucket()
-            self._sessions.clear()
 
 
 # ---------------------------------------------------------------------------

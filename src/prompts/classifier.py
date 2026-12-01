@@ -55,6 +55,7 @@ domain_mismatch (smart only, and only when WORKSPACE CONTEXT lists classes): tru
 
 start_over: true only when the user explicitly asks to rebuild the generated app from zero and drop its code.
 states_requirements: false only when the message asks to continue, retry or finish and states nothing the app must do or have.
+about_last_run: true only when the message just asks what the last generation run produced or how it went ("what did you generate?"), and asks for no new work.
 
 # 3. Which diagrams (create, modify, describe, help)
 
@@ -65,7 +66,7 @@ target_diagram_type is the diagram the message is about. For create_complete_sys
 - StateMachineDiagram: states and transitions, a lifecycle.
 - BPMN: a business process or workflow, including agentic BPMN.
 - ObjectDiagram: instances, sample objects of the classes.
-- UserDiagram: WHO the software is for: a user profile, persona, audience, their needs and abilities. A User entity the system stores (email, password, role) is a class.
+- UserDiagram: WHO the software is for: a user profile, persona, audience, their needs and abilities. A how-to question about one ("how do I add an accessibility need to a user profile?") names it too. A User entity the system stores (email, password, role) is a class.
 - QuantumCircuitDiagram: a quantum circuit or algorithm.
 - ComponentDiagram, DeploymentDiagram: only when the user names that diagram or edits one. "System architecture" alone is a ClassDiagram request.
 
@@ -91,7 +92,7 @@ An instruction that names classes, attributes or a generator is a new_request, n
 
 # 6. Small fields
 
-needs_clarification: true only when acting would be a guess: nothing to point at ("fix it", "make it better", "rename it" with nothing before), or two materially different readings. Then write one short clarifying_question. Prefer acting whenever a sensible default exists.
+needs_clarification: true only when acting would be a guess: nothing to point at ("fix it", "make it better", "rename it" with nothing before), a create that names nothing to build in the message or the conversation, or two materially different readings. Then write one short clarifying_question. Prefer acting whenever a sensible default exists.
 reply_language: ISO 639-1 code of the USER MESSAGE's language. For a message too short to tell ("ok", "1", "Book") use the CONVERSATION LANGUAGE line.
 screens_listed: true when the message names or counts the screens to build.
 reason: one short sentence. The assistant acts on this verdict directly.

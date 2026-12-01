@@ -18,9 +18,12 @@ from utilities.original_request import (
     remember_original_request,
 )
 from common.session_keys import (
+    ORIGINAL_APP_REQUEST,
+    ORIGINAL_APP_REQUEST_PROJECT_ID,
     LAST_SMART_GEN_AT,
     LAST_SMART_GEN_PROJECT_ID,
     LAST_SMART_GEN_SUMMARY,
+    RUNNING_SMART_GEN_PROJECT_ID,
     SMART_GEN_ARMED_PROJECT_ID,
     UNIFIED_CLASSIFICATION,
 )
@@ -35,6 +38,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_REMEMBER_NEWEST,
+    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_SMART_GEN_TIMESTAMP,
     PLAN_GENERATION_CONFIRM_FLAG,
 )
@@ -50,19 +54,14 @@ from routing.generation_signals import (
     repo_holds_app,
 )
 from conversation.session_helpers import reply_message, reply_payload
-from routing.guards import generation_route, is_past_generation_question
+from routing.guards import generation_route
 from routing.unified_classifier import (
     UnifiedClassification,
     classify_message as _unified_classify_message,
 )
 from protocol.actions import Action
 
-try:
-    from llm.provider import get_provider as _get_llm_provider
-except ImportError:  # pragma: no cover — keeps the module importable in
-    # test environments where the BAF stack isn't set up. Non-ImportError
-    # failures (real bugs in llm.provider) are NOT swallowed.
-    _get_llm_provider = None  # type: ignore[assignment]
+from llm.provider import get_provider as _get_llm_provider
 
 
 def _classification_to_legacy(cls_obj: UnifiedClassification):
@@ -121,8 +120,8 @@ def _stash_smart_gen(
     from a confirmation built on top of this stash, so this is the single
     choke point where the project behind a future run is observable — the
     completion callback (``_handle_smart_generator_result``) arrives as a
-    context-free ``frontend_event`` and promotes this id once the run
-    succeeds.
+    context-free ``frontend_event``; the confirm that emits the run records
+    this id for it.
     """
     pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, instructions)
     pending_dialogs.put(session, PENDING_SMART_GEN_PROVIDER, provider)
@@ -179,10 +178,6 @@ def _normalized_message(message: str) -> str:
     return _norm_prompt(re.sub(r"[,.!?]+", " ", message or ""))
 
 
-def _is_content_free_follow_up(message: str) -> bool:
-    return bool(_CONTENT_FREE_FOLLOW_UP_RE.fullmatch(_normalized_message(message)))
-
-
 def _original_for_smart_generation(session, user_message, *, replace=False):
     """The user's own request for the run, or None for a content-free
     follow-up with no earlier request to re-run (see :func:`_request_for_run`)."""
@@ -217,7 +212,12 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
         message = spec_prompts.with_later_request(previous, message)
         if states_nothing_new:
             return message, True
+    replaced = {
+        "request": session.get(ORIGINAL_APP_REQUEST), "project": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID),
+    }
     remember_original_request(session, message, project_id)
+    # Only once remembered: a too-long request opens no card to clear the slot.
+    pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, replaced)
     return message, False
 
 
@@ -271,6 +271,25 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     if normalized in _SMART_GEN_CANCEL_PHRASES:
         return "cancel"
     return None
+
+
+# At the three-choice mismatch card only its own "Generate anyway" confirms.
+_MISMATCH_CONFIRM_PHRASES = {"generate anyway", "generate anyway with my current model"}
+_MISMATCH_WHICH_ONE = (
+    "Which one should I do: **Update model + generate**, **Generate anyway** "
+    "with your current model, or **Cancel**?"
+)
+
+
+def _pending_smart_gen_decision(session: Session, message: str) -> Optional[str]:
+    """The answer to the open Spec-Driven card: ``confirm``, ``cancel``, None, or
+    ``ask`` for a bare yes at the mismatch card, which offers three choices."""
+    decision = _smart_gen_confirmation_decision(message)
+    if decision == "confirm" and pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
+        normalized = " ".join(re.sub(r"[,.!?]+", " ", (message or "").strip().lower()).split())
+        if normalized not in _MISMATCH_CONFIRM_PHRASES:
+            return "ask"
+    return decision
 
 
 def _plan_pause_exact_decision(message: str) -> Optional[str]:
@@ -490,8 +509,10 @@ def _build_smart_gen_confirmation(
             return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
         original = ""
     if reason_prefix:
-        # A resume: the request that armed it decided the mode.
+        # A resume: the request that armed it decided the mode. The user went on
+        # with that request (the model was rebuilt for it), so a cancel keeps it.
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+        pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
     else:
         starting_over = _starting_over_on_linked_repo(session)
         mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
@@ -762,28 +783,14 @@ def _build_mismatch_confirmation(
 
 
 def _get_classification_from_cache_or_classify(session, request):
-    """Adapt the unified classifier's verdict for generation dispatch.
-
-    The per-event cache is trusted only for GENERATION verdicts; anything
-    else re-classifies this request's own text (see inline comment).
-
-    The unified classifier is the SINGLE rulebook for generation
-    sub-routing. The legacy generation-only classifier (a second prompt
-    that had drifted out of sync — e.g. it contradicted the SQL-dialect
-    and rest_api/backend deterministic rules) is retired; whatever the
-    unified call decided is adapted via ``_classification_to_legacy``.
+    """The cached verdict of this message, adapted for generation dispatch
+    (``routing.guards.generation_route`` maps a non-generation verdict to
+    ``modeling`` or ``other``). Classifies only when nothing is cached.
     """
     cached: Optional[UnifiedClassification] = session.get(UNIFIED_CLASSIFICATION)
-    if cached is not None and cached.intent == "generation_intent":
+    if cached is not None:
         return _classification_to_legacy(cached)
-    # Empty or NON-generation cache: the per-event cache belongs to the
-    # ORIGINAL user message, and internally synthesized sub-requests (the
-    # planner's Phase-2 "generate django" step of a compound "create X and
-    # generate Y" plan) share that event — adapting the original create
-    # verdict for them routed the generation back into modeling and RECURSED
-    # instead of generating. Classify THIS request's own text directly
-    # (uncached; one classifier-tier call).
-    llm_provider = _get_llm_provider() if _get_llm_provider else None
+    llm_provider = _get_llm_provider()
     return _classification_to_legacy(
         _unified_classify_message(request, llm_provider))
 
@@ -850,16 +857,6 @@ def _sanitize_identifier(value: str, fallback: str) -> str:
     return cleaned
 
 
-# Diagram-type tokens used to detect "generate a <diagram>" requests that
-# should be treated as modeling (creation), not code generation.
-_DIAGRAM_TYPE_TOKENS = [
-    "class diagram", "object diagram", "state machine", "state diagram",
-    "agent diagram", "gui diagram", "quantum circuit", "quantum diagram",
-    "structural diagram", "domain model", "structural model",
-    "bpmn", "business process", "process diagram",
-    "component diagram", "deployment diagram",
-]
-
 def _extract_project_name_from_context(request: AssistantRequest) -> str:
     snapshot = request.context.project_snapshot
     if isinstance(snapshot, dict) and isinstance(snapshot.get("name"), str):
@@ -900,10 +897,13 @@ def parse_inline_generator_config(
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
         if "containerization" not in config:
-            if "docker" in lower or "container" in lower:
-                config["containerization"] = True
-            elif "no docker" in lower or "without docker" in lower:
+            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+            if match_container:
+                config["containerization"] = match_container.group(1) in ("true", "yes")
+            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
                 config["containerization"] = False
+            elif "docker" in lower or "container" in lower:
+                config["containerization"] = True
 
     elif generator_type == "sql":
         dialect = _resolve_dialect(lower)
@@ -978,27 +978,8 @@ def _validate_config(generator_type: str, config: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _build_config_prompt(
-    generator_type: str,
-    missing_fields: List[str],
-    request: Optional[AssistantRequest] = None,
-) -> str:
-    # Build suggested defaults from the project context
-    suggested_project = "my_project"
-    suggested_app = "core_app"
-    if request is not None:
-        suggested_project = _extract_project_name_from_context(request)
-        suggested_app = _extract_app_name_from_context(request)
-
-    if generator_type == "django":
-        return (
-            "To generate your **Django** project, I need a few details:\n\n"
-            f"- **Project name** — the top-level Django project (suggested: `{suggested_project}`)\n"
-            f"- **App name** — the Django app inside it (suggested: `{suggested_app}`)\n"
-            "- **Containerization** — include Docker setup? (`true` / `false`)\n\n"
-            f"You can provide them like: `project_name={suggested_project} app_name={suggested_app} containerization=true`\n\n"
-            "Or just say **use defaults** to accept the suggested values."
-        )
+def _build_config_prompt(generator_type: str, missing_fields: List[str]) -> str:
+    """The question for a generator's missing ``GENERATOR_REQUIRED_FIELDS``."""
     if generator_type == "sql":
         return (
             "Which **SQL dialect** should I target?\n\n"
@@ -1013,16 +994,6 @@ def _build_config_prompt(
         return (
             "Which **JSON Schema mode** would you like?\n\n"
             f"Options: {', '.join(f'`{m}`' for m in MODE_VALUES)}"
-        )
-    if generator_type == "backend":
-        return (
-            "Which **backend framework** should I use?\n\n"
-            "Options: `fastapi`, `flask`, or `django`"
-        )
-    if generator_type == "smartdata":
-        return (
-            "Which **output format** for SmartData?\n\n"
-            "Options: `json` or `rdf`"
         )
     if generator_type == "qiskit":
         return (
@@ -1072,7 +1043,92 @@ def _clear_pending_smart_gen(session: Session) -> None:
         PENDING_SMART_GEN_ORIGINAL_REQUEST,
         PENDING_SMART_GEN_MODE,
         PENDING_SMART_GEN_REMEMBER_NEWEST,
+        PENDING_SMART_GEN_REPLACED_REQUEST,
         MISMATCH_REGEN_PENDING,
+    )
+
+
+def _drop_pending_smart_gen(session: Session) -> None:
+    """Clear a run the user did not go ahead with (cancelled, declined, expired,
+    or armed in another project) and put back the request its card replaced."""
+    replaced = pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST)
+    if isinstance(replaced, dict):
+        remember_original_request(session, replaced.get("request") or "", replaced.get("project"))
+    _clear_pending_smart_gen(session)
+
+
+def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
+    """True when the verdict calls the message a new request, other than an
+    off-topic interjection or the mismatch card's "Update model + generate"
+    (its rebuild prompt or typed label), which keep the prepared run."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    if (getattr(verdict, "pending_flow_action", None) != "new_request"
+            or getattr(verdict, "intent", None) == "out_of_scope_intent"):
+        return False
+    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
+    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
+        return True
+    normalized = _norm_prompt(message)
+    return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
+
+
+def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
+    """Answer the open Spec-Driven card: a reply text, the run's trigger payload,
+    or None when the message is neither a yes nor a no to it."""
+    decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
+    if decision == "ask":
+        return _MISMATCH_WHICH_ONE
+
+    if decision is None:
+        # The classifier may cancel on the user's behalf ("rather not") but
+        # NEVER confirm: a run spends the user's API key, so confirmation comes
+        # from the exact-phrase list (or the button) only.
+        _uc = session.get(UNIFIED_CLASSIFICATION)
+        if (getattr(_uc, "pending_flow_action", None) == "answer"
+                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
+            decision = "cancel"
+
+    if decision == "cancel":
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "Cancelled. Your model is unchanged."
+
+    if decision != "confirm":
+        return None
+
+    # The only place a trigger_smart_generator payload is built: every other
+    # path stashes the run and asks first.
+    from codegen.smart_generation_handler import GenerationClassification
+    stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
+    stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
+    stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+    stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
+    if _pending_smart_gen_project_changed(session):
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "The open project changed. Please prepare generation for this project again."
+    if not _smart_gen_stash_is_fresh(stashed_ts):
+        # A stash older than the TTL may belong to a dialog the user no longer means.
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "That generation request expired — please ask again and I'll prepare a fresh run."
+    _clear_pending_smart_gen(session)
+    if not stashed_instructions.strip():
+        return None
+    session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
+    return build_trigger_smart_generator_payload(
+        GenerationClassification(
+            route="smart",
+            refined_instructions=stashed_instructions,
+            provider=stashed_provider,
+            reason="user confirmed the run",
+        ),
+        original_request=stashed_original,
+        mode=stashed_mode,
+        previous_result_gone=_run_starts_from_the_model(session),
+        remember_newest=stashed_remember_newest,
     )
 
 
@@ -1093,66 +1149,20 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
     from protocol.adapters import parse_assistant_request
 
     request = parse_assistant_request(session)
-    msg_lower = (request.message or "").strip().lower()
-
-    decision = _smart_gen_confirmation_decision(msg_lower)
-
-    if decision is None:
-        # Allow the classifier to cancel on the user's behalf (novel phrasings
-        # like "rather not"), but NEVER confirm: firing the generator spends a
-        # run on the user's API key, so confirmation must come from the
-        # exact-phrase list only.
-        _uc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc, "pending_flow_action", None) == "answer"
-                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
-            decision = "cancel"
-
-    if decision == "cancel":
-        _clear_pending_smart_gen(session)
-        _clear_pending_state(session)
-        reply_message(session, "Cancelled. Your model is unchanged.")
+    answer = _answer_pending_smart_gen(session, request.message)
+    if isinstance(answer, str):
+        reply_message(session, answer)
+        return True
+    if answer is not None:
+        reply_payload(session, answer)
         return True
 
-    if decision == "confirm":
-        from codegen.smart_generation_handler import GenerationClassification
-        stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
-        stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
-        stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
-        stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
-        stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
-        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
-        if _pending_smart_gen_project_changed(session):
-            _clear_pending_smart_gen(session)
-            _clear_pending_state(session)
-            reply_message(session, "The open project changed. Please prepare generation for this project again.")
-            return True
-        if not _smart_gen_stash_is_fresh(stashed_ts):
-            _clear_pending_smart_gen(session)
-            _clear_pending_state(session)
-            reply_message(
-                session,
-                "That generation request expired — please ask again "
-                "and I'll prepare a fresh run.",
-            )
-            return True
+    # Closed so a later bare "ok" cannot start it and the classifier stops being asked about it.
+    if not _smart_gen_stash_is_fresh(pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)):
+        _drop_pending_smart_gen(session)
+        return False
+    if _abandons_prepared_run(session, request.message):
         _clear_pending_smart_gen(session)
-        if stashed_instructions.strip():
-            payload = build_trigger_smart_generator_payload(
-                GenerationClassification(
-                    route="smart",
-                    refined_instructions=stashed_instructions,
-                    provider=stashed_provider,
-                    reason="user confirmed the run",
-                ),
-                reason_prefix="generating with current model",
-                original_request=stashed_original,
-                mode=stashed_mode,
-                previous_result_gone=_run_starts_from_the_model(session),
-                remember_newest=stashed_remember_newest,
-            )
-            reply_payload(session, payload)
-            return True
-
     return False
 
 
@@ -1186,6 +1196,12 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     if getattr(request, "action", None) == Action.FRONTEND_EVENT:
         return False
     if _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
+        verdict = session.get(UNIFIED_CLASSIFICATION)
+        if (getattr(verdict, "pending_flow_action", None) == "new_request"
+                and getattr(verdict, "intent", None) not in ("generation_intent", "decline_intent")):
+            # Routed elsewhere, it never reaches the pause gate in handle_generation_request.
+            _clear_pending_state(session)
+            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the
@@ -1206,28 +1222,20 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     (NO LLM call, NO text heuristics) and defer all intent
     classification to the two places that already do that job:
 
-      1. The unified classifier (one classifier-tier call per message,
-         with BAF's local Simple classifier as fallback) decides whether
-         this is a generation request. Its ``json_intent_matches``
+      1. The unified classifier (one classifier-tier call per message)
+         decides whether this is a generation request. Its ``json_intent_matches``
          transition routes to ``generation_state`` on its own.
       2. Inside ``generation_state``, ``handle_generation_request`` calls
          the unified classifier's cached verdict (no extra LLM
          call) for the smart-vs-deterministic sub-routing.
 
-    The only jobs of this function are the two non-intent signals BAF's
-    classifier can't see:
+    The only jobs of this function are the two non-intent signals the
+    classifier's intent does not carry:
 
       * ``frontend_event`` callbacks (``generator_result``, etc.) —
         ``raw_payload`` events, not conversational messages.
       * pending generator/config or smart-generation confirmation state —
         the next message belongs to the in-progress flow, not a new intent.
-
-    Older versions of this function ran text-content heuristics
-    (``detect_generator_type``, ``_is_modeling_request``, phrase lists,
-    etc.) as a safety net for BAF misclassifications. That net is
-    removed — BAF's ``generation_intent`` description was strengthened
-    to cover non-BESSER stacks (rails, rust, kotlin, …) so it routes
-    correctly on its own.
     """
     if request.action == Action.FRONTEND_EVENT:
         return True
@@ -1351,6 +1359,14 @@ def _handle_smart_generator_result(
         verification = metadata.get("verification")
         failed = verification.get("failed") if isinstance(verification, dict) else None
         failed = failed if isinstance(failed, int) and failed > 0 else 0
+        # Rules the user asked for that the delivered code does not enforce.
+        unenforced = verification.get("shippedUnenforced") if isinstance(verification, dict) else None
+        unenforced = unenforced if isinstance(unenforced, int) and unenforced > 0 else 0
+        unenforced_text = (
+            f"{unenforced} rule{'s' if unenforced != 1 else ''} you asked for "
+            f"{'are' if unenforced != 1 else 'is'} not enforced in the delivered code "
+            "(the run card lists them)"
+        )
         if incomplete:
             if blocker_count:
                 head = (
@@ -1384,10 +1400,16 @@ def _handle_smart_generator_result(
                 + cost_text + "."
             ]
         else:
-            done = "finished updating your application" if edited else "generation finished successfully"
+            if unenforced:
+                done = "finished updating your application" if edited else "generation finished"
+                done += f", but {unenforced_text}"
+            else:
+                done = "finished updating your application" if edited else "generation finished successfully"
             parts = [f"{SPEC_DRIVEN_NAME} {done}" + cost_text + "."]
             if real is None and blocker_count:
                 parts.append(f"{blocker_count} check{'s' if blocker_count != 1 else ''} could not be verified.")
+        if unenforced and not incomplete and (unverified or real):
+            parts.append(unenforced_text[0].upper() + unenforced_text[1:] + ".")
         if not incomplete and not unverified:
             if isinstance(not_confirmed, int) and not_confirmed > 0:
                 parts.append(f"{not_confirmed} check{'s' if not_confirmed != 1 else ''} could not be confirmed.")
@@ -1401,7 +1423,6 @@ def _handle_smart_generator_result(
         elif unverified:
             parts.append("You can download the application to inspect it as-is.")
         result_message = " ".join(parts)
-        suggestions = None
     elif error_code == "COST_CAP":
         result_message = (
             f"The {SPEC_DRIVEN_NAME} run hit its cost cap before finishing"
@@ -1409,16 +1430,13 @@ def _handle_smart_generator_result(
             + ". You can retry with a larger budget, or narrow the "
             "instructions so less code needs to be generated."
         )
-        suggestions = ["Retry with refined instructions"]
     elif error_code == "CANCELLED":
         result_message = f"The {SPEC_DRIVEN_NAME} run was stopped" + cost_text + "."
-        suggestions = ["Retry the generation"]
     elif error_code == "INVALID_KEY":
         result_message = (
             f"{SPEC_DRIVEN_NAME} generation failed: the provider rejected the API key. "
             "Check the key in the AI settings and try again."
         )
-        suggestions = None
     else:
         detail = message if isinstance(message, str) and message.strip() else None
         result_message = (
@@ -1427,7 +1445,6 @@ def _handle_smart_generator_result(
             + cost_text
             + ("." if not detail else f": {detail}")
         )
-        suggestions = ["Retry with refined instructions"]
 
     # Record the outcome so follow-up turns ("why did it fail?",
     # "run it again") have context. Best-effort — memory failures must
@@ -1442,12 +1459,10 @@ def _handle_smart_generator_result(
             session.set(LAST_SMART_GEN_AT, time.time())
             # Attribute the run to its project. This callback is a
             # ``frontend_event`` and carries NO workspace context, so the id
-            # comes from where the run was armed (_stash_smart_gen). Without
-            # it the timestamp is project-blind and leaks into the next
-            # project the user opens in the same session.
+            # is the one recorded when the run was emitted.
             session.set(
                 LAST_SMART_GEN_PROJECT_ID,
-                session.get(SMART_GEN_ARMED_PROJECT_ID),
+                session.get(RUNNING_SMART_GEN_PROJECT_ID),
             )
         # Stash the outcome (success OR failure) so a follow-up QUESTION
         # about the finished run ("what we generated?") can be answered
@@ -1463,10 +1478,7 @@ def _handle_smart_generator_result(
         except Exception:  # pragma: no cover - defensive
             logger.debug("Could not record smart-gen outcome in memory", exc_info=True)
 
-    payload: Dict[str, Any] = {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
-    if suggestions:
-        payload["suggestedActions"] = suggestions
-    return payload
+    return {"action": Action.ASSISTANT_MESSAGE, "message": result_message}
 
 
 def _build_github_import_payload(
@@ -1522,17 +1534,14 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     if request.action == Action.FRONTEND_EVENT:
         return _handle_frontend_event(request, session)
 
-    # Past-generation QUESTION guard: after a run finished, "What we
-    # generated" can classify as generation_intent and re-arm the whole
-    # confirmation instead of being answered. A past-tense/interrogative
-    # reference to the finished run — with no future-directed word — is a
-    # question about the outcome, never a new
-    # run. Deterministic, and only fires while a completed run is fresh.
+    # A question about the last run ("what did you generate?") is answered
+    # from its outcome, never re-arms a new run.
     _msg = (request.message or "").strip()
-    if is_past_generation_question(_msg):
+    if getattr(session.get(UNIFIED_CLASSIFICATION), "about_last_run", False) is True:
         _summary = session.get(LAST_SMART_GEN_SUMMARY)
         _at = session.get(LAST_SMART_GEN_AT) or 0
-        if _summary and (time.time() - float(_at)) < 1800:
+        _same_project = session.get(LAST_SMART_GEN_PROJECT_ID) == _active_project_id(session)
+        if _summary and _same_project and (time.time() - float(_at)) < 1800:
             logger.info(
                 "Past-generation question answered from stashed outcome "
                 "(no new run armed): %r", _msg[:80],
@@ -1552,14 +1561,16 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "message": f"{_recap}\n\nTell me what to change and I'll update the app.",
             }
 
-    # Continue-from-GitHub guard: "continue from github.com/x/y" (or
-    # "continue from my repo x/y") means resuming a PAST generation that was
-    # pushed to GitHub. Deterministic and terminal: extract owner/repo/branch
-    # and hand the frontend a trigger_github_import action — it calls the
-    # backend import endpoint, loads the project, and arms the modify
-    # machinery. Runs BEFORE sub-route dispatch so no LLM verdict (smart /
-    # deterministic / modeling) can swallow the import into a fresh run.
-    _gh_ref = _extract_github_reference(_msg)
+    # Continue from GitHub: the verdict (generation_intent, route other) asks
+    # to import; the message only supplies owner/repo/branch. A save, a
+    # generate-and-push or a repo cited as an example keeps its own verdict.
+    _uc_gh = session.get(UNIFIED_CLASSIFICATION)
+    _gh_ref = (
+        _extract_github_reference(_msg)
+        if getattr(_uc_gh, "intent", None) == "generation_intent"
+        and getattr(_uc_gh, "generation_route", None) == "other"
+        else None
+    )
     if _gh_ref is not None:
         _gh_owner, _gh_repo, _gh_branch = _gh_ref
         # An import loads a DIFFERENT project: abandon any pending generator
@@ -1575,82 +1586,16 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         )
         return _build_github_import_payload(_gh_owner, _gh_repo, _gh_branch)
 
-    # Pending smart-generation confirmation: short-circuit the classifier only
-    # for an unambiguous whole yes/no/cancel reply. Qualified or mixed replies
-    # are deliberately not treated as approval to spend the user's API key.
+    # Pending smart-generation confirmation: only an unambiguous whole
+    # yes/no/cancel reply (or the classifier's cancel) answers it.
     msg_lower = (request.message or "").strip().lower()
     has_pending_smart_gen = bool(pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS))
-    smart_gen_decision = (
-        _smart_gen_confirmation_decision(msg_lower) if has_pending_smart_gen else None
-    )
-    if has_pending_smart_gen and smart_gen_decision is None:
-        # ActiveFlow: the classifier may CANCEL on the user's behalf (novel
-        # phrasings like "rather not" — cancelling is always safe) but must
-        # NEVER CONFIRM: firing the generator SPENDS a run (the user's own
-        # API key on BYOK), so confirmation stays exact-phrase/button-only
-        # (an LLM can read e.g. "fast", meant for the GUI choice, as an eager
-        # confirm).
-        _uc_sc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc_sc, "pending_flow_action", None) == "answer"
-                and getattr(_uc_sc, "pending_flow_answer", None) == "cancel"):
-            smart_gen_decision = "cancel"
-
-    if smart_gen_decision == "cancel":
-        _clear_pending_smart_gen(session)
-        _clear_pending_state(session)
-        return {
-            "action": Action.ASSISTANT_MESSAGE,
-            "message": "Cancelled. Your model is unchanged.",
-        }
-
-    if smart_gen_decision == "confirm":
-        # Explicit user confirmation: fire the smart-gen handoff with the
-        # previously-stashed instructions / provider. This is the ONLY
-        # place a trigger_smart_generator payload is emitted — every
-        # other path stashes + asks first (the run spends the
-        # user's own API key).
-        from codegen.smart_generation_handler import GenerationClassification
-        stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
-        stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
-        stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
-        stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
-        stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
-        stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
-        if _pending_smart_gen_project_changed(session):
-            _clear_pending_smart_gen(session)
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": "The open project changed. Please prepare generation for this project again.",
-            }
-        if not _smart_gen_stash_is_fresh(stashed_ts):
-            # Reject stale confirmations: a stash older than the TTL may
-            # belong to a long-abandoned dialog the user no longer means.
-            _clear_pending_smart_gen(session)
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "That generation request expired — please ask again "
-                    "and I'll prepare a fresh run."
-                ),
-            }
-        _clear_pending_smart_gen(session)
-        if stashed_instructions.strip():
-            return build_trigger_smart_generator_payload(
-                GenerationClassification(
-                    route="smart",
-                    refined_instructions=stashed_instructions,
-                    provider=stashed_provider,
-                    reason="user confirmed the run",
-                ),
-                reason_prefix="generating with current model",
-                original_request=stashed_original,
-                mode=stashed_mode,
-                previous_result_gone=_run_starts_from_the_model(session),
-                remember_newest=stashed_remember_newest,
-            )
-        # Fall through to normal classification if the stash was empty.
+    if has_pending_smart_gen:
+        answer = _answer_pending_smart_gen(session, request.message)
+        if isinstance(answer, str):
+            return {"action": Action.ASSISTANT_MESSAGE, "message": answer}
+        if answer is not None:
+            return answer
 
     # Typed "Update model + generate": users sometimes TYPE the mismatch
     # button's label instead of clicking it. The raw label would re-classify as
@@ -1675,7 +1620,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 session=session,
                 request=request,
                 default_mode="complete_system",
-                matched_intent="create_complete_system_intent",
                 use_verdict=False,  # the verdict classified the button label
             )
             return None
@@ -1699,7 +1643,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                     "message": OUT_OF_SCOPE_REDIRECT}
         if _stash_intent == "decline_intent":
             # A decline at the confirmation IS the answer: cancel cleanly.
-            _clear_pending_smart_gen(session)
+            _drop_pending_smart_gen(session)
             _clear_pending_state(session)
             return {"action": Action.ASSISTANT_MESSAGE,
                     "message": "Cancelled. Your model is unchanged."}
@@ -1915,16 +1859,15 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             # module-load cycle).
             _uc = session.get(UNIFIED_CLASSIFICATION)
             if getattr(_uc, "intent", None) == "modify_model_intent":
-                _mode, _intent = "modify_model", "modify_model_intent"
+                _mode = "modify_model"
             else:
-                _mode, _intent = "complete_system", "create_complete_system_intent"
+                _mode = "complete_system"
             try:
                 from execution import execute_planned_operations
                 execute_planned_operations(
                     session=session,
                     request=request,
                     default_mode=_mode,
-                    matched_intent=_intent,
                 )
                 return None
             except Exception as exc:
@@ -1959,46 +1902,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         generator_type = classification.generator_type
 
     if not generator_type:
-        _lower_msg = (request.message or "").lower()
-
-        # If the message is really about creating a diagram (class diagram,
-        # state diagram, etc.) rather than generating code, redirect the user
-        # back to the modeling intent instead of showing the generator menu.
-        _non_gui_diagram_tokens = [
-            "class diagram", "object diagram", "state machine",
-            "state diagram", "structural diagram", "domain model",
-            "quantum circuit", "quantum diagram", "agent diagram",
-            "bpmn", "business process", "process diagram",
-            "component diagram", "deployment diagram",
-        ]
-        if any(token in _lower_msg for token in _non_gui_diagram_tokens):
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "It sounds like you want to **create a diagram**, not "
-                    "generate source code. Try rephrasing as: "
-                    '**"create a class diagram for a library system"** or '
-                    '**"design a state machine for order processing"**.'
-                ),
-            }
-
-        # Check if the user actually wants a GUI/frontend diagram, not code
-        _gui_hints = [
-            "gui", "frontend", "no-code", "nocode", "grapesjs",
-            "ui diagram", "gui diagram", "create the gui",
-        ]
-        if any(hint in _lower_msg for hint in _gui_hints):
-            _clear_pending_state(session)
-            return {
-                "action": Action.ASSISTANT_MESSAGE,
-                "message": (
-                    "It sounds like you want to create a GUI diagram rather "
-                    "than generate source code. Try saying something like: "
-                    '**"create a GUI for the shoe store"** or '
-                    '**"create the frontend diagram"**.'
-                ),
-            }
         _set_pending_state(session, _AWAITING_SELECTION, {})
         return {
             "action": Action.ASSISTANT_MESSAGE,
@@ -2013,6 +1916,47 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "**Export**: `export json` or `export buml`\n"
                 "**Deploy**: `deploy to render`\n\n"
                 "Just say something like *'generate sqlalchemy'* or *'export to json'*."
+            ),
+        }
+
+    # Validate the diagrams this specific generator consumes, before asking
+    # for its settings. An unrelated model must not satisfy a ClassDiagram
+    # prerequisite, and canonical GUI models carry ``pages``, not ``elements``.
+    request_context = getattr(request, "context", None)
+    missing_prerequisites = _missing_generator_prerequisites(
+        request_context, generator_type,
+    )
+    if missing_prerequisites:
+        _clear_pending_state(session)
+        pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
+        labels = {
+            "ClassDiagram": "Class Diagram",
+            "GUINoCodeDiagram": "GUI Diagram",
+            "AgentDiagram": "Agent Diagram",
+            "QuantumCircuitDiagram": "Quantum Circuit Diagram",
+        }
+        examples = {
+            "GUINoCodeDiagram": "create the screens for my app",
+            "AgentDiagram": "create an agent that answers customer questions",
+            "QuantumCircuitDiagram": "create a quantum circuit for Grover's search",
+        }
+        example = examples.get(
+            missing_prerequisites[0], "create a library management system",
+        )
+        missing_text = " and ".join(
+            f"**{labels.get(dtype, dtype)}**" for dtype in missing_prerequisites
+        )
+        if not _project_has_any_model(request_context):
+            lead = "Your workspace looks empty"
+        else:
+            lead = f"Your workspace is missing a usable {missing_text}"
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                f"{lead} — **{generator_type}** generation requires {missing_text}. "
+                f"Describe what you want first "
+                f"(e.g. *\"{example}\"*), then ask me to "
+                f"generate the code."
             ),
         }
 
@@ -2049,7 +1993,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         else:
             _set_pending_state(session, generator_type, config)
-            prompt = _build_config_prompt(generator_type, missing_fields, request=request)
+            prompt = _build_config_prompt(generator_type, missing_fields)
             if config_attempts >= 2:
                 prompt += "\n\n*Or just say **use defaults** to proceed with suggested values.*"
             return {
@@ -2095,37 +2039,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "then fill in the repository details and hit **Publish**."
             ),
         }
-    # Validate the diagrams this specific generator consumes. An unrelated
-    # model must not satisfy a ClassDiagram prerequisite, and canonical GUI
-    # models carry ``pages`` rather than an ``elements`` map.
-    request_context = getattr(request, "context", None)
-    missing_prerequisites = _missing_generator_prerequisites(
-        request_context, generator_type,
-    )
-    if missing_prerequisites:
-        labels = {
-            "ClassDiagram": "Class Diagram",
-            "GUINoCodeDiagram": "GUI Diagram",
-            "AgentDiagram": "Agent Diagram",
-            "QuantumCircuitDiagram": "Quantum Circuit Diagram",
-        }
-        missing_text = " and ".join(
-            f"**{labels.get(dtype, dtype)}**" for dtype in missing_prerequisites
-        )
-        if not _project_has_any_model(request_context):
-            lead = "Your workspace looks empty"
-        else:
-            lead = f"Your workspace is missing a usable {missing_text}"
-        return {
-            "action": Action.ASSISTANT_MESSAGE,
-            "message": (
-                f"{lead} — **{generator_type}** generation requires {missing_text}. "
-                f"Describe what you want first "
-                f"(e.g. *\"create a library management system\"*), then ask me to "
-                f"generate the code."
-            ),
-        }
-
     return {
         "action": Action.TRIGGER_GENERATOR,
         "generatorType": generator_type,

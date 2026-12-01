@@ -9,9 +9,9 @@ BAF runs that event's transitions and state body in; the thread pool of a parall
 count too. The reply choke point (``session_helpers._send_to_session``) stamps
 the running totals on the turn's terminal replies.
 
-Totals are only as exact as what is recorded: a call through BAF's own
-``predict`` or its RAG engine has no usage, so its tokens are the tracker's
-estimate (``TokenTracker.record_estimate``). Not counted at all: Whisper
+Totals are only as exact as what is recorded: a call through BAF's RAG
+engine has no usage, so its tokens are the tracker's estimate
+(``TokenTracker.record_estimate``). Not counted at all: Whisper
 speech-to-text (``user_voice``) and the RAG engine's query embedding.
 """
 

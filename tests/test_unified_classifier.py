@@ -1,7 +1,6 @@
 """Tests for the unified message classifier."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +16,6 @@ from routing.unified_classifier import (
     classify_message,
     get_or_classify,
 )
-from conversation.session_helpers import json_intent_matches, json_no_intent_matched
 from utilities.json_repair import validate_llm_json
 
 from tests.conftest import FakeSession
@@ -240,21 +238,6 @@ class TestGetOrClassifyCache:
         result = get_or_classify(session, _make_request("hello"), provider)
         assert result.intent == "hello_intent"
 
-    def test_cached_unified_fallback_defers_to_baf_intent(self):
-        session = _CacheableSession(event_id="evt-fallback")
-        session.event.predicted_intent = SimpleNamespace(
-            intent=SimpleNamespace(name="generation_intent")
-        )
-        session.set(
-            UNIFIED_CLASSIFICATION,
-            UnifiedClassification(intent="fallback_intent", reason="provider down"),
-        )
-
-        assert json_intent_matches(
-            session, {"intent_name": "generation_intent"},
-        ) is True
-        assert json_no_intent_matched(session) is False
-
 
 class TestSchemaContracts:
     """Pin the exact literal values so TypeScript frontend and backend stay in sync."""
@@ -304,7 +287,8 @@ class TestSchemaContracts:
         assert UnifiedClassification(
             intent="traceability_question_intent", trace_view="graph", reason="test").trace_view is None
 
-    @pytest.mark.parametrize("field", ["start_over", "states_requirements", "needs_clarification", "provider"])
+    @pytest.mark.parametrize(
+        "field", ["start_over", "states_requirements", "needs_clarification", "provider", "about_last_run"])
     def test_a_null_flag_keeps_the_verdict(self, field):
         # Review of 2026-11-23: a JSON-mode answer with "start_over": null failed
         # validation, so the verdict became fallback_intent and the request was lost.

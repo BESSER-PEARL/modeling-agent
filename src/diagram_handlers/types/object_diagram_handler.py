@@ -9,11 +9,12 @@ from typing import Dict, Any, List, Optional, Tuple
 from ..core.base_handler import (
     BaseDiagramHandler,
 )
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
+from llm.model_config import MODEL_GENERATION_LARGE
 from prompts import object_diagram as object_prompts
-from schemas import SingleObjectSpec, SystemObjectSpec, ObjectModificationResponse
+from schemas import SystemObjectSpec, ObjectModificationResponse
 from utilities.model_context import detailed_model_summary
-from protocol.actions import Action, inject_complete_system, inject_element
+from common.errors import ErrorCode
+from protocol.actions import inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,6 @@ logger = logging.getLogger(__name__)
 class ObjectDiagramHandler(BaseDiagramHandler):
     """Handler for Object Diagram generation"""
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that object diagram. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that object. Please try again or rephrase your request."
 
     
     def get_diagram_type(self) -> str:
@@ -314,7 +314,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             }
 
         if not normalized_objects:
-            return self._build_reference_fallback_system(classes, relationships)
+            return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
         known_class_pairs = {
             (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
@@ -392,53 +392,6 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return object_prompts.SYSTEM_PROMPT
     
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
-        system_prompt = self.get_system_prompt()
-
-        # Build user prompt with reference diagram context
-        user_prompt = f"Create an object specification for: {user_request}"
-
-        if reference_diagram and reference_diagram.get('elements'):
-            user_prompt += "\n\nREFERENCE CLASS DIAGRAM (use these exact class and attribute definitions):\n"
-            user_prompt += self._format_reference_classes(reference_diagram['elements'])
-        return system_prompt, user_prompt
-
-    def _build_single_element(self, user_request: str, existing_model: Dict[str, Any] = None,
-                                reference_diagram: Dict[str, Any] = None, *, prepared=None,
-                                **kwargs) -> Dict[str, Any]:
-        """Generate a single object instance with deterministic positioning."""
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt, SingleObjectSpec, system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        object_spec = parsed.model_dump()
-
-        # Sanitize objectName: strip any ": ClassName" suffix the LLM may have included
-        raw_name = object_spec.get("objectName", "")
-        class_name = object_spec.get("className", "")
-        if class_name and ":" in raw_name:
-            raw_name = raw_name.split(":")[0].strip()
-        object_spec["objectName"] = self._sanitize_object_name(raw_name, default_name=f"{class_name[0].lower()}{class_name[1:]}1" if class_name else "object1")
-
-        # Enrich each attribute with its type from the reference class diagram so the
-        # frontend ObjectAttribute element can carry the correct attributeType
-        # (otherwise it defaults to 'str' and breaks enum/int/date/float typing).
-        self._enrich_attribute_types(object_spec, reference_diagram)
-
-        # Remove any hallucinated position and apply deterministic layout
-        object_spec.pop("position", None)
-        self.apply_single_layout(object_spec, existing_model)
-            
-        return inject_element(
-            object_spec,
-            "ObjectDiagram",
-            self._build_single_object_message(object_spec),
-        )
-    
     def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None,
                                 reference_diagram: Dict[str, Any] = None, **kwargs) -> tuple:
         """``(classes, class_relationships, enum_literals, system_prompt, user_prompt)``."""
@@ -484,90 +437,6 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             self._build_object_system_message(system_spec, mode_note),
         )
     
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Generate a fallback object when AI generation fails"""
-        object_name = self.extract_name_from_request(request, "object1").lower()
-        class_name = self.extract_name_from_request(request, "Entity")
-        
-        fallback_spec = {
-            "objectName": object_name,
-            "className": class_name,
-            "attributes": [
-                {"name": "id", "value": "001"},
-                {"name": "name", "value": "Sample"}
-            ]
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_single_layout(fallback_spec)
-        
-        return inject_element(
-            fallback_spec,
-            "ObjectDiagram",
-            f"I created a starter **{object_name}** object (instance of {class_name}). Describe the scenario in more detail (e.g. which class it represents and its attribute values) for a more accurate result!",
-        )
-    
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Generate a fallback object diagram"""
-        fallback_system = {
-            "systemName": "BasicObjectDiagram",
-            "objects": [
-                {
-                    "objectName": "instance1",
-                    "className": "Entity",
-                    "attributes": [
-                        {"name": "id", "value": "001"}
-                    ]
-                }
-            ],
-            "links": []
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_system_layout(fallback_system)
-
-        return inject_complete_system(
-            fallback_system,
-            "ObjectDiagram",
-            "I created a starter object diagram. Describe your scenario in more detail (e.g. *'Create objects for a library with 2 books and 1 author'*) and I'll build a richer diagram!",
-        )
-    
-    def _enrich_attribute_types(self, object_spec: Dict[str, Any], reference_diagram: Optional[Dict[str, Any]]) -> None:
-        """Populate each attribute's 'type' field from the reference class diagram.
-
-        The LLM only returns name/value/attributeId. The frontend needs the
-        attribute type so it can render the ObjectAttribute element with the
-        correct attributeType (instead of defaulting to 'str').
-        """
-        if not isinstance(reference_diagram, dict):
-            return
-        elements = reference_diagram.get('elements')
-        if not isinstance(elements, dict):
-            return
-
-        # Same catalog and name matching as add_object modifications: a class
-        # or attribute matched by name wins over the id the LLM copied, which
-        # it sometimes omits or mis-copies.
-        classes, _ = self._extract_reference_catalog(reference_diagram)
-        class_info = classes.get((object_spec.get('className') or '').strip().lower())
-        if class_info:
-            object_spec['className'] = class_info['name']
-            object_spec['classId'] = class_info['id']
-        else:
-            class_id = object_spec.get('classId')
-            class_info = next((c for c in classes.values() if class_id and c['id'] == class_id), None)
-        attrs_by_name = {a['name'].lower(): a for a in (class_info or {}).get('attributes', [])}
-
-        for attr in object_spec.get('attributes', []) or []:
-            if not isinstance(attr, dict):
-                continue
-            ref_attr = attrs_by_name.get((attr.get('name') or '').strip().lower())
-            if ref_attr:
-                attr['attributeId'] = ref_attr['id']
-                attr['type'] = ref_attr['type']
-                continue
-            attr_el = elements.get(attr.get('attributeId'))
-            attr['type'] = (attr_el.get('attributeType') if isinstance(attr_el, dict) else None) or 'str'
 
     @staticmethod
     def _enum_literals(elements: Dict[str, Any]) -> Dict[str, List[str]]:
@@ -626,20 +495,6 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
-
-    def _build_single_object_message(self, spec: Dict[str, Any]) -> str:
-        """Build a descriptive message for a single object creation."""
-        obj_name = spec.get("objectName", "object")
-        cls_name = spec.get("className", "Class")
-        attrs = spec.get("attributes", [])
-        msg = f"Created **{obj_name}** (an instance of **{cls_name}**)"
-        if attrs:
-            preview = [f'`{a.get("name", "")}={a.get("value", "")}`' for a in attrs[:4]]
-            msg += f" with values: {', '.join(preview)}"
-            if len(attrs) > 4:
-                msg += f" (+{len(attrs) - 4} more)"
-        msg += ". You can ask me to add more objects or links between them!"
-        return msg
 
     def _build_object_system_message(self, spec: Dict[str, Any], mode_note: str = "") -> str:
         """Build a descriptive message for a complete object diagram."""
@@ -747,13 +602,8 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_object",
-                "target": {"objectName": "Unknown"},
-                "changes": {"objectName": "ModifiedObject"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*."
-        }
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Change the name of object X to Y'* or *'Add a link between obj1 and obj2'*.",
+            code=ErrorCode.GENERATION_ERROR.value, retryable=False,
+        )

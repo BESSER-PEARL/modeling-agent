@@ -118,10 +118,8 @@ Key Module Responsibilities
    * - Module
      - Responsibility
    * - ``modeling_agent.py``
-     - Entry point. Defines all 10 states and 10 intents (each with the
-       ``training_sentences`` the local classifier needs), calls
-       ``register_all()`` to wire bodies and transitions, and starts the
-       session reaper.
+     - Entry point. Defines the 11 states, calls ``register_all()`` to wire
+       bodies and transitions, and starts the session reaper.
    * - ``src/protocol/``
      - Parses the v2 WebSocket protocol. Unwraps the BESSER framework envelope,
        extracts ``AssistantRequest`` and ``WorkspaceContext``.
@@ -137,8 +135,7 @@ Key Module Responsibilities
        and ``[auto-fix]`` verdicts, the modeling-state guards, quick replies,
        the generation route). State bodies only map their decisions to replies.
    * - ``src/routing/generation_signals.py``
-     - Generation vocabulary shared below the handlers: ``detect_generator_type()``,
-       ``GENERATOR_KEYWORDS`` / ``GENERATOR_PREREQUISITES``, the GitHub-continue
+     - Shared below the handlers: ``GENERATOR_PREREQUISITES``, the GitHub-continue
        regexes and the recent-smart-gen signal the classifier reads.
    * - ``src/orchestrator/``
      - The request planner (``request_planner.py``) turns the classifier's
@@ -153,4 +150,4 @@ Key Module Responsibilities
        cross-validation logic.
    * - ``src/diagram_handlers/``
      - One handler per diagram type. Each handler knows how to generate
-       single elements, complete systems, and fallback responses for its type.
+       complete systems, apply modifications, and answer a failed edit for its type.

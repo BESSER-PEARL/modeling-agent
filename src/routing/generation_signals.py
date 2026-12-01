@@ -1,5 +1,5 @@
-"""Generation vocabulary and session signals shared by the router, the
-request planner and the generation handler.
+"""Generator prerequisites, the GitHub-continue reference and the session
+signals shared by the router, the request planner and the generation handler.
 
 Kept below all of them so ``unified_classifier`` and ``orchestrator`` can
 read them without importing ``handlers``.
@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 # same diagram requirements without a circular import.
 GENERATOR_PREREQUISITES: Dict[str, List[str]] = {
     "web_app": ["ClassDiagram", "GUINoCodeDiagram"],
-    "react": ["ClassDiagram", "GUINoCodeDiagram"],
     "django": ["ClassDiagram"],
     "backend": ["ClassDiagram"],
     "sql": ["ClassDiagram"],
@@ -39,132 +38,8 @@ GENERATOR_PREREQUISITES: Dict[str, List[str]] = {
 }
 
 
-GENERATOR_KEYWORDS: Dict[str, List[str]] = {
-    # The editor's GitHub save, not a generator: matched by
-    # ``is_github_save_request`` alone, before any keyword.
-    "github": [],
-    "django": ["django"],
-    "web_app": [
-        "web app",
-        "web application",
-        "frontend app",
-        "frontend generator",
-        "gui app",
-        "gui generator",
-        "graphical ui",
-        "generate ui",
-        "generate gui",
-        "grapesjs",
-    ],
-    "backend": ["full backend", "backend"],
-    "sqlalchemy": ["sqlalchemy", "sql alchemy"],
-    "sql": ["database", "relational database", "db schema", "sql ddl", "sql schema", "generate sql", "sql"],
-    "python": ["python classes", "generate python"],
-    "java": ["java classes", "generate java"],
-    "pydantic": ["pydantic"],
-    "jsonschema": ["json schema", "jsonschema"],
-    "smartdata": ["smart data", "smartdata"],
-    "agent": ["besser agent", "agent generator", "generate agent"],
-    "qiskit": ["qiskit", "quantum code", "quantum generator", "quantum circuit code", "ibm quantum"],
-    "rest_api": ["rest api", "rest_api", "generate rest api"],
-    "rdf": ["rdf", "rdf generator", "rdf vocabulary", "generate rdf"],
-    "export": [
-        "export project", "export the project", "export my project",
-        "export to json", "export into json", "export as json", "export json",
-        "export to buml", "export into buml", "export as buml", "export buml",
-        "export model", "export the model", "export my model",
-        "download project", "download the project", "download my project",
-        "save as json", "save as buml", "save project",
-        "save the project", "save my project", "save project to json",
-        "save the project to json", "save the project as json",
-        "export diagram", "export the diagram",
-    ],
-    "deploy": [
-        "deploy to render", "deploy on render", "deploy app", "deploy the app",
-        "deploy application", "deploy the application", "deploy my app",
-        "deploy to cloud", "deploy project", "deploy the project",
-        "deploy my project", "render deploy", "publish app", "publish the app",
-        "publish to render", "publish my app",
-        "deploy this model", "deploy the model", "deploy my model",
-        "deploy it", "deploy this", "go ahead and deploy",
-        "push this to prod", "push to prod", "push it to prod",
-        "ship it to production", "ship this to production",
-    ],
-}
-
-
-# Regex fallback patterns for natural phrasing that keyword lists may miss.
-# These are tried only when no exact keyword matches.
-_FUZZY_PATTERNS: List[Tuple[str, re.Pattern]] = [
-    ("export", re.compile(
-        r"\b(?:export|download|save)\b.*\b(?:json|buml|project|model|diagram)\b", re.I)),
-    ("deploy", re.compile(
-        r"\b(?:deploy|publish|push|ship)\b.*\b(?:render|cloud|app|application|"
-        r"project|model|prod|production|live)\b", re.I)),
-]
-
-
-# "save / push / commit / upload ... to GitHub / my repo": the project's GitHub
-# save. A hosting word makes it the Render deploy instead.
-_GITHUB_SAVE_RE = re.compile(
-    r"\b(?:save|push|commit|upload)\b[^.?!]*?\b(?:to|on|in|into)\s+"
-    r"(?:(?:my|the|our|a|its|your)\s+)?(?:github|repo|repository)\b"
-)
-_HOSTING_RE = re.compile(
-    r"\b(?:(?:re)?deploy\w*|(?:re)?publish\w*|render|prod|production|go live|online|host\w*)\b"
-)
-
 # The project-file formats the export writes.
 EXPORT_FORMATS = ["json", "buml"]
-
-
-def is_github_save_request(message: str) -> bool:
-    """True when *message* asks to save or push the project or its code to GitHub."""
-    lower = (message or "").lower()
-    return bool(_GITHUB_SAVE_RE.search(lower)) and not _HOSTING_RE.search(lower)
-
-
-def _keyword_generator(lower: str) -> Optional[str]:
-    """The first generator whose keyword *lower* holds. Short, ambiguous keywords match
-    on word boundaries, so "sql" does not match inside "sqlalchemy"."""
-    _BOUNDARY_KEYWORDS = {"sql", "backend"}
-    for generator_type, keywords in GENERATOR_KEYWORDS.items():
-        for keyword in keywords:
-            if keyword in _BOUNDARY_KEYWORDS:
-                if re.search(r'\b' + re.escape(keyword) + r'\b', lower):
-                    return generator_type
-            elif keyword in lower:
-                return generator_type
-    return None
-
-
-def detect_generator_type(message: str) -> Optional[str]:
-    """Detect a code-generator keyword in *message*.
-
-    This is a **pure detection** function — it returns the first matching
-    generator type without judging whether the overall request is really a
-    code-generation request.  Higher-level callers (``should_route_to_generation``,
-    ``handle_generation_request``) apply contextual guards such as
-    ``_is_modeling_request`` and ``_is_diagram_creation_request``.
-    """
-    lower = (message or "").lower()
-    # Before the keywords: "push the web app to github" is not web_app. A generator
-    # named outside the save phrase is a build to do first ("generate a django app
-    # and push it to github"): that request keeps its generator.
-    if is_github_save_request(lower):
-        save = _GITHUB_SAVE_RE.search(lower)
-        if not _keyword_generator(lower[:save.start()] + " " + lower[save.end():]):
-            return "github"
-
-    # 1. Exact keyword matching (fast path)
-    generator_type = _keyword_generator(lower)
-    if generator_type:
-        return generator_type
-    # 2. Regex fallback for flexible phrasing
-    for generator_type, pattern in _FUZZY_PATTERNS:
-        if pattern.search(lower):
-            return generator_type
-    return None
 
 
 def _active_project_id(session: Session) -> Optional[str]:
@@ -264,21 +139,6 @@ def _smart_gen_project_has_app(session: Session, project_id: Optional[str]) -> b
     (an armed run is not a finished one).
     """
     recorded = session.get(LAST_SMART_GEN_PROJECT_ID)
-
-    # MIGRATION ALLOWANCE. Runs that finished before project attribution existed
-    # recorded only LAST_SMART_GEN_AT, with no project id at all. Failing closed
-    # on those is a regression, not safety: "fix my app" would lose the
-    # SMART-GEN FOLLOW-UP signal and be answered as a help question instead of
-    # arming a fix.
-    #
-    # Deliberately narrow and self-healing: it applies ONLY when no project was
-    # ever recorded, and the very next run writes one, after which strict pairing
-    # resumes permanently. The caller's recency window bounds it further. A
-    # recorded id that MISMATCHES still fails closed — that is the actual bug
-    # this gate exists to prevent.
-    if recorded is None and session.get(LAST_SMART_GEN_AT) is not None:
-        return True
-
     if not project_id:
         return False
     return recorded == project_id

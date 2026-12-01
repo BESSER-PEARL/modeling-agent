@@ -80,10 +80,10 @@ def test_assistant_message_is_buffered_via_reply_message():
     _reset()
     session = _FakeSession()
 
-    class _V2Req:
-        is_v2 = True
+    class _Req:
+        pass
 
-    with patch.object(sh, "parse_assistant_request", return_value=_V2Req()), \
+    with patch.object(sh, "parse_assistant_request", return_value=_Req()), \
          patch.object(sh, "memory_session_key", return_value="sess-3"), \
          patch.object(sh, "_record_assistant_response"):
         sh.reply_message(session, "here is your clarification")

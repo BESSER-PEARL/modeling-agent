@@ -43,7 +43,7 @@ class TestDefaultDiagramType:
         request = _make_request("create a model about a library", active)
         assert default_diagram_type(request, "complete_system") == "ClassDiagram"
 
-    @pytest.mark.parametrize("mode", ["modify_model", "single_element", None])
+    @pytest.mark.parametrize("mode", ["modify_model", None])
     @pytest.mark.parametrize("active", ["StateMachineDiagram", "GUINoCodeDiagram", "BPMN"])
     def test_anything_else_stays_on_the_open_tab(self, active, mode):
         request = _make_request("rename user to customer", active)

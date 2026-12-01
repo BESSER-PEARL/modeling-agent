@@ -69,8 +69,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------
 
 
-# Top-level intent — mirrors the ``new_intent`` declarations in
-# ``modeling_agent.py``. If a new state is added there, mirror it here.
+# Top-level intent; ``register_all`` in ``app/state_bodies.py`` maps each one
+# to its state. A new intent goes in both.
 _INTENT_NAMES = Literal[
     "hello_intent",
     "create_complete_system_intent",
@@ -101,8 +101,8 @@ _INTENT_NAMES = Literal[
 ]
 
 
-# Deterministic generators BESSER has built-in. Must stay in sync with
-# ``routing.generation_signals.GENERATOR_KEYWORDS`` and the TypeScript frontend.
+# Deterministic generators BESSER has built-in. Must stay in sync with the
+# TypeScript frontend.
 _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "django",
     "backend",
@@ -183,6 +183,9 @@ class UnifiedClassification(BaseModel):
     states_requirements: bool = Field(
         default=True,
         description="False only when the message asks to continue, retry or finish and states no requirement.",
+    )
+    about_last_run: bool = Field(
+        default=False, description="True only when the message asks what the last generation run produced.",
     )
 
     # --- Trace questions (intent == 'traceability_question_intent') ---
@@ -273,6 +276,7 @@ class UnifiedClassification(BaseModel):
 
     @field_validator(
         "start_over", "states_requirements", "needs_clarification", "provider", "also_diagram_types",
+        "about_last_run",
         mode="before",
     )
     @classmethod
@@ -381,6 +385,8 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                     "Answer 'auto' = option 1, basic CRUD pages; 'llm' = "
                     "option 2, experimental AI design (custom AI-designed "
                     "screens); 'cancel' = neither."
+                    + (" The AI design just failed: 'try again' = 'llm'."
+                       if (dialog.payload or {}).get(pending_dialogs.AI_DESIGN_FAILED) else "")
                 ),
                 "valid_answers": ["auto", "llm", "cancel"],
             }
@@ -393,8 +399,6 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                         "This modification would delete most or all of the "
                         "existing model — do you want to proceed?"
                     ),
-                    # 'confirm' maps to proceeding; 'replace' tolerated as a
-                    # synonym by the handler.
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))

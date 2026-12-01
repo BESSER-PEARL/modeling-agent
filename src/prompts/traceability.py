@@ -43,6 +43,13 @@ SYSTEM_PROMPT = (
 )
 
 
+# Ends a project summary cut to fit the trace prompt.
+SUMMARY_CUT_NOTE = (
+    "(Summary cut to fit: the project has more elements than shown here. Do not "
+    "conclude that an element is missing from the model because it is not listed.)"
+)
+
+
 def history_section(history_block: str) -> str:
     return (
         "RECENT CONVERSATION (older first). Use it to resolve a referent in the "

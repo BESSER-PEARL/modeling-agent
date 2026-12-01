@@ -48,7 +48,7 @@ def _rc4(key: bytes, data: bytes) -> bytes:
     return bytes(out)
 
 
-def _pdf(*pages: str, user_password: str = None) -> bytes:
+def _pdf(*pages: str, user_password: str = None, media_box: str = "612 792") -> bytes:
     """A PDF of the given content streams; a password applies the 40-bit RC4
     standard security handler (PDF 1.7, 7.6), so the file is really encrypted."""
     file_id = b"0123456789abcdef"
@@ -73,7 +73,7 @@ def _pdf(*pages: str, user_password: str = None) -> bytes:
             data = _rc4(hashlib.md5(object_key).digest()[:10], data)
         objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(data), data))
         objects.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {number} 0 R "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media_box}] /Contents {number} 0 R "
             "/Resources << /Font << /F1 3 0 R >> >> >>".encode()
         )
     trailer = f"/Root 1 0 R /ID [<{file_id.hex()}> <{file_id.hex()}>]".encode()
@@ -170,6 +170,19 @@ def test_only_the_first_20_pages_are_read_but_all_are_counted():
     assert "25 page(s)" in prompt
 
 
+def test_the_reply_says_which_pages_and_text_were_left_unread():
+    """A long PDF was cut to its first 20 pages and 30 KB, and the reply
+    still said 'Converted ...' as if the whole document had been read."""
+    line = "All work and no play makes a very long requirements document."
+
+    short = _convert(_pdf(_text("Text of the only page of this short file.")), _Models())
+    long = _convert(_pdf(*[_text(*[line] * 40)] * 25), _Models())
+
+    assert "were read" not in short["message"]
+    assert "Only the first 20 of 25 pages were read." in long["message"]
+    assert "Only the first 30,000 of " in long["message"]
+
+
 def test_a_page_without_text_gets_no_marker():
     models = _Models()
 
@@ -216,6 +229,24 @@ def test_a_scan_sends_its_first_three_pages_as_200_dpi_pngs():
     assert models.timeout == 90
     assert len(models.images) == 3
     assert [_png_size(_png(image)) for image in models.images] == [LETTER_AT_200_DPI] * 3
+
+
+def test_a_scan_reply_says_only_three_pages_were_read():
+    """A scanned PDF was converted from its first 3 pages only, and the
+    reply did not say so."""
+    result = _convert(_pdf(*[RED_SQUARE] * 5), _Models())
+
+    assert "Only the first 3 of 5 pages were read." in result["message"]
+
+
+def test_a_huge_page_renders_at_most_2400_px_on_its_long_side():
+    """A sub-1 KB PDF with huge blank pages made the agent allocate gigabytes per
+    page (200 dpi of a 14400 pt page is 40000 px), under the global PDFium lock."""
+    models = _Models()
+
+    _convert(_pdf(*[""] * 3, media_box="2000 1000"), models)
+
+    assert [_png_size(_png(image)) for image in models.images] == [(2400, 1200)] * 3
 
 
 def test_a_rendered_page_keeps_its_colours():
@@ -512,3 +543,31 @@ def test_the_model_is_called_outside_the_lock(content):
     )
 
     assert held_during_call == [False]
+
+
+# ── The typed message and the requested diagram type ─────────────────────────
+
+
+@pytest.mark.parametrize("pages", [
+    [_text("The customer places an order, then the clerk checks the stock.")],
+    [RED_SQUARE],
+])
+def test_a_pdf_is_converted_to_the_requested_type_with_the_typed_message(pages):
+    """'Turn this requirements PDF into a BPMN process' built whatever the
+    auto-detect prompt chose, and the typed message was never sent."""
+    sent = []
+
+    def vision(prompt, images, timeout):
+        sent.append(prompt)
+        return SPEC
+
+    convert_file_to_diagram_spec(
+        file_content_b64=base64.b64encode(_pdf(*pages)).decode(), filename="doc.pdf",
+        llm_predict=lambda prompt: sent.append(prompt) or SPEC, llm_vision_predict=vision,
+        target_diagram_type="BPMN", user_message="Only the ordering part",
+    )
+
+    (prompt,) = sent
+    assert "BPMN Process Diagram" in prompt
+    assert "Supported formats" not in prompt and "BEST-FIT" not in prompt
+    assert "Only the ordering part" in prompt

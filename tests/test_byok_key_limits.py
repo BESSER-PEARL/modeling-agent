@@ -20,13 +20,13 @@ from app import state_bodies
 from conversation import agent_context as ctx
 from conversation.session_helpers import stream_llm_response
 from diagram_handlers.registry.factory import DiagramHandlerFactory, HANDLER_CLASSES
-from execution.model_operations import execute_model_operation
+from execution.model_operations import FAILED, execute_model_operation
 from ingestion import file_conversion_handler as conversion
 from llm import byok
 from protocol.adapters import parse_assistant_request
 from tests.conftest import FakeSession, make_session
 from tests.test_byok_rejected_key import (
-    ANTHROPIC_401, FAKE_KEY, _BUILD, _ENTRY_POINTS, _IMAGE, _NO_LLM_SINGLE_ELEMENT, _PLANTUML,
+    ANTHROPIC_401, FAKE_KEY, _BUILD, _ENTRY_POINTS, _IMAGE, _PLANTUML,
     _assert_key_rejected, _replies, _sdk_clients, _server_llm, _status_error,
 )
 
@@ -236,8 +236,6 @@ def test_an_unrelated_bad_request_on_the_users_key_does_not_blame_the_key(monkey
 @pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
 @pytest.mark.parametrize("entry", _ENTRY_POINTS, ids=[e[0] for e in _ENTRY_POINTS])
 def test_handlers_hand_a_limited_key_up_instead_of_replying(limited_key, handler_class, entry):
-    if entry[0] == "single_element" and handler_class.__name__ in _NO_LLM_SINGLE_ELEMENT:
-        pytest.skip("makes no model call")
     # Not "Please try again or rephrase", and no fallback starter diagram.
     with pytest.raises((openai.RateLimitError, anthropic.RateLimitError, anthropic.BadRequestError)):
         entry[1](handler_class(_server_llm()))
@@ -255,7 +253,7 @@ def test_a_generation_turn_names_the_key(limited_key, monkeypatch, mode):
         default_mode=mode,
     )
 
-    assert result is None
+    assert result is FAILED
     terminal = [r for r in _replies(session) if r["action"] != "progress"]
     assert len(terminal) == 1
     limited_key(terminal[0])
@@ -302,6 +300,37 @@ def test_a_limit_on_the_server_key_still_offers_the_users_own_key(monkeypatch):
     terminal = _run_model_operation(monkeypatch, OPENAI_RATE_LIMIT)
 
     assert len(terminal) == 1
+    assert terminal[0]["errorCode"] == "rate_limit"
+    assert "Add your own API key" in terminal[0]["message"]
+
+
+@pytest.mark.parametrize("error", [OPENAI_RATE_LIMIT, OPENAI_NO_QUOTA], ids=["rate-limit", "no-quota"])
+@pytest.mark.parametrize("handler_class", HANDLER_CLASSES, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize("entry", _ENTRY_POINTS, ids=[e[0] for e in _ENTRY_POINTS])
+def test_handlers_hand_a_limited_server_key_up_instead_of_replying(handler_class, entry, error):
+    """The shared key at its limit answered "Please try again or rephrase" in
+    every handler but one, so users retried into the same limit."""
+    with pytest.raises(openai.RateLimitError):
+        entry[1](handler_class(_server_llm(error)))
+
+
+@pytest.mark.parametrize("mode", ["complete_system", "modify_model"])
+def test_a_generation_turn_on_a_limited_server_key_offers_the_users_own_key(monkeypatch, mode):
+    """A state machine on the limited shared key got "try again or rephrase"
+    and no "Add your own API key" button."""
+    monkeypatch.setattr(ctx, "diagram_factory", DiagramHandlerFactory(_server_llm(OPENAI_RATE_LIMIT)))
+    session = make_session("create a library system", "StateMachineDiagram")
+
+    execute_model_operation(
+        session,
+        parse_assistant_request(session),
+        {"type": "model", "diagramType": "StateMachineDiagram", "mode": mode, "request": _BUILD},
+        default_mode=mode,
+    )
+
+    terminal = [r for r in _replies(session) if r["action"] != "progress"]
+    assert len(terminal) == 1
+    assert terminal[0]["action"] == "agent_error"
     assert terminal[0]["errorCode"] == "rate_limit"
     assert "Add your own API key" in terminal[0]["message"]
 

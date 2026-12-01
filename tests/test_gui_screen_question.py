@@ -78,7 +78,7 @@ def _plan(session, message, verdict, operations):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"):
-        planning.execute_planned_operations(session, request, "complete_system", "create_complete_system_intent")
+        planning.execute_planned_operations(session, request, "complete_system")
     return executed
 
 

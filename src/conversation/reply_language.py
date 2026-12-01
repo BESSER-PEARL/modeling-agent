@@ -140,9 +140,14 @@ def translate_texts(texts: List[str], code: str) -> List[str]:
         try:
             translated = tuple(_translate_uncached(list(unique), code))
         except Exception as exc:
-            _failed_until = time.monotonic() + _FAILURE_BACKOFF_SECONDS
-            logger.warning("Reply translation to %s failed; sending English for %.0fs: %s",
-                           code, _FAILURE_BACKOFF_SECONDS, exc)
+            # Only the shared key pauses: a user's own key failing says nothing about it.
+            if shared:
+                _failed_until = time.monotonic() + _FAILURE_BACKOFF_SECONDS
+                logger.warning("Reply translation to %s failed; sending English for %.0fs: %s",
+                               code, _FAILURE_BACKOFF_SECONDS, exc)
+            else:
+                logger.warning("Reply translation to %s failed on the user's key; sending this text in English: %s",
+                               code, exc)
             return list(texts)
         if shared:
             with _cache_lock:

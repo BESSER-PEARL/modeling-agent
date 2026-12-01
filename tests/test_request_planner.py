@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 from orchestrator.request_planner import (
+    ALLOWED_GENERATORS,
     plan_assistant_operations,
-    _get_workspace_diagram_types,
+    workspace_diagram_types,
     _tab_has_content,
 )
 from protocol.types import AssistantRequest, WorkspaceContext
@@ -283,6 +284,19 @@ class TestThenGenerate:
         ops = _plan(_editor_request("a shop"), targets=["ClassDiagram"], then_generate=generator)
         assert _plan_shape(ops) == [("model", "ClassDiagram")]
 
+    @pytest.mark.parametrize("mode", ["complete_system", "modify_model"])
+    @pytest.mark.parametrize("targets", [None, ["StateMachineDiagram"], ["GUINoCodeDiagram"]])
+    @pytest.mark.parametrize("kind", [None, "web_app", "other"])
+    def test_every_plan_has_a_model_step_before_its_generation(self, mode, targets, kind):
+        """execute_planned_operations strips or pauses a plan's generation step
+        because a model step always precedes it; it has no generation-only path."""
+        for generator in sorted(ALLOWED_GENERATORS):
+            ops = _plan(_editor_request("a shop"), mode, targets=targets,
+                        then_generate=generator, kind=kind)
+            kinds = [o["type"] for o in ops]
+            assert "model" in kinds, (generator, ops)
+            assert kinds.count("generation") <= 1 and "generation" not in kinds[:-1], ops
+
     def test_a_named_generator_replaces_web_app_on_the_route(self):
         ops = _plan(_editor_request(_WEB_APP_MSG),
                     targets=["ClassDiagram", "GUINoCodeDiagram"], then_generate="django")
@@ -361,15 +375,15 @@ class TestStepRequests:
 
 class TestWorkspaceDiagramTypes:
     def test_a_new_editor_project_has_no_diagrams(self):
-        assert _get_workspace_diagram_types(_editor_request("hello")) == set()
+        assert workspace_diagram_types(_editor_request("hello")) == set()
 
     def test_tabs_with_content_are_present(self):
         request = _editor_request("hello", classes=True, screens=True)
-        assert _get_workspace_diagram_types(request) == {"ClassDiagram", "GUINoCodeDiagram"}
+        assert workspace_diagram_types(request) == {"ClassDiagram", "GUINoCodeDiagram"}
 
     def test_a_gui_page_without_components_is_not_screens(self):
         request = _editor_request("hello", classes=True)
-        assert _get_workspace_diagram_types(request) == {"ClassDiagram"}
+        assert workspace_diagram_types(request) == {"ClassDiagram"}
 
     @pytest.mark.parametrize("diagram_type, content", [
         ("ObjectDiagram", {"elements": {"o1": {"id": "o1", "name": "book1", "type": "Object"}}}),
@@ -382,13 +396,13 @@ class TestWorkspaceDiagramTypes:
     def test_each_type_is_present_once_it_has_content(self, diagram_type, content):
         request = _editor_request("hello")
         request.context.project_snapshot["diagrams"][diagram_type][0]["model"].update(content)
-        assert _get_workspace_diagram_types(request) == {diagram_type}
+        assert workspace_diagram_types(request) == {diagram_type}
 
     def test_any_tab_with_content_counts(self):
         request = _editor_request("hello")
         tabs = request.context.project_snapshot["diagrams"]["ClassDiagram"]
         tabs.append({"id": "second", "title": "Second", "model": {"elements": {"c1": dict(_BOOK_CLASS)}}})
-        assert _get_workspace_diagram_types(request) == {"ClassDiagram"}
+        assert workspace_diagram_types(request) == {"ClassDiagram"}
 
     @pytest.mark.parametrize("diagram_type, content", [
         # Small real diagrams: nothing in them is a "typical" element.
@@ -403,23 +417,23 @@ class TestWorkspaceDiagramTypes:
     def test_a_small_diagram_is_present(self, diagram_type, content):
         request = _editor_request("hello")
         request.context.project_snapshot["diagrams"][diagram_type][0]["model"].update(content)
-        assert _get_workspace_diagram_types(request) == {diagram_type}
+        assert workspace_diagram_types(request) == {diagram_type}
 
     def test_a_quantum_circuit_of_empty_cells_is_absent(self):
         request = _editor_request("hello")
         request.context.project_snapshot["diagrams"]["QuantumCircuitDiagram"][0]["model"]["cols"] = [[1, 1], [1]]
-        assert _get_workspace_diagram_types(request) == set()
+        assert workspace_diagram_types(request) == set()
 
     @pytest.mark.parametrize("diagram_type", sorted(_EDITOR_DEFAULT_PROJECT["diagrams"]))
     def test_a_tab_without_a_model_is_absent(self, diagram_type):
         request = _editor_request("hello")
         request.context.project_snapshot["diagrams"][diagram_type][0]["model"] = None
-        assert _get_workspace_diagram_types(request) == set()
+        assert workspace_diagram_types(request) == set()
 
     def test_summaries_stand_in_when_no_snapshot_was_sent(self):
         request = _make_request("hello")
         request.context.diagram_summaries = [{"diagramType": "ClassDiagram", "title": "Shop"}]
-        assert _get_workspace_diagram_types(request) == {"ClassDiagram"}
+        assert workspace_diagram_types(request) == {"ClassDiagram"}
 
     def test_summaries_of_empty_tabs_do_not_make_them_present(self):
         # The agent derives one summary per tab when the editor sends none.
@@ -428,7 +442,7 @@ class TestWorkspaceDiagramTypes:
             {"diagramType": diagram_type, "diagramId": tabs[0]["id"], "title": tabs[0]["title"]}
             for diagram_type, tabs in request.context.project_snapshot["diagrams"].items()
         ]
-        assert _get_workspace_diagram_types(request) == set()
+        assert workspace_diagram_types(request) == set()
 
 
 class TestTabHasContent:
@@ -464,8 +478,7 @@ class TestExecutePlannedOperationsReadsTheVerdict:
         with patch.object(planning, "plan_assistant_operations", planner), \
              patch.object(planning, "reply_message"):
             planning.execute_planned_operations(
-                session, _make_request("a bookshop with screens"), "complete_system",
-                "create_complete_system_intent", **kwargs,
+                session, _make_request("a bookshop with screens"), "complete_system", **kwargs,
             )
         return planner.call_args.kwargs
 

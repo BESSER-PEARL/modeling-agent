@@ -2,10 +2,10 @@
 
 import pytest
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 
-# Optionally stub out the besser.agent / baf module hierarchies when the
+# Optionally stub out the baf module hierarchy when the
 # real packages aren't installed locally. ``setdefault`` is not enough here:
 # it leaves the (mocked) entry in sys.modules for the rest of the pytest
 # run, which poisons later test files that legitimately need the real
@@ -27,7 +27,6 @@ def _stub_if_missing(mod_name):
 
 
 for _name in (
-    'besser.agent.core.session',
     'baf.core.session',
     'protocol.adapters',
     'conversation.session_helpers',
@@ -42,6 +41,12 @@ from app.confirmation import (
     NEW_TAB_KEYWORDS,
 )
 from utilities.model_utils import model_has_elements
+from app import confirmation
+from common import pending_dialogs
+from common.pending_dialogs import PENDING_COMPLETE_SYSTEM
+from common.session_keys import UNIFIED_CLASSIFICATION
+from routing.unified_classifier import UnifiedClassification
+from tests.conftest import FakeSession, make_v2_payload
 
 
 # =============================================================================
@@ -219,40 +224,12 @@ class TestModelHasElements:
 
 
 # =============================================================================
-# Keyword lists are non-empty
+# Keyword lists hold the known answers
 # =============================================================================
 
 
-class TestKeywordListsNonEmpty:
-    """Ensure the keyword lists are defined and populated."""
-
-    def test_replace_keywords_non_empty(self):
-        assert isinstance(REPLACE_KEYWORDS, list)
-        assert len(REPLACE_KEYWORDS) > 0
-
-    def test_keep_keywords_non_empty(self):
-        assert isinstance(KEEP_KEYWORDS, list)
-        assert len(KEEP_KEYWORDS) > 0
-
-    def test_cancel_keywords_non_empty(self):
-        assert isinstance(CANCEL_KEYWORDS, list)
-        assert len(CANCEL_KEYWORDS) > 0
-
-    def test_new_tab_keywords_non_empty(self):
-        assert isinstance(NEW_TAB_KEYWORDS, list)
-        assert len(NEW_TAB_KEYWORDS) > 0
-
-    def test_replace_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in REPLACE_KEYWORDS)
-
-    def test_keep_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in KEEP_KEYWORDS)
-
-    def test_cancel_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in CANCEL_KEYWORDS)
-
-    def test_new_tab_keywords_are_strings(self):
-        assert all(isinstance(k, str) for k in NEW_TAB_KEYWORDS)
+class TestKeywordListContents:
+    """The keyword lists hold the answers the questions offer."""
 
     def test_known_replace_keywords_present(self):
         assert "replace" in REPLACE_KEYWORDS
@@ -275,3 +252,81 @@ class TestKeywordListsNonEmpty:
 
     def test_known_new_tab_keywords_present(self):
         assert "new tab" in NEW_TAB_KEYWORDS
+
+
+# =============================================================================
+# The destructive-edit question applies only on a click or a bare yes
+# =============================================================================
+
+_DELETING_PLAN = {"action": "modify_model", "modifications": [{"action": "remove_class"}]}
+
+
+def _answer_destructive(message, verdict, session=None):
+    """Answer an open 'this change would remove most of your model' question.
+    Returns (handled, payloads, messages, session)."""
+    if session is None:
+        session = FakeSession(make_v2_payload(message))
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+            "destructive_modify": True, "diagram_type": "ClassDiagram",
+            "precomputed_payload": _DELETING_PLAN,
+        })
+    else:
+        session.event = FakeSession(make_v2_payload(message)).event
+    session.set(UNIFIED_CLASSIFICATION, verdict)
+    payloads, messages = [], []
+    with patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)), \
+         patch.object(confirmation, "reply_message", lambda _s, m: messages.append(m)):
+        handled = confirmation.handle_pending_system_confirmation(session)
+    return handled, payloads, messages, session
+
+
+def _verdict(answer, intent="modify_model_intent"):
+    return UnifiedClassification(
+        intent=intent, reason="stub", pending_flow_action="answer", pending_flow_answer=answer)
+
+
+class TestDestructiveConfirmation:
+    @pytest.mark.parametrize("message", ["confirm", "Yes", "ok!", "oui", "ja", "sí", "yes ok"])
+    def test_a_click_or_a_bare_yes_applies_the_plan(self, message):
+        handled, payloads, _messages, session = _answer_destructive(message, _verdict("confirm"))
+        assert handled
+        assert payloads == [_DELETING_PLAN]
+        assert not pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+    @pytest.mark.parametrize("message, answer", [
+        ("nee, net läschen", "confirm"),                 # a refusal the classifier misread
+        ("replace the Book class by Novel", "replace"),  # 'replace' is no answer to this question
+        ("yes go ahead, delete them", "confirm"),        # long: re-asked, not re-planned
+    ])
+    def test_anything_else_asks_again_with_the_buttons(self, message, answer):
+        """A refusal read as 'confirm' (or 'replace') applied the deleting plan;
+        'yes, delete them all' with a modify intent re-planned the edit instead."""
+        handled, payloads, messages, session = _answer_destructive(message, _verdict(answer))
+        assert handled
+        assert _DELETING_PLAN not in payloads and messages == []
+        assert [a["prompt"] for a in payloads[0]["suggestedActions"]] == ["confirm", "cancel"]
+        assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+    def test_a_second_unclear_reply_cancels(self):
+        _, _, _, session = _answer_destructive("yes go ahead, delete them", _verdict("confirm"))
+        handled, payloads, messages, session = _answer_destructive(
+            "hmm, what would that remove?", _verdict("other_answer"), session)
+        assert handled and payloads == []
+        assert messages and "no changes" in messages[0].lower()
+        assert not pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+    @pytest.mark.parametrize("message", ["go ahead", "yes please", "sure"])
+    def test_a_yes_said_twice_is_not_turned_into_a_cancel(self, message):
+        """'go ahead' typed twice answered 'Cancelled — no changes were made'."""
+        _, _, _, session = _answer_destructive(message, _verdict("confirm"))
+        handled, payloads, messages, session = _answer_destructive(message, _verdict("confirm"), session)
+        assert handled and messages == []
+        assert _DELETING_PLAN not in payloads
+        assert [a["prompt"] for a in payloads[0]["suggestedActions"]] == ["confirm", "cancel"]
+        assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
+    def test_the_classifier_can_cancel_a_yes(self):
+        handled, payloads, messages, session = _answer_destructive("ok", _verdict("cancel"))
+        assert handled and payloads == []
+        assert "no changes" in messages[0].lower()
+        assert not pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)

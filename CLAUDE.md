@@ -18,9 +18,8 @@ actions (`inject_complete_system`, `inject_element`, `modify_model`, `trigger_ge
   names as BESSER's `development` / `master`.
 - One long-lived process (`modeling_agent.py`) hosting BAF's `websocket_platform` on
   `config.yaml` → `platforms.websocket.port` (default 8765); reverse-proxied at `wss://<host>/agent`.
-- **Boot is slow by design**: BAF trains a NER model plus one local intent classifier per state *before* the
-  socket opens (several minutes). The Docker `HEALTHCHECK` uses `--start-period=300s`. A "hang" on first run is
-  usually this.
+- **Boot takes seconds**: BAF trains no classifier (no state has an intent) and the UML index builds in the
+  background. The Docker `HEALTHCHECK` uses `--start-period=60s`; a boot that hangs longer is a real fault.
 
 Long-form docs in `docs/source/`: `intent_recognition.rst` (routing), `orchestration.rst` (the request planner),
 `diagram_handlers.rst`, `websocket_protocol.rst`, `configuration.rst`, `deployment.rst`,
@@ -112,9 +111,9 @@ WebSocket message
 - **Every deterministic routing rule outside the classifier lives in `routing/guards.py`**, as a pure function
   over the request or message (and the verdict where it depends on it): before the classifier,
   `skips_classification`, `frontend_event_verdict` and `auto_fix_verdict`; after routing, in the receiving state,
-  `reconcile_intent`, `modeling_guard(message, intent_name)` (injection input, a bare undo, self-contradictory and
-  contentless creates, first match wins), `quick_response_key`, `trace_question_guard`,
-  `is_past_generation_question` and `generation_route`. They choose how the receiving state answers (a canned
+  `reconcile_intent`, `modeling_guard(message, intent_name)` (injection input, then a bare undo; first match
+  wins), `quick_response_key` (a message with no verdict only), `trace_question_guard` and `generation_route`.
+  Empty and contentless creates are the classifier's `needs_clarification`. They choose how the receiving state answers (a canned
   reply, a decline, an answer instead of a model); none moves the message to another intent. State bodies and
   the generation handler only map a guard's decision to a reply, with a row in `tests/test_routing_guards.py`.
   Answers to a pending question (replace/keep, GUI choice, generator confirmations) are parsed by the
@@ -123,17 +122,15 @@ WebSocket message
   classifier failed or found no fit) gets a quick response or the fallback LLM reply. Building or editing a model
   on a guess is never right.
 - **Continue from GitHub**: the classifier routes "continue from github.com/x/y" to `generation_intent` (route
-  `other`); the generation handler then reads owner, repo and branch with `_extract_github_reference()`
-  (`routing/generation_signals.py`) and emits `trigger_github_import` before any sub-route dispatch.
-- **Intent `description=` strings in `modeling_agent.py` stay one-liners.** They document the intents and do not
-  drive routing.
+  `other`); only for that verdict does the generation handler read owner, repo and branch with
+  `_extract_github_reference()` (`routing/generation_signals.py`) and emit `trigger_github_import` before any
+  sub-route dispatch. A URL in any other verdict (a save, a generate-and-push, a cited example) imports nothing.
 - **BAF's own intent classifier is not used.** No state has an intent (no `when_intent_matched` anywhere), so BAF
   builds and trains no classifier at startup. Every message is routed by the unified classifier: a typed message
   (a JSON event) and a spoken one (BAF transcribes it to a plain-text event; `parse_assistant_request` rebuilds the
   request from the `_voice_context` the editor sent) both match `ReceiveMessageEvent`, which is what the transitions
   listen for. Never add `when_intent_matched` to a state: it would make BAF train a classifier for that state.
-  If the unified call fails (`fallback_intent`), the message goes to the state's fallback. `training_sentences` on the
-  intents are no longer used by routing, and `config.yaml`'s `nlp.intent_threshold` has no effect.
+  If the unified call fails (`fallback_intent`), the message goes to the state's fallback.
 - **Transition priority** (`state_bodies.add_unified_transitions`): 0 `_ensure_unified_classification` (side
   effect, always False) → 1 `json_intent_matches` (cached verdict) → 2 `route_to_generation` (`frontend_event` and
   pending generator flows only; `should_route_to_generation()` makes no LLM call and runs no text heuristics) →
@@ -148,7 +145,8 @@ WebSocket message
   (`app/confirmation.RESUME_HANDLERS`) in it, and the classifier is shown the first open one. Generator
   menu and settings answers reach `handle_generation_request` through routing. A new dialog adds a slot, a
   kind in `PRECEDENCE`, a resume handler and a question in `_pending_flow_context`
-  (`docs/source/orchestration.rst`, "Pending Dialogs").
+  (`docs/source/orchestration.rst`, "Pending Dialogs"). A message from another editor conversation (a new
+  payload `sessionId`: a project switch, a new chat) closes every open dialog (`follow_conversation`).
 - **Wrong diagram type?** It is the verdict's `target_diagram_type` / `also_diagram_types` (the `[classify]` log
   line shows `target=`): fix the rule in the prompt's section 3. The planner never picks a type from the wording.
 
@@ -157,7 +155,7 @@ WebSocket message
 Every type must be registered in **all** of these places — a missed one is easy to introduce and easy to miss
 in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
 
-1. `src/schemas/<type>.py` — Pydantic schemas for structured output (single element, complete system,
+1. `src/schemas/<type>.py` — Pydantic schemas for structured output (complete system,
    modification actions with `Literal` names); re-export from `src/schemas/__init__.py`
 2. `src/diagram_handlers/types/<type>_diagram_handler.py` — the handler (see below), with its prompt text in
    `src/prompts/<type>.py`; replies built with `protocol.actions`. Add its cases to
@@ -167,8 +165,7 @@ in manual testing. Walkthrough: `docs/source/contributing/howto_guides.rst`.
 4. `src/routing/unified_classifier.py`: token in `_TARGET_DIAGRAM_TYPES` **and** vocabulary in section 3 of
    `SYSTEM_PROMPT` (`src/prompts/classifier.py`), plus a unit for it in `_RELEVANT_DIAGRAM_TYPES` (the WORKSPACE
    CONTEXT lines). This is what makes the type reachable: the classifier is the only thing that picks a diagram
-   from the user's words. Add rows for it to `tests/routing_eval/cases/` and run the scoreboard. Add one
-   representative `training_sentence` in `modeling_agent.py`, but no vocabulary in its `description=`
+   from the user's words. Add rows for it to `tests/routing_eval/cases/` and run the scoreboard.
 5. `src/orchestrator/workspace_orchestrator.py`: `FALLBACK_PRIORITY` (the order in which `default_diagram_type()`
    looks through the project snapshot when nothing names a diagram), and `_DIAGRAM_LABELS` in
    `src/orchestrator/request_planner.py` (the name a multi-diagram plan gives the step). There are no keyword
@@ -198,15 +195,15 @@ tab, with phrasing that doesn't literally name the type, and keep those messages
 
 ## Diagram Handlers
 
-Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement six abstract
+Handlers extend `BaseDiagramHandler` (`src/diagram_handlers/core/base_handler.py`) and implement four abstract
 methods: `get_diagram_type()` (the WME storage-bucket token), `get_system_prompt()` (design rules),
-`_build_single_element`, `_build_system` (primary path), `generate_fallback_element` and `generate_fallback_system`
-(error-path starters), and, for edits, `_build_modification` / `generate_fallback_modification`. The public
-`generate_complete_system` / `generate_single_element` / `generate_modification` are **template methods** on the
+`_build_system` (primary path) and `_build_modification` (edits), plus `generate_fallback_modification`. The public
+`generate_complete_system` / `generate_modification` are **template methods** on the
 base class: they run the `_prepare_*` hook (prompt building; a crash there propagates to `model_operations`' error
 reply, and a `ReplyNow` answers without the LLM), then the `_build_*` hook, and turn an `LLMPredictionError` into
-the handler's `_SYSTEM_FAILURE_MESSAGE` / `_SINGLE_FAILURE_MESSAGE` / `_MODIFY_FAILURE_MESSAGE` reply (with
-`_LLM_FAILURE_CODE` / `_MODIFY_FAILURE_CODE`) and any other exception into the fallback; override the
+the handler's `_SYSTEM_FAILURE_MESSAGE` / `_MODIFY_FAILURE_MESSAGE` reply (with
+`_LLM_FAILURE_CODE` / `_MODIFY_FAILURE_CODE`) and any other exception into a `generation_error` reply that
+applies nothing; override the
 `_*_failure_reply` / `_*_crash_reply` hooks only when a handler answers differently. Every hook gets the entry
 point's arguments plus `prepared`; per-request values never go on the handler (a singleton shared by all sessions). Layout, retry, structured output and two-pass
 generation are inherited. Details: `docs/source/diagram_handlers.rst`.
@@ -250,9 +247,9 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   whose inner JSON is `stream_start` / `stream_chunk` / `stream_done`. When probing the agent directly, replicate
   both layers and unwrap them in the order `AssistantClient.ts` does (`extractActionPayload`) — a single-level
   unwrap treats every response as unknown and hangs.
-- **`user_id` is a URL query param** (`wss://host/agent?user_id=…`), read by `_extract_user_id_from_request` in
+- **`user_id` is a URL query param** (`wss://host/agent?user_id=…`), read by `_extract_parameter_from_request('user_id', ...)` in
   `patches/websocket_platform.py`. It keys the BAF session; conversation memory keys on the inner `sessionId`
-  (`memory.memory_session_key`).
+  under that BAF session id (`memory.memory_session_key`: `<user_id>:<sessionId>`).
 - Other inbound actions: `user_voice` (base64 audio → whisper-1), `user_set_variable` (arms BYOK via
   `user_api_key` / `user_api_provider` / `user_api_model` / `user_api_base`, passes `_voice_context`, carries the
   keep-alive heartbeat), `frontend_event` (generator result echo, routed deterministically, never classified),
@@ -265,14 +262,14 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   `llmUsage` once it made an LLM call, stamped in `_send_to_session`.
 - **Every action name is `protocol.actions.Action`** (a `StrEnum`: equal to its string, serialized as it): never
   write an action literal (`tests/test_protocol_actions.py` fails on one outside `protocol/`). Build the repeated
-  envelopes with its builders (`assistant_message`, `inject_element`, `inject_complete_system`, `model_reply`,
+  envelopes with its builders (`assistant_message`, `inject_complete_system`, `model_reply`,
   `show_trace`);
   they keep the key order, and `tests/test_handler_envelopes.py` pins every handler's JSON byte for byte.
 
 ## Where Things Live
 
 ```text
-modeling_agent.py                 Entrypoint: BAF agent, 11 states/intents, wiring
+modeling_agent.py                 Entrypoint: BAF agent, 11 states, wiring
 pyproject.toml                    Package (src/ as import root, editable install), version, import-linter contracts
 config_example.yaml               Template for the gitignored config.yaml
 Dockerfile                        Image; its entrypoint is app.container_config (config.yaml from env)
@@ -295,7 +292,7 @@ src/
                                   suggestions.py ("What's next?"), telemetry.py, agent_context.py (runtime handles
                                   the entrypoint fills in)
   routing/                        unified_classifier.py (the router), guards.py (deterministic routing
-                                  rules), generation_signals.py (generator vocabulary + signals), intents.py
+                                  rules), generation_signals.py (generator prerequisites + signals), intents.py
   memory/                         Verbatim window + rolling LLM summary per session
   diagram_handlers/               core/ (base_handler, layout_engine), types/ (one handler per
                                   type + gui_design_system.py, gui_html_converter.py), registry/ (factory, metadata)
@@ -320,7 +317,9 @@ src/
 slot unconditionally on close; with the stable `?user_id=`, a tab's two sockets (widget + drawer) share one
 session key, so a closing socket would drop the live one's replies. The patch adds an ownership-guarded delete and
 reply-route-to-sender, keeps the BYOK variables with their socket (never on the session), and sets/resets the
-per-request BYOK contextvar. **Re-vendor it if the BAF pin changes.**
+per-request BYOK contextvar. It also accepts only the editor's actions and session variables (`_voice_context`,
+stamped with the tab's `sessionId`), caps frames at 96 MiB when `max_size` is unset, and serves again after an
+accept error. **Re-vendor it if the BAF pin changes, keeping all of this.**
 
 ## LLM Pitfalls
 

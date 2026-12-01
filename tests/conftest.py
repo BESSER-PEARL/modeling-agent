@@ -16,7 +16,6 @@ class _FakeEvent:
         self.json = payload
         self.data = payload
         self.message = payload.get("message", "")
-        self.predicted_intent = None
 
 
 class FakeSession:
@@ -79,11 +78,19 @@ class FakeLLM:
         self._call_index = 0
         self.call_log: list[str] = []
 
-    def predict(self, prompt: str) -> str:
+    def predict(self, prompt: str, **kwargs) -> str:
         self.call_log.append(prompt)
         result = self.responses[self._call_index % len(self.responses)]
         self._call_index += 1
         return result
+
+
+def forget_memory(key: str) -> None:
+    """Drop the conversation memory under *key*, as the idle reaper does."""
+    from memory.conversation_memory import _memories, _memories_lock
+
+    with _memories_lock:
+        _memories.pop(key, None)
 
 
 # ---------------------------------------------------------------------------

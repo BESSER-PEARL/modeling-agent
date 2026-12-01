@@ -61,7 +61,6 @@ INITIAL_NODE_SIZE = 45
 # Spacing & margins
 H_GAP = 100         # horizontal gap between elements
 V_GAP = 80          # vertical gap between elements
-REL_EXTRA_GAP = 60  # additional gap between classes connected by a relationship
 MARGIN = 40         # minimum margin from any existing occupied rect
 GRID_SNAP = 20      # snap coordinates to multiples of this value
 
@@ -121,17 +120,6 @@ class Rect:
 def _snap(value: int) -> int:
     """Snap a coordinate value to the nearest grid multiple."""
     return round(value / GRID_SNAP) * GRID_SNAP
-
-
-@dataclass
-class LayoutItem:
-    """An element waiting to be positioned."""
-    key: str                          # logical name / id used for edge references
-    width: int
-    height: int
-    group: str = ""                   # optional grouping hint (e.g. "parent", "child")
-    order_hint: int = 0               # optional ordering priority (lower = placed first)
-    position: Optional[Tuple[int, int]] = None  # assigned by layout engine
 
 
 # ---------------------------------------------------------------------------
@@ -320,51 +308,6 @@ def _collides(rect: Rect, occupied: List[Rect]) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Grid helpers for relationship-aware layout
-# ---------------------------------------------------------------------------
-
-def _nearest_free_grid_cell(
-    grid: Dict[Tuple[int, int], str],
-    preferred_row: int,
-    preferred_col: int,
-) -> Tuple[int, int]:
-    """Return the free grid cell closest to *(preferred_row, preferred_col)*.
-
-    Ties are broken by preferring non-negative coordinates (grow right and
-    down rather than left and up) and then by (row, col) order.
-    """
-    if (preferred_row, preferred_col) not in grid:
-        return (preferred_row, preferred_col)
-    for ring in range(1, 30):
-        best: Optional[Tuple[int, int]] = None
-        best_key: Optional[Tuple] = None
-        for dr in range(-ring, ring + 1):
-            for dc in range(-ring, ring + 1):
-                if abs(dr) != ring and abs(dc) != ring:
-                    continue
-                r = preferred_row + dr
-                c = preferred_col + dc
-                if (r, c) in grid:
-                    continue
-                dist = abs(dr) + abs(dc)
-                neg_row = 0 if r >= 0 else 1
-                neg_col = 0 if c >= 0 else 1
-                key = (dist, neg_row, neg_col, r, c)
-                if best_key is None or key < best_key:
-                    best = (r, c)
-                    best_key = key
-        if best is not None:
-            return best
-    return (preferred_row, preferred_col)
-
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
 # Edge direction computation (shared by all diagram types)
 # ---------------------------------------------------------------------------
 
@@ -444,24 +387,6 @@ def _compute_edge_directions(
 # ---------------------------------------------------------------------------
 # Public layout functions per diagram type
 # ---------------------------------------------------------------------------
-
-def layout_class_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assign a ``position`` to a single class element spec.
-
-    Returns the spec (mutated in place) with ``position: {x, y}``.
-    """
-    width, height = estimate_class_size(spec)
-    occupied = extract_occupied_rects(existing_model, "ClassDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
-
 
 # ---------------------------------------------------------------------------
 # Sugiyama hierarchical layout helpers (used by layout_class_system)
@@ -1244,21 +1169,6 @@ def _deduplicate_layout_names(elements: List[Dict[str, Any]], name_key: str) -> 
         seen.add(candidate)
 
 
-def layout_object_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assign position to a single object element."""
-    width, height = estimate_object_size(spec)
-    occupied = extract_occupied_rects(existing_model, "ObjectDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
-
-
 def layout_object_system(
     system_spec: Dict[str, Any],
     existing_model: Optional[Dict[str, Any]] = None,
@@ -1404,21 +1314,6 @@ def layout_object_system(
     )
 
     return system_spec
-
-
-def layout_state_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assign position to a single state element."""
-    width, height = estimate_state_size(spec)
-    occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
 
 
 def layout_state_system(
@@ -1590,32 +1485,6 @@ def agent_intents_on_canvas(existing_model: Optional[Dict[str, Any]]) -> bool:
     if not isinstance(elements, dict):
         return False
     return any(isinstance(e, dict) and e.get("type") == "AgentIntent" for e in elements.values())
-
-
-def layout_agent_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assign position to a single agent diagram element."""
-    elem_type = spec.get("type", "state")
-    if elem_type == "intent" and not agent_intents_on_canvas(existing_model):
-        # New format: intents are components without canvas bounds.
-        spec.pop("position", None)
-        return spec
-    width, height = estimate_agent_element_size(spec)
-    occupied = extract_occupied_rects(existing_model, "AgentDiagram")
-    # Intents go to the upper half, states to the lower half
-    if elem_type == "intent":
-        pref_y = _snap(CANVAS_MIN_Y + 60)
-    elif elem_type == "initial":
-        pref_y = _snap(CANVAS_MIN_Y + 40)
-    else:
-        pref_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2)
-    pref_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=pref_x, preferred_y=pref_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
 
 
 def layout_agent_system(
@@ -1925,21 +1794,6 @@ def layout_agent_system(
 # positions and edge directions are computed by the existing Sugiyama code.
 # ---------------------------------------------------------------------------
 
-def layout_user_single(
-    spec: Dict[str, Any],
-    existing_model: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Assign position to a single user-profile box."""
-    width, height = estimate_object_size(spec)
-    occupied = extract_occupied_rects(existing_model, "UserDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied,
-                                preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
-
-
 def layout_user_system(
     system_spec: Dict[str, Any],
     existing_model: Optional[Dict[str, Any]] = None,
@@ -1975,55 +1829,24 @@ def layout_user_system(
 # Convenience dispatcher
 # ---------------------------------------------------------------------------
 
+_SYSTEM_LAYOUTS = {
+    "ClassDiagram": layout_class_system,
+    "ObjectDiagram": layout_object_system,
+    "StateMachineDiagram": layout_state_system,
+    "AgentDiagram": layout_agent_system,
+    "UserDiagram": layout_user_system,
+}
+
+
 def apply_layout(
     spec: Dict[str, Any],
     diagram_type: str,
-    mode: str = "single",
     existing_model: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """High-level dispatcher: pick the right layout function.
+    """Fill in the ``position`` fields of a complete-system *spec* (mutated and returned).
 
-    Parameters
-    ----------
-    spec : dict
-        The LLM-generated element or system specification (will be mutated).
-    diagram_type : str
-        One of ``ClassDiagram``, ``ObjectDiagram``, ``StateMachineDiagram``,
-        ``AgentDiagram``.
-    mode : str
-        ``"single"`` for one element or ``"system"`` for a complete diagram.
-    existing_model : dict, optional
-        The current model JSON from the editor (used for collision avoidance).
-
-    Returns
-    -------
-    dict
-        The same *spec* with ``position`` fields filled in.
+    *existing_model* is the editor's current model, used for collision
+    avoidance. A type with no layout here is returned unchanged.
     """
-    if diagram_type == "ClassDiagram":
-        if mode == "system":
-            return layout_class_system(spec, existing_model)
-        return layout_class_single(spec, existing_model)
-
-    if diagram_type == "ObjectDiagram":
-        if mode == "system":
-            return layout_object_system(spec, existing_model)
-        return layout_object_single(spec, existing_model)
-
-    if diagram_type == "StateMachineDiagram":
-        if mode == "system":
-            return layout_state_system(spec, existing_model)
-        return layout_state_single(spec, existing_model)
-
-    if diagram_type == "AgentDiagram":
-        if mode == "system":
-            return layout_agent_system(spec, existing_model)
-        return layout_agent_single(spec, existing_model)
-
-    if diagram_type == "UserDiagram":
-        if mode == "system":
-            return layout_user_system(spec, existing_model)
-        return layout_user_single(spec, existing_model)
-
-    # Fallback: try single-class layout
-    return layout_class_single(spec, existing_model)
+    layout = _SYSTEM_LAYOUTS.get(diagram_type)
+    return layout(spec, existing_model) if layout else spec

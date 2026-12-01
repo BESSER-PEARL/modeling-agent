@@ -184,9 +184,9 @@ without ever causing a transition itself.
 The 12 intents
 ~~~~~~~~~~~~~~
 
-``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` mirrors the
-``new_intent`` declarations in ``modeling_agent.py``. Adding a state there
-means mirroring it here.
+``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` lists them, and
+``register_all()`` in ``src/app/state_bodies.py`` maps each one to its state.
+A new intent goes in both.
 
 .. list-table::
    :header-rows: 1
@@ -243,10 +243,8 @@ means mirroring it here.
      - (state's own fallback)
      - Nothing fits; BAF's fallback body runs
 
-**Intent declarations:** ``modeling_agent.py``.
-**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT``. The
-one-line ``description=`` strings on each ``new_intent`` document the
-intents; they are not the rules the router follows.
+**Intent → state map:** ``register_all()`` in ``src/app/state_bodies.py``.
+**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT``.
 
 Sub-routing fields
 ~~~~~~~~~~~~~~~~~~
@@ -303,6 +301,10 @@ LLM call:
      - ``generation_intent`` only: false when the message only asks to run,
        continue, retry or fix earlier work. It is sent to the run as the
        newest message but not kept in the project's request
+   * - ``about_last_run``
+     - True when the message only asks what the last generation run produced
+       ("what did you generate?"). The generation handler answers it from the
+       run's outcome or the linked repository's recap instead of arming a run
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -339,7 +341,8 @@ classifier already sent to generation.
 
 - A click on a quick action whose prompt answers the open question by its
   exact words (the run confirmation's "continue with the generation", a
-  screen-choice label) is decided by that dialog (``dialog_answer_verdict``
+  screen-choice label, the replace / keep / new-tab and confirm / cancel
+  buttons of an existing-model question) is decided by that dialog (``dialog_answer_verdict``
   in ``src/app/confirmation.py``): no classifier call.
 - ``_generate_button_guard()``: the exact prompt of the post-build "Generate
   application" button ("generate the application") goes to the ``smart``
@@ -455,9 +458,8 @@ BAF's Own Classifier Is Not Used
 
 No state has an intent (``add_unified_transitions`` never calls
 ``when_intent_matched``), so BAF builds and trains **no** intent classifier at
-startup. The intents declared in ``modeling_agent.py`` are only referenced by
-name in the ``json_intent_matches`` conditions; their training sentences are
-not used by routing.
+startup. Each transition names its intent as a string in its
+``json_intent_matches`` condition.
 
 Voice messages take the same path as typed ones. The editor sends the
 workspace context as a ``user_set_variable`` right before the audio; after
@@ -496,23 +498,18 @@ only maps the decision to a reply. The tables in
      - First match wins: ``non_modeling`` (prompt injection, persona
        hijack, shell commands; both states), then ``undo`` (modify only: a
        message that only asks to undo or revert is pointed to the editor's
-       undo), then ``self_contradictory`` and ``too_vague`` (create only: no
-       word is left once filler words are removed)
+       undo). An empty or contentless create is the classifier's
+       ``needs_clarification``
    * - ``quick_response_key()``
-     - global fallback, greetings, modeling help, and a ``fallback_intent``
-       verdict in the create / modify states
+     - a message with no verdict (``fallback_intent``) in the global
+       fallback, greetings, modeling-help and create / modify states
      - A canned capability / help / how-to-run reply, no LLM call
-   * - ``is_past_generation_question()``
-     - generation handler
-     - "what did you generate?" after a run is answered from its outcome
    * - ``trace_question_guard()``
      - trace-question state
-     - Without a trace record in the request: ``no_trace`` for an explicit
-       trace question (``is_explicit_trace_question()``: generated code, out
-       of date, requirement coverage, who / when, the project's history), a
-       fixed reply (no record arrived; check or turn recording on in the
-       Traceability page), no LLM call; ``describe_model`` for a rationale or
-       summary question about the model, answered by the describe-model body
+     - Without a trace record in the request: ``no_trace``, a fixed reply
+       (no record arrived; check or turn recording on in the Traceability
+       page), no LLM call. Without a record the classifier sends a rationale
+       or summary question to ``describe_model_intent`` itself
    * - ``generation_route()``
      - generation handler
      - The dispatch route of a verdict: ``generation_route`` on generation
@@ -588,9 +585,8 @@ When routing goes wrong, check in this order:
    keeps the message in the current state by design; a ``new_request``
    verdict lets it route away.
 
-4. **Check the rulebook, not the intent descriptions.** Routing rules live
-   in ``prompts.classifier.SYSTEM_PROMPT``. The ``description=`` strings on
-   ``new_intent`` are one-line documentation and do not drive routing.
+4. **Check the rulebook.** Routing rules live in
+   ``prompts.classifier.SYSTEM_PROMPT``.
 
 5. **Check the guards.** In a create / modify state,
    ``guards.modeling_guard()`` may answer instead of modelling.

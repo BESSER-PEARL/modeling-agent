@@ -1,7 +1,6 @@
 """ComponentDiagram / DeploymentDiagram must be registered in every routing and
 capability point, not only in the handler factory (see CLAUDE.md checklist)."""
 
-import ast
 from pathlib import Path
 from typing import get_args
 
@@ -100,16 +99,6 @@ def test_quick_capability_list_is_one_markdown_list():
     block = text[text.index("**Create diagrams:**"):text.index("**Modify diagrams:**")]
     bullets = block.strip().split("\n")[1:]
     assert all(line.startswith("- **") for line in bullets), bullets
-
-
-def test_training_sentences_cover_new_types():
-    tree = ast.parse((_ROOT / "modeling_agent.py").read_text(encoding="utf-8"))
-    sentences = [
-        node.value.lower() for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    ]
-    assert any("component diagram" in s for s in sentences)
-    assert any("deployment diagram" in s for s in sentences)
 
 
 def test_readme_table_lists_new_types():

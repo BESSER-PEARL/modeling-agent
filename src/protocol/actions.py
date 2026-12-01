@@ -73,16 +73,6 @@ def show_trace(view: str, message: str, artifact_id: Optional[str] = None) -> Di
     return payload
 
 
-def inject_element(element: Dict[str, Any], diagram_type: str, message: str) -> Dict[str, Any]:
-    """One element added to the canvas."""
-    return {
-        "action": Action.INJECT_ELEMENT,
-        "element": element,
-        "diagramType": diagram_type,
-        "message": message,
-    }
-
-
 def inject_complete_system(
     system_spec: Dict[str, Any], diagram_type: str, message: str, **fields: Any,
 ) -> Dict[str, Any]:
@@ -98,5 +88,5 @@ def inject_complete_system(
 
 def model_reply(action: Action, diagram_type: str, model: Dict[str, Any], message: str) -> Dict[str, Any]:
     """A reply carrying the editor model itself (Quantum Circuit, GUI): *action*
-    is ``inject_element``, ``inject_complete_system`` or ``modify_model``."""
+    is ``inject_complete_system`` or ``modify_model``."""
     return {"action": action, "diagramType": diagram_type, "model": model, "message": message}

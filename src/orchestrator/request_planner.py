@@ -8,10 +8,11 @@ reads the user's wording.
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, get_args
 
 from protocol.types import AssistantRequest, SUPPORTED_DIAGRAM_TYPES
-from routing.generation_signals import GENERATOR_KEYWORDS, GENERATOR_PREREQUISITES
+from routing.generation_signals import GENERATOR_PREREQUISITES
+from routing.unified_classifier import _PLAN_GENERATOR_TYPES
 
 from .workspace_orchestrator import default_diagram_type
 
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Generators that run on diagrams: a plan step. Export, deploy and the GitHub
 # save are actions of their own, never a step after a build.
-ALLOWED_GENERATORS: Set[str] = set(GENERATOR_KEYWORDS) & set(GENERATOR_PREREQUISITES)
+ALLOWED_GENERATORS: Set[str] = set(get_args(_PLAN_GENERATOR_TYPES))
 
 # Diagrams the from-scratch web-app route builds.
 _WEB_APP_ROUTE_DIAGRAMS = {"ClassDiagram", "GUINoCodeDiagram"}
@@ -73,7 +74,7 @@ def _tab_has_content(tab: Any) -> bool:
     return any(content) if content else True
 
 
-def _get_workspace_diagram_types(request: AssistantRequest) -> Set[str]:
+def workspace_diagram_types(request: AssistantRequest) -> Set[str]:
     """Return the set of diagram types already present (with content) in the workspace.
 
     Judged from the project snapshot: a type is present when one of its tabs
@@ -110,7 +111,7 @@ def _with_prerequisites(
     to the class diagram: without one the GUI handler invents its own entities.
     The class diagram is built first, generation last.
     """
-    available = _get_workspace_diagram_types(request) | {
+    available = workspace_diagram_types(request) | {
         op["diagramType"] for op in operations if op["type"] == "model"
     }
     added: List[Dict[str, Any]] = []
@@ -208,7 +209,7 @@ def plan_assistant_operations(
         default_mode == "complete_system"
         and app_target_kind != "other"
         and set(named) == _WEB_APP_ROUTE_DIAGRAMS
-        and not _WEB_APP_ROUTE_DIAGRAMS & _get_workspace_diagram_types(request)
+        and not _WEB_APP_ROUTE_DIAGRAMS & workspace_diagram_types(request)
     )
     operations: List[Dict[str, Any]] = [
         {

@@ -289,47 +289,6 @@ class AgentRagSpec(BaseModel):
     )
 
 
-class AgentSingleElementSpec(BaseModel):
-    """Schema for a single agent diagram element (state, intent, or initial node)."""
-    type: Literal["state", "intent", "initial"] = Field(
-        default="state",
-        description="Element kind: state, intent, or initial.",
-    )
-    # State fields
-    stateName: Optional[str] = Field(
-        default=None,
-        max_length=30,
-        description="Unique camelCase state name (required when type is state).",
-    )
-    replies: List[AgentReplySpec] = Field(
-        default_factory=list,
-        description="Actions the agent executes in this state.",
-    )
-    fallbackBodies: List[AgentReplySpec] = Field(
-        default_factory=list,
-        description="Actions executed when no intent matches.",
-    )
-    # Intent fields
-    intentName: Optional[str] = Field(
-        default=None,
-        max_length=30,
-        description="Unique TitleCase intent name (required when type is intent).",
-    )
-    intentDescription: Optional[str] = Field(
-        default=None,
-        description="Short description of what this intent represents.",
-    )
-    trainingPhrases: List[str] = Field(
-        default_factory=list,
-        description="Example phrases that trigger this intent.",
-    )
-    # Initial node fields
-    description: Optional[str] = Field(
-        default=None,
-        description="Optional label for the initial entry-point node.",
-    )
-
-
 CONDITION_CODE_HELP = (
     "Python source of the condition (required for condition 'custom_condition'): a function "
     "'def <name>(session):' that returns True when the transition should fire, e.g. a function "

@@ -37,8 +37,7 @@ from _agent_ws import connect as agent_ws_connect  # noqa: E402
 from test_nl_generation_scenarios import _unwrap, AGENT_WS_URL  # noqa: E402
 
 TIMEOUT = int(os.environ.get("GEN_TIMEOUT", "160"))
-# The agent trains its NER + one intent classifier per state before the
-# socket opens, which takes several minutes after container start.
+# Upper bound on waiting for the socket; it normally opens seconds after start.
 BOOT_WAIT = int(os.environ.get("BOOT_WAIT", "360"))
 BUILD = {"inject_complete_system", "modify_model", "auto_generate_gui", "inject_element"}
 TERMINAL = BUILD | {"trigger_generator", "trigger_smart_generator", "trigger_export"}

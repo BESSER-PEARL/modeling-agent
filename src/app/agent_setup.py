@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+import httpx
 from baf import nlp
 from baf.core.agent import Agent
 from baf.nlp.llm.llm_openai_api import LLMOpenAI
@@ -24,7 +25,6 @@ from common.agent_config import (
     LLM_MAX_TOKENS_TEXT,
     CONVERSATION_HISTORY_DEPTH,
 )
-from common.settings import AgentSettings
 from llm.model_config import MODEL_CLASSIFIER, MODEL_EMBEDDINGS, sampling_params
 from llm.provider import LLMProvider
 from prompts import uml_rag as uml_prompts
@@ -71,6 +71,9 @@ def _enable_shared_llm_retry(llm_instance: LLMOpenAI, label: str) -> None:
             # The wrapper is the only retry policy: the SDK's own default
             # (2 retries) under its 4 attempts made up to 12 HTTP calls.
             client.max_retries = 0
+            # One bounded wait per call (the SDK default read timeout is 600 s),
+            # the same bound a BYOK call gets.
+            client.timeout = httpx.Timeout(300.0, connect=5.0)
             patch_openai_client_for_retry(client, label=label)
 
     llm_instance.initialize = _initialize_then_patch_for_retry
@@ -83,7 +86,7 @@ def init_llm(agent: Agent) -> Tuple[LLMOpenAI, LLMOpenAI, Callable[[str], str]]:
     # response_format and then unpacks **parameters — having it in both
     # causes "got multiple values for keyword argument 'response_format'".
     # num_previous_messages is only used by BESSER's .chat() method, not
-    # by .predict() which is our main call path.  Keep at 1 (the minimum
+    # by .predict().  Keep at 1 (the minimum
     # the framework validates) to avoid accidental context bloat if .chat()
     # is ever invoked.  Conversation context is injected explicitly in
     # execution.py via the ConversationMemory module.
@@ -246,20 +249,11 @@ def _index_uml_specs_in_background(uml_rag) -> Optional[threading.Thread]:
 def init_stt(agent: Agent) -> OpenAISpeech2Text:
     """Initialize and return OpenAI speech-to-text for voice messages.
 
-    Language is auto-detected by default (a hard-pin to English
-    mis-transcribes non-English voice). Set ``BESSER_AGENT_STT_LANGUAGE`` (e.g. ``en``, ``fr``, ``de``) to
-    pin a specific language.
+    Whisper auto-detects the language. BAF looks the transcriber up under
+    ``en`` (no session sets ``user_language``), so it is registered with no language.
     """
-    language = AgentSettings().stt_language
-    stt = OpenAISpeech2Text(
-        agent=agent,
-        model_name='whisper-1',
-        language=language,
-    )
-    logger.info(
-        "Speech-to-text initialized: whisper-1 (language=%s)",
-        language or "auto-detect",
-    )
+    stt = OpenAISpeech2Text(agent=agent, model_name='whisper-1')
+    logger.info("Speech-to-text initialized: whisper-1 (language auto-detect)")
     return stt
 
 

@@ -52,8 +52,8 @@ What the planner adds
   the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
   ``web_app`` step and asks the user once the screens are built.
 - **The follow-up generator.** ``then_generate`` becomes a generation step
-  when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``:
-  ``GENERATOR_KEYWORDS`` keys that also have ``GENERATOR_PREREQUISITES``).
+  when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``: the
+  classifier's ``_PLAN_GENERATOR_TYPES``).
   ``export``, ``deploy`` and ``github`` are never a plan step. The step
   pauses for the user's go-ahead after the model is built.
 - **Prerequisites** (``_with_prerequisites()``): a diagram a step needs and
@@ -119,8 +119,6 @@ the editor builds basic screens itself for a ``web_app`` trigger.
      - Required Diagram Types
    * - ``web_app``
      - ClassDiagram, GUINoCodeDiagram
-   * - ``react``
-     - ClassDiagram, GUINoCodeDiagram
    * - ``django``
      - ClassDiagram
    * - ``backend``
@@ -151,12 +149,6 @@ the editor builds basic screens itself for a ``web_app`` trigger.
 ``export``, ``deploy`` and ``github`` have no prerequisites.
 ``GENERATOR_PREREQUISITES`` (``src/routing/generation_signals.py``) is the
 source of truth for the planner and the generation handler.
-
-.. note::
-
-   ``react`` appears in ``GENERATOR_PREREQUISITES`` but is not a key of
-   ``GENERATOR_KEYWORDS``, so it is not in ``ALLOWED_GENERATORS`` and no route
-   can currently produce it. Treat that row as reserved, not reachable.
 
 Example
 ~~~~~~~
@@ -232,10 +224,7 @@ The orchestration and execution layers work together:
        R3 --> R4["Dispatch to handler"]
        R4 --> R5["Apply layout"]
        R5 --> R6["Send reply"]
-       LOOP -->|"type == generation"| HGR["handle_generation_request()"]
-       HGR --> G1["Match generator type"]
-       G1 --> G2["Parse inline config"]
-       G2 --> G3["Return trigger payload"]
+       LOOP -->|"type == generation"| PAUSE["Stash it and ask first<br/>(web-app prompt or plan pause)"]
 
 Common Preamble
 ---------------
@@ -252,7 +241,8 @@ Every state body starts with ``_common_preamble()``
 3. **Parse** the request into an ``AssistantRequest``
 4. **File attachments** — ``handle_file_attachments()``
 5. **Record** the user message in conversation memory, keyed on the stable
-   payload ``sessionId`` so it survives reconnects
+   payload ``sessionId`` under the BAF session (``memory_session_key``) so it
+   survives reconnects
 6. **Ask instead of guess** — if the cached classification set
    ``needs_clarification``, the preamble streams ``clarifying_question`` and
    stops rather than guessing a destructive mutation. It reads the cached
@@ -289,11 +279,13 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
      - ``handle_pending_system_confirmation``
    * - ``SMART_GEN``
      - Run the Spec-Driven Agent? (exact phrases confirm; the classifier may
-       only cancel)
+       only cancel; a new request, except the mismatch card's rebuild or an
+       off-topic aside, and an expired run close it)
      - ``handle_pending_smart_gen_confirmation``
    * - ``GENERATOR``
      - Continue with the paused generator? (exact yes/ok/generate/no only,
-       because the classifier has stamped a bare "ok" as ``decline_intent``)
+       because the classifier has stamped a bare "ok" as ``decline_intent``; a
+       new request routed outside generation closes it)
      - ``handle_pending_plan_generation_confirmation``
 
 A handler returns ``True`` when it consumed the message and ``False`` when the
@@ -305,6 +297,12 @@ plan-pause question — reach ``handle_generation_request`` through routing: the
 pending gate in ``json_intent_matches`` keeps them out of intent routing,
 ``should_route_to_generation`` sends them to the generation state, and
 ``decline_body`` hands a decline to it while a generator dialog is open.
+
+A message from another editor conversation (a payload ``sessionId`` other than
+the last turn's: a project switch, a new chat, or the editor restarting the
+conversation after another tab changed it) closes every open dialog
+(``follow_conversation``) and drops the last suggested prompts. A Spec-Driven
+card closed this way gives back the request it replaced, as a cancel does.
 
 A plan's model operations on independent diagram types run in parallel, but
 open at most one replace/keep, GUI-choice or destructive-modify question

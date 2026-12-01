@@ -557,15 +557,13 @@ def test_gpt_predict_json_request_is_unchanged(no_byok, model):
     assert server.client.calls == [_old_gpt_predict_json_kwargs(model, "convert this")]
 
 
-def test_gpt_predict_json_without_a_model_uses_bafs_predict_with_json_params(no_byok):
+def test_gpt_predict_json_without_a_model_runs_on_the_instance_model(no_byok):
     server = _ServerLLM(name="gpt-6-luna")
 
     LLMProvider(server).complete("convert this", json_mode=True)
 
-    params = {k: v for k, v in _old_gpt_predict_json_kwargs("gpt-6-luna", "").items()
-              if k not in ("model", "messages")}
-    assert server.predict_calls == [("convert this", params)]
-    assert server.client.calls == []
+    assert server.client.calls == [_old_gpt_predict_json_kwargs("gpt-6-luna", "convert this")]
+    assert server.predict_calls == []
 
 
 @pytest.mark.parametrize("model", ["gpt-4o", "gpt-5-mini"])
@@ -588,13 +586,22 @@ def test_handler_image_request_uses_the_instance_model(no_byok):
     assert server.client.calls == [_old_predict_raw_kwargs("gpt-4o", content)]
 
 
-def test_handler_without_a_model_uses_bafs_predict(no_byok, tracker):
-    server = _ServerLLM()
+def test_handler_without_a_model_is_tracked_with_its_real_usage(no_byok, tracker):
+    server = _ServerLLM(client=_Client(lambda **kw: _completion(usage=_usage(300, 20))))
 
     ClassDiagramHandler(server)._predict_raw("plan it")
 
-    assert server.predict_calls == [("plan it", None)]
-    assert tracker.summary()["call_count"] == 1
+    assert server.client.calls == [_old_predict_raw_kwargs(server.name, "plan it")]
+    assert server.predict_calls == []
+    totals = tracker.summary()
+    assert (totals["call_count"], totals["prompt_tokens"], totals["completion_tokens"]) == (1, 300, 20)
+
+
+def test_a_refusal_without_a_model_raises_model_refusal(no_byok):
+    server = _ServerLLM(client=_Client(lambda **kw: _completion(content=None, refusal="No.")))
+
+    with pytest.raises(ModelRefusal):
+        LLMProvider(server).complete("answer this")
 
 
 @pytest.mark.parametrize(("model", "system_prompt"), [("gpt-4o", ""), ("gpt-6-luna", "Be brief.")])

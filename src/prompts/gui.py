@@ -330,12 +330,9 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
-def modification_prompt(outline: str, class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
+def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
     editable_rule = f"\n   - {TABLE_EDITABLE_RULE}" if class_metadata else ""
-    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for.
-
-CURRENT APP (pages with their sections, in order):
-{outline}
+    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one):
 - rename_page / add_page / remove_page
@@ -354,6 +351,15 @@ Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-g
 
 Rules:
 1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request.
-2. Use page names and section headings EXACTLY as listed above.
+2. Use page names and section headings EXACTLY as listed in CURRENT APP.
 3. edit_section replaces the WHOLE section: carry over what should stay, change what was asked.
-4. Keep an entity's field names identical to how they appear elsewhere in the app.{class_block}"""
+4. Keep an entity's field names identical to how they appear elsewhere in the app.
+5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.{class_block}"""
+
+
+def modification_request(history_block: str, outline: str, request: str) -> str:
+    """The user message of a GUI edit: earlier turns, the app outline, the request."""
+    return f"""{history_block}CURRENT APP (pages with their sections, in order):
+{outline}
+
+User Request: {request}"""

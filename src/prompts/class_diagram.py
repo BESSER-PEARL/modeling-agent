@@ -55,7 +55,7 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
 - "connect Order to Customer" → add_relationship (Association)
 - "change multiplicity to many" → modify_relationship
-- "delete the Address class" → modifications array: [remove_element with target.className="Address", remove_element with target.relationshipName="..." for EACH relationship involving Address]. You MUST include ALL of these or the class stays on the diagram.
+- "delete the Address class" → ONE remove_element with target.className="Address" (its relationships go with it)
 - "remove the book_has_title constraint" → remove_element with target.constraintName="book_has_title", target.className="Book" (the name as listed under "OCL constraints"). It removes the constraint only, never the class.
 - "remove all OCL constraints" → modifications array: one remove_element with target.constraintName per constraint listed under "OCL constraints" (only those of a class when the user names one).
 - "add a User class with name and email" → add_class with target.className="User", changes.className="User", changes.attributes=[{name:"name",type:"String"},{name:"email",type:"String"}]

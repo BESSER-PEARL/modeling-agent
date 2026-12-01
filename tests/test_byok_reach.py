@@ -16,6 +16,7 @@ import execution.planning as planning
 from app import state_bodies
 from conversation import agent_context as ctx
 from ingestion import file_handling
+from common.errors import ModelRefusal
 from llm import byok
 from tests.conftest import FakeSession
 
@@ -125,7 +126,7 @@ def test_parallel_plan_groups_run_on_the_users_key():
              patch.object(planning, "_report_progress"), \
              patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
             planning.execute_planned_operations(
-                FakeSession(), MagicMock(), "complete_system", "create_complete_system_intent",
+                FakeSession(), MagicMock(), "complete_system",
             )
     finally:
         byok.reset_current(token)
@@ -153,3 +154,28 @@ def test_vision_is_offered_only_when_a_key_can_read_images(monkeypatch, provider
         byok.reset_current(token)
 
     assert (vision == "vision-call") is served
+
+
+@pytest.mark.parametrize("rag_fails", [False, True])
+@pytest.mark.parametrize("error,expected", [
+    (TimeoutError("server key timed out"), "Please try breaking it into smaller steps."),
+    (ModelRefusal("openai", "content_filter"), ModelRefusal("openai", "content_filter").user_message()),
+])
+def test_the_uml_answer_reports_a_server_llm_failure(monkeypatch, rag_fails, error, expected):
+    """A timeout or refusal on the server key was re-raised, BAF only logged it,
+    and the UML question stayed on "thinking" with no reply at all."""
+    replies = []
+    session = FakeSession()
+    session.run_rag = MagicMock(side_effect=RuntimeError("index down"))
+    monkeypatch.setattr(ctx, "uml_rag", object() if rag_fails else None)
+    monkeypatch.setattr(
+        state_bodies, "_common_preamble",
+        lambda s: SimpleNamespace(message="what does the UML spec say about stereotypes?"),
+    )
+    monkeypatch.setattr(state_bodies, "_text_reply", MagicMock(side_effect=error))
+    monkeypatch.setattr(state_bodies, "reply_message", lambda s, text: replies.append(text))
+    monkeypatch.setattr(state_bodies, "reply_payload", lambda s, p: replies.append(p))
+
+    state_bodies.uml_rag_body(session)
+
+    assert len(replies) == 1 and replies[0].endswith(expected)

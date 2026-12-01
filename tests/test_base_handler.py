@@ -23,16 +23,10 @@ class _TestHandler(BaseDiagramHandler):
     def get_system_prompt(self):
         return "Test prompt"
 
-    def _build_single_element(self, *a, **kw):
-        return {}
-
     def _build_system(self, *a, **kw):
         return {}
 
-    def generate_fallback_element(self, *a):
-        return {}
-
-    def generate_fallback_system(self):
+    def _build_modification(self, *a, **kw):
         return {}
 
 
@@ -294,38 +288,102 @@ class TestValidateModificationSpec:
 
 
 # =========================================================================
-# 22. extract_name_from_request
+# Transport failures are retried once, by the client
 # =========================================================================
 
-class TestExtractNameFromRequest:
-    def test_create_direct(self, handler):
-        """'create User' extracts 'User'."""
-        assert handler.extract_name_from_request("create User") == "User"
+def test_an_upstream_outage_costs_one_round_of_client_retries(monkeypatch):
+    """During a 503 outage one two-pass generation made 16 HTTP calls and slept
+    about 24 s: the handler retried, and fell back to a single pass, on top of
+    the shared client's own retries."""
+    from types import SimpleNamespace
 
-    def test_add_with_article_and_classifier(self, handler):
-        """'add a class Order' -- 'a' is in skip list, so loop continues;
-        no other trigger word matches -> returns default."""
-        result = handler.extract_name_from_request("add a class Order")
-        # The method skips 'a' but doesn't look past the immediate next word
-        # when it's in the skip list; returns default.
-        assert isinstance(result, str)
+    import httpx
+    import openai
 
-    def test_make_direct(self, handler):
-        """'make Product' extracts 'Product'."""
-        assert handler.extract_name_from_request("make Product") == "Product"
+    from diagram_handlers.types.state_machine_handler import StateMachineHandler
+    from llm import retry
+    from schemas.state_machine import SystemStateMachineSpec
 
-    def test_generate_with_following_word(self, handler):
-        """'generate Employee record' -- next_word 'Employee' not in skip list,
-        i+2 exists, returns words[i+2].capitalize() = 'Record'."""
-        assert handler.extract_name_from_request("generate Employee record") == "Record"
+    calls = []
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
 
-    def test_no_trigger_returns_default(self, handler):
-        """No trigger word -> returns 'New' (default)."""
-        assert handler.extract_name_from_request("please do something") == "New"
+    def outage(**_kwargs):
+        calls.append(1)
+        raise openai.InternalServerError("upstream 503", response=httpx.Response(503, request=request), body=None)
 
-    def test_custom_default(self, handler):
-        assert handler.extract_name_from_request("nothing here", default="Fallback") == "Fallback"
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=outage)),
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=outage))),
+    )
+    retry.patch_openai_client_for_retry(client, label="test")
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    handler = StateMachineHandler(SimpleNamespace(name="gpt-x", client=client, predict=lambda *a, **k: outage()))
 
-    def test_new_keyword(self, handler):
-        """'new Item' extracts 'Item'."""
-        assert handler.extract_name_from_request("new Item") == "Item"
+    with pytest.raises(LLMPredictionError):
+        handler.predict_two_pass_structured(
+            "x" * 300, "SYS", "REASON", SystemStateMachineSpec,
+            raw_request="x" * 300, model="gpt-x", reasoning_model="gpt-x",
+        )
+
+    assert len(calls) == retry.MAX_ATTEMPTS
+
+
+def test_a_transport_failure_of_a_structured_call_is_not_retried_by_the_handler(monkeypatch):
+    """The structured call retried a timeout the client had already retried."""
+    from types import SimpleNamespace
+
+    import httpx
+    import openai
+
+    from schemas.state_machine import SystemStateMachineSpec
+
+    calls = []
+
+    def timeout(**_kwargs):
+        calls.append(1)
+        raise openai.APITimeoutError(request=httpx.Request("POST", "https://api.openai.com/v1"))
+
+    client = SimpleNamespace(beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=timeout))))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    handler = _TestHandler(SimpleNamespace(name="gpt-x", client=client))
+
+    with pytest.raises(LLMPredictionError):
+        handler.predict_structured("make it", SystemStateMachineSpec, max_retries=1)
+
+    assert len(calls) == 1
+
+
+def test_a_class_diagram_during_an_outage_builds_no_stub_classes(monkeypatch):
+    """During a 503 outage a class diagram went on to the per-class fallback:
+    one more failing call per class, then name-only stub classes the reply
+    blamed on a malformed answer."""
+    from types import SimpleNamespace
+
+    import httpx
+    import openai
+
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+    from llm import retry
+
+    calls = []
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+
+    def outage(*_args, **_kwargs):
+        calls.append(1)
+        raise openai.InternalServerError("upstream 503", response=httpx.Response(503, request=request), body=None)
+
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=outage)),
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=outage))),
+    )
+    retry.patch_openai_client_for_retry(client, label="test")
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    # BAF's predict() goes through the same patched create.
+    llm = SimpleNamespace(name="gpt-x", client=client, predict=lambda *a, **k: client.chat.completions.create())
+    request_text = "Create a library system with members, books, loans, and authors"
+
+    reply = ClassDiagramHandler(llm).generate_complete_system(request_text, raw_request=request_text)
+
+    assert reply["action"] == "assistant_message"
+    assert "systemSpec" not in reply
+    assert len(calls) == retry.MAX_ATTEMPTS

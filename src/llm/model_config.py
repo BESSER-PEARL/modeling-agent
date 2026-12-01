@@ -13,7 +13,7 @@ different model names) can re-point a tier without code changes:
   generation (the one place where output quality is the product), except
   BPMN and User Profile, which run on the CLASSIFIER tier.
 * ``MODEL_GENERATION_GUI`` — complete-system GUI generation.
-* ``MODEL_GENERATION_SMALL`` — single-element & modification structured
+* ``MODEL_GENERATION_SMALL`` — modification structured
   calls, ``describe_model`` streaming, and the file-conversion TEXT path
   (latency-sensitive, schema-constrained outputs).
 * ``MODEL_REASONING`` — the free-text design-reasoning pass of two-pass

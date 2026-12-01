@@ -4,14 +4,13 @@ State Bodies & Transition Wiring
 All BESSER agent state-body functions and the helper that wires
 intent → state transitions.
 
-Call :func:`register_all` from ``modeling_agent.py`` after states
-and intents have been created.
+Call :func:`register_all` from ``modeling_agent.py`` after the states
+have been created.
 """
 
 import functools
 import json
 import logging
-import re
 from typing import Any, Optional
 
 from baf.core.session import Session
@@ -19,6 +18,7 @@ from baf.library.transition.events.base_events import ReceiveMessageEvent
 from baf.nlp.rag.rag import RAGMessage
 
 from common.agent_config import LLM_MAX_TOKENS_TEXT, LLM_TEXT_TEMPERATURE, TRACE_QA_PROJECT_SUMMARY_MAX_CHARS
+from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
@@ -31,7 +31,6 @@ from memory import get_memory, memory_session_key
 from routing.generation_signals import remember_repo_recap
 from conversation.session_helpers import (
     begin_turn_usage,
-    get_user_message,
     reply_message,
     reply_payload,
     replay_last_reply,
@@ -42,11 +41,12 @@ from conversation.session_helpers import (
     json_intent_matches,
     json_no_intent_matched,
 )
-from app.confirmation import dialog_answer_verdict, handle_pending_gui_choice, resume_pending
+from app.confirmation import (
+    dialog_answer_verdict, follow_conversation, handle_pending_gui_choice, resume_pending,
+)
 from execution import execute_planned_operations
 from execution.model_operations import GUI_CHOICE_IN_REQUEST
 from ingestion.file_handling import handle_file_attachments
-from conversation.suggestions import get_suggested_actions
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from codegen.generation_handler import (
     handle_generation_request,
@@ -60,13 +60,11 @@ from prompts import traceability as trace_prompts
 from prompts import uml_rag as uml_prompts
 from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
 from utilities.trace_digest import pick_focus_artifact, render_trace_digest
-from utilities.user_metamodel import format_user_metamodel_guide, is_user_profile_help
+from utilities.user_metamodel import format_user_metamodel_guide
 from routing import guards
 from routing.intents import GENERATION_INTENT_NAME
 from common.session_keys import (
     HAS_GREETED,
-    LAST_EXECUTED_DIAGRAM_TYPE,
-    LAST_MATCHED_INTENT,
     UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
@@ -76,6 +74,7 @@ from conversation.reply_copy import (
     META_ANSWER as _META_ANSWER,
     OUT_OF_SCOPE_REDIRECT as _OUT_OF_SCOPE_REDIRECT,
     TRACE_NOT_AVAILABLE as _TRACE_NOT_AVAILABLE,
+    TRACE_NOTHING_RECORDED as _TRACE_NOTHING_RECORDED,
     TRACE_QUESTION_EMPTY as _TRACE_QUESTION_EMPTY,
 )
 from routing.unified_classifier import get_or_classify
@@ -133,7 +132,7 @@ def _ensure_unified_classification(session: Session) -> bool:
     The normal purpose is the side effect: one LLM call
     per message that sets ``session[UNIFIED_CLASSIFICATION]``, so the
     subsequent ``json_intent_matches`` transitions read our classifier's
-    verdict instead of BAF's description-based one.
+    verdict.
 
     Runs for pending-flow replies TOO (ActiveFlow): the classifier sees
     the pending question in its context and judges answer-vs-new-request
@@ -147,6 +146,7 @@ def _ensure_unified_classification(session: Session) -> bool:
     begin_turn_usage(session)
     try:
         request = parse_assistant_request(session)
+        follow_conversation(session, request)
         if request.recent_history:
             # Before the classifier reads the conversation history.
             try:
@@ -197,6 +197,7 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
     if getattr(_replay_req, "action", None) == Action.REPLAY_LAST_RESPONSE:
         replay_last_reply(session, _replay_req)
         return None
+    follow_conversation(session, _replay_req)
     remember_repo_recap(session)
 
     # The answer to an open question (replace/keep, GUI mode, a run
@@ -218,8 +219,9 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
         return None
 
     # Record user message in conversation memory. Keyed on the stable
-    # payload sessionId so memory survives WebSocket reconnects.
-    if request.message:
+    # payload sessionId so memory survives WebSocket reconnects. A
+    # frontend_event's message is the editor's text, not the user's.
+    if request.message and getattr(request, "action", None) != Action.FRONTEND_EVENT:
         try:
             _conversation_memory(session, request).add_user(request.message)
         except Exception as exc:
@@ -290,7 +292,7 @@ _QUICK_RESPONSES = {
         "**Modify diagrams:**\n"
         "- *\"Add email attribute to User\"*, *\"Rename Order to Purchase\"*, *\"Add a transition from Idle to Active\"*\n\n"
         "**Generate code:**\n"
-        "- *\"Generate Django\"*, *\"Generate React\"*, *\"Generate SQLAlchemy\"*, *\"Generate a web app\"*\n"
+        "- *\"Generate Django\"*, *\"Generate SQLAlchemy\"*, *\"Generate a web app\"*\n"
         "- Any other kind of app from your model: *\"Generate a mobile app\"*, "
         "*\"a Windows desktop app\"*, *\"a Python CLI\"*, a game…\n\n"
         "**Other:**\n"
@@ -338,8 +340,12 @@ _QUICK_RESPONSES = {
     ),
 }
 
-def _check_quick_response(message: str) -> Optional[str]:
-    """Check if the message matches a quick-response pattern. Returns the response or None."""
+def _check_quick_response(session: Session, message: str) -> Optional[str]:
+    """The canned reply for a message with no verdict (the classifier failed
+    or found no fit) that matches a quick-response pattern, else None. A
+    verdict is final: its state answers it."""
+    if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) not in (None, "fallback_intent"):
+        return None
     key = guards.quick_response_key(message)
     return _QUICK_RESPONSES[key] if key else None
 
@@ -372,7 +378,7 @@ def global_fallback_body(session: Session):
     user_message = request.message or "your message"
 
     # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(user_message)
+    quick = _check_quick_response(session, user_message)
     if quick:
         reply_message(session, quick)
         return
@@ -410,12 +416,20 @@ def greetings_body(session: Session):
     if request is None:
         return
 
-    # "What can you do?"-style questions get the rich capability answer
-    # (mirrors global_fallback_body's ordering).
-    quick = _check_quick_response(request.message or "")
+    # Without a verdict, "What can you do?"-style questions get the rich
+    # capability answer (mirrors global_fallback_body's ordering).
+    quick = _check_quick_response(session, request.message or "")
     if quick:
         reply_message(session, quick)
         session.set(HAS_GREETED, True)
+        return
+
+    _uc = session.get(UNIFIED_CLASSIFICATION)
+    if getattr(_uc, "intent", None) == "fallback_intent":
+        # This state is also the JSON-fallback DESTINATION for the uml_rag /
+        # decline / out_of_scope / meta states: an unclassifiable message
+        # lands here and is answered, greeted or not.
+        _fallback_llm_reply(session, request.message or "your message")
         return
 
     # First contact: full greeting. Afterwards: ALWAYS reply — don't gate on
@@ -426,15 +440,7 @@ def greetings_body(session: Session):
         session.set(HAS_GREETED, True)
         return
 
-    _uc = session.get(UNIFIED_CLASSIFICATION)
-    if getattr(_uc, "intent", None) == "fallback_intent":
-        # This state is also the JSON-fallback DESTINATION for the uml_rag /
-        # decline / out_of_scope / meta states: an unclassifiable message
-        # lands here, and "Welcome back!" would be a non-sequitur — answer it.
-        _fallback_llm_reply(session, request.message or "your message")
-        return
-
-    reply_message(session, "Welcome back! What would you like to work on?")
+    reply_message(session, "Happy to help. What would you like to work on next?")
 
 
 # ------------------------------------------------------------------
@@ -452,22 +458,13 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-_CONTRADICTORY_CREATE_CLARIFY = (
-    "A diagram needs at least something to show, so I can't build an empty one. "
-    "What would you like it to include? For example: *a Library with Book, "
-    "Member and Loan classes*."
-)
-
 # The diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
-# guards.modeling_guard decision -> (log line, reply); None replies with the
-# state's empty-message prompt.
+# guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
     "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
-    "self_contradictory": ("Self-contradictory create — asking what to include", _CONTRADICTORY_CREATE_CLARIFY),
-    "too_vague": ("Create request too vague to model — asking for a domain", None),
 }
 
 
@@ -502,8 +499,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         _generation_reply(session, request)
         return
 
-    session.set(LAST_MATCHED_INTENT, intent_name)
-
     if not request.message:
         reply_message(session, empty_msg)
         return
@@ -514,21 +509,20 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
     # An injection attempt keeps its fixed decline: its text never reaches an LLM reply.
     if getattr(_uc, "intent", None) == "fallback_intent" and not guards.is_non_modeling(request.message):
         logger.info("[Modeling] No verdict for this message: answering, not modeling")
-        _quick = _check_quick_response(request.message)
+        _quick = _check_quick_response(session, request.message)
         if _quick:
             reply_message(session, _quick)
         else:
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and
-    # self-contradictory or contentless creates are answered in prose instead
-    # of being modeled.
+    # Deterministic guards (routing/guards.py): injection input and a bare
+    # undo are answered in prose instead of being modeled.
     _guard = guards.modeling_guard(request.message, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
-        reply_message(session, _reply or empty_msg)
+        reply_message(session, _reply)
         return
 
     try:
@@ -536,7 +530,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             session=session,
             request=request,
             default_mode=default_mode,
-            matched_intent=intent_name,
         )
         # The message answered the screen question it opened: apply it now.
         if (pending_dialogs.get(session, pending_dialogs.PENDING_GUI_CHOICE) or {}).get(GUI_CHOICE_IN_REQUEST):
@@ -544,7 +537,6 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         # "What's next?" suggestions are delivered as interactive QuickAction
         # buttons via suggestedActions in the result payload (execution.py).
         # No need for a separate text message.
-        session.set(LAST_EXECUTED_DIAGRAM_TYPE, None)
     except Exception as e:
         logger.error(f"❌ Error in {intent_name}: {e}", exc_info=True)
         reply_message(session, "Something went wrong while processing your request. Could you try rephrasing it?")
@@ -580,8 +572,6 @@ def modeling_help_body(session: Session):
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'modeling_help_intent')
-
     if not request.message:
         reply_message(
             session,
@@ -590,8 +580,8 @@ def modeling_help_body(session: Session):
         )
         return
 
-    # Check for quick info responses first (no LLM needed)
-    quick = _check_quick_response(request.message)
+    # Without a verdict (this state is also a fallback), a quick info response first
+    quick = _check_quick_response(session, request.message)
     if quick:
         reply_message(session, quick)
         return
@@ -612,7 +602,7 @@ def modeling_help_body(session: Session):
         help_prompt = help_prompts.deployment_help_prompt(request.message)
     elif diagram_type == "QuantumCircuitDiagram":
         help_prompt = help_prompts.quantum_help_prompt(request.message)
-    elif diagram_type == "UserDiagram" or is_user_profile_help(request.message):
+    elif diagram_type == "UserDiagram":
         # Explain the user-profile modeling environment (elements, attributes,
         # enum values, how they connect) grounded in the bundled metamodel.
         help_prompt = help_prompts.user_profile_help_prompt(request.message, format_user_metamodel_guide())
@@ -791,10 +781,7 @@ def describe_model_body(session: Session):
 
 def _answer_model_question(session: Session, request: AssistantRequest) -> None:
     """The describe-model answer: a question about the current project,
-    answered from its summary (also a trace question the trace cannot answer,
-    see ``guards.trace_question_guard``)."""
-    session.set(LAST_MATCHED_INTENT, 'describe_model_intent')
-
+    answered from its summary."""
     if not request.message:
         reply_message(
             session,
@@ -834,13 +821,10 @@ def _answer_model_question(session: Session, request: AssistantRequest) -> None:
     # can explain what the boxes on the canvas (Accessibility, Disability, …)
     # actually mean — the model itself carries only names and criteria.
     active_dt = request.context.active_diagram_type or request.diagram_type
-    include_user_guide = active_dt == "UserDiagram" or is_user_profile_help(request.message)
-    if not include_user_guide:
-        snapshot = request.context.project_snapshot
-        if isinstance(snapshot, dict):
-            diagrams = snapshot.get("diagrams")
-            if isinstance(diagrams, dict) and "UserDiagram" in diagrams:
-                include_user_guide = True
+    include_user_guide = active_dt == "UserDiagram" or any(
+        is_diagram_nontrivial(tab.get("model"), "UserDiagram")
+        for tab in request.context.get_all_diagrams_of_type("UserDiagram")
+    )
     user_guide_block = (
         describe_prompts.user_guide_block(format_user_metamodel_guide())
         if include_user_guide
@@ -872,30 +856,26 @@ def trace_question_body(session: Session):
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'traceability_question_intent')
-
     if not request.message:
         reply_message(session, _TRACE_QUESTION_EMPTY)
         return
 
-    # No record, nothing to answer from: a fixed reply for an explicit trace
-    # question (no LLM call); a rationale or summary question about the model
-    # gets the describe-model answer instead.
-    decision = guards.trace_question_guard(request)
-    if decision == "no_trace":
+    # No record, nothing to answer from: a fixed reply (no LLM call).
+    if guards.trace_question_guard(request) == "no_trace":
         logger.info("[Trace] Trace question without a trace record — explaining how to record")
-        reply_message(session, _TRACE_NOT_AVAILABLE)
-        return
-    if decision == "describe_model":
-        logger.info("[Trace] Model question without a trace record — answering from the model")
-        _answer_model_question(session, request)
+        # An editor that does not send traceabilityEnabled gets the hedged copy.
+        enabled = request.context.traceability_enabled
+        reply_message(session, _TRACE_NOTHING_RECORDED if enabled else _TRACE_NOT_AVAILABLE)
         return
 
     digest = request.context.trace_digest
     history_block = _recent_conversation_block(session, request)
     history_section = trace_prompts.history_section(history_block) if history_block else ""
     # The current model, for coverage questions; cut so the record stays the subject.
-    project_summary = _build_full_project_summary(request)[:TRACE_QA_PROJECT_SUMMARY_MAX_CHARS]
+    project_summary = _build_full_project_summary(request)
+    if len(project_summary) > TRACE_QA_PROJECT_SUMMARY_MAX_CHARS:
+        kept = project_summary[:TRACE_QA_PROJECT_SUMMARY_MAX_CHARS].rsplit("\n", 1)[0]
+        project_summary = f"{kept}\n{trace_prompts.SUMMARY_CUT_NOTE}"
     prompt = trace_prompts.trace_qa_prompt(
         render_trace_digest(digest), project_summary, history_section, request.message,
     )
@@ -914,7 +894,7 @@ def _offer_trace_view(session: Session, request: AssistantRequest) -> None:
     """After the answer, a ``show_trace`` button when it centres on one view
     (the classifier's ``trace_view``) or one artifact of the digest's focus.
     The artifact id is only ever the digest's own, never the model's."""
-    artifact = pick_focus_artifact(request.context.trace_digest, request.message)
+    artifact = pick_focus_artifact(request.context.trace_digest)
     view = getattr(session.get(UNIFIED_CLASSIFICATION), "trace_view", None)
     if view is None and artifact is not None:
         view = "lineage"
@@ -940,8 +920,6 @@ def generation_body(session: Session):
 
 def _generation_reply(session: Session, request: AssistantRequest) -> None:
     """Handle a generation request whose preamble already ran."""
-    session.set(LAST_MATCHED_INTENT, GENERATION_INTENT_NAME)
-
     try:
         response_payload = handle_generation_request(session, request)
     except UserMessageTooLong as error:
@@ -964,27 +942,6 @@ def _generation_reply(session: Session, request: AssistantRequest) -> None:
         reply_message(session, "I could not process your generation request.")
         return
 
-    # Attach contextual suggestions after code generation
-    snapshot = request.context.project_snapshot
-    avail_diagrams: list = []
-    if isinstance(snapshot, dict):
-        diagrams = snapshot.get("diagrams")
-        if isinstance(diagrams, dict):
-            for dtype, value in diagrams.items():
-                if isinstance(value, list):
-                    # Multi-tab: only include type when at least one tab has a model
-                    if any(isinstance(d, dict) and d.get("model") for d in value):
-                        avail_diagrams.append(dtype)
-                elif isinstance(value, dict) and value.get("model"):
-                    avail_diagrams.append(dtype)
-    gen_suggestions = get_suggested_actions(
-        diagram_type="",
-        operation_mode="generation",
-        available_diagrams=avail_diagrams,
-    )
-    if gen_suggestions:
-        response_payload["suggestedActions"] = gen_suggestions
-
     reply_payload(session, response_payload)
 
 
@@ -998,9 +955,7 @@ def uml_rag_body(session: Session):
     if request is None:
         return
 
-    session.set(LAST_MATCHED_INTENT, 'uml_spec_intent')
-
-    user_message = request.message or get_user_message(session)
+    user_message = request.message
 
     if not user_message:
         reply_message(session, "Please ask a question about UML — for example *'What is an association class?'*.")
@@ -1044,16 +999,20 @@ def _record_rag_estimate(rag_message: RAGMessage, question: str) -> None:
 
 
 def _uml_llm_reply(session: Session, prompt: str, *, note: str = "") -> None:
-    """Answer from the LLM. BAF only logs what a state body raises, so a failing
-    user key must reply here or the turn ends in silence."""
+    """Answer from the LLM. BAF only logs what a state body raises, so a failed
+    call must reply here or the turn ends in silence."""
     try:
         answer = _text_reply(ctx.gpt_text, prompt)
     except Exception as e:
+        logger.error(f"❌ UML answer failed: {type(e).__name__}: {e}")
         key_reply = user_key_reply(e)
-        if key_reply is None:
-            raise
-        logger.error(f"❌ UML answer failed on the user's key: {type(e).__name__}")
-        reply_payload(session, key_reply)
+        if key_reply is not None:
+            reply_payload(session, key_reply)
+        elif isinstance(e, ModelRefusal):
+            reply_message(session, e.user_message())
+        else:
+            hint = get_recovery_hint(classify_error(e))
+            reply_message(session, f"{hint['message']} Please {hint['recovery']}.")
         return
     reply_message(session, note + answer)
 
@@ -1076,7 +1035,6 @@ def decline_body(session: Session):
     if pending_dialogs.is_open(session, pending_dialogs.GENERATOR):
         generation_body(session)
         return
-    session.set(LAST_MATCHED_INTENT, 'decline_intent')
     reply_message(session, _DECLINE_ACK)
 
 
@@ -1087,7 +1045,6 @@ def out_of_scope_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'out_of_scope_intent')
     reply_message(session, _OUT_OF_SCOPE_REDIRECT)
 
 
@@ -1098,11 +1055,7 @@ def meta_question_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    session.set(LAST_MATCHED_INTENT, 'meta_question_intent')
-    # A direct "do you …?" capability question deserves an explicit yes before
-    # the pitch (presentation only — routing stays with the classifier).
-    _prefix = "Yes. " if re.search(r"\bdo\s+you\b", request.message or "", re.IGNORECASE) else ""
-    reply_message(session, _prefix + _META_ANSWER)
+    reply_message(session, _META_ANSWER)
 
 
 def route_to_generation(session: Session) -> bool:
@@ -1137,8 +1090,8 @@ def add_unified_transitions(state, intents_map, fallback_state, generation_state
     state.when_event(ReceiveMessageEvent())         .with_condition(_ensure_unified_classification)         .go_to(state)
 
     # 1. Intent-matched transitions (highest priority for user messages)
-    for intent, dest_state in intents_map.items():
-        state.when_event(ReceiveMessageEvent())             .with_condition(json_intent_matches, {'intent_name': intent.name})             .go_to(dest_state)
+    for intent_name, dest_state in intents_map.items():
+        state.when_event(ReceiveMessageEvent())             .with_condition(json_intent_matches, {'intent_name': intent_name})             .go_to(dest_state)
 
     # 2. Keyword-based generation route (frontend events, pending config, etc.)
     state.when_event(ReceiveMessageEvent())         .with_condition(route_to_generation)         .go_to(generation_state)
@@ -1147,13 +1100,12 @@ def add_unified_transitions(state, intents_map, fallback_state, generation_state
     state.when_event(ReceiveMessageEvent())         .with_condition(json_no_intent_matched)         .go_to(fallback_state)
 
 
-def register_all(*, agent, states, intents):
+def register_all(*, agent, states):
     """Wire state bodies and transitions.
 
     Args:
         agent: The BESSER ``Agent`` instance.
         states: dict mapping state name → state object.
-        intents: dict mapping intent name → intent object.
     """
     # -- Assign bodies --
     agent.set_global_fallback_body(global_fallback_body)
@@ -1170,18 +1122,19 @@ def register_all(*, agent, states, intents):
     states['trace_question'].set_body(trace_question_body)
 
     # -- Wire transitions --
+    # The classifier's intent name (``_INTENT_NAMES``) → the state it routes to.
     intent_map = {
-        intents['create_complete_system']: states['create_complete_system'],
-        intents['modify_model']: states['modify_model'],
-        intents['modeling_help']: states['modeling_help'],
-        intents['describe_model']: states['describe_model'],
-        intents['uml_spec']: states['uml_rag'],
-        intents['generation']: states['generation'],
-        intents['hello']: states['greetings'],
-        intents['decline']: states['decline'],
-        intents['out_of_scope']: states['out_of_scope'],
-        intents['meta_question']: states['meta_question'],
-        intents['traceability_question']: states['trace_question'],
+        'create_complete_system_intent': states['create_complete_system'],
+        'modify_model_intent': states['modify_model'],
+        'modeling_help_intent': states['modeling_help'],
+        'describe_model_intent': states['describe_model'],
+        'uml_spec_intent': states['uml_rag'],
+        GENERATION_INTENT_NAME: states['generation'],
+        'hello_intent': states['greetings'],
+        'decline_intent': states['decline'],
+        'out_of_scope_intent': states['out_of_scope'],
+        'meta_question_intent': states['meta_question'],
+        'traceability_question_intent': states['trace_question'],
     }
 
     generation_st = states['generation']

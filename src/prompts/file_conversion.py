@@ -15,7 +15,9 @@ CLASS_DIAGRAM_SCHEMA = """{
         {"name": "methodName", "returnType": "void", "visibility": "public", "parameters": [
           {"name": "paramName", "type": "String"}
         ]}
-      ]
+      ],
+      "isAbstract": false,
+      "isEnumeration": false
     }
   ],
   "relationships": [
@@ -29,7 +31,7 @@ CLASS_DIAGRAM_SCHEMA = """{
     }
   ]
 }
-For inheritance, source is the subclass and target the superclass. For composition and aggregation, source is the PART and target the WHOLE (the class at the diamond: PlantUML "Brand *-- BrandURL" is source BrandURL, target Brand)."""
+An enumeration is a class with "isEnumeration": true whose attributes are its values (name only); an attribute holding one is typed with the enumeration's name. For inheritance, source is the subclass and target the superclass. For composition and aggregation, source is the PART and target the WHOLE (the class at the diamond: PlantUML "Brand *-- BrandURL" is source BrandURL, target Brand)."""
 
 STATE_MACHINE_SCHEMA = """{
   "diagramType": "StateMachineDiagram",
@@ -288,6 +290,17 @@ def auto_detect_image_prompt(detect_mockup: bool, mockup_type: str) -> str:
         "2. Extract EVERY element visible in the diagram\n"
         "3. Keep names exactly as shown\n"
         "4. Return ONLY valid JSON, no explanations\n"
+    )
+
+
+def user_instructions(user_message: str) -> str:
+    """Appended to a conversion prompt: the message the user sent with the file."""
+    if not (user_message or "").strip():
+        return ""
+    return (
+        "\n\nThe user sent this file with the message below. Follow it where it "
+        "applies to the conversion (for example, which part to model):\n"
+        f"{user_message.strip()}\n"
     )
 
 

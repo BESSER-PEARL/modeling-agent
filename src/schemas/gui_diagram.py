@@ -271,47 +271,6 @@ class GUISectionSpec(BaseModel):
     )
 
 
-class SingleGUIElementSpec(BaseModel):
-    """Schema for a single GUI element (page with one section)."""
-    pageName: str = Field(
-        min_length=1,
-        description="Name of the page this element belongs to",
-    )
-    section: GUISectionSpec = Field(
-        description="The GUI section to add to the page",
-    )
-
-
-class GUIPageSpec(BaseModel):
-    pageName: str = Field(
-        min_length=1,
-        description="Unique display name for this page",
-    )
-    sections: List[GUISectionSpec] = Field(
-        default_factory=list,
-        description="Ordered list of sections that make up this page",
-    )
-
-
-class SystemGUISpec(BaseModel):
-    """Schema for a complete GUI system with multiple pages."""
-    systemName: str = Field(
-        default="",
-        description="Name of the GUI application or system",
-    )
-    domain: Optional[str] = Field(
-        default=None,
-        description=(
-            "Design domain driving the visual theme: one of government, finance, "
-            "health, startup, default."
-        ),
-    )
-    pages: List[GUIPageSpec] = Field(
-        min_length=1,
-        description="List of pages in the GUI system (at least one required)",
-    )
-
-
 # -- Complete-system wire schema (authored sections) --
 
 class AuthoredGUISectionSpec(BaseModel):

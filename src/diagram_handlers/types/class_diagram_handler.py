@@ -11,6 +11,7 @@ from ..core.base_handler import (
     BaseDiagramHandler,
     ModelRefusal,
     ReplyNow,
+    _after_transport_retries,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
@@ -21,11 +22,11 @@ from .class_diagram_requirements import (
     extraction_model,
     resolve_realizations,
 )
-from common.errors import ErrorCode, non_recoverable_cause, partial_result_reason
+from common.errors import ErrorCode, classify_error, non_recoverable_cause, partial_result_reason
 from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
-from schemas import SingleClassSpec, SystemClassSpec, ClassModificationResponse
+from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import RecoveredEnumerationsSpec
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
@@ -34,7 +35,7 @@ from schemas.compact_class_diagram import (
 )
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
-from protocol.actions import Action, assistant_message, inject_complete_system, inject_element
+from protocol.actions import Action, assistant_message, inject_complete_system
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +86,21 @@ _CLASS_ELEMENT_TYPES = frozenset({"Class", "AbstractClass", "Interface"})
 _VALID_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+def _provider_rejected(error: Optional[BaseException]) -> bool:
+    """Whether *error*'s cause chain holds a 4xx provider response (an unknown model id, an unprocessable request)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        status = getattr(error, "status_code", None)
+        if isinstance(status, int) and 400 <= status < 500:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 class ClassDiagramHandler(BaseDiagramHandler):
     """Handler for Class Diagram generation"""
 
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that class. Please try again or rephrase your request."
     _LLM_FAILURE_CODE = "llm_failure"
     _MODIFY_FAILURE_CODE = "llm_failure"
 
@@ -97,34 +109,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def get_system_prompt(self) -> str:
         return class_prompts.SYSTEM_PROMPT
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
-        return self.get_system_prompt(), f"Create a class specification for: {user_request}"
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate a single class element with structured outputs and deterministic positioning."""
-
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt,
-            SingleClassSpec,
-            system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        simple_spec = parsed.model_dump()
-        self._strip_surrogate_ids([simple_spec], kwargs.get("raw_request") or user_request)
-
-        # Remove any position the LLM might have hallucinated, then apply layout engine
-        simple_spec.pop("position", None)
-        self.apply_single_layout(simple_spec, existing_model)
-
-        message = self._build_single_element_message(simple_spec)
-
-        return inject_element(simple_spec, self.get_diagram_type(), message)
 
     def _get_system_generation_prompt(self) -> str:
         """Return the system prompt for complete class diagram generation."""
@@ -377,24 +361,32 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if isinstance(exc, ModelRefusal):
             # The incremental fallback would re-send the same request.
             return self._error_response(exc.user_message(), code="model_refusal", retryable=False)
-        return self._system_crash_reply(exc, user_request, existing_model, **kwargs)
-
-    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
-        # Rate-limit / auth / bad-request / truncation: the per-class
+        # Cut off after the concise retry, on any provider: per-class calls would build it unconnected.
+        if classify_error(exc) == ErrorCode.OUTPUT_TRUNCATED:
+            return self._error_response(
+                "That diagram is too large to build in one go, so your current diagram is unchanged. "
+                "Ask for part of it first, then add the rest.",
+                code=ErrorCode.OUTPUT_TRUNCATED.value,
+            )
+        # Rate-limit / auth / bad-request: the per-class
         # fallback would repeat the failing call up to 11 times and hide
         # the error the caller turns into the "add your API key" prompt.
         provider_error = non_recoverable_cause(exc)
         if provider_error is not None:
             raise provider_error from None
+        # An outage the client already retried, or a request the provider
+        # rejected (4xx): per-class calls fail the same way.
+        if _after_transport_retries(exc) or _provider_rejected(exc):
+            return super()._system_failure_reply(exc, user_request, existing_model, **kwargs)
         return self._incremental_system_fallback(
             user_request, existing_model, raw_request=kwargs.get("raw_request"), failure=exc,
         )
 
-    def _single_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
-        return self._error_response(
-            "I had trouble generating that class. Could you try rephrasing?",
-            code="generation_error",
-        )
+    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
+        provider_error = non_recoverable_cause(exc)
+        if provider_error is not None:
+            raise provider_error from None
+        return super()._system_crash_reply(exc, user_request, existing_model, **kwargs)
 
     # ------------------------------------------------------------------
     # Enum-relationship guard
@@ -2300,65 +2292,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     names.add(name.strip())
         return names
 
-    def _normalise_modification_types(self, spec: Dict[str, Any]) -> None:
-        """Canonicalise Java-flavoured type names on the MODIFY path.
-
-        Every type guard — ``_sanitize_member_types``,
-        ``_rewrite_class_typed_attributes``, ``_declare_referenced_enumerations``
-        — is called from ``generate_complete_system`` only, so a type arriving
-        through a modification reached BUML with nothing looking at it. The
-        same ``LocalDate`` that the generate path canonicalises to ``date``
-        went through a modify op untouched.
-
-        This is the deterministic half of that gap and it is safe to close
-        here: the mapping mirrors the frontend's own ``TYPE_ALIASES``, so a
-        modify op and a full generation now agree. The other half — coercing a
-        genuinely unknown type, and rewriting a class-typed attribute into an
-        association — needs the declared-type set and is left to the caller
-        rather than guessed at from one op.
-
-        Mutates *spec* in place. No-op when no op carries an aliased type.
-        """
-        mods = spec.get("modifications")
-        if not isinstance(mods, list):
-            mods = [spec]
-
-        def _canon(value: Any) -> Any:
-            if not isinstance(value, str) or not value.strip():
-                return value
-            return self._TYPE_ALIAS_NORMALISATION.get(value.strip().lower(), value)
-
-        renamed = 0
-        for mod in mods:
-            if not isinstance(mod, dict):
-                continue
-            changes = mod.get("changes")
-            if not isinstance(changes, dict):
-                continue
-            for key in ("type", "returnType"):
-                before = changes.get(key)
-                after = _canon(before)
-                if after != before:
-                    changes[key] = after
-                    renamed += 1
-            for list_key, type_key in (("attributes", "type"),
-                                       ("methods", "returnType"),
-                                       ("parameters", "type")):
-                for entry in changes.get(list_key) or []:
-                    if not isinstance(entry, dict):
-                        continue
-                    before = entry.get(type_key)
-                    after = _canon(before)
-                    if after != before:
-                        entry[type_key] = after
-                        renamed += 1
-
-        if renamed:
-            logger.info(
-                "[ClassDiagram] Canonicalised %d aliased type(s) on the "
-                "modification path", renamed,
-            )
-
     def _rewrite_enum_relationship_mods(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
     ) -> None:
@@ -2565,8 +2498,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 )
 
         if not class_names:
-            logger.warning("[ClassDiagram] Could not extract any class names, using basic fallback")
-            return self.generate_fallback_system()
+            logger.warning("[ClassDiagram] Could not extract any class names")
+            return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
         # Generate each class individually
         classes: List[Dict[str, Any]] = []
@@ -2600,7 +2533,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 })
 
         if not classes:
-            return self.generate_fallback_system()
+            return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
         self._strip_surrogate_ids(classes, raw_request or user_request)
 
         system_spec = {
@@ -2630,71 +2563,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
             f"{partial_result_reason(failure)}, so I created {built}. {offer}"
         )
 
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Generate a fallback class when AI generation fails"""
-        class_name = self.extract_name_from_request(request, "NewClass")
-
-        fallback_spec = {
-            "className": class_name,
-            "attributes": [
-                {"name": "name", "type": "String", "visibility": "private"}
-            ],
-            "methods": []
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_single_layout(fallback_spec)
-
-        return inject_element(
-            fallback_spec,
-            self.get_diagram_type(),
-            f"I created a starter **{class_name}** class with some default attributes. Feel free to describe it in more detail and I'll refine it!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Generate a fallback system"""
-        fallback_system = {
-            "systemName": "BasicSystem",
-            "classes": [
-                {
-                    "className": "Entity",
-                    "attributes": [
-                        {"name": "name", "type": "String", "visibility": "public"}
-                    ],
-                    "methods": []
-                }
-            ],
-            "relationships": []
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_system_layout(fallback_system)
-
-        return inject_complete_system(
-            fallback_system,
-            self.get_diagram_type(),
-            "I created a starter diagram with a basic **Entity** class. Describe your system in more detail (e.g. *'Create a library with books, authors, and members'*) and I'll build a richer model!",
-        )
-    
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
-
-    def _build_single_element_message(self, spec: Dict[str, Any]) -> str:
-        """Build a descriptive message for a single class creation."""
-        name = spec.get("className", "Class")
-        attrs = spec.get("attributes", [])
-        methods = spec.get("methods", [])
-        attr_names = [a.get("name", "") for a in attrs[:5]]
-        parts = [f"Added **{name}**"]
-        if attr_names:
-            parts.append(f" — it keeps track of {', '.join(f'`{n}`' for n in attr_names)}")
-            if len(attrs) > 5:
-                parts.append(f" (+{len(attrs) - 5} more)")
-        if methods:
-            parts.append(f" and can do {len(methods)} thing(s)")
-        parts.append(". Want to add more details or connect it to something else?")
-        return "".join(parts)
 
     def _build_system_message(
         self, spec: Dict[str, Any], relaxations: Sequence[Dict[str, Any]] = (),
@@ -2844,7 +2715,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def _describe_modification(
         self, action: str, target: dict, mod: Optional[dict] = None, elements: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """A constraint removal names the constraint; its className is the context, not what was removed."""
+        """A constraint removal names the constraint; its className is the context, not what was removed.
+        A new class is named by changes.className (its target.className is cleared)."""
+        changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
+        new_class = changes.get("className") if action == "add_class" and isinstance(changes, dict) else None
+        if new_class:
+            attr_names = [a.get("name") for a in changes.get("attributes") or [] if isinstance(a, dict) and a.get("name")]
+            msg = f"Added the **{self._sanitize_target_name(new_class)}** class"
+            if attr_names:
+                msg += " with attributes: " + ", ".join(f"`{n}`" for n in attr_names[:5])
+                if len(attr_names) > 5:
+                    msg += f" (+{len(attr_names) - 5} more)"
+            return msg + "."
         constraint = (target.get("constraintName") or "").strip() if action == "remove_element" else ""
         if constraint:
             owner = (target.get("className") or "").strip()
@@ -2961,6 +2843,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return []
 
         class_names, attr_names, method_names = self._build_model_index(current_model)
+        # The editor applies ops in order: a class renamed in this batch is found by its new name.
+        class_names |= {
+            m["changes"]["name"].strip().lower() for m in mods
+            if isinstance(m, dict) and m.get("action") == "modify_class"
+            and isinstance(m.get("changes"), dict) and isinstance(m["changes"].get("name"), str)
+        }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
 
         kept: List[Any] = []
@@ -3175,22 +3063,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             tgt = (rel.get("target") or {}).get("element")
             if src and tgt:
                 edges.append((src, tgt))
-
-        def _reach(seeds: set, forward: bool) -> set:
-            reached = set(seeds)
-            frontier = set(seeds)
-            while frontier:
-                nxt = set()
-                for a, b in edges:
-                    if forward and a in frontier and b not in reached:
-                        nxt.add(b)
-                    elif not forward and b in frontier and a not in reached:
-                        nxt.add(a)
-                reached |= nxt
-                frontier = nxt
-            return reached
-
-        return _reach(set(seed_ids), True) | _reach(set(seed_ids), False)
+        return cls._reach_over_edges(edges, set(seed_ids))
 
     def _collect_owned_ends(
         self, model: Dict[str, Any], owner_ids: set, name_by_id: Dict[str, str],
@@ -3461,7 +3334,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         * the nameable side then gets a unique ``changes.name`` when needed
           (same ``_1``/``_2`` convention as everywhere else).
 
-        Mutates *spec* in place; silent no-op when nothing would collide.
+        Mutates *spec* in place and appends a note per renamed end to its
+        message; no-op when nothing would collide.
         """
         if not isinstance(spec, dict) or spec.get("action") != Action.MODIFY_MODEL:
             return
@@ -3491,6 +3365,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         pending: Dict[str, set] = {}
         appended: List[Dict[str, Any]] = []
+        notes: List[str] = []
 
         def _taken(cls_name: str) -> set:
             return (
@@ -3556,6 +3431,16 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         tgt_mult, src_mult,
                     )
                     src, tgt = tgt, src
+                    if label:
+                        # The editor writes the name to the target end, now the other class's.
+                        changes["name"] = changes["roleName"] = None
+                        target.pop("relationshipName", None)
+                        notes.append(
+                            f"Added the new {tgt}–{src} association from {src} to {tgt} "
+                            f"so end names stay unique, which leaves {tgt}'s end toward "
+                            f"{src} named '{src.lower()}' instead of '{label}'."
+                        )
+                        label = ""
                     logger.info(
                         "[ClassDiagram] Reoriented new %s–%s association to "
                         "avoid a duplicate association end", tgt, src,
@@ -3586,6 +3471,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "changes": {"roleName": new_role},
                     })
                     pending.setdefault(tgt, set()).add(new_role)
+                    notes.append(
+                        f"Renamed the existing '{fixed_end}' end of "
+                        f"{existing['source_class']}–{existing['target_class']} "
+                        f"to '{new_role}' so end names stay unique."
+                    )
                     logger.info(
                         "[ClassDiagram] Renamed existing '%s' end on '%s' to "
                         "'%s' to make room for the new association",
@@ -3610,6 +3500,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if not isinstance(mod.get("changes"), dict):
                     mod["changes"] = changes
                 changes["name"] = nameable_end
+                notes.append(
+                    f"Named the new {src}–{tgt} association '{nameable_end}' "
+                    f"so end names stay unique."
+                )
                 logger.info(
                     "[ClassDiagram] Named the new %s–%s association '%s' to "
                     "keep '%s' end names unique", src, tgt, nameable_end, src,
@@ -3621,38 +3515,32 @@ class ClassDiagramHandler(BaseDiagramHandler):
             all_mods = mods + appended
             spec.pop("modification", None)
             spec["modifications"] = all_mods
+        if notes:
+            existing_msg = spec.get("message") or ""
+            joined = " ".join(notes)
+            spec["message"] = f"{existing_msg}\n\n{joined}".strip() if existing_msg else joined
 
     def _prepare_modification(self, user_request: str, current_model: Dict[str, Any] = None, **kwargs) -> Any:
-        """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``.
-
-        Enhanced with impact analysis: when renaming or removing a class,
-        the LLM is informed of dependent relationships so it can cascade
-        changes appropriately.
-        """
+        """``(dup_errors, system_prompt, user_prompt)``, or the deterministic repair as ``ReplyNow``."""
         # Duplicate association-end repair: the metamodel's "two association
         # ends with the same name" error is repaired DETERMINISTICALLY — the
         # LLM historically renamed the relationship label (a validation no-op)
         # and claimed success. When the request carries only this error class,
         # skip the LLM entirely; when it is mixed with other errors, run the
         # normal path and enforce uniqueness in a post-guard below.
-        _dup_errors, _dup_pure = self._detect_duplicate_end_errors(user_request)
+        # The user's own message: the enriched prompt adds history and '- ' workspace bullets.
+        _dup_errors, _dup_pure = self._detect_duplicate_end_errors(kwargs.get("raw_request") or user_request)
         if _dup_errors and _dup_pure:
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
-        # Build impact context for modifications that affect relationships
-        impact_context = self._build_impact_context(current_model)
 
         system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
 
-        # Build context from current model using centralized helper
+        # The workspace block already carries the open class diagram's summary.
         context_block = ''
         if current_model and isinstance(current_model, dict):
             summary = detailed_model_summary(current_model, 'ClassDiagram')
-            if summary:
+            if summary and summary not in user_request:
                 context_block = f"\n\n{summary}"
-
-        # Add impact context (relationship dependencies per class)
-        if impact_context:
-            context_block += f"\n\n{impact_context}"
 
         user_prompt = f"Modify the class diagram: {user_request}{context_block}"
 
@@ -3666,15 +3554,30 @@ class ClassDiagramHandler(BaseDiagramHandler):
         _dup_errors, system_prompt, user_prompt = prepared
 
         def _strip_spurious_relationship_mods(mod_list):
-            """Strip modify_relationship entries that accompany a modify_class
-            rename -- relationships are linked by ID and update automatically."""
-            has_class_rename = any(
-                m.get("action") == "modify_class" and (m.get("changes") or {}).get("name")
-                for m in mod_list
-            )
-            if has_class_rename:
+            """Strip the modify_relationship echoes of a modify_class rename
+            (relationships are linked by ID and update automatically): an op
+            on the renamed class that changes nothing but a name built from a
+            renamed class ('ClientOrder'), not one of its own ('submits')."""
+            renamed: set = set()
+            for m in mod_list:
+                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
+                    renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
+            renamed.discard(None)
+
+            def _is_rename_echo(m):
+                if m.get("action") != "modify_relationship":
+                    return False
+                target = m.get("target") or {}
+                ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
+                changes = m.get("changes") or {}
+                names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
+                return bool(ends & renamed) and all(
+                    v is None for k, v in changes.items() if k not in ("name", "className")
+                ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
+
+            if renamed:
                 before = len(mod_list)
-                mod_list = [m for m in mod_list if m.get("action") != "modify_relationship"]
+                mod_list = [m for m in mod_list if not _is_rename_echo(m)]
                 if len(mod_list) < before:
                     logger.info(
                         f"[ClassDiagram] Stripped {before - len(mod_list)} "
@@ -3847,11 +3750,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             modification_spec.pop("message", None)
             self._write_modification_message(modification_spec, elements)
 
-        # Replace the generic/default message with a clean, descriptive one
-        # for add_class (the name lives in changes.className, not the now-
-        # cleared target.className) and for association/linking-class requests.
-        self._apply_clean_modification_message(modification_spec, user_request)
-
         # Append the not-found note(s) so the dropped removal/edit isn't
         # silent even when a legitimate add in the same request succeeded.
         # An assistant message already carries the guard notes.
@@ -3907,134 +3805,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
         )
 
     # ------------------------------------------------------------------
-    # Modification message building
-    # ------------------------------------------------------------------
-
-    # Case-insensitive markers of a hallucinated placeholder name. Mirrors the
-    # schema-level _PLACEHOLDER_TOKENS but lives here as a final defensive guard
-    # so no placeholder can ever reach the user-facing success message.
-    _PLACEHOLDER_MARKERS = ("placeholder", "classnamehere", "namehere")
-
-    @classmethod
-    def _looks_like_placeholder(cls, value: Optional[str]) -> bool:
-        if not value or not isinstance(value, str):
-            return False
-        low = value.lower()
-        return any(marker in low for marker in cls._PLACEHOLDER_MARKERS)
-
-    def _apply_clean_modification_message(
-        self, spec: Dict[str, Any], user_request: str,
-    ) -> None:
-        """Set a clean, descriptive success message for add_class / association-class.
-
-        The base ``_execute_modification`` builds the default message from
-        ``target.className``, which is intentionally cleared for add_class — so
-        the default would read "Added **element**". Here we source the real name
-        from ``changes.className`` and, when the user asked for an "association
-        class", state that a linking class was created between the two endpoints.
-
-        Mutates *spec* in place. No-op when there is no add_class involved.
-        """
-        # Normalize to a flat list of inner modifications.
-        if isinstance(spec.get("modifications"), list):
-            mods = spec["modifications"]
-        elif isinstance(spec.get("modification"), dict):
-            mods = [spec["modification"]]
-        else:
-            return
-
-        add_class_mods = [
-            m for m in mods
-            if isinstance(m, dict) and m.get("action") == "add_class"
-        ]
-        if not add_class_mods:
-            return
-
-        # Resolve clean class names (defensively drop any surviving placeholder).
-        new_names: List[str] = []
-        for m in add_class_mods:
-            changes = m.get("changes") or {}
-            name = changes.get("className") if isinstance(changes, dict) else None
-            if name and not self._looks_like_placeholder(name):
-                new_names.append(name)
-        if not new_names:
-            return
-
-        wants_assoc = any(
-            kw in user_request.lower()
-            for kw in ("association class", "associationclass", "link class",
-                       "linking class", "junction class", "join class")
-        )
-
-        # Association/linking-class request: name the two endpoints if we can
-        # find the relationships connecting the new class to existing classes.
-        if wants_assoc:
-            link_name = new_names[0]
-            endpoints = self._endpoints_for_link_class(link_name, mods)
-            if len(endpoints) >= 2:
-                spec["message"] = (
-                    f"Created a linking class **{link_name}** between "
-                    f"**{endpoints[0]}** and **{endpoints[1]}** "
-                    "(an association class is modeled here as a junction class "
-                    "with foreign-key attributes and relationships to both)."
-                )
-            else:
-                spec["message"] = (
-                    f"Created a linking class **{link_name}** to associate the "
-                    "two classes (modeled as a junction class with foreign-key "
-                    "attributes)."
-                )
-            return
-
-        # Plain add_class — describe what was created using the real name(s).
-        if len(new_names) == 1:
-            name = new_names[0]
-            changes = (add_class_mods[0].get("changes") or {})
-            attrs = changes.get("attributes") or []
-            attr_names = [a.get("name") for a in attrs if isinstance(a, dict) and a.get("name")][:5]
-            msg = f"Added the **{name}** class"
-            if attr_names:
-                msg += " with attributes: " + ", ".join(f"`{n}`" for n in attr_names)
-                if len(attrs) > 5:
-                    msg += f" (+{len(attrs) - 5} more)"
-            msg += "."
-            # When add_class is part of a larger batch, keep the batch summary
-            # but lead with the clean class line so the name is never junk.
-            if len(mods) > 1:
-                msg += f" (applied {len(mods)} changes total)."
-            spec["message"] = msg
-        else:
-            spec["message"] = (
-                "Added classes: "
-                + ", ".join(f"**{n}**" for n in new_names) + "."
-            )
-
-    @staticmethod
-    def _endpoints_for_link_class(
-        link_name: str, mods: List[Dict[str, Any]],
-    ) -> List[str]:
-        """Return the existing class names a linking class connects to.
-
-        Scans add_relationship mods for the other end of each relationship that
-        touches *link_name* (via target.sourceClass / target.targetClass),
-        de-duplicated and excluding the link class itself.
-        """
-        endpoints: List[str] = []
-        for m in mods:
-            if not isinstance(m, dict) or m.get("action") != "add_relationship":
-                continue
-            target = m.get("target") or {}
-            if not isinstance(target, dict):
-                continue
-            src = target.get("sourceClass")
-            tgt = target.get("targetClass")
-            if link_name in (src, tgt):
-                other = tgt if src == link_name else src
-                if other and other != link_name and other not in endpoints:
-                    endpoints.append(other)
-        return endpoints
-
-    # ------------------------------------------------------------------
     # Refactoring Action Expansion
     # ------------------------------------------------------------------
 
@@ -4066,9 +3836,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.info("[ClassDiagram] Detected refactoring action, expanding into primitives")
             spec = self._expand_refactoring_actions(spec, current_model)
         self._rewrite_enum_relationship_mods(spec, current_model)
-        # Runs after the expansion, so ops synthesised by a
-        # refactoring are canonicalised too.
-        self._normalise_modification_types(spec)
         return spec
 
     def _existing_classes(self, current_model: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -4450,8 +4217,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """add_relationship ops re-creating the absorbed class's links on the survivor.
 
         A link between the two merged classes is dropped (it would become a
-        self-association). Source role names and explicit navigability are not
-        expressible in add_relationship and are not carried over.
+        self-association), and so is one to a non-class element (an OCL
+        constraint box). Source role names and explicit navigability are not
+        expressible in add_relationship and are not carried over. The editor
+        writes changes.name to the target end, so the end name is kept and the
+        relationship label becomes that name.
         """
         if absorbed_id is None or not isinstance(current_model, dict):
             return []
@@ -4464,6 +4234,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
             src = (rel.get("source") or {}).get("element")
             tgt = (rel.get("target") or {}).get("element")
             if absorbed_id not in (src, tgt) or {src, tgt} == {absorbed_id, survivor_id}:
+                continue
+            if rel.get("type") == "ClassOCLLink" or any(
+                    end != absorbed_id and (elements.get(end) or {}).get("type") not in self._CLASS_LIKE_TYPES
+                    for end in (src, tgt)):
                 continue
             names = [
                 survivor if end == absorbed_id else (elements.get(end) or {}).get("name")
@@ -4479,7 +4253,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     "relationshipType": re.sub(r"^Class", "", rel.get("type") or "") or "Association",
                     "sourceMultiplicity": (rel.get("source") or {}).get("multiplicity") or "1",
                     "targetMultiplicity": (rel.get("target") or {}).get("multiplicity") or "1",
-                    "name": rel.get("name") or (rel.get("target") or {}).get("role") or "",
+                    "name": (rel.get("target") or {}).get("role") or rel.get("name") or "",
                 },
             })
         return out
@@ -4641,62 +4415,3 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         spec[key] = el[key]
                 attrs.append(spec)
         return attrs, methods, class_id
-
-    # ------------------------------------------------------------------
-    # Impact Analysis Helpers
-    # ------------------------------------------------------------------
-
-    def _build_impact_context(self, model: Optional[Dict[str, Any]]) -> str:
-        """Build a relationship dependency map for modification impact analysis.
-
-        For each class, lists all relationships it participates in so the LLM
-        knows which relationships to remove when deleting a class.
-        """
-        if not isinstance(model, dict):
-            return ""
-
-        elements = model.get("elements")
-        relationships = model.get("relationships")
-        if not isinstance(elements, dict) or not isinstance(relationships, dict):
-            return ""
-
-        # Build class ID -> name mapping
-        class_names: Dict[str, str] = {}
-        for eid, el in elements.items():
-            if isinstance(el, dict) and el.get("type") == "Class":
-                name = el.get("name", "")
-                if name:
-                    class_names[eid] = name
-
-        if not class_names or not relationships:
-            return ""
-
-        # Build dependency map: class_name -> list of relationship descriptions
-        deps: Dict[str, List[str]] = {name: [] for name in class_names.values()}
-        for rel in relationships.values():
-            if not isinstance(rel, dict):
-                continue
-            source = rel.get("source")
-            target = rel.get("target")
-            if not isinstance(source, dict) or not isinstance(target, dict):
-                continue
-            src_id = source.get("element", "")
-            tgt_id = target.get("element", "")
-            src_name = class_names.get(src_id, "")
-            tgt_name = class_names.get(tgt_id, "")
-            rel_type = rel.get("type", "Association")
-            if src_name and tgt_name:
-                deps.setdefault(src_name, []).append(
-                    f"{rel_type} -> {tgt_name}"
-                )
-                deps.setdefault(tgt_name, []).append(
-                    f"{rel_type} <- {src_name}"
-                )
-
-        # Format as context block
-        lines = ["Relationship dependencies (only relevant when REMOVING a class — renames cascade automatically):"]
-        for class_name, dep_list in deps.items():
-            if dep_list:
-                lines.append(f"  {class_name}: {', '.join(dep_list)}")
-
-        return "\n".join(lines) if len(lines) > 1 else ""

@@ -4,7 +4,6 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from baf.core.session import Session
-from baf.library.transition.events.base_events import ReceiveJSONEvent
 
 from .types import AssistantRequest, FileAttachment, WorkspaceContext, SUPPORTED_DIAGRAM_TYPES
 from common import agent_config
@@ -12,14 +11,7 @@ from common.session_keys import PARSED_ASSISTANT_REQUEST, PARSED_REQUEST_EVENT_I
 from .message_limits import validate_message_length
 from .actions import Action
 
-
-def _cap_user_message(msg: str) -> str:
-    """Accept the full request or reject it; a partial spec is not safe input."""
-    return validate_message_length(msg)
-
 logger = logging.getLogger(__name__)
-
-DIAGRAM_PREFIX_PATTERN = re.compile(r"^\[DIAGRAM_TYPE:(\w+)\]\s*(.+)$", re.DOTALL)
 
 # Opt-in study participant labels (short tokens). Mirrors the telemetry
 # collector's contract; anything else is dropped at the protocol boundary.
@@ -197,7 +189,7 @@ def _digest_focus(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def _digest_counts(raw: Any) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
-    counts: Dict[str, Any] = _digest_fields(raw, counts=("artifacts", "links", "outOfDateLinks"))
+    counts: Dict[str, Any] = _digest_fields(raw, counts=("artifacts", "links", "outOfDateLinks", "requirements"))
     operations = raw.get("operations")
     if isinstance(operations, dict):
         per_type = {k: _digest_count(operations.get(k)) for k in TRACE_OPERATION_TYPES}
@@ -315,13 +307,6 @@ def extract_event_payload(session: Session) -> Dict[str, Any]:
     if isinstance(payload_attr, dict):
         return payload_attr
 
-    # Legacy path for explicit JSON event class.
-    if isinstance(event, ReceiveJSONEvent):
-        if isinstance(json_payload, dict):
-            return json_payload
-        if isinstance(data_payload, dict):
-            return data_payload
-
     message = getattr(event, "message", None)
     if isinstance(message, dict):
         return message
@@ -350,6 +335,9 @@ def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     if not isinstance(raw_payload, dict):
         return {}
+    # Already the v2 payload (BAF unwraps the frame once): its message is the user's text.
+    if raw_payload.get("protocolVersion") == "2.0":
+        return raw_payload
 
     nested_message = raw_payload.get("message")
     nested_payload = safe_json_loads(nested_message)
@@ -409,15 +397,6 @@ def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[Dict[
     return summaries
 
 
-def strip_diagram_prefix(message: str) -> Tuple[str, Optional[str]]:
-    if not isinstance(message, str):
-        return "", None
-    match = DIAGRAM_PREFIX_PATTERN.match(message.strip())
-    if not match:
-        return message.strip(), None
-    return match.group(2).strip(), match.group(1)
-
-
 def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
     raw_payload = _unwrap_v2_envelope(raw_payload)
 
@@ -433,14 +412,13 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
     elif isinstance(message_envelope.get("message"), str):
         message_text = message_envelope["message"]
 
-    cleaned_message, prefixed_diagram = strip_diagram_prefix(message_text)
-    cleaned_message = _cap_user_message(cleaned_message)
+    # A partial spec is not safe input: the full request is accepted or rejected.
+    cleaned_message = validate_message_length(message_text.strip())
 
     payload_diagram_type = (
         context_payload.get("activeDiagramType")
         or raw_payload.get("diagramType")
         or message_envelope.get("diagramType")
-        or prefixed_diagram
         or default_diagram_type
     )
 
@@ -529,7 +507,6 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
 
     return AssistantRequest(
         action=raw_payload.get("action") if isinstance(raw_payload.get("action"), str) else Action.USER_MESSAGE,
-        protocol_version="2.0",
         client_mode=raw_payload.get("clientMode") if isinstance(raw_payload.get("clientMode"), str) else "workspace",
         session_id=raw_payload.get("sessionId")
         if isinstance(raw_payload.get("sessionId"), str)
@@ -579,9 +556,8 @@ def _parse_turn_id(raw_payload: Dict[str, Any]) -> Optional[str]:
 
 def parse_assistant_request(session: Session, default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
     # Cache the parsed request on the session to avoid redundant JSON
-    # parsing — this function is called 3-5 times per message from
-    # get_user_message(), get_diagram_type(), get_current_model(),
-    # _common_preamble(), reply_message(), and route_to_generation().
+    # parsing — this function is called several times per message, e.g. from
+    # _common_preamble(), reply_message() and route_to_generation().
     #
     # IMPORTANT: The cache is keyed on the *identity* of ``session.event``
     # so that a new incoming WebSocket message (which assigns a fresh event
@@ -605,9 +581,10 @@ def parse_assistant_request(session: Session, default_diagram_type: str = "Class
 
     if not raw_payload:
         event_message = getattr(session.event, "message", "")
-        cleaned_message, prefixed_diagram = strip_diagram_prefix(event_message if isinstance(event_message, str) else "")
-        cleaned_message = _cap_user_message(cleaned_message)
-        diagram_type = normalize_diagram_type(prefixed_diagram or default_diagram_type, default=default_diagram_type)
+        cleaned_message = validate_message_length(
+            event_message.strip() if isinstance(event_message, str) else ""
+        )
+        diagram_type = normalize_diagram_type(default_diagram_type, default=default_diagram_type)
 
         # Voice messages arrive as plain text (after STT) with no JSON context.
         # The frontend sends the workspace context as a session variable
@@ -635,7 +612,6 @@ def parse_assistant_request(session: Session, default_diagram_type: str = "Class
         context = WorkspaceContext(active_diagram_type=diagram_type)
         request = AssistantRequest(
             action=Action.USER_MESSAGE,
-            protocol_version="2.0",
             client_mode="workspace",
             message=cleaned_message,
             diagram_type=diagram_type,

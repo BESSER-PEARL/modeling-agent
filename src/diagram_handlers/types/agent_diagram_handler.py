@@ -3,16 +3,16 @@ Agent Diagram Handler
 Handles generation of UML Agent Diagrams (multi-agent conversational flows)
 """
 
-from typing import Dict, Any, List, Optional, Set, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 import logging
 import re
 
-from ..core.base_handler import BaseDiagramHandler, ModelRefusal, ReplyNow
-from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
-from schemas import AgentSingleElementSpec, SystemAgentSpec, AgentModificationResponse
+from ..core.base_handler import BaseDiagramHandler, ModelRefusal
+from llm.model_config import MODEL_GENERATION_LARGE
+from schemas import SystemAgentSpec, AgentModificationResponse
 from prompts import agent_diagram as agent_prompts
 from utilities.model_context import agent_model_elements, detailed_model_summary
-from protocol.actions import Action, assistant_message, inject_complete_system, inject_element
+from protocol.actions import Action, inject_complete_system
 
 # Get logger
 logger = logging.getLogger(__name__)
@@ -70,7 +70,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
     """Handler for Agent Diagram generation"""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that agent system. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that agent element. Please try again or rephrase your request."
 
     def get_diagram_type(self) -> str:
         return "AgentDiagram"
@@ -78,57 +77,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return agent_prompts.SYSTEM_PROMPT
 
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
-        return self.get_system_prompt(), f"Create an agent diagram element specification for: {user_request}"
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate a single agent diagram element with deterministic positioning."""
-
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt, AgentSingleElementSpec, system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        agent_spec = parsed.model_dump()
-
-        normalized_spec = self._normalize_single_element_spec(agent_spec, user_request)
-
-        # Remove any hallucinated position and apply deterministic layout
-        normalized_spec.pop("position", None)
-        self.apply_single_layout(normalized_spec, existing_model)
-
-        message = self._build_single_element_message(normalized_spec)
-
-        return inject_element(normalized_spec, self.get_diagram_type(), message)
-
-    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Any:
-        # Multi-agent guard: the editor models ONE agent per Agent diagram, so
-        # a "multi-agent system" request must not be silently flattened. Detect
-        # it on the RAW user message (not the context-enriched prompt, which
-        # mentions existing AgentDiagrams) and explain instead of misleading.
-        import re as _re
-        _raw = kwargs.get("raw_request") or user_request or ""
-        if _re.search(
-            r"\bmulti[\s-]?agents?\b|\bmultiple\s+agents?\b|\bseveral\s+agents?\b"
-            r"|\b(?:two|three|four|five|\d+)\s+(?:separate\s+|different\s+|distinct\s+)?agents?\b"
-            r"|\bagents?\s+that\s+(?:delegate|coordinate|communicate|hand\s*off|talk)\b",
-            _raw, _re.IGNORECASE,
-        ):
-            return ReplyNow(assistant_message(
-                "BESSER's editor models **one agent per Agent diagram**, so I can't build "
-                "a true multi-agent system (agents delegating to each other) inside a single "
-                "diagram yet. I can either:\n\n"
-                "1. Build **one agent** that handles all those responsibilities as separate "
-                "conversation flows, or\n"
-                "2. Create **separate Agent diagrams** (one per agent) in their own tabs.\n\n"
-                "Which would you prefer? (For real agent-to-agent orchestration you'd wire "
-                "them together in Python with the BESSER Agentic Framework.)",
-            ))
-
+    def _prepare_system(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> Tuple[str, str]:
         return agent_prompts.COMPLETE_SYSTEM_PROMPT, f"{user_request}"
 
     def _build_system(
@@ -144,7 +93,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         )
         system_spec = parsed.model_dump()
 
-        normalized_system = self._normalize_system_spec(system_spec, user_request)
+        normalized_system = self._normalize_system_spec(system_spec)
 
         # Strip any hallucinated positions and apply deterministic layout
         for s in normalized_system.get("states", []):
@@ -182,156 +131,13 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
 
-    def _system_crash_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
-        return self.generate_fallback_system(user_request)
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Generate a fallback agent element when AI generation fails"""
-        state_name = self.extract_name_from_request(request, "support")
-        fallback_spec = {
-            "type": "state",
-            "stateName": state_name.lower(),
-            "replies": [
-                {"text": f"How can I assist with {state_name}?", "replyType": "text"},
-                {"text": "I'm here to help you move forward.", "replyType": "text"}
-            ],
-            "fallbackBodies": [
-                {"text": "Let me know how else I can help.", "replyType": "text"}
-            ]
-        }
-
-        # Apply deterministic positioning so the element doesn't render at 0,0
-        self.apply_single_layout(fallback_spec, None)
-
-        return inject_element(
-            fallback_spec,
-            self.get_diagram_type(),
-            f"I created a starter **{fallback_spec['stateName']}** agent state. Describe the conversation flow in more detail and I'll add intents, replies, and transitions!",
-        )
-
-    def generate_fallback_system(self, request: str = "Agent") -> Dict[str, Any]:
-        """Generate a fallback agent system"""
-        base_name = self.extract_name_from_request(request, "Assistant")
-        system_spec = {
-            "systemName": f"{base_name}AgentSystem",
-            "hasInitialNode": True,
-            "intents": [
-                {
-                    "type": "intent",
-                    "intentName": "Greeting",
-                    "trainingPhrases": ["hi", "hello", "hey"]
-                },
-                {
-                    "type": "intent",
-                    "intentName": "Support",
-                    "trainingPhrases": ["I need help", "support please", "can you assist"]
-                }
-            ],
-            "states": [
-                {
-                    "type": "state",
-                    "stateName": "initialGreeting",
-                    "replies": [
-                        {"text": "Hi there!", "replyType": "text"},
-                        {"text": "How are you doing today?", "replyType": "text"}
-                    ],
-                    "fallbackBodies": [
-                        {"text": "If you need help just ask.", "replyType": "text"}
-                    ]
-                },
-                {
-                    "type": "state",
-                    "stateName": "supportResponse",
-                    "replies": [
-                        {"text": "I'm sorry you're facing trouble.", "replyType": "text"},
-                        {"text": "Let me gather some details to help.", "replyType": "text"}
-                    ],
-                    "fallbackBodies": [
-                        {"text": "You can rephrase what you need help with.", "replyType": "text"}
-                    ]
-                }
-            ],
-            "transitions": [
-                {
-                    "source": "initial",
-                    "target": "initialGreeting",
-                    "condition": "when_intent_matched",
-                    "conditionValue": "Greeting",
-                    "label": ""
-                },
-                {
-                    "source": "initialGreeting",
-                    "target": "supportResponse",
-                    "condition": "when_intent_matched",
-                    "conditionValue": "Support",
-                    "label": ""
-                },
-                {
-                    "source": "supportResponse",
-                    "target": "initialGreeting",
-                    "condition": "auto",
-                    "conditionValue": "",
-                    "label": ""
-                }
-            ]
-        }
-
-        # Apply deterministic positioning so elements don't render at 0,0
-        self.apply_system_layout(system_spec, None)
-
-        return inject_complete_system(
-            system_spec,
-            self.get_diagram_type(),
-            "I created a starter chatbot agent with greeting and support flows. Describe your conversation scenarios in more detail (e.g. *'Create a pizza ordering bot with menu browsing and checkout'*) and I'll build a richer system!",
-        )
-
     # ------------------------------------------------------------------
     # Normalization helpers
     # ------------------------------------------------------------------
 
-    def _normalize_single_element_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
-        """Ensure single element spec matches converter expectations"""
-        element_type = str(spec.get("type") or spec.get("elementType") or "").lower()
-
-        if element_type == "intent":
-            normalized_intent = self._normalize_intent_spec(spec, request)
-            if not normalized_intent:
-                # A single-intent request with no usable training phrases used
-                # to raise here, get swallowed by the broad except in
-                # generate_single_element, and fall back to building a STATE —
-                # the opposite of what the user asked for. Instead,
-                # synthesize a couple of starter phrases from the intent name
-                # so we still create an intent the user can flesh out.
-                intent_name = (
-                    spec.get("intentName")
-                    or spec.get("name")
-                    or self.extract_name_from_request(request, "Intent")
-                )
-                normalized_intent = {
-                    "type": "intent",
-                    "intentName": intent_name,
-                    "trainingPhrases": self._default_training_phrases(intent_name),
-                }
-                position = self._normalize_position(spec)
-                if position:
-                    normalized_intent["position"] = position
-            return normalized_intent
-
-        if element_type in {"initial", "initialnode", "start"}:
-            normalized_initial = {"type": "initial"}
-            position = self._normalize_position(spec)
-            if position:
-                normalized_initial["position"] = position
-            return normalized_initial
-
-        # Default to state specification
-        return self._normalize_state_spec(spec, request)
-
-    def _normalize_state_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_state_spec(self, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize a state specification"""
-        state_name = spec.get("stateName") or spec.get("name")
-        if not state_name:
-            state_name = self.extract_name_from_request(request, "newState").lower()
+        state_name = spec.get("stateName") or spec.get("name") or "newstate"
 
         replies = self._normalize_reply_list(
             spec.get("replies") or spec.get("bodies") or spec.get("responses"),
@@ -355,11 +161,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
             normalized_state["position"] = position
         return normalized_state
 
-    def _normalize_intent_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_intent_spec(self, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize an intent specification. Returns None if no usable phrases."""
-        intent_name = spec.get("intentName") or spec.get("name")
-        if not intent_name:
-            intent_name = self.extract_name_from_request(request, "Intent")
+        intent_name = spec.get("intentName") or spec.get("name") or "Intent"
 
         raw_phrases = spec.get("trainingPhrases") or spec.get("intentBodies") or spec.get("examples") or []
         phrases: List[str] = []
@@ -388,30 +192,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if position:
             normalized_intent["position"] = position
         return normalized_intent
-
-    @staticmethod
-    def _default_training_phrases(intent_name: str) -> List[str]:
-        """Synthesize starter training phrases from an intent name.
-
-        Used when the user asks to create an intent but provides no example
-        utterances — an intent with zero phrases is unusable, so we seed a
-        couple of sensible defaults derived from the (camelCase / snake_case)
-        intent name instead of failing.
-        """
-        raw = (intent_name or "Intent").strip()
-        # Split camelCase and snake/kebab-case into words.
-        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", raw)
-        spaced = re.sub(r"[_\-]+", " ", spaced)
-        humanized = " ".join(spaced.split()).lower().strip() or "this"
-        phrases = [humanized, f"I want to {humanized}"]
-        # De-duplicate while preserving order.
-        seen: Set[str] = set()
-        unique: List[str] = []
-        for phrase in phrases:
-            if phrase and phrase not in seen:
-                seen.add(phrase)
-                unique.append(phrase)
-        return unique
 
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
@@ -455,19 +235,19 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return normalized
 
-    def _normalize_system_spec(self, spec: Dict[str, Any], request: str) -> Dict[str, Any]:
+    def _normalize_system_spec(self, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Normalize a complete agent system specification"""
-        system_name = spec.get("systemName") or self.extract_name_from_request(request, "AgentSystem")
+        system_name = spec.get("systemName") or "AgentSystem"
 
         intents = [
             normalized
             for intent_spec in spec.get("intents", [])
-            for normalized in [self._normalize_intent_spec(intent_spec, request)]
+            for normalized in [self._normalize_intent_spec(intent_spec)]
             if normalized
         ]
 
         states = [
-            self._normalize_state_spec(state_spec, request)
+            self._normalize_state_spec(state_spec)
             for state_spec in spec.get("states", [])
         ]
 
@@ -629,33 +409,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
             transition["conditionValue"] = ""
             transition.pop("conditionCode", None)
 
-    def _build_single_element_message(self, spec: Dict[str, Any]) -> str:
-        """Generate a friendly status message for a single element."""
-        element_type = spec.get("type")
-
-        if element_type == "intent":
-            name = spec.get("intentName", "Intent")
-            phrases = spec.get("trainingPhrases", [])
-            phrase_preview = ", ".join(f'*"{p}"*' for p in phrases[:3])
-            msg = f"Created the **{name}** intent"
-            if phrase_preview:
-                msg += f" with training phrases: {phrase_preview}"
-                if len(phrases) > 3:
-                    msg += f" (+{len(phrases) - 3} more)"
-            msg += ". You can ask me to add more intents or connect them to states!"
-            return msg
-
-        if element_type == "initial":
-            return "Created the **initial node** for the agent flow. Add states and intents to build out the conversation!"
-
-        name = spec.get("stateName", "State")
-        replies = spec.get("replies", [])
-        msg = f"Created agent state **{name}**"
-        if replies:
-            msg += f" with {len(replies)} reply option(s)"
-        msg += ". You can ask me to add transitions, intents, or more states!"
-        return msg
-
     # ------------------------------------------------------------------
     # Modification Support (NEW)
     # ------------------------------------------------------------------
@@ -690,56 +443,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         "add_workspace": "AgentWorkspace",
         "add_gui": "AgentGUI",
     }
-
-    # Verbs/keywords that signal a genuine modeling instruction. A modify
-    # request that contains none of these (and is just a stray word or two) is
-    # treated as ambiguous: we ask for clarification rather than letting the
-    # LLM invent an arbitrary add/remove.
-    _MODIFY_INTENT_KEYWORDS = (
-        "add", "create", "new", "make", "insert", "append",
-        "remove", "delete", "drop", "erase",
-        "rename", "change", "update", "modify", "edit", "set", "replace",
-        "connect", "link", "transition", "branch", "route", "flow",
-        "state", "intent", "reply", "response", "phrase", "training",
-        "between", "from", "to", "rag", "knowledge", "fallback",
-        "llm", "tool", "skill", "workspace", "gui",
-    )
-
-    @classmethod
-    def _looks_like_actionable_request(cls, raw_request: Optional[str]) -> bool:
-        """Heuristic: does *raw_request* read like a real modeling instruction?
-
-        Returns ``False`` for empty input, a single stray token, or a short
-        phrase with no recognizable modeling verb/keyword (e.g. "ggg",
-        "gggIntent", "dfdf"). Such inputs must NOT mutate the model — the
-        caller turns a ``False`` here into a clarification prompt.
-
-        Conservative by design: anything with a real keyword, or any
-        multi-word request long enough to carry intent, passes through to the
-        LLM so we don't block legitimate edits.
-        """
-        if not isinstance(raw_request, str):
-            return False
-        text = raw_request.strip()
-        if not text:
-            return False
-
-        # Tokenise on word boundaries so a keyword must appear as a whole word.
-        # This is deliberate: "gggIntent" must NOT match the keyword "intent"
-        # (a stray-word case), while "add intent" does.
-        import re
-        tokens = {t for t in re.split(r"[^a-z0-9]+", text.lower()) if t}
-        if tokens & set(cls._MODIFY_INTENT_KEYWORDS):
-            return True
-
-        # No keyword matched. A single token (or a very short, verbless blurt)
-        # is treated as ambiguous. Longer free-text descriptions are allowed
-        # through — they may describe a flow without using our keyword list.
-        word_count = len(text.split())
-        if word_count <= 2:
-            return False
-        # 3+ words with no keyword and short overall → still ambiguous.
-        return len(text) >= 25
 
     @staticmethod
     def _index_existing_agent_model(current_model: Dict[str, Any]) -> Dict[str, set]:
@@ -1089,28 +792,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         parsed or safely applied, we return a clarifying ``assistant_message``
         and leave the diagram unchanged.
         """
-
-        # ── Ambiguity guard ──────────────────────────────────────────────
-        # A stray word ("ggg", "gggIntent", "dfdf") is not an instruction.
-        # Don't let the LLM invent an add/remove for it — ask what they mean.
-        # Use the raw user message (not the context-enriched ``user_request``).
-        raw_request = kwargs.get("raw_request")
-        if raw_request is None:
-            raw_request = user_request
-        if not self._looks_like_actionable_request(raw_request):
-            logger.info(
-                "[AgentDiagram] Modify request looks ambiguous/non-actionable "
-                "(%r) — asking for clarification, diagram left unchanged.",
-                (raw_request or "")[:60],
-            )
-            return ReplyNow(self._clarify_response(
-                "I'm not sure what change you'd like me to make to the agent diagram. "
-                f"\"{(raw_request or '').strip()[:60]}\" doesn't map to a specific edit, so "
-                "I left the diagram unchanged. Try something like *'Add an intent called "
-                "Greeting'*, *'Rename the welcome state to start'*, or *'Add a transition "
-                "from greeting to support'*."
-            ))
-
         system_prompt = agent_prompts.MODIFY_SYSTEM_PROMPT_AGENT
 
         # Build context from current model using centralized summariser
@@ -1245,4 +926,3 @@ class AgentDiagramHandler(BaseDiagramHandler):
             "unchanged. Could you rephrase it? For example: *'Rename the greeting state to "
             "welcome'* or *'Add a new intent called OrderPizza'*."
         )
-

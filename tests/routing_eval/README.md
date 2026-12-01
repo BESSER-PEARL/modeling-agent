@@ -48,7 +48,7 @@ One JSON object per line in `cases/*.jsonl`:
 | `recent_smart_gen` | `true` when a Spec-Driven run finished in this project minutes ago. |
 | `remembered_target` | `{"kind": "other", "description": "native Android app", "architecture": null}` when the user stated a target earlier. |
 | `built_from` | The user's request the assistant built this project's model from, when it did. Absent for a model the user drew. |
-| `pending` | The open question, if any: `gui_choice`, `replace_confirm`, `replace_confirm_tab`, `destructive_confirm`, `smart_confirm`, `generator_menu`, `generator_config:<generator>`, `generate_confirm:<generator>`. |
+| `pending` | The open question, if any: `gui_choice`, `gui_choice_failed` (asked again after a failed AI design), `replace_confirm`, `replace_confirm_tab`, `destructive_confirm`, `smart_confirm`, `generator_menu`, `generator_config:<generator>`, `generate_confirm:<generator>`. |
 | `expect` | Verdict fields to score. Each key lists every acceptable value (`null` allowed). Only listed keys are scored. |
 | `forbid` | Values that fail the row outright, whatever else matched. |
 | `expect.plan` | Optional: the ordered steps the agent should run, e.g. `["model:ClassDiagram", "model:GUINoCodeDiagram", "generation:web_app"]`. |
@@ -58,7 +58,7 @@ One JSON object per line in `cases/*.jsonl`:
 Scorable `expect` keys: `intent`, `generation_route`, `generator_type`,
 `target_diagram_type`, `model_disposition`, `pending_flow_action`,
 `pending_flow_answer`, `target_kind`, `needs_clarification`, `start_over`,
-`domain_mismatch`, `trace_view`, `plan`.
+`domain_mismatch`, `trace_view`, `about_last_run`, `plan`.
 
 ## Labelling rules
 

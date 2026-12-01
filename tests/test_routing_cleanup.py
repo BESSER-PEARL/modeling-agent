@@ -13,15 +13,14 @@ Covers the composition-level behaviors the per-guard unit tests never did:
   * Structured smart-gen recency: a completed smart generation sets
     LAST_SMART_GEN_AT, and the classifier renders a structured
     'RECENT SMART GENERATION' line from it (no reply-copy grepping).
-  * Registry sync: the two _DETERMINISTIC_GENERATOR_TYPES Literals (unified
-    classifier vs dispatch schema) must stay identical.
 """
 import time
 import types
 from dataclasses import replace as _dc_replace  # noqa: F401
-from typing import get_args
 
 from unittest.mock import patch, MagicMock
+
+import pytest
 
 from app import confirmation
 from app.confirmation import handle_pending_system_confirmation
@@ -204,6 +203,17 @@ class TestPendingFlowGate:
         assert json_intent_matches(
             session, {"intent_name": "create_complete_system_intent"}) is False
 
+    def test_fallback_verdict_matches_no_intent(self):
+        """A fallback verdict goes to the state's fallback, whatever BAF predicted."""
+        from conversation.session_helpers import json_no_intent_matched
+
+        session = self._session(None, _uc("fallback_intent"))
+        session.event.predicted_intent = types.SimpleNamespace(
+            intent=types.SimpleNamespace(name="generation_intent"))
+        assert json_intent_matches(
+            session, {"intent_name": "generation_intent"}) is False
+        assert json_no_intent_matched(session) is True
+
 
 class TestPendingFlowContext:
     """_pending_flow_context derives the pending question from the existing
@@ -291,6 +301,39 @@ class TestVerdictPrimaryConfirmation:
         assert handled is True
         assert executed.get("_replace_existing") is True
 
+    def test_classifier_error_falls_back_to_keywords(self):
+        error = UnifiedClassification(intent="fallback_intent", reason="[classifier-error] down")
+        handled, executed, _ = self._run("keep", error)
+        assert handled is True
+        assert executed.get("_replace_existing") is False
+
+    @pytest.mark.parametrize("message, uc", [
+        ("yes, but first tell me what happens to my Book class",
+         _uc("create_complete_system_intent", "answer", "other_answer")),
+        ("can I start fresh later instead?",
+         _uc("create_complete_system_intent", "answer", "other_answer")),
+        ("yes", _uc("create_complete_system_intent", "answer", "confirm")),
+        ("new tab", _uc("create_complete_system_intent", "answer", "new_tab")),  # no tab left
+        ("fresh one please", _uc("create_complete_system_intent")),
+    ])
+    def test_an_unusable_verdict_asks_again(self, message, uc):
+        """'yes, but first tell me what happens to my Book class' (verdict
+        other_answer) fell to the keywords, and 'yes' replaced the model."""
+        payloads = []
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, dict(_PENDING))
+        session.set(UNIFIED_CLASSIFICATION, uc)
+        execute = MagicMock()
+        with patch.object(confirmation, "parse_assistant_request", return_value=_req(message)), \
+             patch.object(confirmation, "reply_message"), \
+             patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)), \
+             patch.object(confirmation, "execute_model_operation", execute):
+            handled = handle_pending_system_confirmation(session)
+        assert handled is True
+        assert not execute.called
+        assert [a["prompt"] for a in payloads[0]["suggestedActions"]] == ["replace", "keep"]
+        assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)
+
 
 # ---------------------------------------------------------------------
 # Structured smart-gen recency signal
@@ -322,25 +365,6 @@ class TestSmartGenRecencySignal:
 
 
 # ---------------------------------------------------------------------
-# Generator-registry sync
-# ---------------------------------------------------------------------
-
-class TestGeneratorRegistrySync:
-    def test_deterministic_generator_literals_identical(self):
-        from routing.unified_classifier import (
-            _DETERMINISTIC_GENERATOR_TYPES as unified_lit,
-        )
-        from codegen.smart_generation_handler import (
-            _DETERMINISTIC_GENERATOR_TYPES as dispatch_lit,
-        )
-        assert set(get_args(unified_lit)) == set(get_args(dispatch_lit)), (
-            "the classifier's generator list and the dispatch schema's list "
-            "have drifted — update both (they carry 'must stay in sync' "
-            "comments) or extract a shared registry"
-        )
-
-
-# ---------------------------------------------------------------------
 # Adversarial-review fixes (post-cleanup)
 # ---------------------------------------------------------------------
 
@@ -354,31 +378,26 @@ class _CountingProvider:
         return self.result
 
 
-class TestSyntheticSubRequestClassification:
-    """A compound "create X and generate Y" plan dispatches a synthetic
-    'generate django' sub-request that SHARES the original message's cached
-    create verdict. Adapting that verdict routed the generation back into
-    modeling (recursion); the cache must only be trusted for GENERATION
-    verdicts — anything else re-classifies the sub-request's own text."""
+class TestCachedVerdictDispatch:
+    """The generation handler dispatches on the message's cached verdict,
+    whatever its intent; it classifies only when nothing is cached."""
 
-    def test_non_generation_cache_triggers_fresh_classification(self, monkeypatch):
+    def test_non_generation_cache_is_used_without_llm_call(self, monkeypatch):
+        """A create verdict reaching the handler (a pending flow) goes to
+        modeling; it is not re-classified without its context."""
         import codegen.generation_handler as gen_mod
         from codegen.generation_handler import (
             _get_classification_from_cache_or_classify,
         )
         session = FakeSession()
         session.set(UNIFIED_CLASSIFICATION, _uc("create_complete_system_intent"))
-        provider = _CountingProvider(UnifiedClassification(
-            intent="generation_intent", generation_route="deterministic",
-            generator_type="django", reason="fresh sub-request verdict",
-        ))
+        provider = _CountingProvider(None)
         monkeypatch.setattr(gen_mod, "_get_llm_provider", lambda: provider,
                             raising=False)
         result = _get_classification_from_cache_or_classify(
-            session, _req("generate django"))
-        assert provider.calls == 1            # fresh classify, not the cache
-        assert result.route == "deterministic"
-        assert result.generator_type == "django"
+            session, _req("create a library system"))
+        assert provider.calls == 0
+        assert result.route == "modeling"
 
     def test_create_verdict_with_noise_route_goes_to_modeling(self, monkeypatch):
         """The LLM fills generation_route='other' even on CREATE verdicts —
@@ -616,18 +635,17 @@ class TestBareAnswerTokensNeverPivot:
         assert handled is True
         assert executed.get("_replace_existing") is True
 
-    def test_bare_confirm_is_consumed_as_replace(self):
-        handled, executed, _ = self._run_with_verdict(
-            "confirm", _uc("modify_model_intent", "answer", "confirm"))
-        assert handled is True
-        assert executed.get("_replace_existing") is True
-
-    def test_confirm_button_label_is_consumed(self):
-        handled, executed, _ = self._run_with_verdict(
-            "Confirm — apply the change",
-            _uc("modify_model_intent", "answer", "confirm"))
-        assert handled is True
-        assert executed.get("_replace_existing") is True
+    def test_bare_confirm_applies_the_destructive_edit(self):
+        session = FakeSession()
+        plan = {"action": "modify_model"}
+        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+            "destructive_modify": True, "precomputed_payload": plan})
+        session.set(UNIFIED_CLASSIFICATION, _uc("modify_model_intent", "answer", "confirm"))
+        payloads = []
+        with patch.object(confirmation, "parse_assistant_request", return_value=_req("confirm")), \
+             patch.object(confirmation, "reply_payload", lambda _s, p: payloads.append(p)):
+            assert handle_pending_system_confirmation(session) is True
+        assert payloads == [plan]
 
     def test_real_modify_pivot_still_pivots(self):
         handled, executed, session = self._run_with_verdict(

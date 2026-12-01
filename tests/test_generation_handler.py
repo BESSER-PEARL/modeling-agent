@@ -7,13 +7,11 @@ from codegen.generation_handler import (
     parse_inline_generator_config,
     _required_missing,
     _normalize_defaults,
-    _build_config_prompt,
     handle_generation_request,
     should_route_to_generation,
 )
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.types import AssistantRequest, WorkspaceContext
-from routing.generation_signals import GENERATOR_KEYWORDS, detect_generator_type
 
 from tests.conftest import FakeSession
 from common import pending_dialogs
@@ -80,44 +78,6 @@ def _patch_classifier(monkeypatch, decision: GenerationClassification):
 
 
 # ---------------------------------------------------------------------------
-# detect_generator_type
-# ---------------------------------------------------------------------------
-
-class TestDetectGeneratorType:
-    def test_detects_django(self):
-        assert detect_generator_type("generate django code") == "django"
-
-    def test_detects_sql(self):
-        assert detect_generator_type("generate sql schema") == "sql"
-
-    def test_sqlalchemy_before_sql(self):
-        """sqlalchemy keywords must be matched before plain sql."""
-        assert detect_generator_type("generate sqlalchemy models") == "sqlalchemy"
-
-    def test_web_app(self):
-        assert detect_generator_type("generate a web app") == "web_app"
-
-    def test_qiskit(self):
-        assert detect_generator_type("generate qiskit code") == "qiskit"
-
-    def test_rest_api_and_rdf(self):
-        assert detect_generator_type("generate rest api") == "rest_api"
-        assert detect_generator_type("generate rdf") == "rdf"
-
-    def test_none_for_unrelated(self):
-        assert detect_generator_type("create a User class") is None
-
-    def test_empty_string(self):
-        assert detect_generator_type("") is None
-
-    def test_backend(self):
-        assert detect_generator_type("generate a full backend") == "backend"
-
-    def test_smartdata(self):
-        assert detect_generator_type("generate smart data output") == "smartdata"
-
-
-# ---------------------------------------------------------------------------
 # parse_inline_generator_config
 # ---------------------------------------------------------------------------
 
@@ -126,6 +86,21 @@ class TestParseInlineConfig:
         request = _make_request("generate django project_name=hotel_app")
         config = parse_inline_generator_config("django", request.message, request)
         assert config["project_name"] == "hotel_app"
+
+    @pytest.mark.parametrize("message, expected", [
+        ("generate django without docker", False),
+        ("generate django, no docker", False),
+        ("generate django containerization=false", False),
+        ("generate django containerization: no", False),
+        ("generate django with docker", True),
+        ("generate django containerization=true", True),
+    ])
+    def test_django_containerization(self, message, expected):
+        """'generate django without docker' (or the key=value form) gave a
+        project with Docker files: the positive substring test won."""
+        request = _make_request(message)
+        config = parse_inline_generator_config("django", request.message, request)
+        assert config["containerization"] is expected
 
     def test_sql_dialect(self):
         request = _make_request("generate sql with postgresql")
@@ -225,24 +200,6 @@ class TestNormalizeDefaults:
 
 
 # ---------------------------------------------------------------------------
-# _build_config_prompt
-# ---------------------------------------------------------------------------
-
-class TestBuildConfigPrompt:
-    def test_django_prompt(self):
-        prompt = _build_config_prompt("django", ["project_name"])
-        assert "project_name" in prompt
-
-    def test_backend_prompt(self):
-        prompt = _build_config_prompt("backend", [])
-        assert "framework" in prompt.lower() or "backend" in prompt.lower()
-
-    def test_smartdata_prompt(self):
-        prompt = _build_config_prompt("smartdata", [])
-        assert "format" in prompt.lower() or "smartdata" in prompt.lower()
-
-
-# ---------------------------------------------------------------------------
 # should_route_to_generation
 # ---------------------------------------------------------------------------
 
@@ -306,6 +263,21 @@ class TestHandleGenerationRequest:
         assert result["action"] == "assistant_message"
         msg = result["message"].lower()
         assert "available" in msg or "options" in msg or "supported" in msg or "tell me" in msg
+
+    @pytest.mark.parametrize("message", [
+        "generate the application following our style guide",
+        "generate the code for my frontend",
+        "generate the application using the BPMN naming conventions",
+    ])
+    def test_no_generator_in_the_verdict_shows_the_menu(self, monkeypatch, message):
+        """A code request with no generator named was told 'you want to create
+        a diagram' because its wording held 'gui' (in 'guide'), 'frontend' or 'bpmn'."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=None, reason="no generator named",
+        ))
+        result = handle_generation_request(FakeSession(), _make_request(message))
+        assert result["action"] == "assistant_message"
+        assert result["message"].startswith("What would you like me to generate?")
 
     def test_frontend_event_result(self):
         """A successful generator_result yields a clean 'generated and ready'
@@ -466,25 +438,30 @@ class TestHandleGenerationRequest:
         assert result["action"] == "assistant_message"
         assert "Class Diagram" in result["message"]
 
+    @pytest.mark.parametrize("generator_type, missing_label, example", [
+        ("qiskit", "Quantum Circuit Diagram", "quantum circuit"),
+        ("web_app", "GUI Diagram", "screens"),
+        ("agent", "Agent Diagram", "agent"),
+    ])
+    def test_missing_prerequisite_is_reported_before_settings_with_a_matching_example(
+        self, monkeypatch, generator_type, missing_label, example,
+    ):
+        """With only a class diagram, 'generate qiskit' first asked for backend and
+        shots, then told the user to 'create a library management system', which
+        builds another class diagram and never satisfies the prerequisite."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type=generator_type, reason="named",
+        ))
+        session = FakeSession()
+        result = handle_generation_request(
+            session, _make_request(f"generate {generator_type}"),
+        )
 
-# ---------------------------------------------------------------------------
-# detect_generator_type — word boundary fixes
-# ---------------------------------------------------------------------------
-
-class TestDetectGeneratorTypeBoundary:
-    def test_sql_does_not_match_sqlalchemy(self):
-        """'sql' keyword with boundary check must not match inside 'sqlalchemy'."""
-        # sqlalchemy should be detected as sqlalchemy, not sql
-        assert detect_generator_type("generate sqlalchemy") == "sqlalchemy"
-
-    def test_sql_standalone(self):
-        assert detect_generator_type("generate sql") == "sql"
-
-    def test_backend_standalone(self):
-        assert detect_generator_type("generate backend code") == "backend"
-
-    def test_full_backend(self):
-        assert detect_generator_type("generate a full backend") == "backend"
+        assert result["action"] == "assistant_message"
+        assert missing_label in result["message"]
+        assert example in result["message"]
+        assert "library management" not in result["message"]
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +508,6 @@ class TestHandleGenerationRequestSafetyNet:
         # No rephrase message — the model is built inline and None returned.
         assert result is None
         assert called.get("default_mode") == "complete_system"
-        assert called.get("matched_intent") == "create_complete_system_intent"
 
     def test_diagram_creation_builds_the_model(self, monkeypatch):
         """'generate a class diagram' landing here via ``route='modeling'``
@@ -662,31 +638,38 @@ class TestMismatchRegenChain:
 
 
 # ----------------------------------------------------------------------
-# Past-generation QUESTION guard: "What we
-# generated" after a finished smart run must be ANSWERED from the stashed
-# outcome, never re-arm a new generation confirmation.
+# A question about the last run (the verdict's about_last_run) is answered
+# from the stashed outcome and never re-arms a new generation confirmation.
 # ----------------------------------------------------------------------
 
 
-def _fresh_run_session():
+def _fresh_run_session(about_last_run=True, route="smart"):
     import time as _time
     from common.session_keys import (
         LAST_SMART_GEN_AT,
         LAST_SMART_GEN_SUMMARY,
+        UNIFIED_CLASSIFICATION,
     )
+    from routing.unified_classifier import UnifiedClassification
     session = FakeSession()
     session.set(LAST_SMART_GEN_AT, _time.time())
     session.set(LAST_SMART_GEN_SUMMARY, "Smart generation finished successfully.")
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", generation_route=route, about_last_run=about_last_run,
+        refined_instructions="the change", reason="r",
+    ))
     return session
 
 
 @pytest.mark.parametrize("message", [
     "What we generated",
     "what did we generate?",
-    "show me what you generated",
-    "tell me what was built",
+    "qu'est-ce que tu as généré ?",
+    "was hast du generiert?",
 ])
-def test_past_generation_question_is_answered_not_rearmed(message):
+def test_a_question_about_the_last_run_is_answered_not_rearmed(message):
+    """A French or German "what did you generate?" after a run was dispatched as
+    a new generation request: the English-only wording check missed it."""
     session = _fresh_run_session()
     result = handle_generation_request(session, _make_request(message))
     assert result["action"] == "assistant_message"
@@ -694,24 +677,23 @@ def test_past_generation_question_is_answered_not_rearmed(message):
     assert "Do you want to continue" not in result["message"]
 
 
-def test_past_generation_question_without_fresh_run_falls_through():
+def test_a_question_about_the_last_run_without_fresh_run_falls_through():
     """No stashed run -> normal routing (whatever it is, not the stash reply)."""
-    session = FakeSession()
+    from common.session_keys import LAST_SMART_GEN_SUMMARY
+    session = _fresh_run_session()
+    session.set(LAST_SMART_GEN_SUMMARY, None)
     result = handle_generation_request(session, _make_request("What we generated"))
     assert "finished successfully" not in (result.get("message") or "")
 
 
-def test_future_directed_generation_question_falls_through():
-    """'what should we generate next' is not a question about the past run."""
-    session = _fresh_run_session()
-    result = handle_generation_request(
-        session, _make_request("what should we generate next?")
-    )
-    assert "finished successfully" not in (result.get("message") or "")
-
-
-def test_imperative_generate_request_unaffected_by_stash():
-    """'generate rust classes' must still route as a generation request."""
-    session = _fresh_run_session()
-    result = handle_generation_request(session, _make_request("generate rust classes"))
+@pytest.mark.parametrize("message", [
+    "list the classes that generate invoices",
+    "what should we generate next?",
+    "generate rust classes",
+])
+def test_a_request_not_about_the_last_run_is_not_answered_with_its_outcome(message):
+    """"list the classes that generate invoices" got the last run's summary:
+    its wording matched the question-about-the-run pattern."""
+    session = _fresh_run_session(about_last_run=False)
+    result = handle_generation_request(session, _make_request(message))
     assert "finished successfully" not in (result.get("message") or "")

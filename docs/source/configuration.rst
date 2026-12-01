@@ -28,10 +28,6 @@ all supported keys.
 
    nlp:
      language: en
-     region: US
-     timezone: Europe/Madrid
-     pre_processing: True
-     intent_threshold: 0.55
      openai:
        api_key: your-api-key
 
@@ -45,9 +41,6 @@ all supported keys.
          - "http://localhost:3000"
          - "http://localhost:5173"
          - "http://localhost:8080"
-       streamlit:
-         host: localhost
-         port: 5000
 
 Agent
 ~~~~~
@@ -86,12 +79,6 @@ WebSocket Platform
        origin is accepted. The Docker entrypoint writes it, so containers
        are restricted by default; override the two production entries with
        ``BESSER_AGENT_WS_ORIGIN`` and ``BESSER_AGENT_WS_ORIGIN_ALT``.
-   * - ``platforms.websocket.streamlit.host``
-     - ``localhost``
-     - Streamlit UI host (the agent runs with ``use_ui=False``)
-   * - ``platforms.websocket.streamlit.port``
-     - ``5000``
-     - Streamlit UI port
 
 NLP / LLM
 ~~~~~~~~~~
@@ -106,20 +93,6 @@ NLP / LLM
    * - ``nlp.language``
      - ``en``
      - Language code for NLP processing
-   * - ``nlp.region``
-     - ``US``
-     - Region for locale-specific processing
-   * - ``nlp.timezone``
-     - ``Europe/Madrid``
-     - Timezone for timestamp handling
-   * - ``nlp.pre_processing``
-     - ``True``
-     - Enable input pre-processing
-   * - ``nlp.intent_threshold``
-     - ``0.55``
-     - Minimum confidence for BAF's local intent classifier. Note this
-       does **not** gate the unified classifier, which is authoritative —
-       see :doc:`intent_recognition`.
    * - ``nlp.openai.api_key``
      - (required)
      - The **server** OpenAI key. A user's own key (BYOK) is routed
@@ -286,11 +259,6 @@ use.
        a request to the Spec-Driven Agent (``trigger_smart_generator``), so
        without a pick in the editor the run uses the catalog's default for the
        provider.
-   * - ``BESSER_AGENT_STT_LANGUAGE``
-     - auto-detect
-     - Pins speech-to-text to a language (``en``, ``fr``, ``de``, …).
-       Unset means Whisper auto-detects — a hard pin to English
-       mis-transcribed non-English voice.
    * - ``BESSER_AGENT_COMPACT_SPEC``
      - ``1`` (on)
      - Use the compact class-diagram spec schema for generation (at
@@ -344,7 +312,8 @@ and the shared server LLM is never mutated.
        (generation, ``gpt_predict_json``), structured output
        (``base_handler.predict_structured`` and the intent classifier;
        ``.parse()`` on a user's OpenAI key, JSON mode + schema validation for
-       the other providers), streaming replies (one chunk), the memory
+       the other providers), streaming replies (streamed on OpenAI-compatible
+       keys, one chunk on Anthropic), the memory
        summarizer, the no-RAG UML answer, image/PDF vision and a GUI mockup
        (see the ``vision`` column below)
    * - Images on a key that cannot read them
@@ -358,8 +327,9 @@ and the shared server LLM is never mutated.
      - The local BAF fallback classifier (no LLM), BAF's own RAG and
        intent-classifier calls, RAG embeddings and speech-to-text
    * - Per-request timeout
-     - 300 s (without it the SDKs default to several minutes, letting one
-       hung call stall a whole turn; 120 s cut long-spec reasoning passes short)
+     - 300 s with one SDK retry (without it the SDKs default to several
+       minutes, letting one hung call stall a whole turn; 120 s cut long-spec
+       reasoning passes short)
    * - Error handling
      - Provider call errors (auth, rate limit) propagate so the existing
        ``errors.classify_error`` taxonomy can surface them. Only
@@ -514,7 +484,7 @@ Output caps, reasoning effort and the two-pass gate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - **Output caps** (``src/common/agent_config.py``): ``LLM_MAX_TOKENS_LARGE`` 8192 for
-  complete-system schemas, ``LLM_MAX_TOKENS_SMALL`` 2048 for single-element and
+  complete-system schemas, ``LLM_MAX_TOKENS_SMALL`` 2048 for
   modification schemas, ``LLM_MAX_TOKENS_TEXT`` 4096 for free text, and
   ``GUI_COMPLETE_SYSTEM_MAX_TOKENS`` 16384 for multi-page GUI output. The
   classifier gets 800 tokens on a non-reasoning model and 4000 on a reasoning
@@ -612,10 +582,9 @@ one INFO line, for example::
 
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only
-BAF's own ``predict()``, which returns no usage, is estimated from text
-length. The tracker supports per-session buckets, but no call site passes a
-session id, so only the global totals are populated. The figures are
-estimates: the provider's billing dashboard is authoritative.
+the UML-spec answer of BAF's RAG engine, which returns no usage, is estimated
+from text length. The figures are estimates: the provider's billing dashboard
+is authoritative.
 
 .. _agent-prices:
 

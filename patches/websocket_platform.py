@@ -20,7 +20,7 @@ from websockets.sync.server import ServerConnection, WebSocketServer, serve
 
 from baf.core.gui.agent_gui import AgentGUI
 from baf.core.gui.gui_serializer import gui_to_json
-from baf.library.transition.events.base_events import ReceiveMessageEvent, ReceiveFileEvent, GUIEvent
+from baf.library.transition.events.base_events import ReceiveMessageEvent
 from baf.core.message import Message, MessageType
 from baf.core.session import Session
 from baf.exceptions.exceptions import PlatformMismatchError, StreamlitDatabaseException
@@ -41,18 +41,17 @@ from baf.platforms.websocket.streamlit_ui import (
 )
 
 
-# Session-variable keys whose values must never be written to the logs.
-# The frontend sends the user's BYOK key as ``user_api_key`` via
-# USER_SET_VARIABLE; redact it (and any other obviously-sensitive key)
-# rather than logging the value in plaintext.
-_SENSITIVE_VAR_KEYS = {
-    "user_api_key", "api_key", "apikey", "secret", "password", "token", "auth",
-}
-
-# USER_SET_VARIABLE keys that arm BYOK. They stay on the socket that sent them:
+# USER_SET_VARIABLE accepts only these, ``_voice_context`` and ``__heartbeat``:
+# the rest of the session holds server-written records (open dialogs, armed
+# generations) a client must not set. A re-vendor must keep this filter.
+# The BYOK keys stay on the socket that sent them:
 # a session outlives its sockets, is shared by every tab of a browser, and is
 # written to BAF's monitoring database. Every (re)connect re-arms them.
 _BYOK_VARS = ("user_api_key", "user_api_provider", "user_api_model", "user_api_base")
+
+# Frame cap when ``platforms.websocket.max_size`` is unset: BAF's default None
+# turns off the websockets limit. Fits five 14M-character attachments plus a snapshot.
+_DEFAULT_MAX_SIZE = 96 * 2**20
 
 
 def _set_request_byok(socket_byok):
@@ -91,19 +90,19 @@ def _reset_request_byok(token) -> None:
         logger.warning(f"BYOK: could not reset per-request key: {exc}")
 
 
-def _keep_conversation_alive(tab_id) -> None:
+def _keep_conversation_alive(baf_session_id, tab_id) -> None:
     """Tell the conversation memory that this tab is still connected.
 
-    A heartbeat's ``user_id`` is the tab's payload ``sessionId``, the key its
-    conversation memory is stored under, so the reaper does not drop a
+    A heartbeat's ``user_id`` is the tab's payload ``sessionId``, which with the
+    BAF session id keys its conversation memory, so the reaper does not drop a
     conversation while its tab is open (it expires idle memories). Imported
     lazily, like ``byok`` above; best effort.
     """
     if not tab_id:
         return
     try:
-        from memory import touch_memory
-        touch_memory(tab_id)
+        from memory import conversation_key, touch_memory
+        touch_memory(conversation_key(baf_session_id, tab_id))
     except Exception as exc:  # never let it break the heartbeat
         logger.warning(f"Could not mark conversation {tab_id!r} as in use: {exc}")
 
@@ -225,6 +224,7 @@ class WebSocketPlatform(Platform):
             Args:
                 conn (ServerConnection): the user connection
             """
+            from common.session_keys import VOICE_CONTEXT  # agent module: see _set_request_byok
             session: Session = None
             socket_byok: dict[str, str] = {}
             current_time = datetime.now()
@@ -334,18 +334,8 @@ class WebSocketPlatform(Platform):
                             self._agent.receive_event(event)
                         finally:
                             _reset_request_byok(_byok_token)
-                    elif payload.action == PayloadAction.USER_FILE.value:
-                        event: ReceiveFileEvent = ReceiveFileEvent(
-                            file=File.decode(payload.message),
-                            session_id=session.id,
-                            human=True)
-                        self._agent.receive_event(event)
-                    elif payload.action == PayloadAction.AGENT_REPLY_STR.value:
-                        event: ReceiveMessageEvent = ReceiveMessageEvent.create_event_from(
-                            message=payload.message,
-                            session=session,
-                            human=False)
-                        self._agent.receive_event(event)
+                    # The editor sends no user_file, agent_reply_str or user_gui_event,
+                    # and any client could start a turn with them: they are ignored.
                     elif payload.action == PayloadAction.RESET.value:
                         self._agent.reset(session.id)
                     elif payload.action == PayloadAction.USER_SET_VARIABLE.value:
@@ -358,7 +348,7 @@ class WebSocketPlatform(Platform):
                         # the client currently holds -- even after reconnects. Then
                         # skip without setting a variable or spamming the logs.
                         if '__heartbeat' in payload.message:
-                            _keep_conversation_alive(tab_id)
+                            _keep_conversation_alive(session.id, tab_id)
                             if self._claim_slot(str(session_key), conn, tab_id, sender=False):
                                 # A heartbeat proves this socket is live -> flush any
                                 # replies buffered while the slot was stale/absent.
@@ -367,30 +357,15 @@ class WebSocketPlatform(Platform):
                         for key, value in payload.message.items():
                             if key in _BYOK_VARS:
                                 socket_byok[key] = value
+                            elif key == VOICE_CONTEXT and isinstance(value, dict):
+                                # It has no sessionId; the tab id is that conversation's id,
+                                # so the spoken turn joins the typed conversation.
+                                session.set(key, {"sessionId": tab_id, **value} if tab_id else value)
                             else:
-                                session.set(key, value)
-                            # Never log sensitive values (e.g. the user's BYOK
-                            # API key arrives here as ``user_api_key``).
-                            safe_value = (
-                                "(redacted)"
-                                if str(key).lower() in _SENSITIVE_VAR_KEYS
-                                else value
-                            )
-                            logger.info(f"Session variable {key} set to {safe_value}.")
-                    elif payload.action == PayloadAction.USER_GUI_EVENT.value:
-                        event_data = payload.message
-                        if isinstance(event_data, str):
-                            try:
-                                event_data = json.loads(event_data)
-                            except Exception:
-                                event_data = {'raw': event_data}
-                        if not isinstance(event_data, dict):
-                            event_data = {}
-                        event: GUIEvent = GUIEvent(
-                            event_data=event_data,
-                            session_id=session.id,
-                            message_id=event_data.get('messageId'))
-                        self._agent.receive_event(event)
+                                logger.warning(f"Ignored session variable {key!r} from the client.")
+                                continue
+                            # The value is a key or the user's whole project: log its size only.
+                            logger.info(f"Session variable {key} set ({len(str(value))} chars).")
             except ConnectionClosedError:
                 logger.info('Client connection closed unexpectedly')
             except Exception as e:
@@ -417,7 +392,7 @@ class WebSocketPlatform(Platform):
             handler=self._message_handler,
             host=self._host,
             port=self._port,
-            max_size=self._agent.get_property(websocket.WEBSOCKET_MAX_SIZE),
+            max_size=self._agent.get_property(websocket.WEBSOCKET_MAX_SIZE) or _DEFAULT_MAX_SIZE,
             origins=origins,
         )
 
@@ -505,7 +480,16 @@ class WebSocketPlatform(Platform):
             self._use_ui = False
         logger.info(f'{self._agent.name}\'s WebSocketPlatform starting at ws://{self._host}:{self._port}')
         self.running = True
-        self._websocket_server.serve_forever()
+        # serve_forever returns on any OSError from accept() (EMFILE, ECONNABORTED)
+        # and leaves the socket open, so serve again until stop().
+        while self.running:
+            try:
+                self._websocket_server.serve_forever()
+            except Exception as exc:  # its selector (EMFILE) or a handler thread start can fail
+                logger.error(f"WebSocket server error: {exc}")
+            if self.running:
+                logger.error("WebSocket server stopped accepting connections; serving again in 1 s")
+                time.sleep(1)
 
     def stop(self):
         self.running = False
@@ -575,6 +559,13 @@ class WebSocketPlatform(Platform):
             overflow = len(queue) - self._outbox_max
             if overflow > 0:
                 del queue[0:overflow]  # drop oldest
+
+    def discard_orphan_outboxes(self, sessions) -> None:
+        """Drop the buffered replies of every session that is closed and has no
+        socket, including replies a turn produced after its session was reaped."""
+        with self._outbox_lock:
+            for session_id in [k for k in self._outbox if k not in sessions and k not in self._connections]:
+                del self._outbox[session_id]
 
     def _flush_outbox(self, session_id: str, conn: ServerConnection) -> None:
         """Redeliver buffered replies to a freshly-(re)claimed live connection.

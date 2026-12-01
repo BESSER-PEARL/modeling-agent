@@ -6,7 +6,6 @@ from protocol.types import AssistantRequest, WorkspaceContext, SUPPORTED_DIAGRAM
 from protocol.adapters import (
     safe_json_loads,
     normalize_diagram_type,
-    strip_diagram_prefix,
     parse_v2_payload,
     _unwrap_v2_envelope,
     _derive_diagram_summaries_from_snapshot,
@@ -59,32 +58,6 @@ class TestNormalizeDiagramType:
 
 
 # ---------------------------------------------------------------------------
-# strip_diagram_prefix
-# ---------------------------------------------------------------------------
-
-class TestStripDiagramPrefix:
-    def test_no_prefix(self):
-        msg, dt = strip_diagram_prefix("Create a User class")
-        assert msg == "Create a User class"
-        assert dt is None
-
-    def test_with_prefix(self):
-        msg, dt = strip_diagram_prefix("[DIAGRAM_TYPE:ObjectDiagram] Create an instance")
-        assert msg == "Create an instance"
-        assert dt == "ObjectDiagram"
-
-    def test_empty_string(self):
-        msg, dt = strip_diagram_prefix("")
-        assert msg == ""
-        assert dt is None
-
-    def test_non_string(self):
-        msg, dt = strip_diagram_prefix(None)  # type: ignore[arg-type]
-        assert msg == ""
-        assert dt is None
-
-
-# ---------------------------------------------------------------------------
 # _unwrap_v2_envelope
 # ---------------------------------------------------------------------------
 
@@ -108,6 +81,33 @@ class TestUnwrapV2Envelope:
 
     def test_handles_non_dict(self):
         assert _unwrap_v2_envelope("not a dict") == {}  # type: ignore[arg-type]
+
+    def test_pasted_json_in_an_unwrapped_payload_stays_the_message(self):
+        """BAF hands over the inner v2 dict; a pasted JSON spec with a ``context``
+        key was unwrapped again and replaced the workspace, sessionId and action."""
+        pasted = json.dumps({
+            "context": {"domain": "library"},
+            "classes": ["Book"],
+            "sessionId": "other-conv",
+            "action": "replay_last_response",
+        })
+        snapshot = {"diagrams": {"StateMachineDiagram": [{"id": "sm-1", "title": "Flow"}]}}
+        inner = {
+            "action": "user_message",
+            "protocolVersion": "2.0",
+            "clientMode": "workspace",
+            "sessionId": "tab-1",
+            "message": pasted,
+            "context": {"activeDiagramType": "StateMachineDiagram", "projectSnapshot": snapshot},
+        }
+
+        request = parse_v2_payload(inner)
+
+        assert request.message == pasted
+        assert request.session_id == "tab-1"
+        assert request.action == "user_message"
+        assert request.diagram_type == "StateMachineDiagram"
+        assert request.context.project_snapshot == snapshot
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +144,10 @@ class TestParseV2Payload:
         request = parse_v2_payload(raw)
         assert request.message == "Create a User class"
         assert request.diagram_type == "ClassDiagram"
-        assert request.is_v2
+
+    def test_message_is_trimmed(self):
+        request = parse_v2_payload(make_v2_payload("  Create a User class\n", "ClassDiagram"))
+        assert request.message == "Create a User class"
 
     def test_frontend_event_action(self):
         raw = make_v2_payload("", action="frontend_event")

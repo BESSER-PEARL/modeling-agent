@@ -1,0 +1,348 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1660" width="1400" height="1660" role="img" aria-labelledby="arch-title arch-desc">
+<title id="arch-title">BESSER Modeling Agent architecture</title>
+<desc id="arch-desc">How a message from the BESSER Web Modeling Editor becomes a reply: WebSocket platform, protocol parsing, one classifier call, the BAF state machine, the state bodies and their work (planner, execution, diagram handlers, code generation, answers, file ingestion), the reply choke point, session state, the LLM layer and the external systems.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#4A5160"/></marker></defs>
+<rect x="0" y="0" width="1400" height="1660" fill="#FBFAF8"/>
+<text x="24" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#1E2430" text-anchor="start">BESSER Modeling Agent: how a message becomes a reply</text>
+<text x="24" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="start">Every box and arrow is taken from the code on this branch. Monospace = the package or module that implements it.</text>
+<rect x="24" y="86" width="18" height="14" rx="3" fill="#EEF1F5" stroke="#5E6B7D" stroke-width="1.5"/>
+<text x="48" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Transport (BAF + patch)</text>
+<rect x="221.29999999999998" y="86" width="18" height="14" rx="3" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="245.29999999999998" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Routing &amp; control</text>
+<rect x="376.0" y="86" width="18" height="14" rx="3" fill="#E9F6F2" stroke="#21876B" stroke-width="1.5"/>
+<text x="400.0" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Work</text>
+<rect x="438.4" y="86" width="18" height="14" rx="3" fill="#FDF3E4" stroke="#C2701A" stroke-width="1.5"/>
+<text x="462.4" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Diagram handlers</text>
+<rect x="586.0" y="86" width="18" height="14" rx="3" fill="#FBEEF2" stroke="#B04268" stroke-width="1.5"/>
+<text x="610.0" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Conversation &amp; state</text>
+<rect x="762.0" y="86" width="18" height="14" rx="3" fill="#F3EEFC" stroke="#7448C4" stroke-width="1.5"/>
+<text x="786.0" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">LLM layer</text>
+<rect x="859.9" y="86" width="18" height="14" rx="3" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="883.9" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">External system</text>
+<rect x="1000.4" y="85" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="1017.4" y="98.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="1042.4" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">calls the model through llm.provider</text>
+<rect x="208" y="120" width="924" height="1370" rx="14" fill="#FFFFFF" stroke="#9AA1AC" stroke-width="1.5"/>
+<text x="224" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1E2430" text-anchor="start">Modeling agent process</text>
+<text x="408" y="144" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#5B6270" text-anchor="start">modeling_agent.py  ·  src/  ·  port 8765</text>
+<rect x="20" y="150" width="168" height="330" rx="8" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="32" y="172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4A4F57" text-anchor="start" font-style="italic">browser, other repo</text>
+<text x="32" y="191" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">BESSER Web</text>
+<text x="32" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Modeling Editor</text>
+<text x="32" y="232" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Chat panel and</text>
+<text x="32" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">diagram canvas.</text>
+<text x="32" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="32" y="286" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Sends each message</text>
+<text x="32" y="304" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">with the workspace</text>
+<text x="32" y="322" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">(all diagrams).</text>
+<text x="32" y="340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="32" y="358" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Applies inject_* and</text>
+<text x="32" y="376" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">modify_model; runs</text>
+<text x="32" y="394" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">trigger_* actions</text>
+<text x="32" y="412" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">against the backend;</text>
+<text x="32" y="430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">reports the outcome</text>
+<text x="32" y="448" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">as frontend_event.</text>
+<rect x="20" y="560" width="168" height="250" rx="8" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="32" y="582" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4A4F57" text-anchor="start" font-style="italic">other repo</text>
+<text x="32" y="601" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">BESSER backend</text>
+<text x="32" y="623" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Deterministic</text>
+<text x="32" y="641" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">generators (Django,</text>
+<text x="32" y="659" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">SQL, React, ...)</text>
+<text x="32" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="32" y="695" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Spec-Driven Agent</text>
+<text x="32" y="713" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">runs (LLM-written</text>
+<text x="32" y="731" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">code)</text>
+<text x="32" y="749" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="32" y="767" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">GitHub import / save</text>
+<text x="32" y="785" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Telemetry collector</text>
+<rect x="20" y="860" width="168" height="74" rx="8" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="32" y="882" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">GitHub</text>
+<text x="32" y="904" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">repos of a project</text>
+<path d="M 104 480 L 104 556" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="112" y="523" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">trigger_*</text>
+<path d="M 104 810 L 104 856" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="112" y="838" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">import / save</text>
+<rect x="300" y="160" width="280" height="130" rx="8" fill="#EEF1F5" stroke="#5E6B7D" stroke-width="1.5"/>
+<text x="312" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">WebSocket platform (patched)</text>
+<text x="312" y="201" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#3F4A59" text-anchor="start">patches/websocket_platform.py</text>
+<text x="312" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Session per user_id; reply slot per tab</text>
+<text x="312" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Outbox re-sends a dropped reply</text>
+<text x="312" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Keeps the BYOK key per socket</text>
+<text x="312" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Voice: Whisper speech-to-text</text>
+<rect x="628" y="160" width="264" height="130" rx="8" fill="#EEF1F5" stroke="#5E6B7D" stroke-width="1.5"/>
+<text x="640" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">BAF Agent</text>
+<text x="640" y="201" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#3F4A59" text-anchor="start">baf (4.5.3)</text>
+<text x="640" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">One event loop per session</text>
+<text x="640" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">On each event: transitions,</text>
+<text x="640" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">then the state body</text>
+<text x="640" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Session variables hold the state</text>
+<path d="M 300 196 L 192 196" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="246" y="188" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">reply JSON</text>
+<path d="M 192 240 L 296 240" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="246" y="232" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">v2 envelope</text>
+<path d="M 580 225 L 624 225" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="602" y="217" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">event</text>
+<rect x="300" y="340" width="180" height="140" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="312" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Protocol parsing</text>
+<text x="312" y="381" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">protocol.adapters</text>
+<text x="312" y="402" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Wire envelope to</text>
+<text x="312" y="420" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">AssistantRequest</text>
+<text x="312" y="438" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">(message, workspace,</text>
+<text x="312" y="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">files, history)</text>
+<rect x="536" y="340" width="356" height="140" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="548" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Unified classifier</text>
+<rect x="848" y="453" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="865" y="466.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="548" y="381" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">routing.unified_classifier</text>
+<text x="548" y="402" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">One structured-output call per message,</text>
+<text x="548" y="420" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">cached per event; reads last 6 turns</text>
+<text x="548" y="438" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">and the open dialog.</text>
+<text x="548" y="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">routing.guards: rules with no LLM call</text>
+<path d="M 480 410 L 532 410" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="506" y="402" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">request</text>
+<path d="M 760 290 L 760 336" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="768" y="318" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">priority-0 transition hook</text>
+<rect x="300" y="540" width="368" height="200" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="312" y="562" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">BAF state machine: 11 states</text>
+<text x="312" y="581" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">app.state_bodies.register_all</text>
+<rect x="312" y="604" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="366.0" y="620.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">greetings</text>
+<rect x="428" y="604" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="482.0" y="620.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">create system</text>
+<rect x="544" y="604" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="598.0" y="620.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">modify model</text>
+<rect x="312" y="636" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="366.0" y="652.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">modeling help</text>
+<rect x="428" y="636" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="482.0" y="652.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">describe model</text>
+<rect x="544" y="636" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="598.0" y="652.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">UML spec (RAG)</text>
+<rect x="312" y="668" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="366.0" y="684.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">generation</text>
+<rect x="428" y="668" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="482.0" y="684.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">trace question</text>
+<rect x="544" y="668" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="598.0" y="684.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">decline</text>
+<rect x="312" y="700" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="366.0" y="716.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">out of scope</text>
+<rect x="428" y="700" width="108" height="24" rx="12" fill="#FFFFFF" stroke="#4C57C9" stroke-width="1"/>
+<text x="482.0" y="716.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">meta question</text>
+<path d="M 620 480 L 620 536" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="628" y="514" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">verdict (intent, route, targets, ...)</text>
+<rect x="712" y="540" width="180" height="200" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="724" y="562" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">State-body preamble</text>
+<text x="724" y="581" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">_common_preamble</text>
+<text x="724" y="602" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Replay a dropped reply</text>
+<text x="724" y="620" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Resume an open dialog</text>
+<text x="724" y="638" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">File attached: ingest</text>
+<text x="724" y="656" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Record turn in memory</text>
+<text x="724" y="674" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Ask when the verdict</text>
+<text x="724" y="692" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">says it is unclear</text>
+<path d="M 668 640 L 708 640" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="690" y="628" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">body</text>
+<rect x="930" y="160" width="192" height="160" rx="8" fill="#FBEEF2" stroke="#B04268" stroke-width="1.5"/>
+<text x="942" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Conversation memory</text>
+<rect x="1078" y="293" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="1095" y="306.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="942" y="201" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="start">memory</text>
+<text x="942" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">20 messages verbatim,</text>
+<text x="942" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">older ones summarized</text>
+<text x="942" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Key: BAF session +</text>
+<text x="942" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">editor tab sessionId</text>
+<text x="942" y="294" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Read by the classifier</text>
+<rect x="930" y="340" width="192" height="150" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="942" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Open dialogs</text>
+<text x="942" y="381" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">app.confirmation</text>
+<text x="942" y="399" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">common.pending_dialogs</text>
+<text x="942" y="420" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">replace / keep, GUI mode,</text>
+<text x="942" y="438" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Spec-Driven go-ahead,</text>
+<text x="942" y="456" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">generator settings;</text>
+<text x="942" y="474" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">resumes the stashed step</text>
+<rect x="930" y="540" width="192" height="200" rx="8" fill="#E9F6F2" stroke="#21876B" stroke-width="1.5"/>
+<text x="942" y="562" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">File ingestion</text>
+<rect x="1078" y="713" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="1095" y="726.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="942" y="581" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="start">ingestion</text>
+<text x="942" y="602" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">PlantUML, XMI, knowledge</text>
+<text x="942" y="620" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">graph, image, PDF</text>
+<text x="942" y="638" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">to a diagram spec</text>
+<text x="942" y="656" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">(vision tier for images)</text>
+<text x="942" y="674" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="942" y="692" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">A UI mockup becomes a</text>
+<text x="942" y="710" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">GUI build</text>
+<path d="M 862 540 L 862 506 L 911 506 L 911 410 L 926 410" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="864" y="500" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">resume</text>
+<path d="M 892 700 L 926 700" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 802 740 L 802 778" fill="none" stroke="#4A5160" stroke-width="1.6"/>
+<path d="M 393 778 L 802 778" fill="none" stroke="#4A5160" stroke-width="1.6"/>
+<text x="598" y="770" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">request + verdict, to the state's work</text>
+<path d="M 393 778 L 393 806" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 596 778 L 596 806" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 802 778 L 802 806" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="300" y="810" width="186" height="132" rx="8" fill="#E9F6F2" stroke="#21876B" stroke-width="1.5"/>
+<text x="312" y="832" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#17664F" text-anchor="start" font-style="italic">create, modify</text>
+<text x="312" y="851" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Request planner</text>
+<text x="312" y="870" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="start">orchestrator</text>
+<text x="312" y="891" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Verdict to ordered</text>
+<text x="312" y="909" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">operations; adds missing</text>
+<text x="312" y="927" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">prerequisite diagrams</text>
+<rect x="503" y="810" width="186" height="254" rx="8" fill="#E9F6F2" stroke="#21876B" stroke-width="1.5"/>
+<text x="515" y="832" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#17664F" text-anchor="start" font-style="italic">generation</text>
+<text x="515" y="851" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Code generation</text>
+<text x="515" y="870" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="start">codegen</text>
+<text x="515" y="891" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Deterministic: collect</text>
+<text x="515" y="909" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">settings, then</text>
+<text x="515" y="927" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">trigger_generator</text>
+<text x="515" y="945" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="515" y="963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Spec-Driven Agent: asks</text>
+<text x="515" y="981" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">for a go-ahead, then</text>
+<text x="515" y="999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">trigger_smart_generator</text>
+<text x="515" y="1017" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="515" y="1035" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Export, deploy, GitHub:</text>
+<text x="515" y="1053" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">trigger_* for the editor</text>
+<rect x="706" y="810" width="186" height="254" rx="8" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.5"/>
+<text x="718" y="832" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start" font-style="italic">help, describe, trace, ...</text>
+<text x="718" y="851" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Answers</text>
+<rect x="848" y="1037" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="865" y="1050.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="718" y="870" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="start">app.state_bodies</text>
+<text x="718" y="891" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Help, describe, trace:</text>
+<text x="718" y="909" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">streamed LLM answer</text>
+<text x="718" y="927" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="718" y="945" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">UML spec: BAF RAG,</text>
+<text x="718" y="963" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Chroma over the</text>
+<text x="718" y="981" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">uml_specs/ PDF</text>
+<text x="718" y="999" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start"></text>
+<text x="718" y="1017" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Decline, out of scope,</text>
+<text x="718" y="1035" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">meta: fixed copy</text>
+<rect x="300" y="980" width="186" height="120" rx="8" fill="#E9F6F2" stroke="#21876B" stroke-width="1.5"/>
+<text x="312" y="1002" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Execution engine</text>
+<text x="312" y="1021" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="start">execution</text>
+<text x="312" y="1042" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">planning asks for the plan,</text>
+<text x="312" y="1060" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">runs each operation (in</text>
+<text x="312" y="1078" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">parallel groups); progress</text>
+<path d="M 393 942 L 393 976" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="401" y="964" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">plan</text>
+<rect x="300" y="1150" width="186" height="200" rx="8" fill="#FDF3E4" stroke="#C2701A" stroke-width="1.5"/>
+<text x="312" y="1172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Diagram handlers</text>
+<rect x="442" y="1323" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="459" y="1336.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="312" y="1191" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8E4F0E" text-anchor="start">diagram_handlers</text>
+<text x="312" y="1212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">registry.factory:</text>
+<text x="312" y="1230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">a handler per type (10)</text>
+<text x="312" y="1248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">core.base_handler:</text>
+<text x="312" y="1266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">structured output</text>
+<text x="312" y="1284" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">core.layout_engine:</text>
+<text x="312" y="1302" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">places the elements</text>
+<text x="312" y="1320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">prompts.*, schemas.*</text>
+<path d="M 393 1100 L 393 1146" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="401" y="1128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">operation</text>
+<rect x="300" y="1380" width="592" height="76" rx="8" fill="#FBEEF2" stroke="#B04268" stroke-width="1.5"/>
+<text x="312" y="1402" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Reply choke point</text>
+<rect x="848" y="1429" width="34" height="18" rx="9" fill="#7448C4"/>
+<text x="865" y="1442.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">LLM</text>
+<text x="470" y="1402" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="start">conversation.session_helpers</text>
+<text x="312" y="1424" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Translates templated text to the user's language; stamps turnId, replySeq, llmUsage;</text>
+<text x="312" y="1442" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">adds next-step actions; records the reply in memory; hands it to session.reply</text>
+<path d="M 393 1350 L 393 1376" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="401" y="1368" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">inject_* / modify_model</text>
+<path d="M 596 1064 L 596 1376" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="604" y="1214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">trigger_* payload</text>
+<path d="M 802 1064 L 802 1376" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="810" y="1214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">text / stream</text>
+<path d="M 930 720 L 911 720 L 911 1418 L 896 1418" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="905" y="1300" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="end">diagram spec</text>
+<path d="M 300 1418 L 258 1418 L 258 270 L 296 270" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="274" y="840" transform="rotate(-90 274 840)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="middle">session.reply, then _send (or the outbox)</text>
+<rect x="930" y="790" width="192" height="300" rx="8" fill="#F3EEFC" stroke="#7448C4" stroke-width="1.5"/>
+<text x="942" y="812" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">LLM layer</text>
+<text x="942" y="831" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#56339A" text-anchor="start">llm</text>
+<text x="942" y="852" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">provider.LLMProvider:</text>
+<text x="942" y="870" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">complete, parse, stream,</text>
+<text x="942" y="888" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">vision</text>
+<text x="942" y="906" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">byok: the user's key for</text>
+<text x="942" y="924" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">this request (context var)</text>
+<text x="942" y="942" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">retry: backoff on the</text>
+<text x="942" y="960" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">shared client</text>
+<text x="942" y="978" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">model_config: tiers for</text>
+<text x="942" y="996" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">classifier, generation,</text>
+<text x="942" y="1014" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">reasoning, vision</text>
+<text x="942" y="1032" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">tracking: tokens and cost</text>
+<text x="942" y="1050" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">model_catalog: gateways,</text>
+<text x="942" y="1068" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">prices</text>
+<rect x="930" y="1130" width="192" height="120" rx="8" fill="#FBEEF2" stroke="#B04268" stroke-width="1.5"/>
+<text x="942" y="1152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">Session store</text>
+<text x="942" y="1171" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="start">common.session_store</text>
+<text x="942" y="1192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Reaper every 10 min:</text>
+<text x="942" y="1210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">closes dropped sessions,</text>
+<text x="942" y="1228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">expires idle stores</text>
+<rect x="1194" y="790" width="186" height="160" rx="8" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1206" y="812" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4A4F57" text-anchor="start" font-style="italic">server key</text>
+<text x="1206" y="831" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">OpenAI API</text>
+<text x="1206" y="853" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Shared key; the model</text>
+<text x="1206" y="871" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">per call comes from</text>
+<text x="1206" y="889" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">model_config tiers</text>
+<text x="1206" y="907" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">BAF calls it too: RAG</text>
+<text x="1206" y="925" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">answer, embeddings, STT</text>
+<rect x="1194" y="990" width="186" height="152" rx="8" fill="#FFFFFF" stroke="#6F747C" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1206" y="1012" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4A4F57" text-anchor="start" font-style="italic">bring your own key</text>
+<text x="1206" y="1031" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#1E2430" text-anchor="start">User's provider</text>
+<text x="1206" y="1053" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">OpenAI, Anthropic,</text>
+<text x="1206" y="1071" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Mistral, Nebius, or a</text>
+<text x="1206" y="1089" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">catalog gateway</text>
+<text x="1206" y="1107" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Used only for requests</text>
+<text x="1206" y="1125" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">that carry a key</text>
+<path d="M 1122 870 L 1190 870" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1137" y="862" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">server</text>
+<path d="M 1122 1066 L 1190 1066" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1136" y="1058" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">user key</text>
+<path d="M 330 1456 L 330 1476 L 236 1476 L 236 700 L 192 700" fill="none" stroke="#4A5160" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="340" y="1478" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#5B6270" text-anchor="start">opt-in study telemetry (conversation.telemetry)</text>
+<text x="24" y="1522" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1E2430" text-anchor="start">Import layers enforced by lint-imports (pyproject.toml): a package imports only packages further right; one level may hold two packages that do not import each other.</text>
+<rect x="24" y="1538" width="43.7" height="26" rx="6" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.3"/>
+<text x="45.85" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">app</text>
+<text x="81.7" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="95.7" y="1538" width="91.10000000000001" height="26" rx="6" fill="#E9F6F2" stroke="#21876B" stroke-width="1.3"/>
+<text x="141.25" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="middle">ingestion</text>
+<text x="200.8" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="214.8" y="1538" width="91.10000000000001" height="26" rx="6" fill="#E9F6F2" stroke="#21876B" stroke-width="1.3"/>
+<text x="260.35" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="middle">execution</text>
+<text x="319.90000000000003" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="333.90000000000003" y="1538" width="75.30000000000001" height="26" rx="6" fill="#E9F6F2" stroke="#21876B" stroke-width="1.3"/>
+<text x="371.55000000000007" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="middle">codegen</text>
+<text x="418.20000000000005" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">|</text>
+<rect x="427.20000000000005" y="1538" width="114.80000000000001" height="26" rx="6" fill="#E9F6F2" stroke="#21876B" stroke-width="1.3"/>
+<text x="484.6" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#17664F" text-anchor="middle">orchestrator</text>
+<text x="556.0" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="570.0" y="1538" width="114.80000000000001" height="26" rx="6" fill="#FBEEF2" stroke="#B04268" stroke-width="1.3"/>
+<text x="627.4" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="middle">conversation</text>
+<text x="698.8" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="712.8" y="1538" width="75.30000000000001" height="26" rx="6" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.3"/>
+<text x="750.4499999999999" y="1556" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">routing</text>
+<text x="802.0999999999999" y="1556" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="24" y="1574" width="67.4" height="26" rx="6" fill="#FBEEF2" stroke="#B04268" stroke-width="1.3"/>
+<text x="57.7" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="middle">memory</text>
+<text x="100.4" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">|</text>
+<rect x="109.4" y="1574" width="146.4" height="26" rx="6" fill="#FDF3E4" stroke="#C2701A" stroke-width="1.3"/>
+<text x="182.60000000000002" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8E4F0E" text-anchor="middle">diagram_handlers</text>
+<text x="269.8" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="283.8" y="1574" width="75.30000000000001" height="26" rx="6" fill="#FDF3E4" stroke="#C2701A" stroke-width="1.3"/>
+<text x="321.45000000000005" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8E4F0E" text-anchor="middle">prompts</text>
+<text x="373.1" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="387.1" y="1574" width="43.7" height="26" rx="6" fill="#F3EEFC" stroke="#7448C4" stroke-width="1.3"/>
+<text x="408.95000000000005" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#56339A" text-anchor="middle">llm</text>
+<text x="444.8" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="458.8" y="1574" width="91.10000000000001" height="26" rx="6" fill="#F1F1EF" stroke="#8A8A84" stroke-width="1.3"/>
+<text x="504.35" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#5C5C57" text-anchor="middle">utilities</text>
+<text x="563.9" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="577.9" y="1574" width="83.2" height="26" rx="6" fill="#EEF0FC" stroke="#4C57C9" stroke-width="1.3"/>
+<text x="619.5" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#343DA0" text-anchor="middle">protocol</text>
+<text x="675.1" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">▸</text>
+<rect x="689.1" y="1574" width="67.4" height="26" rx="6" fill="#FBEEF2" stroke="#B04268" stroke-width="1.3"/>
+<text x="722.8000000000001" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8A2F50" text-anchor="middle">common</text>
+<text x="765.5" y="1592" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#5B6270" text-anchor="middle">|</text>
+<rect x="774.5" y="1574" width="75.30000000000001" height="26" rx="6" fill="#FDF3E4" stroke="#C2701A" stroke-width="1.3"/>
+<text x="812.15" y="1592" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#8E4F0E" text-anchor="middle">schemas</text>
+<text x="24" y="1618" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">Also enforced: only llm imports the openai / anthropic SDKs. One allowed exception: codegen.generation_handler imports execution</text>
+<text x="24" y="1636" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">(a confirmed generation re-runs the planned operations). utilities holds shared helpers and is not drawn above.</text>
+</svg>

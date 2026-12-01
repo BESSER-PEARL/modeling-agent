@@ -232,8 +232,7 @@ Returned when a full diagram is generated (e.g., complete class model).
 
 Each diagram type has its own ``systemSpec`` shape — ``SystemClassSpec``,
 ``SystemStateMachineSpec``, ``SystemObjectSpec``, ``SystemAgentSpec``,
-``SystemGUISpec``, ``SystemQuantumCircuitSpec``, ``SystemBPMNSpec``,
-``SystemUserProfileSpec``. See `Structured Output Schemas (Pydantic)`_.
+``SystemQuantumCircuitSpec``, ``SystemBPMNSpec``, ``SystemUserProfileSpec``. See `Structured Output Schemas (Pydantic)`_.
 
 modify_model
 ~~~~~~~~~~~~
@@ -851,8 +850,6 @@ StateMachine Schemas
 
    * - Schema
      - Purpose
-   * - ``SingleStateSpec``
-     - One state (``stateName`` max 30 chars)
    * - ``SystemStateMachineSpec``
      - Complete state machine (states + transitions + codeBlocks)
    * - ``StateMachineModification``
@@ -915,9 +912,6 @@ AgentDiagram Schemas
    * - ``AgentLLMSpec``, ``AgentRagSpec``, ``AgentToolSpec``,
        ``AgentSkillSpec``, ``AgentWorkspaceSpec``, ``AgentGUISpec``
      - Component specs (fields listed in :doc:`diagram_handlers`)
-   * - ``AgentSingleElementSpec``
-     - One element: ``type`` is ``state``, ``intent``, or ``initial``, with the
-       matching state / intent fields
    * - ``AgentTransitionSpec``
      - ``source``, ``target``, ``condition``
        (``Literal["when_intent_matched", "when_no_intent_matched", "auto"]``),
@@ -954,12 +948,11 @@ GUINoCode & QuantumCircuit Schemas
 **Location:** ``src/schemas/gui_diagram.py``, ``src/schemas/quantum_circuit.py``
 
 Quantum circuits define ``SystemQuantumCircuitSpec`` over
-``QuantumOperationSpec`` entries, with ``SingleQuantumGateSpec`` for a single
-gate and ``QuantumModificationSpec`` for edits.
+``QuantumOperationSpec`` entries, with ``QuantumModificationSpec`` for edits.
 
 The GUI schemas come in two families:
 
-- **Typed builders** — ``SystemGUISpec`` / ``GUIPageSpec`` / ``GUISectionSpec``
+- **Typed builders** — ``GUISectionSpec`` (the section of a GUI edit)
   with ``GUIBindSpec`` describing a data-bound widget (kind, source class,
   columns, rows, sample data), plus ``GUIStatItem``, ``GUITableRow`` and
   ``GUISampleDataPoint``.
@@ -1055,15 +1048,6 @@ Supported Type Constants
        "QuantumCircuitDiagram",
        "BPMN",
        "UserDiagram",
-   }
-
-   # src/routing/generation_signals.py — keys only; each maps to a
-   # keyword list. "export", "deploy" and "github" are actions, not
-   # generators ("github" has no keywords: ``is_github_save_request``).
-   GENERATOR_KEYWORDS.keys() == {
-       "django", "web_app", "backend", "sqlalchemy", "sql", "python",
-       "java", "pydantic", "jsonschema", "smartdata", "agent", "qiskit",
-       "github", "rest_api", "rdf", "export", "deploy",
    }
 
    # Required config fields, asked for before trigger_generator is emitted.
