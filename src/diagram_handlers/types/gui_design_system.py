@@ -506,6 +506,12 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-right": sp["md"],
     }))
 
+    # Stacked in the page column, sections sit closer than full-width bands.
+    rules.append(_raw_rule(".assistant-main > .ds-section", {
+        "padding-top": sp["lg"],
+        "padding-bottom": sp["lg"],
+    }))
+
     # --- Navigation ------------------------------------------------------
     rules.append(_class_rule("ds-nav", {
         "display": "flex",

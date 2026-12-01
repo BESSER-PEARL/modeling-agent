@@ -51,3 +51,11 @@ def test_two_metric_cards_use_the_two_column_grid():
         _metric("Books", aggregation="count"), _metric("Copies", aggregation="sum", valueField="copies"),
     ]}])
     assert _main_sections(model)[0]["components"][0]["attributes"]["class"] == "ds-grid-2"
+
+
+def test_sections_stacked_in_the_page_column_sit_close():
+    """Each ds-section carries band spacing above and below (4rem on the
+    default theme): two cards in the column stood 8rem apart."""
+    tokens = theme_tokens("default")
+    rule = next(r for r in stylesheet_rules("default") if r.get("selectorsAdd") == ".assistant-main > .ds-section")
+    assert rule["style"] == {"padding-top": tokens["spacing"]["lg"], "padding-bottom": tokens["spacing"]["lg"]}
