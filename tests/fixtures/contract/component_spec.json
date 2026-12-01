@@ -15,13 +15,14 @@
     {"id": "summarize", "name": "Summarize", "owner": "capabilities", "stereotype": "skill"}
   ],
   "dependencies": [
-    {"source": "planner", "target": "retriever", "stereotype": "delegates"},
+    {"source": "planner", "target": "retriever", "stereotype": "supervises"},
     {"source": "planner", "target": "writer", "stereotype": "supervises"},
-    {"source": "writer", "target": "retriever", "stereotype": "collaborates"},
-    {"source": "planner", "target": "writer", "stereotype": "revises"},
-    {"source": "writer", "target": "summarize", "stereotype": "has"},
+    {"source": "writer", "target": "planner", "stereotype": "submits"},
+    {"source": "writer", "target": "retriever", "stereotype": "collaborates", "collaborationDirection": "reciprocal"},
+    {"source": "writer", "target": "summarize", "stereotype": "knows"},
     {"source": "writer", "target": "llm", "stereotype": "uses"},
-    {"source": "retriever", "target": "search", "stereotype": "granted"},
-    {"source": "kb", "target": "store", "stereotype": "implements"}
+    {"source": "retriever", "target": "search", "stereotype": "uses"},
+    {"source": "retriever", "target": "kb", "stereotype": "uses"},
+    {"source": "kb", "target": "store", "stereotype": null}
   ]
 }
