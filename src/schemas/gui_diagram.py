@@ -394,6 +394,7 @@ class GUIModificationSpec(BaseModel):
         "recolor_section",
         "recolor_page",
         "reorder_section",
+        "copy_section",
     ] = Field(
         default="append_section",
         description=(
@@ -403,7 +404,9 @@ class GUIModificationSpec(BaseModel):
             "up/down, append_section/remove_section to add or delete a section, "
             "edit_section to REWRITE an existing section's content in place "
             "(target via sectionTitle, replacement in 'section'), "
-            "add_page/remove_page to add or delete a page."
+            "add_page/remove_page to add or delete a page, copy_section to "
+            "copy an EXISTING section, navigation bar or footer from pageName "
+            "to other pages (target via sectionTitle and targetPages)."
         ),
     )
     pageName: str = Field(
@@ -420,8 +423,16 @@ class GUIModificationSpec(BaseModel):
         description=(
             "Current title/heading or type of the target section to find "
             "(used with rename_section, recolor_section, remove_section, "
-            "reorder_section). May be a heading like 'Recent edits' or a type "
-            "like 'hero'/'table'."
+            "reorder_section, copy_section). May be a heading like 'Recent "
+            "edits' or a type like 'hero'/'table'; 'nav' is the page's "
+            "navigation bar / menu and 'footer' its footer."
+        ),
+    )
+    targetPages: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Pages to copy the section to (used with 'copy_section'). "
+            "Omit it to copy to every other page."
         ),
     )
     newSectionTitle: Optional[str] = Field(
