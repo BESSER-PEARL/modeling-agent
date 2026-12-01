@@ -242,3 +242,27 @@ def test_primary_button_keeps_its_background_on_hover():
         assert hover.get("background-color") != "transparent"
         assert hover["background"] == base["background"]
         assert hover["border-color"] == base["border-color"]
+
+
+def test_overridden_colours_reach_the_gradient_hero_and_shadow():
+    # A teal look on the startup preset kept violet-to-pink primary buttons, a
+    # violet hero and a violet shadow: only the palette keys were replaced.
+    import json
+
+    from diagram_handlers.types.gui_design_system import (
+        merge_theme_overrides, stylesheet_rules_from_tokens,
+    )
+
+    tokens = merge_theme_overrides("startup", {"primary": "#0f766e", "accent": "#14b8a6"})
+    sheet = json.dumps(stylesheet_rules_from_tokens(tokens))
+    for preset_colour in ("#6d28d9", "#ec4899", "109, 40, 217"):
+        assert preset_colour not in sheet
+    assert tokens["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #14b8a6 100%)"
+    assert tokens["hero_text"] == "#ffffff"
+    # An explicit hero wins, and a look that keeps the brand colours keeps the preset.
+    kept = merge_theme_overrides("startup", {"primary": "#0f766e", "heroBackground": "#111827"})
+    assert kept["hero_bg"] == "#111827"
+    dark = merge_theme_overrides("startup", {"background": "#0b1020", "text": "#f8fafc"})
+    assert dark["gradient"] == theme_tokens("startup")["gradient"]
+    # A pale primary gets dark hero text.
+    assert merge_theme_overrides("default", {"primary": "#fde68a"})["hero_text"] == "#0f172a"
