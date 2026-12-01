@@ -9,32 +9,50 @@ System Overview
 
 The BESSER Modeling Agent is a WebSocket-based conversational AI system built on
 the `BESSER Agentic Framework <https://besser-agentic-framework.readthedocs.io/latest/>`_. It
-connects the `BESSER Web Modeling Editor <https://editor.besser-pearl.org>`_ (a
-React/TypeScript SPA) with OpenAI models, routed per call site through the
-model tier table in ``src/llm/model_config.py``. Code generation is powered by
-`BESSER generators <https://besser.readthedocs.io/en/latest/generators.html>`_
-(Django, Python, Java, SQL, SQLAlchemy, and more).
+serves the `BESSER Web Modeling Editor <https://editor.besser-pearl.org>`_ (a
+React/TypeScript SPA). Calls on the shared server key go to OpenAI, with the
+model chosen per call site from the tier table in ``src/llm/model_config.py``;
+a user who supplies their own key is served by OpenAI, Anthropic, Mistral,
+Nebius or a gateway of the deployment's model catalog instead (``src/llm/byok.py``).
+The agent does not run code generators itself: it replies with a
+``trigger_generator`` or ``trigger_smart_generator`` action, and the editor runs
+the `BESSER generators <https://besser.readthedocs.io/en/latest/generators.html>`_
+or the Spec-Driven Agent on the BESSER backend and reports the outcome back as a
+``frontend_event``.
 
-.. mermaid::
+.. figure:: _static/architecture.svg
+   :alt: Architecture of the BESSER Modeling Agent. The Web Modeling Editor sends a v2
+         envelope over the WebSocket to the patched BAF WebSocket platform, which raises
+         an event in the BAF agent. A priority-0 transition hook parses the envelope into
+         an AssistantRequest (protocol.adapters) and makes one structured-output call to
+         the unified classifier (routing.unified_classifier). Its verdict picks one of the
+         11 BAF states. Every state body first runs a preamble that replays dropped
+         replies, resumes open dialogs (app.confirmation, common.pending_dialogs), hands
+         attachments to file ingestion and records the turn in conversation memory. Create
+         and modify go to the request planner (orchestrator), the execution engine and the
+         diagram handlers (registry, per-type handlers, layout engine); generation goes to
+         codegen, which emits trigger actions for the editor; help, describe, trace and UML
+         questions are answered by streamed LLM replies or the BAF RAG over the UML
+         specification. All replies pass through conversation.session_helpers back to the
+         platform. LLM calls go through the llm layer to OpenAI on the server key or to the
+         user's own provider. A strip at the bottom lists the import layers that
+         lint-imports enforces.
+   :width: 100%
+   :target: _static/architecture.svg
 
-   graph TD
-       FE["BESSER Web Modeling Editor<br/>(React/TypeScript SPA)"]
-       FE -->|"WebSocket (JSON v2 protocol)"| PA
+   The modeling agent, from an editor message to the reply. Click the figure to
+   open it at full size.
 
-       subgraph AGENT["MODELING AGENT"]
-           PA["Protocol Adapters"] --> UC["Unified Classifier<br/>(1 LLM call / message)"]
-           UC --> SM["State Machine<br/>(10 states)"]
-           SM --> EE["Execution Engine<br/>(plan + dispatch)"]
-           EE --> ORCH["Orchestrator<br/>(verdict → operations)"]
-           ORCH --> DH["Diagram Handlers"]
-           DH --> LE["Layout Engine"]
-           EE --> FC["File Conversion"]
-           EE --> GH["Generation Handler"]
-       end
-
-       DH --> LLM["OpenAI models<br/>(per-tier: classifier / generation / vision)"]
-       SM --> RAG["ChromaDB<br/>(RAG store)"]
-       RAG --> UML["UML Specs<br/>(PDF source)"]
+**How to read it.** Follow the arrows from the editor at the top left: the
+platform turns the frame into a BAF event, the classifier makes the turn's one
+routing call, its verdict picks a state, and the state's work (below the
+"request + verdict" bus) produces the payload that the reply choke point sends
+back. Colours mark layers; dashed boxes are systems outside this repository. The
+``LLM`` badge marks a box that calls a model through ``llm.provider``; the BAF
+agent also calls OpenAI directly for the UML RAG answer, its embeddings and
+speech-to-text. The strip at the bottom is the package order that
+``lint-imports`` enforces (contracts in ``pyproject.toml``): a package imports
+only the packages to its right.
 
 Technology Stack
 ----------------
