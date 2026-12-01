@@ -1,13 +1,15 @@
 {
   "_source": {
     "repository": "BESSER-PEARL/BESSER-WEB-MODELING-EDITOR",
-    "commit": "749a1495",
+    "commit": "267b4b59",
     "files": [
       "packages/editor/src/main/packages/bpmn/common/types.ts",
       "packages/editor/src/main/packages/bpmn/bpmn-task/bpmn-task.ts",
       "packages/editor/src/main/packages/bpmn/bpmn-gateway/bpmn-gateway.ts",
       "packages/editor/src/main/packages/bpmn/bpmn-swimlane/bpmn-swimlane.ts",
       "packages/editor/src/main/packages/common/agentic/agentic-tokens.ts",
+      "packages/editor/src/main/packages/uml-component-diagram/component-tokens.ts",
+      "packages/editor/src/main/typings.ts",
       "packages/webapp/src/main/features/assistant/services/converters/BPMNDiagramConverter.ts",
       "packages/webapp/src/main/features/assistant/services/converters/ComponentDiagramConverter.ts",
       "packages/webapp/src/main/features/assistant/services/converters/DeploymentDiagramConverter.ts"
@@ -32,10 +34,11 @@
   "component": {
     "AGENT_CATEGORY_TOKENS": ["solution", "supervision"],
     "CAPABILITY_TOKENS": ["skill", "tool", "llm", "db", "rag"],
-    "AGENTIC_EDGE_KIND_TOKENS": ["delegates", "supervises", "revises", "collaborates", "has", "uses", "granted", "implements"],
+    "AGENTIC_EDGE_KIND_TOKENS": ["knows", "uses", "supervises", "submits", "collaborates"],
+    "CollaborationDirection": ["directed", "reciprocal"],
     "specKeys": ["systemName", "subsystems", "components", "dependencies"],
     "componentFields": ["id", "name", "owner", "stereotype"],
-    "dependencyFields": ["source", "target", "stereotype"]
+    "dependencyFields": ["source", "target", "stereotype", "collaborationDirection"]
   },
   "deployment": {
     "specKeys": ["systemName", "nodes", "artifacts", "deployComponents", "dependencies"],

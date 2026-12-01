@@ -6,34 +6,37 @@ Layout is handled on the WME side; the agent emits no positions.
 
 The stereotype vocabularies mirror the editor's
 ``packages/editor/src/main/packages/common/agentic/agentic-tokens.ts``
-(``AGENT_CATEGORY_TOKENS``, ``CAPABILITY_TOKENS``,
-``AGENTIC_EDGE_KIND_TOKENS``), which in turn mirror the BESSER
-``uml_component/agentic.py`` enums. Keep them in sync.
+(``AGENT_CATEGORY_TOKENS``, ``CAPABILITY_TOKENS``) and
+``uml-component-diagram/component-tokens.ts`` (``AGENTIC_EDGE_KIND_TOKENS``),
+which in turn mirror the BESSER ``uml_component/agentic.py`` enums. Keep them
+in sync.
 """
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, WithJsonSchema
 
 # AgentCategory — a component that IS an agent.
 AGENT_CATEGORY_TOKENS = ("solution", "supervision")
 # Capabilities an agent has or uses — NOT agents themselves.
 CAPABILITY_TOKENS = ("skill", "tool", "llm", "db", "rag")
 COMPONENT_STEREOTYPE_TOKENS = AGENT_CATEGORY_TOKENS + CAPABILITY_TOKENS
-# AgenticEdgeKind — agent→agent, agent→capability, capability.
-AGENTIC_EDGE_KIND_TOKENS = (
-    "delegates", "supervises", "revises", "collaborates",
-    "has", "uses", "granted",
-    "implements",
-)
+# AgenticEdgeKind — agent→capability (knows, uses) and agent→agent.
+AGENTIC_EDGE_KIND_TOKENS = ("knows", "uses", "supervises", "submits", "collaborates")
+# Retired by BESSER #850. Still parsed, so the handler can map a JSON-mode
+# model's stale answer instead of failing the reply; never offered.
+RETIRED_EDGE_KIND_TOKENS = ("has", "delegates", "revises", "granted", "implements")
 
 _COMPONENT_STEREOTYPE = Literal["solution", "supervision", "skill", "tool", "llm", "db", "rag"]
-_DEPENDENCY_STEREOTYPE = Literal[
-    "delegates", "supervises", "revises", "collaborates",
-    "has", "uses", "granted",
-    "implements",
+_DEPENDENCY_STEREOTYPE = Annotated[
+    Literal[
+        "knows", "uses", "supervises", "submits", "collaborates",
+        "has", "delegates", "revises", "granted", "implements",
+    ],
+    WithJsonSchema({"type": "string", "enum": list(AGENTIC_EDGE_KIND_TOKENS)}),
 ]
+_COLLABORATION_DIRECTION = Literal["directed", "reciprocal"]
 _MODIFICATION_STEREOTYPE = Literal[
     "solution", "supervision", "skill", "tool", "llm", "db", "rag", "subsystem",
 ]
@@ -45,11 +48,16 @@ COMPONENT_STEREOTYPE_DESCRIPTION = (
     "source), 'tool' (callable utility), 'skill' (reusable capability)."
 )
 DEPENDENCY_STEREOTYPE_DESCRIPTION = (
-    "Agent→agent: 'delegates' (hands off a task), 'supervises' (supervision agent "
-    "over a solution agent), 'revises' (feedback/revision loop), 'collaborates' "
-    "(peer exchange). Agent→capability: 'has' (owns the capability), 'uses' "
-    "(calls it), 'granted' (is given access to it). Capability: 'implements' "
-    "(a capability realizes another)."
+    "A typed dependency always starts at an agent. 'knows': agent → a skill it has. 'uses': agent → "
+    "an llm, db, rag or tool it calls. 'supervises': supervision agent → a solution "
+    "agent it oversees. 'submits': solution agent → the supervision agent it hands its "
+    "work to. 'collaborates': two different agents with the SAME role working as peers; "
+    "one dependency per pair, never one in each direction. Null for any other dependency "
+    "(e.g. between two capabilities, or to a subsystem)."
+)
+COLLABORATION_DIRECTION_DESCRIPTION = (
+    "Only on 'collaborates', else null: 'reciprocal' (both peers hand work to each "
+    "other; the default) or 'directed' (work flows from source to target only)."
 )
 
 
@@ -72,7 +80,10 @@ class ComponentSpec(BaseModel):
 class ComponentDependencySpec(BaseModel):
     source: str = Field(description="Source component/subsystem id.")
     target: str = Field(description="Target component/subsystem id.")
-    stereotype: _DEPENDENCY_STEREOTYPE = Field(default="uses", description=DEPENDENCY_STEREOTYPE_DESCRIPTION)
+    stereotype: Optional[_DEPENDENCY_STEREOTYPE] = Field(default=None, description=DEPENDENCY_STEREOTYPE_DESCRIPTION)
+    collaborationDirection: Optional[_COLLABORATION_DIRECTION] = Field(
+        default=None, description=COLLABORATION_DIRECTION_DESCRIPTION,
+    )
 
 
 class SystemComponentSpec(BaseModel):
@@ -102,6 +113,9 @@ class ComponentModificationChanges(BaseModel):
     target: Optional[str] = Field(default=None, description="Target element name/id for add_dependency/remove_dependency.")
     dependencyStereotype: Optional[_DEPENDENCY_STEREOTYPE] = Field(
         default=None, description="add_dependency: " + DEPENDENCY_STEREOTYPE_DESCRIPTION,
+    )
+    collaborationDirection: Optional[_COLLABORATION_DIRECTION] = Field(
+        default=None, description="add_dependency: " + COLLABORATION_DIRECTION_DESCRIPTION,
     )
 
 

@@ -58,9 +58,10 @@ def component_help_prompt(message: str) -> str:
         "that oversees other agents)\n"
         "- Capability stereotypes (not agents): «llm» (language model), «db» (database/storage), "
         "«rag» (retrieval-augmented knowledge), «tool» (callable utility), «skill» (reusable capability)\n"
-        "- Dependency stereotypes: agent→agent delegates (task handoff), supervises "
-        "(supervision→solution), revises (feedback loop), collaborates (peer exchange); "
-        "agent→capability has, uses, granted; capability implements\n"
+        "- Dependency stereotypes: knows (agent→skill), uses (agent→llm, db, rag or tool), "
+        "supervises (supervision agent→solution agent), submits (solution agent→supervision "
+        "agent), collaborates (two different agents with the same role, one per pair, "
+        "directed or reciprocal); any other dependency stays a plain UML dependency\n"
         "- Architecture patterns: layered systems, microservices, agent pipelines, AI-assisted workflows",
         "Provide clear, practical advice about component architecture modeling. "
         "If they ask about an architecture pattern, explain the key components and how to express it. "

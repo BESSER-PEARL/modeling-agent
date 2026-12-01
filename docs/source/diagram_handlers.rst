@@ -738,13 +738,29 @@ ComponentDiagramHandler
 
 Generates UML **component diagrams**: ``Subsystem`` containers, ``Component``
 elements and ``ComponentDependency`` edges. Stereotypes follow the editor's
-agentic vocabulary (``agentic-tokens.ts``): agent categories ``solution`` /
-``supervision``, capabilities ``skill`` / ``tool`` / ``llm`` / ``db`` /
-``rag``, and dependency kinds ``delegates`` / ``supervises`` / ``revises`` /
-``collaborates`` / ``has`` / ``uses`` / ``granted`` / ``implements``.
+agentic vocabulary (``agentic-tokens.ts``, ``component-tokens.ts``): agent
+categories ``solution`` / ``supervision``, capabilities ``skill`` / ``tool`` /
+``llm`` / ``db`` / ``rag``, and dependency kinds ``knows`` (agent to skill),
+``uses`` (agent to llm, db, rag or tool), ``supervises`` (supervision to
+solution agent), ``submits`` (solution to supervision agent) and
+``collaborates`` (two distinct agents of the same role, one per pair, with an
+optional ``collaborationDirection`` of ``directed`` or ``reciprocal``). Any
+other dependency has no stereotype.
 Modification actions: ``add_component``, ``add_subsystem``,
 ``add_dependency``, ``modify_element``, ``remove_element``,
 ``remove_dependency``. Positions are computed by the editor's converter.
+
+The editor refuses a typed dependency whose roles do not fit, and BESSER
+refuses to export one, so the handler fits every generated or added
+dependency to these rules and lists each change in the reply: a retired kind
+(``has``, ``revises``, ``delegates``) becomes ``knows`` / ``submits`` /
+``supervises`` only where the endpoints fit, otherwise (and for ``granted`` /
+``implements``) a plain dependency; ``knows`` and ``uses`` follow the target;
+a reversed ``supervises`` / ``submits`` is turned around; a second
+collaboration between the same two agents is merged into the first, and a
+collaboration of an agent with itself is dropped. The schema still parses the
+retired kinds (it offers only the five) so a model answering in JSON mode with
+one does not lose the whole diagram.
 
 DeploymentDiagramHandler
 ------------------------
