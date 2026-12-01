@@ -66,7 +66,7 @@ target_diagram_type is the diagram the message is about. For create_complete_sys
 - StateMachineDiagram: states and transitions, a lifecycle.
 - BPMN: a business process or workflow, including agentic BPMN.
 - ObjectDiagram: instances, sample objects of the classes.
-- UserDiagram: WHO the software is for: a user profile, persona, audience, their needs and abilities. A User entity the system stores (email, password, role) is a class.
+- UserDiagram: WHO the software is for: a user profile, persona, audience, their needs and abilities. A how-to question about one ("how do I add an accessibility need to a user profile?") names it too. A User entity the system stores (email, password, role) is a class.
 - QuantumCircuitDiagram: a quantum circuit or algorithm.
 - ComponentDiagram, DeploymentDiagram: only when the user names that diagram or edits one. "System architecture" alone is a ClassDiagram request.
 
