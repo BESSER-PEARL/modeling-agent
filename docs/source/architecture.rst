@@ -114,7 +114,7 @@ The system is organized into these layers, processed in order for each request:
 5. **Execution Engine** (``src/execution/``): Dispatches operations to diagram
    handlers and manages confirmation flows.
 
-6. **Diagram Handler System** (``src/diagram_handlers/``): Eight specialized
+6. **Diagram Handler System** (``src/diagram_handlers/``): Ten specialized
    handlers that generate diagram JSON via LLM calls. See :doc:`diagram_handlers`.
 
 7. **Utility Layer** (``src/utilities/``): Model resolution, context building,
