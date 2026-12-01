@@ -16,7 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
+    components_to_html,
     html_to_components,
+    restore_kept,
     lift_actions_from_text,
     lift_controls_from_labels,
     splice_widget,
@@ -184,6 +186,9 @@ def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
             break
     return wrapper
 
+
+# Characters of section markup the modify prompt may carry (about 10k tokens).
+_SECTION_SOURCE_BUDGET = 40_000
 
 _CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 # One top-level block: a single-level @media block, or a plain rule.
@@ -2303,7 +2308,8 @@ def _ensure_section_class(node: Dict[str, Any], fallback: str = "ds-section") ->
     if not isinstance(attrs, dict):
         attrs = {}
         node["attributes"] = attrs
-    if not _clean_text(attrs.get("class")):
+    # An element with an id is found and styled by it.
+    if not _clean_text(attrs.get("class")) and not _clean_text(attrs.get("id")):
         attrs["class"] = fallback
 
 
@@ -2351,6 +2357,8 @@ def _normalize_html_section(
     real = [n for n in nodes if isinstance(n, dict)]
     if not real:
         return None
+    if len(real) == 1 and not real[0].get("tagName") and real[0].get("type") not in (None, "", "textnode"):
+        return real[0]  # a lone widget is the section
     if len(real) == 1 and _clean_text(real[0].get("tagName")):
         section = real[0]
     else:
@@ -2521,10 +2529,11 @@ def _build_bound_section(
     section_spec: Dict[str, Any],
     bind: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]],
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Splice a typed widget into optional LLM chrome, or card-wrap it."""
     chrome = section_spec.get("html")
-    nodes = html_to_components(chrome) if _clean_text(chrome) else []
+    nodes = restore_kept(html_to_components(chrome), kept or []) if _clean_text(chrome) else []
     widget_node = _build_bind_widget(
         bind, {**section_spec, "_chromeHeading": _first_heading_text(nodes)}, class_metadata
     )
@@ -2600,8 +2609,12 @@ def _kpi_rows(built: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> List[Dict[s
 def _build_section_component(
     section_spec: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]] = None,
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Turn one section spec into ONE GrapesJS section node.
+
+    *kept* holds the live widgets of the section an edit replaces: each goes
+    back at its ``<!--WIDGET:keep-N-->`` marker.
 
     Branches: ``bind`` -> typed widget in LLM chrome; ``html`` -> authored
     themed markup; else -> legacy typed builder. Each branch is guarded so any
@@ -2617,7 +2630,7 @@ def _build_section_component(
     # -- (1) DATA section: structured binding (+ optional LLM chrome) --------
     if isinstance(bind, dict) and _clean_text(bind.get("kind")):
         try:
-            return _build_bound_section(section_spec, bind, class_metadata)
+            return _build_bound_section(section_spec, bind, class_metadata, kept)
         except Exception:
             logger.warning(
                 "[GUINoCode] bind section failed; falling back to typed builder",
@@ -2637,7 +2650,7 @@ def _build_section_component(
     # -- (2) HTML section: LLM-authored themed markup -----------------------
     if _clean_text(html):
         try:
-            nodes, _ = splice_widget(html_to_components(html))  # no widget to place
+            nodes, _ = splice_widget(restore_kept(html_to_components(html), kept or []))
             section = _normalize_html_section(
                 nodes, title=_clean_text(section_spec.get("title"), fallback="Section")
             )
@@ -4030,7 +4043,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         raw_request = _clean_text(kwargs.get("raw_request")) or user_request
         user_prompt = gui_prompts.modification_request(
-            kwargs.get("conversation_context") or "", self._page_outline(model), raw_request,
+            kwargs.get("conversation_context") or "", self._page_outline(model),
+            self._section_sources(model, class_metadata), raw_request,
         )
         prompt = gui_prompts.modification_prompt(class_metadata, class_block)
         return model, page_names, user_prompt, prompt
@@ -4202,6 +4216,26 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             lines.append(f"- {name}: " + (" | ".join(labels) if labels else "(empty)"))
         return "\n".join(lines) if lines else "- Home: (empty)"
 
+    def _section_sources(
+        self, model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """The markup of each section, for the modify prompt: what an
+        edit_section starts from. Over the budget, the last pages are left out."""
+        blocks: List[str] = []
+        used = 0
+        class_names = {c["id"]: c["name"] for c in class_metadata or []}
+        for page in model.get("pages", []):
+            if not isinstance(page, dict):
+                continue
+            name = _clean_text(page.get("name")) or "Page"
+            for _parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page)):
+                block = f"## {name} / {_band_kind(comp) or _section_label(comp)}\n{components_to_html(comp, [], class_names)}"
+                used += len(block)
+                if used > _SECTION_SOURCE_BUDGET:
+                    return "\n\n".join(blocks + ["(the source of the remaining sections is not shown)"])
+                blocks.append(block)
+        return "\n\n".join(blocks)
+
     def _apply_modification_spec(
         self,
         model: Dict[str, Any],
@@ -4347,7 +4381,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                             and _has_read_only_table(comp)):
                         section_spec = {**section_spec, "bind": {**bind, "editable": False}}
                     idx = next(i for i, c in enumerate(parent) if c is comp)
-                    parent[idx] = _build_section_component(section_spec, class_metadata)
+                    kept: List[Dict[str, Any]] = []
+                    components_to_html(comp, kept)
+                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
                     return model, f"Updated the **{query}** section."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to edit. "

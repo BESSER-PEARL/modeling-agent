@@ -39,6 +39,7 @@ The module is pure/standalone — it never imports the handler.
 from __future__ import annotations
 
 import copy
+import html as html_lib
 import re
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
@@ -389,6 +390,86 @@ def html_to_components(html: str) -> List[Dict[str, Any]]:
     builder.feed(html)
     builder.close()
     return lift_controls_from_labels(lift_actions_from_text(builder.result()))
+
+
+# ---------------------------------------------------------------------------
+# Components -> markup (what an edit starts from)
+# ---------------------------------------------------------------------------
+
+#: Component types that are plain markup; any other typed node is a live
+#: widget or a wired control and is kept as it is across an edit.
+_PLAIN_TYPES = frozenset({
+    "", "text", "textnode", "link", "default", "image", "wrapper", "label",
+    "input", "select", "option", "textarea", "form", "button", "checkbox",
+    "radio", "svg", "svg-in", "row", "cell", "thead", "tbody", "tfoot", "table",
+})
+_TYPE_TAGS = {"link": "a", "image": "img"}
+_KEEP_SLOT_RE = re.compile(r"^keep-(\d+)")
+
+
+def _is_kept(node: Dict[str, Any]) -> bool:
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    node_type = node.get("type") or ""
+    return node_type not in _PLAIN_TYPES or (node_type == "table" and bool(attrs.get("data-source")))
+
+
+def components_to_html(
+    node: Any, kept: List[Dict[str, Any]], class_names: Optional[Dict[str, str]] = None,
+) -> str:
+    """The markup of a component, as ``html_to_components`` reads it back.
+    A form bound to a class of *class_names* (id -> name) states it as ``data-class``.
+
+    A live widget or wired button is written as ``<!--WIDGET:keep-N kind
+    "title"-->`` and appended to *kept* at index N: ``restore_kept`` puts the
+    very same node back where an edit left the marker.
+    """
+    if not isinstance(node, dict):
+        return ""
+    if node.get("type") == "textnode":
+        return html_lib.escape(str(node.get("content") or ""), quote=False)
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    if _is_kept(node):
+        kept.append(node)
+        title = attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("data-button-label") or ""
+        label = f"{node.get('type')} \"{title}\"".replace("--", "-") if title else str(node.get("type"))
+        return f"<!--WIDGET:keep-{len(kept) - 1} {label}-->"
+    tag = node.get("tagName") or _TYPE_TAGS.get(node.get("type") or "", "div")
+    classes = (attrs.get("class") or "").split() if isinstance(attrs.get("class"), str) else []
+    for item in node.get("classes") or []:
+        name = item.get("name") if isinstance(item, dict) else item
+        if isinstance(name, str) and name not in classes:
+            classes.append(name)
+    parts = [tag]
+    if classes:
+        parts.append(f"class='{html_lib.escape(' '.join(classes))}'")
+    for name, value in attrs.items():
+        if name == "class" or name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST:
+            continue
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            parts.append(f"{name}='{html_lib.escape(str(value))}'")
+    if tag == "form" and (class_names or {}).get(attrs.get("data-source")):
+        parts.append(f"data-class='{html_lib.escape(class_names[attrs['data-source']])}'")
+    style = node.get("style")
+    if isinstance(style, dict) and style:
+        css = "; ".join(f"{k}: {v}" for k, v in style.items())
+        parts.append(f"style='{html_lib.escape(css)}'")
+    opening = "<" + " ".join(parts) + ">"
+    if tag in VOID_TAGS:
+        return opening
+    inner = "".join(components_to_html(child, kept, class_names) for child in node.get("components") or [])
+    if not inner and isinstance(node.get("content"), str):
+        inner = html_lib.escape(node["content"], quote=False)
+    return f"{opening}{inner}</{tag}>"
+
+
+def restore_kept(nodes: List[Dict[str, Any]], kept: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Put each kept node back at its ``keep-N`` marker, once; a marker that
+    names no kept node stays for ``splice_widget`` to handle."""
+    for slot_id in dict.fromkeys(find_widget_slots(nodes)):
+        match = _KEEP_SLOT_RE.match(slot_id)
+        if match and int(match.group(1)) < len(kept):
+            nodes = replace_widget_slot(nodes, slot_id, kept[int(match.group(1))])
+    return nodes
 
 
 # Tags BESSER's GUI processor turns into one plain Text, dropping every child

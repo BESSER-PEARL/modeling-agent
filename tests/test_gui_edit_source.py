@@ -1,0 +1,119 @@
+"""edit_section starts from the section's current markup.
+
+The modify prompt listed section headings only and asked the model to rewrite
+a whole section while "carrying over what should stay": it could not, having
+never seen the section. Every small edit ('reword the intro', 'drop the
+second button') was a blind rewrite that lost the live table next to the
+text. The prompt now carries each section's markup, with live widgets as
+keep markers that put the very same node back.
+"""
+
+import copy
+
+from diagram_handlers.types import gui_nocode_diagram_handler as handler_module
+from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+from prompts import gui as gui_prompts
+from schemas.gui_diagram import GUIModificationBatchSpec
+
+from tests.test_gui_aggregation import META, _generate
+
+CATALOG = {"name": "Catalog", "sections": [
+    {"bind": {"kind": "table", "className": "Book", "title": "Books", "columns": ["title", "genre"]},
+     "html": "<section class='ds-section app-books'><h2 class='ds-heading'>Our catalogue</h2>"
+             "<p class='app-intro'>Every title we hold.</p><div class='ds-card'><!--WIDGET:table--></div>"
+             "<button data-page='Join'>Become a member</button></section>"},
+]}
+JOIN = {"name": "Join", "sections": [
+    {"html": "<section class='ds-section'><h2 class='ds-heading'>Join us</h2>"
+             "<form data-class='Member'><label for='m-name'>Name</label><input id='m-name' name='name'>"
+             "<label for='m-email'>Email</label><input id='m-email' name='email'>"
+             "<button type='submit'>Sign up</button></form></section>"},
+]}
+
+
+def _handler():
+    return GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
+
+
+def _source(model, heading):
+    """The markup the prompt shows for the section under *heading*."""
+    prompt = _handler()._prepare_modification("x", copy.deepcopy(model), class_metadata=META)[2]
+    assert "SECTION SOURCE" in prompt
+    block = prompt.split(f"/ {heading}\n", 1)[1]
+    return block.split("\n\n", 1)[0]
+
+
+def _edit(model, page, heading, html):
+    handler = _handler()
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=[
+        {"operation": "edit_section", "pageName": page, "sectionTitle": heading, "section": {"html": html}},
+    ])
+    return handler.generate_modification(
+        "edit", copy.deepcopy(model), raw_request="edit", class_metadata=META,
+    )["model"]
+
+
+def _nodes(model, page):
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            out.append(node)
+            for child in node.get("components") or []:
+                walk(child)
+
+    walk(next(p for p in model["pages"] if p["name"] == page)["frames"][0]["component"])
+    return out
+
+
+def _of_type(model, page, kind):
+    return [n for n in _nodes(model, page) if n.get("type") == kind]
+
+
+def test_prompt_shows_the_markup_with_widgets_as_keep_markers():
+    source = _source(_generate([CATALOG, JOIN]), "Our catalogue")
+    assert "<p class='app-intro'>Every title we hold.</p>" in source
+    assert '<!--WIDGET:keep-0 table "Books"-->' in source
+    assert "action-button" in source  # the wired buttons are kept nodes too
+    assert "data-source" not in source and "columns=" not in source
+
+
+def test_a_text_edit_keeps_the_table_and_its_buttons():
+    model = _generate([CATALOG, JOIN])
+    source = _source(model, "Our catalogue")
+    edited = _edit(model, "Catalog", "Our catalogue", source.replace("Every title we hold.", "All 4,000 titles."))
+    assert any(n.get("content") == "All 4,000 titles." for n in _nodes(edited, "Catalog"))
+    assert _of_type(edited, "Catalog", "table") == _of_type(model, "Catalog", "table")
+    assert _of_type(edited, "Catalog", "action-button") == _of_type(model, "Catalog", "action-button")
+
+
+def test_a_marker_left_out_removes_that_widget_only():
+    model = _generate([CATALOG, JOIN])
+    source = _source(model, "Our catalogue")
+    end = source.index('action-button "Become a member"-->') + len('action-button "Become a member"-->')
+    without_button = source[:source.rindex("<!--WIDGET:keep-", 0, end)] + source[end:]
+    edited = _edit(model, "Catalog", "Our catalogue", without_button)
+    assert _of_type(edited, "Catalog", "table") == _of_type(model, "Catalog", "table")
+    labels = [n["attributes"]["data-button-label"] for n in _of_type(edited, "Catalog", "action-button")]
+    assert "Become a member" not in labels and len(labels) == len(_of_type(model, "Catalog", "action-button")) - 1
+
+
+def test_an_edited_form_stays_bound_to_its_class():
+    model = _generate([CATALOG, JOIN])
+    source = _source(model, "Join us")
+    assert "data-class='Member'" in source
+    edited = _edit(model, "Join", "Join us", source.replace("Sign up", "Join the library"))
+    form = next(n for n in _nodes(edited, "Join") if n.get("tagName") == "form")
+    assert form["attributes"]["data-source"] == "cls-member"
+
+
+def test_source_stops_at_the_budget(monkeypatch):
+    monkeypatch.setattr(handler_module, "_SECTION_SOURCE_BUDGET", 400)
+    sources = _handler()._section_sources(_generate([CATALOG, JOIN]), META)
+    assert sources.endswith("(the source of the remaining sections is not shown)")
+    assert "## Join / Join us" not in sources
+
+
+def test_prompt_tells_how_to_edit_from_the_source():
+    prompt = gui_prompts.modification_prompt(META, "")
+    assert "SECTION SOURCE" in prompt and "<!--WIDGET:keep-n" in prompt
