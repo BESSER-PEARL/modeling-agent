@@ -41,35 +41,58 @@ class TurnUsage:
         except TypeError:  # str, int, ... (tests): no weak reference, held as is
             self._event = lambda: event
         self._lock = threading.Lock()
-        # (provider, model) -> [input tokens, output tokens], in first-call order.
+        # (provider, model) -> [input, output, cached tokens, cost USD or None
+        # once a call had no price], in first-call order.
         self._per_model: Dict[Tuple[str, str], list] = {}
 
     def belongs_to(self, event: Any) -> bool:
         """True when this is the turn of *event* (the same object)."""
         return self._event() is event
 
-    def add(self, input_tokens: int, output_tokens: int, *, model: str, provider: str) -> None:
+    def add(
+        self, input_tokens: int, output_tokens: int, *, model: str, provider: str,
+        cached_tokens: int = 0, cost_usd: Optional[float] = None,
+    ) -> None:
+        """Add one call; *cost_usd* None means the model has no price."""
         with self._lock:
-            totals = self._per_model.setdefault((provider, model), [0, 0])
+            totals = self._per_model.setdefault((provider, model), [0, 0, 0, 0.0])
             totals[0] += max(int(input_tokens or 0), 0)
             totals[1] += max(int(output_tokens or 0), 0)
+            totals[2] += max(int(cached_tokens or 0), 0)
+            totals[3] = None if cost_usd is None or totals[3] is None else totals[3] + cost_usd
 
     def snapshot(self) -> Optional[Dict[str, Any]]:
-        """``{"model", "provider", "inputTokens", "outputTokens"}``: the totals
-        of every call so far, named after the model that used the most tokens
-        (the first one on a tie); None before the turn's first call."""
+        """``{"model", "provider", "inputTokens", "outputTokens", "cachedTokens",
+        "costUsd"}``: the totals of every call so far, named after the model
+        that used the most tokens (the first one on a tie); None before the
+        turn's first call. ``costUsd`` is absent when a call had no price, and
+        ``models`` lists each model's own totals when more than one served."""
         with self._lock:
             if not self._per_model:
                 return None
             (provider, model), _ = max(
                 self._per_model.items(), key=lambda item: item[1][0] + item[1][1],
             )
-            return {
-                "model": model,
-                "provider": provider,
-                "inputTokens": sum(t[0] for t in self._per_model.values()),
-                "outputTokens": sum(t[1] for t in self._per_model.values()),
-            }
+            rows = [_usage(p, m, t) for (p, m), t in self._per_model.items()]
+            costs = [t[3] for t in self._per_model.values()]
+            totals = [sum(t[i] for t in self._per_model.values()) for i in range(3)]
+            snapshot = _usage(provider, model, totals + [None if None in costs else sum(costs)])
+            if len(rows) > 1:
+                snapshot["models"] = rows
+            return snapshot
+
+
+def _usage(provider: str, model: str, totals: list) -> Dict[str, Any]:
+    usage = {
+        "model": model,
+        "provider": provider,
+        "inputTokens": totals[0],
+        "outputTokens": totals[1],
+        "cachedTokens": totals[2],
+    }
+    if totals[3] is not None:
+        usage["costUsd"] = round(totals[3], 6)
+    return usage
 
 
 _current: "contextvars.ContextVar[Optional[TurnUsage]]" = contextvars.ContextVar(
@@ -97,13 +120,18 @@ def end_turn() -> None:
     _current.set(None)
 
 
-def record_call(input_tokens: int, output_tokens: int, model: str, *, provider: Optional[str] = None) -> None:
+def record_call(
+    input_tokens: int, output_tokens: int, model: str, *, provider: Optional[str] = None,
+    cached_tokens: int = 0, cost_usd: Optional[float] = None,
+) -> None:
     """Add one call to the open turn, if any: on *provider* when given, else
-    on the user's provider when a BYOK key is active, else on the server's."""
+    on the user's provider when a BYOK key is active, else on the server's.
+    *cost_usd* is None for a model with no price."""
     usage = _current.get()
     if usage is None:
         return
     if provider is None:
         cfg = get_current()
         provider = cfg.provider if cfg is not None else SERVER_PROVIDER
-    usage.add(input_tokens, output_tokens, model=model, provider=provider)
+    usage.add(input_tokens, output_tokens, model=model, provider=provider,
+              cached_tokens=cached_tokens, cost_usd=cost_usd)
