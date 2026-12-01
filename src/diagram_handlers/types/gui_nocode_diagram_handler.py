@@ -3672,6 +3672,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             pages.append(target_page)
 
         components = _ensure_page_wrapper(target_page)["components"]
+        if _band_kind(section_component) == "nav":
+            components.insert(0, section_component)
+            return model
         mains = [c for c in components if _is_main(c)]
         if mains and not _is_full_width(section_component):
             mains[-1].setdefault("components", []).append(section_component)

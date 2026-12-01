@@ -257,3 +257,15 @@ def test_schema_and_prompt_offer_copy_section():
     assert spec.targetPages == ["About"]
     prompt = gui_prompts.modification_prompt(None, "")
     assert "copy_section" in prompt and '"sectionTitle": "nav"' in prompt
+
+
+# -- an authored nav ----------------------------------------------------------
+
+def test_appended_nav_goes_to_the_top_of_the_page(handler, model):
+    """A nav the LLM authored with append_section landed under the content,
+    just above the footer."""
+    model["pages"][1]["frames"][0]["component"]["components"].append(_footer())
+    spec = {"operation": "append_section", "pageName": "About", "section": {
+        "html": "<nav class='ds-nav'><a href='/home'>Home</a><a href='/about'>About</a></nav>"}}
+    model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert [_band_kind(c) or c["tagName"] for c in _top(model, "About")] == ["nav", "main", "footer"]
