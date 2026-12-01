@@ -122,9 +122,11 @@ Changes
   (`#91 <https://github.com/BESSER-PEARL/modeling-agent/pull/91>`_).
 * **Edits that remove most of a model.** The edit is applied only on the
   Confirm button or a bare yes of at most two words ("yes", "ok", "oui",
-  "ja"). A cancel cancels; any other reply asks once more with the two
-  buttons, and a second reply that is not a yes cancels with the model
-  unchanged
+  "ja"). A cancel cancels, and a reply the classifier reads as a new request
+  closes the question with the model unchanged and is handled as that
+  request. Any other reply gets the question again with the two buttons. A
+  longer yes is asked again, never applied. After the question has been
+  asked again, a reply that is not a yes cancels with the model unchanged
   (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
 * **The Spec-Driven card.** At the model-mismatch card only its own
   **Generate anyway** starts the run on the current model; a typed "yes" or
@@ -227,7 +229,61 @@ Fixes
   (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
 * **Voice.** With ``BESSER_AGENT_STT_LANGUAGE`` set, every voice message
   failed to transcribe. The setting is removed and Whisper detects the
-  language
+  language. A spoken message joins the tab's conversation: it sees the
+  earlier turns, so "add an email to it" resolves "it", its reply is kept
+  in that conversation's memory instead of one shared by every project, and a
+  replay no longer re-sends the previous typed reply
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **A question asked in another project.** A message from another editor
+  conversation (a project switch or a new chat) closes every open question
+  and its quick actions. A "yes" typed in one project could confirm a
+  destructive edit or a replace asked in another and apply that project's
+  stored change to the current canvas
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **GitHub addresses in a message.** A github.com address imports that
+  repository only when the classifier reads the message as continuing from
+  it. "push my code to github.com/alice/shop" or "build a rails app like
+  github.com/x/y" loaded that repository into the editor and dropped any
+  prepared run
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Spec-Driven outcomes.** A finished run is credited to the project it was
+  started in: "what did we generate?" in another project no longer answers
+  with that run, and another project no longer looks as if it has the app.
+  A run whose code leaves rules the user asked for unenforced is no longer
+  reported as a success; the reply says how many are not enforced
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Code generation requests.** A code request that names no generator gets
+  the generator menu instead of a guess from its wording. "django without
+  docker" (or "no docker", ``containerization=false``) turns containerization
+  off. A generator whose diagram is missing is reported before its settings
+  are asked for, with an example that builds that diagram
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Error replies.** A provider outage says the service is unavailable and
+  asks to try again instead of to rephrase, a timeout asks for smaller steps,
+  a prompt over the model's context window asks for a shorter request, and a
+  cut-off answer says it was cut off
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **File conversion.** A conversion cut off at the token limit says the
+  diagram is too large for one answer and asks for a smaller part. A file
+  that was only partly read (the first 30,000 characters, the first 20 pages
+  of a PDF, or 3 pages of a scan) says so. PlantUML, XMI and Turtle files
+  saved as cp1252 or UTF-16 convert, and a PlantUML file that declares no
+  class, state or object gets its diagram type from the model
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Page sections.** A section edit looks on the page it names and takes the
+  exact heading first, and "move up" or "move down" moves one step. An
+  appended section goes into the page's main column instead of below the
+  footer, and a new page uses the app's theme. Screens designed in the same
+  turn as a new class diagram bind to its classes and show their fields
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **BPMN and state machines.** Repairing an unconnected node no longer adds
+  invalid flows (into a start event, out of an end event, across pools). An
+  unconnected state is left unconnected and named in the reply, instead of
+  being wired between the initial and final states
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Agent diagrams.** A request for several agents builds one agent instead
+  of a canned refusal, and an edit worded without an English keyword ("Supprime
+  l'état Paiement") reaches the model instead of being refused
   (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
 
 Protocol
@@ -282,6 +338,13 @@ Behaviour a user or operator notices:
   that request.
 * A question typed while the screen choice or the replace / keep question is
   open ("what is AI design?") is not answered; the question is asked again.
+* A request for a multi-agent system builds one agent.
+* The agent log no longer contains the voice context (the project snapshot);
+  a session variable is logged with its key and the value's size.
+* ``config_example.yaml`` and the container config no longer have the
+  ``nlp`` keys ``region``, ``timezone``, ``pre_processing`` and
+  ``intent_threshold`` or the ``websocket.streamlit`` block; the agent never
+  read them.
 * The image no longer contains TensorFlow. The WebSocket opens a few seconds
   after start and the health check's start period is 60 s instead of 300 s.
   ``BESSER_AGENT_STT_LANGUAGE`` is no longer read.
