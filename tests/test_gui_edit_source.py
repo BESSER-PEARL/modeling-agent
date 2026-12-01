@@ -117,3 +117,18 @@ def test_source_stops_at_the_budget(monkeypatch):
 def test_prompt_tells_how_to_edit_from_the_source():
     prompt = gui_prompts.modification_prompt(META, "")
     assert "SECTION SOURCE" in prompt and "<!--WIDGET:keep-n" in prompt
+
+
+def test_a_removed_method_button_stays_removed():
+    """Every pass over the model added the missing method buttons under each
+    table again, so 'remove the Reserve button' was undone at once, and again
+    by any later edit."""
+    model = _generate([CATALOG, JOIN])
+    source = _source(model, "Our catalogue")
+    end = source.index('action-button "Reserve"-->') + len('action-button "Reserve"-->')
+    edited = _edit(model, "Catalog", "Our catalogue", source[:source.rindex("<!--WIDGET:keep-", 0, end)] + source[end:])
+    labels = [n["attributes"]["data-button-label"] for n in _of_type(edited, "Catalog", "action-button")]
+    assert labels == ["Become a member"]
+    # A later, unrelated edit does not bring it back either.
+    later = _edit(edited, "Join", "Join us", _source(edited, "Join us").replace("Sign up", "Join"))
+    assert [n["attributes"]["data-button-label"] for n in _of_type(later, "Catalog", "action-button")] == labels

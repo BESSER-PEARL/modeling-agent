@@ -3104,6 +3104,7 @@ def _wire_page_actions(
 
     # 1. Give each bound table a stable id so method buttons can target it.
     first_table: Dict[str, tuple] = {}
+    new_tables: set = set()  # class ids whose table had no id: built in this pass
     page_slug = _slug(current["name"]) or "page"
     used_ids: set = set()
     for node, parent, _ in entries:
@@ -3118,6 +3119,8 @@ def _wire_page_actions(
         while table_id in used_ids:
             table_id, n = f"{base}-{n}", n + 1
         used_ids.add(table_id)
+        if class_id not in first_table and not attrs.get("id"):
+            new_tables.add(class_id)
         attrs["id"] = table_id
         first_table.setdefault(class_id, (table_id, node, parent))
     page_classes = [classes_by_id[cid] for cid in first_table]
@@ -3213,7 +3216,11 @@ def _wire_page_actions(
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
+    # Only under a table built in this pass: a button the user removed from
+    # an existing table stays removed.
     for class_id, (table_id, node, parent) in first_table.items():
+        if class_id not in new_tables:
+            continue
         cls = classes_by_id[class_id]
         missing = [m for m in cls.get("methods", []) if (class_id, m["id"]) not in wired]
         row = _method_buttons_row({**cls, "methods": missing}, table_id=table_id) if missing else None
