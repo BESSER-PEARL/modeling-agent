@@ -401,36 +401,61 @@ def _iter_section_components(wrapper: Dict[str, Any]):
     top = wrapper.get("components")
     if not isinstance(top, list):
         return
-    for comp in list(top):
-        if not isinstance(comp, dict):
-            continue
-        if _is_main(comp):
-            inner = comp.get("components")
-            if isinstance(inner, list):
-                for child in list(inner):
-                    if isinstance(child, dict):
-                        yield inner, inner.index(child), child
-        else:
-            yield top, top.index(comp), comp
+    shell = _page_shell(wrapper)
+
+    def _each(items: List[Any]):
+        for comp in list(items):
+            if not isinstance(comp, dict):
+                continue
+            if _is_main(comp) or comp is shell:
+                inner = comp.get("components")
+                if isinstance(inner, list):
+                    yield from _each(inner)
+            else:
+                yield items, items.index(comp), comp
+
+    yield from _each(top)
+
+
+def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The app shell of a Basic CRUD page: the top-level element that holds
+    the page's ``<nav>`` next to its ``<main>``; else None."""
+    for comp in wrapper.get("components") or []:
+        kids = comp.get("components") if isinstance(comp, dict) and not _is_main(comp) else None
+        if (
+            isinstance(kids, list)
+            and any(_is_main(k) for k in kids)
+            and any(isinstance(k, dict) and k.get("tagName") == "nav" for k in kids)
+        ):
+            return comp
+    return None
+
+
+def _heading_text(node: Any) -> str:
+    """Text of the first h1-h3 that *node* is or holds, else ``""``. A heading
+    typed in the editor keeps its text in text nodes, not in ``content``."""
+    if not isinstance(node, dict):
+        return ""
+    if node.get("tagName") in ("h1", "h2", "h3"):
+        return _node_text(node)
+    for child in node.get("components") or []:
+        text = _heading_text(child)
+        if text:
+            return text
+    return ""
 
 
 def _section_label(comp: Dict[str, Any]) -> str:
-    """Human label for a section: its first heading text, else its type class."""
-    def _first_heading(node: Dict[str, Any]) -> Optional[str]:
-        for child in node.get("components", []) if isinstance(node.get("components"), list) else []:
-            if not isinstance(child, dict):
-                continue
-            if child.get("tagName") in ("h1", "h2", "h3") and _clean_text(child.get("content")):
-                return _clean_text(child.get("content"))
-            nested = _first_heading(child)
-            if nested:
-                return nested
-        return None
-
-    heading = _first_heading(comp)
-    if heading:
-        return heading
-    return _section_type(comp).replace("-", " ").strip() or "section"
+    """Human label for a section: its first heading, else its widget title,
+    its type class, or the start of its text."""
+    attrs = comp.get("attributes") if isinstance(comp.get("attributes"), dict) else {}
+    return (
+        _heading_text(comp)
+        or _clean_text(attrs.get("chart-title") or attrs.get("metric-title"))
+        or _section_type(comp).replace("-", " ").strip()
+        or _node_text(comp)[:40].strip()
+        or "section"
+    )
 
 
 def _section_type(comp: Dict[str, Any]) -> str:
@@ -439,17 +464,17 @@ def _section_type(comp: Dict[str, Any]) -> str:
 
 def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
     """Replace the first heading's text in a section. Returns True if changed."""
-    if not isinstance(comp.get("components"), list):
+    if not isinstance(comp, dict):
         return False
-    for child in comp["components"]:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in ("h1", "h2", "h3"):
-            child["content"] = new_title
-            return True
-        if _set_section_heading(child, new_title):
-            return True
-    return False
+    if comp.get("tagName") in ("h1", "h2", "h3"):
+        if comp.get("components"):
+            # Typed in the editor: the title is in text nodes.
+            comp.pop("content", None)
+            comp["components"] = [{"type": "textnode", "content": new_title}]
+        else:
+            comp["content"] = new_title
+        return True
+    return any(_set_section_heading(child, new_title) for child in comp.get("components") or [])
 
 
 def _match_section(comp: Dict[str, Any], query: str) -> bool:
@@ -2267,24 +2292,9 @@ _BIND_CHART_KINDS = {
 
 
 def _section_has_heading(node: Dict[str, Any]) -> bool:
-    """True if *node* contains an h1/h2/h3 with text (recursively).
-
-    Mirrors ``_section_label``'s heading probe so an injected heading is
-    findable by the modification edit-ops (_match_section / _set_section_heading).
-    """
-    if not isinstance(node, dict):
-        return False
-    comps = node.get("components")
-    if not isinstance(comps, list):
-        return False
-    for child in comps:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in _HEADING_TAGS and _clean_text(child.get("content")):
-            return True
-        if _section_has_heading(child):
-            return True
-    return False
+    """True if *node* is or holds an h1/h2/h3 with text: the heading
+    ``_section_label`` reads and the edit-ops match on."""
+    return bool(_heading_text(node))
 
 
 def _ensure_section_class(node: Dict[str, Any], fallback: str = "ds-section") -> None:
@@ -3683,8 +3693,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if _band_kind(section_component) == "nav":
             components.insert(0, section_component)
             return model
-        mains = [c for c in components if _is_main(c)]
-        if mains and not _is_full_width(section_component):
+        shell = _page_shell(_ensure_page_wrapper(target_page))
+        mains = [c for c in (shell["components"] if shell else components) if _is_main(c)]
+        if mains and (shell or not _is_full_width(section_component)):
             mains[-1].setdefault("components", []).append(section_component)
             return model
         if not _is_full_width(section_component):
