@@ -2558,6 +2558,45 @@ def _build_bound_section(
     return _ds_card_section(title, widget_node, heading=not widget_title)
 
 
+def _kpi_rows(built: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """The section nodes of a page, with each run of two or more metric-card
+    sections laid side by side in one grid section: a section holds one
+    widget, so a KPI row arrives as one full-width section per figure."""
+    out: List[Dict[str, Any]] = []
+    run: List[Dict[str, Any]] = []
+
+    def flush() -> None:
+        if len(run) < 2:
+            out.extend(run)
+        else:
+            items = []
+            for node in run:
+                classes = [c for c in _classes_of(node) if c != "ds-section"]
+                attrs = {k: v for k, v in (node.get("attributes") or {}).items() if k != "class"}
+                if classes:
+                    attrs["class"] = " ".join(classes)
+                items.append({**node, "tagName": "div", "attributes": attrs})
+            out.append({
+                "tagName": "section", "attributes": {"class": "ds-section"},
+                "components": [{
+                    "tagName": "div",
+                    "attributes": {"class": "ds-grid-2" if len(run) == 2 else "ds-grid-3"},
+                    "components": items,
+                }],
+            })
+        run.clear()
+
+    for spec, node in built:
+        bind = spec.get("bind") if isinstance(spec, dict) else None
+        if isinstance(bind, dict) and _clean_text(bind.get("kind")).lower() == "metric_card":
+            run.append(node)
+            continue
+        flush()
+        out.append(node)
+    flush()
+    return out
+
+
 def _build_section_component(
     section_spec: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]] = None,
@@ -3675,10 +3714,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 )
             )
 
-        page_components.extend(
-            _build_section_component(section, class_metadata)
+        page_components.extend(_kpi_rows([
+            (section, _build_section_component(section, class_metadata))
             for section in sections
-        )
+        ]))
         _wire_page_actions(
             page_components, page_entry, page_index, class_pages or {}, class_metadata
         )
