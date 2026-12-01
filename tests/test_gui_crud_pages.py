@@ -172,3 +172,16 @@ def test_menu_is_copied_to_a_page_made_in_the_editor(handler, model):
         raw_request="clone the menu on all pages", class_metadata=None,
     )
     assert again["model"] == result["model"]
+
+
+def test_recolor_wins_over_a_background_in_the_id_rule(handler, model):
+    """The sidebar's gradient lives in its ``#id`` rule: the new colour was
+    set next to it and the gradient still showed, under a 'changed' reply."""
+    model, message = _apply(
+        handler, model, operation="recolor_section", pageName="Guest", sectionTitle="nav", color="teal",
+    )
+    assert "Changed" in message
+    nav = _shell(model, "Guest")["components"][0]
+    rule = next(r for r in model["styles"] if r.get("selectors") == [f"#{nav['attributes']['id']}"])
+    assert "background" not in rule["style"] and "background-image" not in rule["style"]
+    assert nav["style"]["background-color"] == "#1abc9c"

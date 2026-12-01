@@ -4178,6 +4178,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # Heroes use a gradient background; override with a solid color.
             style.pop("background", None)
             style["background-color"] = color
+            # A background set in the element's own ``#id`` rule would still show.
+            comp_id = (comp.get("attributes") or {}).get("id")
+            for rule in model.get("styles") or []:
+                if comp_id and _id_of_rule(rule) == comp_id and isinstance(rule.get("style"), dict):
+                    rule["style"].pop("background", None)
+                    rule["style"].pop("background-image", None)
         return bool(matches)
 
     def _recolor_page(self, model: Dict[str, Any], page_names: List[str], color: str) -> None:
