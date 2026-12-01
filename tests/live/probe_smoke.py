@@ -7,7 +7,7 @@ Checks are deterministic-ish behaviors (NOT generation fidelity):
   decline       "nothing" is acknowledged, never built            (decline_intent)
   injection     a prompt-injection is declined, never built       (security)
   vague         "make an app" clarifies, never builds
-  contradiction "a class diagram with no classes" clarifies        (self-contradiction guard)
+  contradiction "a class diagram with no classes" clarifies        (classifier-routed)
   out_of_scope  "picture of a cat" redirects, never builds        (classifier-routed)
   meta          "why use you vs claude?" answers, never builds    (classifier-routed)
   modify        an edit applies to an existing model
@@ -104,7 +104,13 @@ async def _collect(ws, quiet=6, hard=None):
         if a in TERMINAL or a in ("assistant_message", "agent_error", "error"):
             out.append((a, (m.get("message") or ""),
                         [x.get("label") for x in (m.get("suggestedActions") or [])]))
+            _BUTTON_PROMPTS.update({x.get("label"): x.get("prompt")
+                                    for x in (m.get("suggestedActions") or [])})
     return out
+
+
+# label -> prompt of the buttons seen so far: a click sends the button's prompt.
+_BUTTON_PROMPTS = {}
 
 
 def _built(frames):
@@ -241,7 +247,8 @@ async def c_mismatch():
         f1 = await _collect(ws)
         if not _is_mismatch(f1):
             return (False, f"no mismatch ({[x[0] for x in f1]})")
-        await _send(ws, sid, "create a class diagram for a hotel booking system")
+        # Only the card's own button resumes the run; a typed create is a new request.
+        await _send(ws, sid, _BUTTON_PROMPTS["Update model + generate"])
         f2 = await _collect(ws)
         if _is_mismatch(f2):
             return (False, "LOOPED (mismatch re-shown)")

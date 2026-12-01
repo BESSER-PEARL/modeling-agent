@@ -92,7 +92,7 @@ An instruction that names classes, attributes or a generator is a new_request, n
 
 # 6. Small fields
 
-needs_clarification: true only when acting would be a guess: nothing to point at ("fix it", "make it better", "rename it" with nothing before), a create that names nothing to build in the message or the conversation, or two materially different readings. Then write one short clarifying_question. Prefer acting whenever a sensible default exists.
+needs_clarification: true only when acting would be a guess: nothing to point at ("fix it", "make it better", "rename it" with nothing before), a create that names nothing to build in the message or the conversation, a create that asks for an empty diagram with nothing in it (there is nothing to build), or two materially different readings. Then write one short clarifying_question. Prefer acting whenever a sensible default exists.
 reply_language: ISO 639-1 code of the USER MESSAGE's language. For a message too short to tell ("ok", "1", "Book") use the CONVERSATION LANGUAGE line.
 screens_listed: true when the message names or counts the screens to build.
 reason: one short sentence. The assistant acts on this verdict directly.
