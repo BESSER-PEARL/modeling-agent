@@ -307,3 +307,23 @@ def test_renaming_a_page_can_change_its_case(handler, model):
     spec = {"operation": "rename_page", "pageName": "About", "newPageName": "ABOUT"}
     model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
     assert _names(model) == ["Home", "ABOUT", "Contact"]
+
+
+# -- a page added in the same batch -------------------------------------------
+
+def test_nav_copied_to_a_page_of_the_same_batch_highlights_that_page(handler, model):
+    """The copy kept the source page highlighted: the new page had no entry
+    in the nav for the active look to move to."""
+    handler.predict_structured = _batch(
+        {"operation": "add_page", "pageName": "Reports", "newPageName": "Reports"},
+        {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav", "targetPages": ["Reports"]},
+    )
+    result = handler.generate_modification(
+        "add a reports page with the menu", model, raw_request="add a reports page with the menu",
+        class_metadata=None,
+    )
+    reports = _styles_by_href(_top(result["model"], "Reports")[0])
+    assert reports == {"/home": IDLE, "/about": IDLE, "/contact": IDLE, "/reports": ACTIVE}
+    home = _styles_by_href(_top(result["model"], "Home")[0])
+    assert home == {"/home": ACTIVE, "/about": IDLE, "/contact": IDLE, "/reports": IDLE}
+    assert len(_navs_of(result["model"], "Reports")) == 1

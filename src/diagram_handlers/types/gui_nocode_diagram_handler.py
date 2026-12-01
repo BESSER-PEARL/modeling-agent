@@ -3341,6 +3341,30 @@ def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
             del attrs["class"]
 
 
+def _list_pages(
+    nav: Dict[str, Any], routes: Dict[str, Any], current_route: str, new_pages: List[Dict[str, str]],
+) -> None:
+    """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
+    nav of the page at *current_route*, when it lists pages and lacks it."""
+    entries = _page_list_entries(nav, routes)
+    if not entries:
+        return
+    listed = {link["attributes"]["href"] for _, _, link in entries}
+    # Copy an entry for another page so the active look stays put.
+    item, parent, _ = next(
+        (e for e in reversed(entries) if e[2]["attributes"]["href"] != current_route),
+        entries[-1],
+    )
+    pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
+    for page in new_pages:
+        if page["route"] in listed:
+            continue
+        clone = copy.deepcopy(item)
+        _point_link(_single_link(clone), page)
+        pos += 1
+        parent.insert(pos, clone)
+
+
 def _add_new_pages_to_navs(
     wrappers: List[Dict[str, Any]],
     page_index: List[Dict[str, str]],
@@ -3353,23 +3377,7 @@ def _add_new_pages_to_navs(
     new_pages = [p for p in page_index if p["id"] in new_ids]
     for wrapper, current in zip(wrappers, page_index):
         for nav in _navs(wrapper):
-            entries = _page_list_entries(nav, routes)
-            if not entries:
-                continue
-            listed = {link["attributes"]["href"] for _, _, link in entries}
-            # Copy an entry for another page so the active look stays put.
-            item, parent, _ = next(
-                (e for e in reversed(entries) if e[2]["attributes"]["href"] != current["route"]),
-                entries[-1],
-            )
-            pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
-            for page in new_pages:
-                if page["route"] in listed:
-                    continue
-                clone = copy.deepcopy(item)
-                _point_link(_single_link(clone), page)
-                pos += 1
-                parent.insert(pos, clone)
+            _list_pages(nav, routes, current["route"], new_pages)
 
     for kind in ("nav", "footer"):
         sibling = next(
@@ -4305,7 +4313,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         copied: List[str] = []
         for page, route in targets:
             wrapper = _ensure_page_wrapper(page)
-            twin = _band_copy(src, routes, src_route, route)
+            seed = src
+            if not page.get("id"):
+                # A page of this batch is not listed yet: list it, so the
+                # active look has an entry to move to.
+                seed = copy.deepcopy(src)
+                for nav in _navs(seed):
+                    _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+            twin = _band_copy(seed, routes, src_route, route)
             old = _page_band(wrapper, kind) if kind else next(
                 ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)
                  if label and _section_has_heading(comp) and _section_label(comp).lower() == label),
