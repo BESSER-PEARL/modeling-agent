@@ -211,6 +211,13 @@ class TestAddedDependencies:
         assert result["action"] == "assistant_message"
         assert "Coder: dropped a collaboration with itself." in result["message"]
 
+    def test_an_empty_reply_still_gets_the_rephrase_help(self, monkeypatch):
+        # Nothing was dropped by the profile check, so this is not "I left the diagram unchanged."
+        result = _modify(monkeypatch, [])
+        assert result["action"] == "assistant_message"
+        assert "Could you rephrase it?" in result["message"]
+        assert "add a UserService component to the Backend subsystem" in result["message"]
+
     def test_removing_a_saved_retired_edge_keeps_its_token(self, monkeypatch):
         # A diagram saved before the profile change still holds «has»; the editor matches it verbatim.
         model = {

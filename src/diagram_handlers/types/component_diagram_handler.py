@@ -174,7 +174,7 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
                 post_processor=fit,
             )
         except ValueError:
-            if fitted and not fitted[-1]:  # every change was a dependency the profile does not allow
+            if fitted and not fitted[-1] and notes:  # every change was a dependency the profile does not allow
                 return assistant_message(_with_notes("I left the diagram unchanged.", notes))
             raise
         if notes:
