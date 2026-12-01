@@ -4115,9 +4115,19 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         authored = spec.get("section") if isinstance(spec.get("section"), dict) else {}
         if _has_unusable_filter(authored.get("bind"), class_metadata):
             return model, _UNUSABLE_FILTER_MESSAGE
+        taken = {
+            _clean_text(page.get("name")).lower()
+            for page in model.get("pages", []) if isinstance(page, dict)
+        }
 
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
+            # Two pages of one name: every later edit would reach only the first.
+            if new_page_name.lower() != page_name.lower() and new_page_name.lower() in taken:
+                return model, (
+                    f"There is already a page named **{new_page_name}**. "
+                    "Your GUI is unchanged."
+                )
             renamed = False
             for page in model.get("pages", []):
                 if isinstance(page, dict) and _clean_text(page.get("name")).lower() == page_name.lower():
@@ -4140,13 +4150,24 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         if operation == "add_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
+            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
+            if new_page_name.lower() in taken:
+                if not section_spec:
+                    return model, (
+                        f"There is already a page named **{new_page_name}**. "
+                        "Your GUI is unchanged."
+                    )
+                model = self._append_section(model, new_page_name, _build_section_component(section_spec, class_metadata))
+                return model, (
+                    f"There is already a page named **{new_page_name}**, "
+                    "so I added the new section to it."
+                )
             new_page = {
                 "name": new_page_name,
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}",
                 "frames": [{"component": _new_page_wrapper(model)}],
             }
             model.setdefault("pages", []).append(new_page)
-            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if section_spec:
                 model = self._append_section(model, new_page_name, _build_section_component(section_spec, class_metadata))
             return model, f"Added a new page named **{new_page_name}**."

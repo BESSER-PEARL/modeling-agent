@@ -269,3 +269,41 @@ def test_appended_nav_goes_to_the_top_of_the_page(handler, model):
         "html": "<nav class='ds-nav'><a href='/home'>Home</a><a href='/about'>About</a></nav>"}}
     model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
     assert [_band_kind(c) or c["tagName"] for c in _top(model, "About")] == ["nav", "main", "footer"]
+
+
+# -- one page per name --------------------------------------------------------
+
+def _names(model):
+    return [p["name"] for p in model["pages"]]
+
+
+def test_adding_a_page_that_exists_makes_no_second_page(handler, model):
+    """A second 'About' page was added: later edits reached only the first."""
+    before = copy.deepcopy(model)
+    spec = {"operation": "add_page", "pageName": "About", "newPageName": "about"}
+    model, message = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert model == before
+    assert "already" in message and "unchanged" in message.lower()
+
+
+def test_adding_a_page_that_exists_keeps_its_new_section(handler, model):
+    spec = {"operation": "add_page", "pageName": "About", "newPageName": "About", "section": {
+        "html": "<section class='ds-section'><h2 class='ds-heading'>Team</h2></section>"}}
+    model, message = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert _names(model) == PAGES
+    assert _labels(model, "About") == ["About us", "Team"]
+    assert "Added a new page" not in message
+
+
+def test_renaming_a_page_to_a_taken_name_changes_nothing(handler, model):
+    before = copy.deepcopy(model)
+    spec = {"operation": "rename_page", "pageName": "About", "newPageName": "Home"}
+    model, message = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert model == before
+    assert "unchanged" in message.lower()
+
+
+def test_renaming_a_page_can_change_its_case(handler, model):
+    spec = {"operation": "rename_page", "pageName": "About", "newPageName": "ABOUT"}
+    model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert _names(model) == ["Home", "ABOUT", "Contact"]
