@@ -3353,9 +3353,11 @@ def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
 
 def _list_pages(
     nav: Dict[str, Any], routes: Dict[str, Any], current_route: str, new_pages: List[Dict[str, str]],
+    model: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
-    nav of the page at *current_route*, when it lists pages and lacks it."""
+    nav of the page at *current_route*, when it lists pages and lacks it. With
+    *model*, the nav is in the model and the entry gets its own ids."""
     entries = _page_list_entries(nav, routes)
     if not entries:
         return
@@ -3371,6 +3373,8 @@ def _list_pages(
             continue
         clone = copy.deepcopy(item)
         _point_link(_single_link(clone), page)
+        if model is not None:
+            _fresh_ids(clone, model)
         pos += 1
         parent.insert(pos, clone)
 
@@ -3387,12 +3391,13 @@ def _add_new_pages_to_navs(
     new_pages = [p for p in page_index if p["id"] in new_ids]
     for wrapper, current in zip(wrappers, page_index):
         for nav in _navs(wrapper):
-            _list_pages(nav, routes, current["route"], new_pages)
+            _list_pages(nav, routes, current["route"], new_pages, model)
 
     for kind in ("nav", "footer"):
         sibling = next(
             (
-                (band[1], entry) for wrapper, entry in zip(wrappers, page_index)
+                (band[1], entry, _shell_holding(wrapper, band[1]))
+                for wrapper, entry in zip(wrappers, page_index)
                 if entry["id"] not in new_ids
                 for band in [_page_band(wrapper, kind)] if band
             ),
@@ -3400,7 +3405,7 @@ def _add_new_pages_to_navs(
         )
         if sibling is None:
             continue
-        band_src, sibling_page = sibling
+        band_src, sibling_page, src_shell = sibling
         for wrapper, entry in zip(wrappers, page_index):
             if (
                 entry["id"] not in new_ids or _page_band(wrapper, kind)
@@ -3409,7 +3414,7 @@ def _add_new_pages_to_navs(
                 continue
             band = _band_copy(band_src, routes, sibling_page["route"], entry["route"])
             _fresh_ids(band, model)
-            wrapper["components"].insert(0 if kind == "nav" else len(wrapper["components"]), band)
+            _place_band(model, wrapper, band, kind, src_shell)
 
 
 def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_route: str) -> Dict[str, Any]:
@@ -3418,8 +3423,46 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
     twin = copy.deepcopy(src)
     links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
     if src_route in links and dst_route in links:
-        _swap_look(links[src_route], links[dst_route])
+        a, b = links[src_route], links[dst_route]
+        _swap_look(a, b)
+        # A look kept in ``#id`` style rules moves with the id.
+        if a["attributes"].get("id") and b["attributes"].get("id"):
+            a["attributes"]["id"], b["attributes"]["id"] = b["attributes"]["id"], a["attributes"]["id"]
     return twin
+
+
+def _shell_holding(wrapper: Dict[str, Any], comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The app shell of the page when *comp* is one of its children, else None."""
+    shell = _page_shell(wrapper)
+    return shell if shell and any(kid is comp for kid in shell["components"]) else None
+
+
+def _place_band(
+    model: Dict[str, Any], wrapper: Dict[str, Any], band: Dict[str, Any], kind: str,
+    src_shell: Optional[Dict[str, Any]],
+) -> None:
+    """Put the new *band* on a page: a nav at the top, a footer at the bottom.
+    A nav taken from the app shell *src_shell* of its page brings a copy of
+    that shell, with the page's content in its ``<main>``."""
+    shell = _page_shell(wrapper)
+    if kind == "footer":
+        wrapper["components"].append(band)
+    elif shell:
+        shell["components"].insert(0, band)
+    elif src_shell:
+        def bare(node: Dict[str, Any]) -> Dict[str, Any]:
+            return {k: copy.deepcopy(v) for k, v in node.items() if k != "components"}
+
+        kids = [k for k in src_shell["components"] if isinstance(k, dict)]
+        main = bare(next(k for k in kids if _is_main(k)))
+        frame = {**bare(src_shell), "components": [main]}
+        _fresh_ids(frame, model)
+        main["components"] = wrapper["components"]
+        nav_first = next(k for k in kids if k.get("tagName") == "nav" or _is_main(k)).get("tagName") == "nav"
+        frame["components"] = [band, main] if nav_first else [main, band]
+        wrapper["components"] = [frame]
+    else:
+        wrapper["components"].insert(0, band)
 
 
 def _walk_nodes(node: Any):
@@ -3430,22 +3473,23 @@ def _walk_nodes(node: Any):
             yield from _walk_nodes(child)
 
 
-def _reid(node: Dict[str, Any], new_id) -> Dict[str, str]:
+def _reid(node: Dict[str, Any], new_id) -> List[Tuple[str, str]]:
     """Rename each ``attributes.id`` under *node* to ``new_id(old)``, with the
-    references to it inside *node*. Returns old -> new."""
+    references to it inside *node*. Returns ``(old, new)`` per component."""
     nodes = list(_walk_nodes(node))
-    renamed: Dict[str, str] = {}
+    pairs: List[Tuple[str, str]] = []
     for item in nodes:
         attrs = item.get("attributes")
         if isinstance(attrs, dict) and isinstance(attrs.get("id"), str) and attrs["id"]:
-            old = attrs["id"]
-            attrs["id"] = renamed[old] = new_id(old)
+            pairs.append((attrs["id"], new_id(attrs["id"])))
+            attrs["id"] = pairs[-1][1]
+    renamed = dict(reversed(pairs))  # a reference follows the first component of an id
     for item in nodes:
         attrs = item.get("attributes")
         for holder, key in ((attrs, "for"), (attrs, "data-instance-source"), (item, "instance-source")):
             if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] in renamed:
                 holder[key] = renamed[holder[key]]
-    return renamed
+    return pairs
 
 
 def _id_of_rule(rule: Any) -> Optional[str]:
@@ -3473,18 +3517,20 @@ def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
         used.add(f"{old}-{n}")
         return f"{old}-{n}"
 
-    renamed = _reid(node, new_id)
+    pairs = _reid(node, new_id)
     styles: List[Any] = []
     for rule in model.get("styles") or []:
         styles.append(rule)
-        if _id_of_rule(rule) in renamed:
-            styles.append({**copy.deepcopy(rule), "selectors": ["#" + renamed[_id_of_rule(rule)]]})
+        styles += [
+            {**copy.deepcopy(rule), "selectors": ["#" + new]}
+            for old, new in pairs if old == _id_of_rule(rule)
+        ]
     model["styles"] = styles
 
 
 def _drop_id_rules(node: Dict[str, Any], model: Dict[str, Any]) -> None:
     """Remove the ``#id`` style rules of the ids in *node*, a component leaving the model."""
-    ids = _reid(copy.deepcopy(node), lambda old: old)
+    ids = {old for old, _new in _reid(copy.deepcopy(node), lambda old: old)}
     model["styles"] = [rule for rule in model.get("styles") or [] if _id_of_rule(rule) not in ids]
 
 
@@ -4344,10 +4390,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 parent, gone = old
                 _drop_id_rules(gone, model)
                 parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
-            elif kind == "nav":
-                wrapper["components"].insert(0, twin)
-            elif kind == "footer":
-                wrapper["components"].append(twin)
+            elif kind:
+                _place_band(model, wrapper, twin, kind, _shell_holding(_ensure_page_wrapper(src_page), src))
             else:
                 self._append_section(model, _clean_text(page.get("name")), twin)
             copied.append(_clean_text(page.get("name")))
