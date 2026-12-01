@@ -1,6 +1,4 @@
-"""Tests for the User Profile (UserDiagram) handler, schemas, and routing."""
-
-import sys
+"""Tests for the User Profile (UserDiagram) handler and schemas."""
 
 
 def _mods(result):
@@ -8,50 +6,6 @@ def _mods(result):
     if "modifications" in result:
         return result["modifications"]
     return [result["modification"]]
-
-
-# ---------------------------------------------------------------------------
-# Routing
-# ---------------------------------------------------------------------------
-
-def _load_orchestrator():
-    """Load workspace_orchestrator directly (avoids baf import in __init__)."""
-    import importlib.util
-    import os
-
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-    spec = importlib.util.spec_from_file_location(
-        "orchestrator.workspace_orchestrator",
-        os.path.join(src, "orchestrator", "workspace_orchestrator.py"),
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("orchestrator.workspace_orchestrator", mod)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_user_profile_routing_explicit():
-    mod = _load_orchestrator()
-    from protocol.types import AssistantRequest, WorkspaceContext
-
-    assert mod.determine_target_diagram_type(
-        AssistantRequest(
-            message="create a user profile for a teenage Spanish speaker",
-            context=WorkspaceContext(),
-        )
-    ) == "UserDiagram"
-
-
-def test_user_profile_routing_persona():
-    mod = _load_orchestrator()
-    from protocol.types import AssistantRequest, WorkspaceContext
-
-    assert mod.determine_target_diagram_type(
-        AssistantRequest(
-            message="build a persona for an elderly low-vision user",
-            context=WorkspaceContext(),
-        )
-    ) == "UserDiagram"
 
 
 def test_user_diagram_supported_and_registered():

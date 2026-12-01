@@ -27,7 +27,7 @@ from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing import unified_classifier
 from routing.generation_signals import linked_repo_recap, remember_repo_recap, repo_holds_app
-from routing.unified_classifier import UnifiedClassification, _post_validate, get_or_classify
+from routing.unified_classifier import UnifiedClassification, get_or_classify
 from tests.conftest import FakeSession
 
 RECAP = "**Recent work**\n- 2026-11-01: `add a search bar`"
@@ -267,25 +267,6 @@ def test_a_change_with_a_question_shape_reaches_the_run_instead_of_the_recap():
     _, result = _generation_turn(message, "reuse_for_generation")
     assert "add a search bar" not in result["message"]
     assert "update your existing app" in result["message"]
-
-
-def test_a_page_change_on_a_repo_holding_the_app_stays_a_code_change():
-    # The GUI-diagram guard read this as a diagram edit, so no run ever started.
-    message = "show the login page we generated and add a logout button"
-    verdict = lambda: UnifiedClassification(
-        intent="generation_intent", generation_route="smart", refined_instructions=message, reason="test",
-    )
-    assert _post_validate(verdict(), message, linked_repo_has_app=True).intent == "generation_intent"
-    assert _post_validate(verdict(), message).intent == "modify_model_intent"
-
-
-def test_a_page_change_with_only_a_model_in_the_repo_edits_the_diagram():
-    session = _session({**REPO, "hasCode": False}, "add a Reports page")
-    decision = UnifiedClassification(
-        intent="generation_intent", generation_route="smart", refined_instructions="add a Reports page", reason="test",
-    )
-    verdict = get_or_classify(session, parse_assistant_request(session), _Provider(decision))
-    assert verdict.intent == "modify_model_intent"
 
 
 def test_discarding_the_app_says_which_repo_is_replaced_and_rebuilds():

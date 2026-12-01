@@ -1676,6 +1676,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 request=request,
                 default_mode="complete_system",
                 matched_intent="create_complete_system_intent",
+                use_verdict=False,  # the verdict classified the button label
             )
             return None
         except Exception:

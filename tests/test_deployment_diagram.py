@@ -1,32 +1,8 @@
 """Tests for DeploymentDiagramHandler.
 
-Covers: routing, schema defaults, fallback, model summary,
+Covers: schema defaults, fallback, model summary,
 generate_modification behaviour, and the server-side ref guardrail.
 """
-import sys
-
-
-# ---------------------------------------------------------------------------
-# Routing
-# ---------------------------------------------------------------------------
-
-def test_deployment_routing_explicit():
-    import importlib.util, os
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-    spec = importlib.util.spec_from_file_location(
-        "orchestrator.workspace_orchestrator",
-        os.path.join(src, "orchestrator", "workspace_orchestrator.py"),
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("orchestrator.workspace_orchestrator", mod)
-    spec.loader.exec_module(mod)
-    determine = mod.determine_target_diagram_type
-
-    from protocol.types import AssistantRequest, WorkspaceContext
-    assert determine(AssistantRequest(
-        message="create a deployment diagram for a containerized microservices setup",
-        context=WorkspaceContext(),
-    )) == "DeploymentDiagram"
 
 
 # ---------------------------------------------------------------------------

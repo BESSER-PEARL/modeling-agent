@@ -147,7 +147,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
      - Used by
    * - ``MODEL_CLASSIFIER``
      - ``gpt-6-luna``
-     - The unified classifier, the request planner, JSON repair /
+     - The unified classifier, JSON repair /
        self-correction / name-extraction recovery, the memory summarizer,
        UML RAG, help and fallback streaming, and ``gpt_predict_json``.
        Also the default model of the shared ``gpt`` / ``gpt_text``
@@ -419,9 +419,8 @@ Counts are for the shared server key and a request that succeeds first time.
    * - Complete system: User Profile
      - One structured call on the ``MODEL_CLASSIFIER`` tier.
    * - Multi-step request
-     - One extra ``MODEL_CLASSIFIER`` call for the request planner, only for a
-       multi-clause message with several targets or a generation step; then
-       one of the rows above per planned operation.
+     - No extra call: the classifier names the diagrams and the planner adds
+       none. One of the rows above per planned operation.
    * - Long conversation
      - One ``MODEL_CLASSIFIER`` summarizer call each time the verbatim window
        fills (16 messages), not every turn.

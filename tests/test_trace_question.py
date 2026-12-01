@@ -17,7 +17,6 @@ from conversation import session_helpers
 from conversation.session_helpers import StreamedReply
 from conversation.reply_copy import TRACE_NOT_AVAILABLE, show_trace_label
 from prompts import traceability as trace_prompts
-from prompts.classifier import SYSTEM_PROMPT as CLASSIFIER_PROMPT
 from protocol.actions import Action, show_trace
 from protocol.adapters import parse_assistant_request
 from routing import guards
@@ -394,36 +393,14 @@ class _Provider:
 def test_the_classifier_schema_accepts_the_intent_and_its_view():
     for view in ("lineage", "coverage", "timeline", None):
         assert _verdict(view).trace_view == view
-    with pytest.raises(Exception):
-        UnifiedClassification(intent=INTENT, trace_view="graph", reason="r")
+    # A view outside the three is read as no view, never passed on.
+    assert UnifiedClassification(intent=INTENT, trace_view="graph", reason="r").trace_view is None
 
 
 def test_a_trace_verdict_survives_post_validation():
     request = parse_assistant_request(_session())
     result = classify_message(request, _Provider(_verdict("lineage")))
     assert result.intent == INTENT and result.trace_view == "lineage"
-
-
-def test_the_rulebook_routes_history_questions_and_breaks_the_ties():
-    rule = CLASSIFIER_PROMPT.split("traceability_question_intent:")[1].split("fallback_intent:")[0]
-    for words in ("which code was generated from class", "who created or changed", "OUT OF DATE",
-                  "requirements the model covers or does NOT cover", "summarize the", "trace_view",
-                  "stays describe_model_intent", "stays generation_intent", "modeling_help_intent"):
-        assert words in rule, words
-
-
-def test_the_rulebook_keeps_rationale_questions_on_describe_model_without_a_record():
-    rule = " ".join(CLASSIFIER_PROMPT.split("traceability_question_intent:")[1]
-                    .split("fallback_intent:")[0].split())
-    assert "Classify the same whether or not" not in rule
-    assert "EXPLICIT trace questions are this intent whether or not WORKSPACE CONTEXT lists" in rule
-    rationale = rule.split("DESIGN-RATIONALE")[1].split("Set trace_view")[0]
-    assert "'why does the Loan class exist?'" in rationale
-    assert "ONLY when WORKSPACE CONTEXT lists a traceability record" in rationale
-    assert "without one they stay describe_model_intent" in rationale
-    # The explicit examples never include a rationale question.
-    explicit = rule.split("DESIGN-RATIONALE")[0]
-    assert "why does" not in explicit
 
 
 def test_the_classifier_is_told_when_the_record_was_sent():

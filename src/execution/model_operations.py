@@ -18,7 +18,7 @@ from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
 from utilities.model_utils import model_has_elements
 from diagram_handlers.registry.metadata import get_diagram_type_info
-from orchestrator import determine_target_diagram_type, resolve_diagram_id
+from orchestrator import default_diagram_type, resolve_diagram_id
 from prompts import model_operations as operation_prompts
 from routing.generation_signals import detect_generator_type
 from routing.guards import auto_fix_verdict
@@ -41,7 +41,6 @@ from conversation.reply_copy import (
 from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
 from common.session_keys import (
     LAST_EXECUTED_DIAGRAM_TYPE,
-    LAST_MATCHED_INTENT,
 )
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -620,9 +619,7 @@ def execute_model_operation(
 
     target_diagram_type = operation.get("diagramType")
     if not isinstance(target_diagram_type, str) or not target_diagram_type:
-        target_diagram_type = determine_target_diagram_type(
-            request, last_intent=session.get(LAST_MATCHED_INTENT),
-        )
+        target_diagram_type = default_diagram_type(request, operation.get("mode") or default_mode)
 
     operation_mode = operation.get("mode")
     if not isinstance(operation_mode, str) or not operation_mode:

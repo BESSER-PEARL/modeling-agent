@@ -632,8 +632,8 @@ Internal Schemas
 Operation (Request Planner Output)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Field names are camelCase and the mode is one of ``complete_system`` /
-``modify_model`` (``ALLOWED_MODEL_MODES`` in
+Field names are camelCase and the mode is the state's ``complete_system`` /
+``modify_model`` (``plan_assistant_operations`` in
 ``src/orchestrator/request_planner.py``).
 
 .. code-block:: json
@@ -650,7 +650,7 @@ Field names are camelCase and the mode is one of ``complete_system`` /
    {
      "type": "generation",
      "generatorType": "django",
-     "config": { "project_name": "myapp" }
+     "config": {}
    }
 
 UnifiedClassification (Router Output)
@@ -672,6 +672,8 @@ no second LLM call is ever needed to refine routing. See
      "domain_mismatch": false,
      "suggested_new_domain": null,
      "target_diagram_type": null,
+     "also_diagram_types": [],
+     "then_generate": null,
      "model_disposition": "reuse_for_generation",
      "needs_clarification": false,
      "clarifying_question": null,

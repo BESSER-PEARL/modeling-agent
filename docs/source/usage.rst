@@ -13,8 +13,9 @@ For the technical details of how requests are processed, see
 How Operation Mode is Selected
 ------------------------------
 
-The agent infers the operation mode from your phrasing. There are two plan
-modes (``ALLOWED_MODEL_MODES``):
+The agent's classifier reads what you ask for and picks one of two plan
+modes: ``complete_system`` (create state) or ``modify_model`` (modify
+state):
 
 .. list-table::
    :header-rows: 1
@@ -162,7 +163,8 @@ Profiles describe a *target user* as matching criteria (``age >= 18``,
 Multi-step Requests
 -------------------
 
-The planner can split combined requests into ordered operations:
+One message can ask for several diagrams and a generator. The classifier
+names them, and the planner runs them in order:
 
 .. code-block:: text
 
@@ -174,7 +176,8 @@ The planner can split combined requests into ordered operations:
    create a banking system and generate SQL schema
 
 The planner ensures correct ordering (e.g., ClassDiagram is always created
-before ObjectDiagram or GUI generation).
+before ObjectDiagram or GUI generation). A generator asked for in the same
+message runs only after you confirm the model.
 
 Generation Requests
 -------------------

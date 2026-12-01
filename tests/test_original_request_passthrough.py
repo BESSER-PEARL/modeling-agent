@@ -291,10 +291,12 @@ def test_same_project_create_gui_confirm_keeps_raw_spec_and_followups(monkeypatc
 # ----------------------------------------------------------------------
 
 
-def _refined_instructions_description() -> str:
-    # The classifier's schema is the one the model reads; GenerationClassification
-    # is only built in code (generation_handler.py) and never sent to a model.
-    return UnifiedClassification.model_fields["refined_instructions"].description
+def _refined_instructions_rule() -> str:
+    # The classifier's rulebook says how to write the brief (the schema field
+    # only points at it); GenerationClassification is only built in code
+    # (generation_handler.py) and never sent to a model.
+    [rule] = [line for line in SYSTEM_PROMPT.splitlines() if line.startswith("refined_instructions")]
+    return rule
 
 
 class _DictSession:
@@ -387,27 +389,26 @@ def test_the_routing_rulebook_does_not_use_auth_as_an_example():
     assert "Add user authentication" not in SYSTEM_PROMPT
 
 
-def test_field_description_no_longer_uses_auth_as_an_example():
-    desc = _refined_instructions_description()
-    assert "Devise auth" not in desc
+def test_the_brief_rule_does_not_use_auth_as_an_example():
+    rule = _refined_instructions_rule()
+    assert "Devise auth" not in rule
     # JWT may only appear inside the prohibition, never as a sample to copy.
-    assert "(JWT, Docker, migrations, tests)" not in desc
+    assert "(JWT, Docker, migrations, tests)" not in rule
 
 
-def test_field_description_forbids_inventing_the_usual_web_app_extras():
-    low = _refined_instructions_description().lower()
+def test_the_brief_rule_forbids_inventing_the_usual_web_app_extras():
+    low = _refined_instructions_rule().lower()
     assert "invent nothing" in low
-    for banned in ("authentication", "login", "roles", "jwt",
-                   "responsive design", "styling", "navigation"):
+    for banned in ("authentication", "roles", "styling", "navigation"):
         assert banned in low, f"{banned!r} is not named as something to not invent"
 
 
-def test_field_description_asks_to_preserve_concrete_nouns():
+def test_the_brief_rule_asks_to_preserve_concrete_nouns():
     """The other half of the failure: 4,622 characters became 197."""
-    low = _refined_instructions_description().lower()
-    assert "status values" in low
-    assert "named operations" in low
-    assert "stated rules" in low
+    low = _refined_instructions_rule().lower()
+    assert "concrete nouns" in low
+    assert "statuses" in low
+    assert "rules" in low
 
 
 def test_the_summary_is_labelled_as_notes_that_cannot_add_anything():

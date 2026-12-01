@@ -71,9 +71,9 @@ Project Structure
    │   ├── codegen/               # Generator triggers
    │   │   └── generation_handler.py  # Code generation routing, config parsing, safety guards
    │   │
-   │   ├── orchestrator/          # Multi-step planning and diagram type resolution
-   │   │   ├── request_planner.py #   3-tier planner (heuristic → keyword → LLM)
-   │   │   └── workspace_orchestrator.py  # Diagram type resolution (keywords → patterns → context)
+   │   ├── orchestrator/          # Verdict → ordered operations
+   │   │   ├── request_planner.py #   Plan from the verdict's diagrams + then_generate
+   │   │   └── workspace_orchestrator.py  # Default diagram when none is named, tab ids
    │   │
    │   ├── conversation/          # Reply helpers, reply language, suggestions, telemetry
    │   │   └── session_helpers.py #   Reply helpers, streaming, intent matching conditions
@@ -141,9 +141,9 @@ Key Module Responsibilities
        ``GENERATOR_KEYWORDS`` / ``GENERATOR_PREREQUISITES``, the GitHub-continue
        regexes and the recent-smart-gen signal the classifier reads.
    * - ``src/orchestrator/``
-     - Multi-step planning (``request_planner.py``) and diagram type resolution
-       (``workspace_orchestrator.py``). Converts a user message into an ordered
-       list of operations.
+     - The request planner (``request_planner.py``) turns the classifier's
+       verdict into an ordered list of operations; ``workspace_orchestrator.py``
+       picks the default diagram when the verdict names none.
    * - ``src/app/state_bodies.py``
      - State body functions (one per intent) and the transition wiring system
        (``add_unified_transitions()``).

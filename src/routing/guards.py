@@ -3,9 +3,8 @@
 The unified classifier decides where a message goes. These are the rules that
 decide or short-circuit by protocol field or text match, without an LLM call:
 pure functions over the request or message (and the verdict, where a guard
-depends on it). Two rule sets live elsewhere on purpose: the classifier's own
-post-validation (``unified_classifier._post_validate``) and the diagram-type
-keywords of layer 2 (``orchestrator.workspace_orchestrator``).
+depends on it). The classifier's own post-validation lives with it
+(``unified_classifier._post_validate``).
 
 Before the classifier (``unified_classifier``):
   skips_classification   reconnect replays and blank text are never classified
@@ -16,7 +15,6 @@ After routing, in the state that received the message:
   reconcile_intent       create vs modify: the verdict over the state default
   modeling_guard         create / modify states, first match in the order below
   quick_response_key     fallback, greetings and modeling-help states
-  is_mixed_modeling_and_generation   generation state
   is_past_generation_question        generation handler
   trace_question_guard   trace-question state
   generation_route       the dispatch route of a verdict in the generation handler
@@ -25,7 +23,6 @@ After routing, in the state that received the message:
 import re
 from typing import Any, Dict, Optional, Tuple
 
-from routing.generation_signals import detect_generator_type
 from protocol.actions import Action
 
 # ---------------------------------------------------------------------------
@@ -121,22 +118,6 @@ def is_non_modeling(message: str) -> bool:
     return any(p.search(text) for p in _NON_MODELING_PATTERNS)
 
 
-# Classifier-OUTAGE net: fires ONLY when the unified classifier reached no
-# verdict (provider down / parse failure -> fallback_intent), where the modeling
-# states fall back to themselves and would otherwise run a full create on
-# "nothing" or "draw me a cat". With a real verdict it never runs.
-OUTAGE_DECLINE_PHRASES = {
-    "nothing", "no", "nope", "nah", "no thanks", "no thank you",
-    "never mind", "nevermind", "nvm", "not now", "stop", "cancel",
-    "that's all", "thats all", "i'm good", "im good",
-}
-OUTAGE_ARTIFACT_RE = re.compile(
-    r"\b(?:picture|image|photo|drawing|painting|logo|poem|story|song|joke)s?\s+"
-    r"(?:of|about)\b|\btell\s+me\s+a\s+(?:joke|story)\b",
-    re.IGNORECASE,
-)
-
-
 # A create request that negates the very content it asks to create. Only
 # STRUCTURAL self-negation (classes/elements/nodes/entities/attributes), so
 # "a shop with no online payments" is never caught.
@@ -194,23 +175,14 @@ def is_bare_undo(message: str) -> bool:
     return _BARE_UNDO_RE.match(message or "") is not None
 
 
-def modeling_guard(message: str, intent_name: str, verdict: Any) -> Optional[str]:
+def modeling_guard(message: str, intent_name: str) -> Optional[str]:
     """The first guard that stops a create / modify state from modeling the
-    message, or None to model it. ``intent_name`` is the reconciled intent and
-    ``verdict`` the cached unified classification (None when it never ran).
+    message, or None to model it. ``intent_name`` is the reconciled intent.
 
-    Order: ``non_modeling`` (both states), then the outage net
-    (``outage_decline``, ``outage_artifact``; only without a usable verdict),
-    then ``undo`` (modify only), then ``self_contradictory`` and
-    ``too_vague`` (create only)."""
+    Order: ``non_modeling`` (both states), then ``undo`` (modify only), then
+    ``self_contradictory`` and ``too_vague`` (create only)."""
     if is_non_modeling(message):
         return "non_modeling"
-    if verdict is None or getattr(verdict, "intent", None) == "fallback_intent":
-        normalized = " ".join(re.sub(r"[^\w\s']", " ", message.lower()).split())
-        if normalized in OUTAGE_DECLINE_PHRASES:
-            return "outage_decline"
-        if OUTAGE_ARTIFACT_RE.search(message):
-            return "outage_artifact"
     if intent_name == "modify_model_intent" and is_bare_undo(message):
         return "undo"
     if intent_name == "create_complete_system_intent":
@@ -339,34 +311,6 @@ def trace_question_guard(request: Any) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # Generation state
 # ---------------------------------------------------------------------------
-
-def is_mixed_modeling_and_generation(message: str) -> bool:
-    """True for "create a class diagram and generate Django": the model is built
-    first and generation waits for the user's go-ahead."""
-    lower = (message or "").lower()
-    if not detect_generator_type(lower):
-        return False
-
-    modeling_keywords = [
-        "class diagram",
-        "object diagram",
-        "state machine",
-        "state diagram",
-        "agent diagram",
-        "gui diagram",
-        "quantum circuit",
-        "create class",
-        "create an agent",
-        "create state",
-        "create model",
-        "structural model",
-        "model a",
-        "design a",
-    ]
-    has_modeling_language = any(token in lower for token in modeling_keywords)
-    has_multi_step_connector = any(token in lower for token in [" and ", " then ", " also ", " after ", " after that ", ";"])
-    return has_modeling_language and has_multi_step_connector
-
 
 # A question ABOUT a past generation: interrogative opener + a
 # generated/built/created reference within the same short message, or the

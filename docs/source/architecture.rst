@@ -25,7 +25,7 @@ model tier table in ``src/llm/model_config.py``. Code generation is powered by
            PA["Protocol Adapters"] --> UC["Unified Classifier<br/>(1 LLM call / message)"]
            UC --> SM["State Machine<br/>(10 states)"]
            SM --> EE["Execution Engine<br/>(plan + dispatch)"]
-           EE --> ORCH["Orchestrator<br/>(planner + type resolver)"]
+           EE --> ORCH["Orchestrator<br/>(verdict → operations)"]
            ORCH --> DH["Diagram Handlers"]
            DH --> LE["Layout Engine"]
            EE --> FC["File Conversion"]
@@ -147,7 +147,7 @@ type or state: ``classifier`` (the routing rulebook), ``class_diagram``,
 ``object_diagram``, ``state_machine``, ``agent_diagram``, ``bpmn``, ``gui``,
 ``quantum_circuit``, ``user_profile``, ``component_diagram``,
 ``deployment_diagram``, ``fragments`` (rules several handlers share),
-``planner``, ``modeling_help``, ``describe_model``, ``fallback``,
+``modeling_help``, ``describe_model``, ``fallback``,
 ``uml_rag``, ``file_conversion`` (file-upload schemas and conversion prompts),
 ``reply_language``, ``spec_driven``, ``model_operations`` and
 ``conversation_memory``. A prompt that never changes is a constant
@@ -301,7 +301,7 @@ Execution Engine
 
 **execute_model_operation()** — the most complex function:
 
-1. Resolve diagram type (from operation or heuristic)
+1. Resolve diagram type (the operation's, else ``default_diagram_type()``)
 2. Resolve operation mode (``complete_system`` / ``modify_model`` — a
    ``modify_model`` op on a flow-style diagram that does not exist yet is
    promoted to ``complete_system``)
@@ -363,18 +363,13 @@ via ``reply_progress()`` so that the user sees real-time step indicators (e.g.,
 Request Planner
 ----------------
 
-``src/orchestrator/request_planner.py`` decomposes a user message into an
-ordered list of operations using a 3-tier approach:
-
-- **Tier 0 -- Fast heuristic regex patterns:** A bank of compiled regular
-  expressions matches common request shapes (e.g., "create a web app", "generate
-  Python code", "design a state machine"). This tier handles ~90% of simple
-  requests with zero LLM calls.
-- **Tier 1 -- Keyword-based fallback with intent-aware fast path:** When no
-  regex matches, a keyword-based classifier determines the operation type and
-  target diagram without calling the LLM.
-- **Tier 2 -- LLM planner:** Only genuinely complex multi-step requests that
-  escape both fast paths are sent to the LLM for decomposition.
+``src/orchestrator/request_planner.py`` turns the classifier's verdict into
+an ordered list of operations, with no regex and no LLM call. The verdict
+names the diagrams (``target_diagram_type``, ``also_diagram_types``) and the
+generator to run afterwards (``then_generate``). The planner adds only what
+follows from facts: a default diagram when none is named, prerequisite
+diagrams the workspace lacks, the class diagram first, and the web-app route
+(class diagram, then GUI, then ``web_app``). See :doc:`orchestration`.
 
 Two-Pass Generation
 -------------------

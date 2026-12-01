@@ -2,11 +2,8 @@
 
 import pytest
 from orchestrator.workspace_orchestrator import (
-    determine_target_diagram_type,
-    determine_target_diagram_types,
+    default_diagram_type,
     resolve_diagram_id,
-    _collect_explicit_targets,
-    _rank_implicit_targets,
 )
 from protocol.types import AssistantRequest, WorkspaceContext
 
@@ -26,161 +23,73 @@ def _make_request(
     )
 
 
-# ---------------------------------------------------------------------------
-# _collect_explicit_targets
-# ---------------------------------------------------------------------------
-
-class TestCollectExplicitTargets:
-    def test_single_target(self):
-        targets = _collect_explicit_targets("create a class diagram for a hotel")
-        assert targets == ["ClassDiagram"]
-
-    def test_multiple_targets(self):
-        targets = _collect_explicit_targets(
-            "create a class diagram and a state machine diagram"
-        )
-        assert "ClassDiagram" in targets
-        assert "StateMachineDiagram" in targets
-
-    def test_no_target(self):
-        assert _collect_explicit_targets("hello world") == []
-
-    def test_quantum(self):
-        targets = _collect_explicit_targets("create a quantum circuit")
-        assert targets == ["QuantumCircuitDiagram"]
-
-    def test_gui(self):
-        targets = _collect_explicit_targets("create a gui diagram")
-        assert targets == ["GUINoCodeDiagram"]
-
-
-    @pytest.mark.parametrize("message", [
-        "track personal details and the personal best of each member",
-        "a personalised greeting for each customer",
-        "add a guide page for new members",
-        "follow the guidelines of the club",
-        "add a guid attribute to order",
-        "create a real estate diagram",
-        "a human agent handles the tickets",
-        "a reagent that reacts with water",
-        "store the personal information of each customer",
-    ])
-    def test_keyword_inside_another_word_is_not_a_target(self, message):
-        assert _collect_explicit_targets(message) == []
-
-    @pytest.mark.parametrize("message, expected", [
-        ("describe the personas of the shop", "UserDiagram"),
-        ("a persona for the returning customer", "UserDiagram"),
-        ("define the user profiles", "UserDiagram"),
-        ("draw two class diagrams", "ClassDiagram"),
-        ("domain modelling for a bookshop", "ClassDiagram"),
-        ("business processes of the warehouse", "BPMN"),
-        ("process modeling for order handling", "BPMN"),
-        ("state machines for orders and invoices", "StateMachineDiagram"),
-        ("add chatbots for support", "AgentDiagram"),
-        ("build an agent that answers questions", "AgentDiagram"),
-        ("design the gui, then the model", "GUINoCodeDiagram"),
-        ("three qubits in superposition", "QuantumCircuitDiagram"),
-        ("two entangled particles", "QuantumCircuitDiagram"),
-        ("show entanglement", "QuantumCircuitDiagram"),
-        ("apply grover's search", "QuantumCircuitDiagram"),
-        ("component diagrams of the platform", "ComponentDiagram"),
-        ("bpmn2 process for claims", "BPMN"),
-        ("create a class diagramm for a shop", "ClassDiagram"),
-        ("the state diagramms of the two doors", "StateMachineDiagram"),
-        ("add an attribute age to personal_information", "UserDiagram"),
-        ("set the age of personal_information1 to 70", "UserDiagram"),
-    ])
-    def test_keyword_as_a_word_is_a_target(self, message, expected):
-        assert _collect_explicit_targets(message) == [expected]
+def _without_active_tab(**context) -> AssistantRequest:
+    """A request whose context names no usable open diagram."""
+    return AssistantRequest(
+        message="add a step",
+        diagram_type=context.pop("diagram_type", "ClassDiagram"),
+        context=WorkspaceContext(active_diagram_type=None, **context),
+    )
 
 
 # ---------------------------------------------------------------------------
-# _rank_implicit_targets
+# default_diagram_type: the fallback when the classifier named no diagram
 # ---------------------------------------------------------------------------
 
-class TestRankImplicitTargets:
-    def test_class_keywords(self):
-        targets = _rank_implicit_targets("create entities with attributes and methods")
-        assert targets[0] == "ClassDiagram"
+class TestDefaultDiagramType:
+    @pytest.mark.parametrize("active", ["GUINoCodeDiagram", "BPMN", "StateMachineDiagram"])
+    def test_a_create_starts_with_the_class_diagram_whatever_tab_is_open(self, active):
+        """A GUI tab left from an earlier web-app flow must not receive a new system."""
+        request = _make_request("create a model about a library", active)
+        assert default_diagram_type(request, "complete_system") == "ClassDiagram"
 
-    def test_state_keywords(self):
-        targets = _rank_implicit_targets("model the lifecycle with transitions and events")
-        assert targets[0] == "StateMachineDiagram"
+    @pytest.mark.parametrize("mode", ["modify_model", "single_element", None])
+    @pytest.mark.parametrize("active", ["StateMachineDiagram", "GUINoCodeDiagram", "BPMN"])
+    def test_anything_else_stays_on_the_open_tab(self, active, mode):
+        request = _make_request("rename user to customer", active)
+        assert default_diagram_type(request, mode) == active
 
-    def test_agent_keywords(self):
-        targets = _rank_implicit_targets("build a conversational agent with intents")
-        assert targets[0] == "AgentDiagram"
+    def test_an_unsupported_open_tab_falls_back_to_the_project(self):
+        request = _without_active_tab(project_snapshot={"diagrams": {
+            "BPMN": [{"id": "b1", "model": {"elements": {"t1": {"type": "BPMNTask"}}}}],
+        }})
+        request.context.active_diagram_type = "NotADiagram"
+        assert default_diagram_type(request, "modify_model") == "BPMN"
 
-    def test_no_match(self):
-        assert _rank_implicit_targets("") == []
+    def test_the_project_fallback_follows_the_priority_order(self):
+        request = _without_active_tab(project_snapshot={"diagrams": {
+            "BPMN": [{"id": "b1", "model": {"elements": {"t1": {}}}}],
+            "StateMachineDiagram": [{"id": "s1", "model": {"elements": {"s1": {}}}}],
+        }})
+        assert default_diagram_type(request, "modify_model") == "StateMachineDiagram"
 
+    def test_a_tab_list_without_a_model_is_skipped(self):
+        request = _without_active_tab(project_snapshot={"diagrams": {
+            "ClassDiagram": [{"id": "c1", "model": {}}],
+            "AgentDiagram": [{"id": "a1", "model": {"elements": {"a": {}}}}],
+        }})
+        assert default_diagram_type(request, "modify_model") == "AgentDiagram"
 
-# ---------------------------------------------------------------------------
-# determine_target_diagram_type / determine_target_diagram_types
-# ---------------------------------------------------------------------------
+    def test_without_a_project_the_request_type_is_used(self):
+        request = _without_active_tab(diagram_type="UserDiagram")
+        assert default_diagram_type(request, "modify_model") == "UserDiagram"
 
-class TestDetermineTargetDiagramType:
-    def test_explicit_class_diagram(self):
-        request = _make_request("create a class diagram for hotel booking")
-        assert determine_target_diagram_type(request) == "ClassDiagram"
-
-    def test_explicit_state_machine(self):
-        request = _make_request("create a state machine diagram for order lifecycle")
-        assert determine_target_diagram_type(request) == "StateMachineDiagram"
-
-    def test_implicit_fallback_to_active(self):
-        request = _make_request("add an attribute", active_diagram_type="ObjectDiagram")
-        result = determine_target_diagram_type(request)
-        # Should fall back to active diagram when no explicit or strong implicit match
-        assert result in {"ObjectDiagram", "ClassDiagram"}
-
-    def test_modify_stays_on_active(self):
-        request = _make_request("rename user to customer", active_diagram_type="StateMachineDiagram")
-        result = determine_target_diagram_type(request, last_intent="modify_model_intent")
-        # Modify intent should prefer staying on active diagram
-        assert result == "StateMachineDiagram"
-
-    def test_multiple_targets(self):
-        request = _make_request("create a class diagram and object diagram and state machine")
-        targets = determine_target_diagram_types(request, max_targets=3)
-        assert len(targets) >= 2
-        assert "ClassDiagram" in targets
-
-    def test_generic_create_on_gui_tab_defaults_to_class_diagram(self):
-        """Regression: a generic "create a model about X" while the GUI tab is
-        active (e.g. left over from a prior web-app flow) must build a NEW class
-        diagram, not inherit the GUINoCodeDiagram tab and reuse the old model."""
-        request = _make_request(
-            "create a model about a library",
-            active_diagram_type="GUINoCodeDiagram",
+    def test_then_the_first_diagram_summary(self):
+        request = _without_active_tab(
+            diagram_type="NotADiagram",
+            diagram_summaries=[{"diagramType": "Bogus"}, {"diagramType": "ObjectDiagram"}],
         )
-        result = determine_target_diagram_type(
-            request, last_intent="create_complete_system_intent"
-        )
-        assert result == "ClassDiagram"
+        assert default_diagram_type(request, "modify_model") == "ObjectDiagram"
 
-    def test_generic_create_on_bpmn_tab_defaults_to_class_diagram(self):
-        request = _make_request(
-            "build me a system for tracking books and loans",
-            active_diagram_type="BPMN",
-        )
-        result = determine_target_diagram_type(
-            request, last_intent="create_complete_system_intent"
-        )
-        assert result == "ClassDiagram"
+    def test_with_nothing_to_go_on_it_is_the_class_diagram(self):
+        request = _without_active_tab(diagram_type="NotADiagram")
+        assert default_diagram_type(request, "modify_model") == "ClassDiagram"
 
-    def test_explicit_gui_create_still_wins_over_class_default(self):
-        """The create-intent ClassDiagram default must NOT swallow a genuine GUI
-        creation — GUI vocabulary is resolved by the pattern layer first."""
-        request = _make_request(
-            "create screens and pages for the products",
-            active_diagram_type="ClassDiagram",
-        )
-        result = determine_target_diagram_type(
-            request, last_intent="create_complete_system_intent"
-        )
-        assert result == "GUINoCodeDiagram"
+    def test_the_message_is_not_read(self):
+        """Diagram names in the wording are the classifier's job, not this fallback's."""
+        request = _make_request("create a BPMN process and a state machine", "ObjectDiagram")
+        assert default_diagram_type(request, "modify_model") == "ObjectDiagram"
+        assert default_diagram_type(request, "complete_system") == "ClassDiagram"
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +116,20 @@ class TestResolveDiagramId:
             },
         )
         assert resolve_diagram_id(request, "ObjectDiagram") == "od-456"
+
+    def test_multi_tab_uses_the_active_index(self):
+        request = _make_request("", project_snapshot={"diagrams": {
+            "BPMN": [{"id": "b0"}, {"id": "b1"}],
+        }})
+        request.context.current_diagram_indices = {"BPMN": 1}
+        assert resolve_diagram_id(request, "BPMN") == "b1"
+
+    def test_multi_tab_with_an_out_of_range_index_uses_the_first_tab(self):
+        request = _make_request("", project_snapshot={"diagrams": {
+            "BPMN": [{"id": "b0"}, {"id": "b1"}],
+        }})
+        request.context.current_diagram_indices = {"BPMN": 5}
+        assert resolve_diagram_id(request, "BPMN") == "b0"
 
     def test_missing(self):
         request = _make_request("")

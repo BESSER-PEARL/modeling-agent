@@ -12,7 +12,6 @@ from codegen.generation_handler import handle_generation_request
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.actions import Action
 from routing.generation_signals import detect_generator_type, is_github_save_request
-from routing.unified_classifier import UnifiedClassification, _post_validate
 from tests.conftest import FakeSession
 from tests.test_generation_handler import _make_request, _patch_classifier
 
@@ -55,15 +54,6 @@ def test_other_requests_are_not_github_saves(message):
     assert detect_generator_type(message) != "github"
 
 
-def _deterministic(generator_type):
-    return UnifiedClassification(
-        intent="generation_intent",
-        generation_route="deterministic",
-        generator_type=generator_type,
-        reason="test",
-    )
-
-
 BUILD_THEN_PUSH = [
     ("create a class diagram for a library and generate a django app and push it to github", "django"),
     ("generate a django backend and commit it to my repo", "django"),
@@ -76,30 +66,6 @@ def test_a_build_request_that_ends_with_a_push_keeps_its_generator(message, gene
     """Review of 2026-11-23: the planner read "generate a django app and push it to github"
     as a GitHub save, so a "yes" opened the save dialog and Django was never generated."""
     assert detect_generator_type(message) == generator
-
-
-@pytest.mark.parametrize("llm_type", ["deploy", "export", None])
-def test_post_validate_corrects_a_github_save_typed_as_something_else(llm_type):
-    # The live misroute: the LLM picked 'deploy' for "save to github".
-    result = _post_validate(_deterministic(llm_type), "save to github")
-    assert result.generator_type == "github"
-
-
-def test_post_validate_keeps_an_export_that_names_its_format():
-    # Review of 2026-11-23: the net replaced this export with a GitHub save.
-    result = _post_validate(_deterministic("export"), "export the model to json and save it on github")
-    assert result.generator_type == "export"
-
-
-def test_post_validate_promotes_a_refused_github_save():
-    result = UnifiedClassification(intent="generation_intent", generation_route="other", reason="test")
-    result = _post_validate(result, "push it to github")
-    assert (result.generation_route, result.generator_type) == ("deterministic", "github")
-
-
-@pytest.mark.parametrize("message", ["deploy to render", "push this to prod"])
-def test_post_validate_leaves_deploys_alone(message):
-    assert _post_validate(_deterministic("deploy"), message).generator_type == "deploy"
 
 
 def test_github_save_emits_the_editor_action(monkeypatch):

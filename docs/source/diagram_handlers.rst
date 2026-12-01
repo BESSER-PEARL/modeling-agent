@@ -934,12 +934,14 @@ discoverability.
    ``src/protocol/types.py``.
 5. **Metadata** — add display metadata in
    ``src/diagram_handlers/registry/metadata.py``.
-6. **Classifier** — add the token to ``_TARGET_DIAGRAM_TYPES`` in
-   ``src/routing/unified_classifier.py`` and teach ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``) the type's
-   vocabulary, so a request naming it routes to the right intent.
-7. **Orchestrator** — add ``KEYWORD_TARGETS`` entries, an
-   ``_IMPLICIT_PATTERNS`` regex, and append the type to ``FALLBACK_PRIORITY``
-   in ``src/orchestrator/workspace_orchestrator.py``.
+6. **Classifier**: add the token to ``_TARGET_DIAGRAM_TYPES`` and
+   ``_RELEVANT_DIAGRAM_TYPES`` in ``src/routing/unified_classifier.py`` and
+   teach section 3 of ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``) the
+   type's vocabulary. The classifier is the only code that picks a diagram
+   from the user's words. Add rows for it to ``tests/routing_eval/cases/``.
+7. **Orchestrator**: append the type to ``FALLBACK_PRIORITY`` in
+   ``src/orchestrator/workspace_orchestrator.py`` and give it a label in
+   ``_DIAGRAM_LABELS`` in ``src/orchestrator/request_planner.py``.
 8. **Capability copy** — supported types are enumerated in more than one
    place (the quick-response capability text in ``src/app/state_bodies.py``,
    the global fallback prompt in ``src/prompts/fallback.py``). Grep for an existing type's name to find them all.

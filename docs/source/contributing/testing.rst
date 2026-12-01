@@ -52,14 +52,19 @@ Test Suites
      - Generator detection, keyword matching, config parsing, prerequisite
        checks, plan-pause and smart-gen confirmation flows
    * - ``test_unified_classifier.py``
-     - The routing verdict: intent selection, sub-routing fields, the
-       deterministic unsupported-stack and pending-flow guards
+     - The routing verdict: the error fallback, ``_post_validate()``
+       filling missing fields and never overriding the verdict, schema
+       literals, per-message caching, the workspace context (GUI pages
+       included)
+   * - ``test_routing_guards.py``
+     - The deterministic rules in ``routing/guards.py``, one table per
+       decision, and that a fallback verdict in a modeling state is answered
    * - ``test_orchestrator.py``
-     - Diagram type resolution (explicit keywords, discriminating patterns,
-       context fallback)
+     - ``default_diagram_type()`` and ``resolve_diagram_id()``
    * - ``test_request_planner.py``
-     - Multi-step operation planning, heuristic decomposition, LLM planner
-       decision logic
+     - The plan built from a verdict: targets, ``then_generate``, the
+       web-app route, non-web targets, prerequisites, and that the planner
+       does not read the wording
    * - ``test_diagram_handlers.py``
      - Handler generation for all 8 diagram types
    * - ``test_schemas.py``
@@ -82,6 +87,38 @@ Test Suites
      - Token counting and cost tracking
    * - ``test_confirmation.py``
      - Confirmation flow logic (replace/keep/merge)
+
+
+Routing Scoreboard
+------------------
+
+Unit tests stub the LLM, so they cannot see how the classifier itself
+routes. ``tests/routing_eval/`` holds labelled user messages
+(``cases/*.jsonl``) that ``run.py`` scores against the real classifier, by
+calling ``classify_message`` directly: no agent, no WebSocket. It is not part
+of ``pytest`` or CI; run it by hand before merging a routing change.
+
+.. code-block:: bash
+
+   PYTHONPATH=src python tests/routing_eval/run.py --dry-run            # every row loads, no LLM call
+   PYTHONPATH=src python tests/routing_eval/run.py --oracle             # rows answered with their own labels, no LLM call
+   PYTHONPATH=src python tests/routing_eval/run.py --repeats 3 --out run.json
+   PYTHONPATH=src python tests/routing_eval/run.py --rescore run.json   # saved verdicts against current labels
+   PYTHONPATH=src python tests/routing_eval/run.py --only plans         # one cases file, or row ids containing a substring
+
+- ``--oracle`` checks the code after the classifier: if a row fails when the
+  verdict is its own label, the planner or a guard is wrong, not the model.
+- A row may expect a ``plan`` (``["model:ClassDiagram",
+  "generation:django"]``), which the scoreboard builds with the real
+  request planner.
+- The report gives ``raw`` (the model's answer) and ``final`` (after
+  ``_post_validate()``) per row, and scores rows whose message is an example
+  in the prompt (``seen_in_prompt``) separately, since they prove nothing
+  about new phrasings.
+
+Every routing change adds rows here: the message that went wrong and near
+neighbours that must not move. The row format and labelling rules are in
+``tests/routing_eval/README.md``.
 
 
 Test Infrastructure
@@ -168,8 +205,8 @@ Test Organization
 - Name tests descriptively: ``test_generate_class_diagram_not_routed``
 - Use docstrings for non-obvious test rationale
 
-Example: Testing a New Pre-Filter
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Example: Testing a Pure Guard
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 

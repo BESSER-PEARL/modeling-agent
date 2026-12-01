@@ -1,27 +1,3 @@
-def test_bpmn_routing_explicit():
-    import importlib, sys
-    # Import workspace_orchestrator directly to avoid orchestrator/__init__.py
-    # pulling in request_planner -> codegen.generation_handler -> baf (not installed).
-    import importlib.util, os
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-    spec = importlib.util.spec_from_file_location(
-        "orchestrator.workspace_orchestrator",
-        os.path.join(src, "orchestrator", "workspace_orchestrator.py"),
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("orchestrator.workspace_orchestrator", mod)
-    spec.loader.exec_module(mod)
-    determine_target_diagram_type = mod.determine_target_diagram_type
-
-    from protocol.types import AssistantRequest, WorkspaceContext
-    assert determine_target_diagram_type(
-        AssistantRequest(
-            message="create a BPMN process for handling an order",
-            context=WorkspaceContext(),
-        )
-    ) == "BPMN"
-
-
 def test_bpmn_schema_defaults():
     from schemas import SystemBPMNSpec
     d = SystemBPMNSpec(nodes=[{"id": "t", "name": "Do", "type": "task"}]).model_dump()

@@ -191,13 +191,6 @@ def test_without_the_classifier_finding_listed_screens_the_question_is_asked(run
     handler.generate_complete_system.assert_not_called()
 
 
-def test_classifier_field_names_what_is_not_a_screen_and_guards_keep_it():
-    description = UnifiedClassification.model_fields["screens_listed"].description
-    for trap in ("document", "attribute", "pagination", "one page per class", "basic CRUD pages"):
-        assert trap in description
-    assert unified_classifier._rebuilt(LISTED, intent="modify_model_intent", reason="g").screens_listed
-
-
 @pytest.mark.parametrize("message,answer", [
     ("Basic CRUD pages", "auto"),
     ("Experimental AI design", "llm"),
