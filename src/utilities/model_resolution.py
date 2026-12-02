@@ -8,7 +8,7 @@ workspace-context builder.
 
 from typing import Any, Dict, Optional
 
-from protocol.types import AssistantRequest
+from protocol.types import AssistantRequest, WorkspaceContext
 from utilities.model_context import is_diagram_nontrivial
 
 
@@ -21,34 +21,9 @@ def resolve_target_model(
     ``activeModel`` / ``current_model`` fields are no longer consulted as a
     primary source (see PR 6.2).
     """
-    # Primary path: use get_diagram_from_snapshot which handles both arrays and dicts.
-    if hasattr(request.context, "get_diagram_from_snapshot"):
-        diagram = request.context.get_diagram_from_snapshot(target_diagram_type)
-        if isinstance(diagram, dict) and isinstance(diagram.get("model"), dict):
-            return diagram["model"]
-    else:
-        # Manual fallback for backwards compatibility when helper is unavailable.
-        snapshot = request.context.project_snapshot
-        if isinstance(snapshot, dict):
-            diagrams = snapshot.get("diagrams")
-            if isinstance(diagrams, dict):
-                target = diagrams.get(target_diagram_type)
-                if isinstance(target, list):
-                    # Multi-tab: prefer active index, then first with a model.
-                    idx = (
-                        request.context.get_active_index(target_diagram_type)
-                        if hasattr(request.context, "get_active_index")
-                        else 0
-                    )
-                    for i, d in enumerate(target):
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            if i == idx:
-                                return d["model"]
-                    for d in target:
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            return d["model"]
-                elif isinstance(target, dict) and isinstance(target.get("model"), dict):
-                    return target["model"]
+    diagram = request.context.get_diagram_from_snapshot(target_diagram_type)
+    if isinstance(diagram, dict) and isinstance(diagram.get("model"), dict):
+        return diagram["model"]
 
     # Last resort: current_model may still be populated by adapters.py from
     # the snapshot resolution, so honour it as a final fallback — BUT only
@@ -73,53 +48,30 @@ def resolve_object_reference_diagram(
     """Resolve the best available ClassDiagram model for ObjectDiagram grounding.
 
     Priority:
-    1) Object diagram's own ``referenceDiagramData`` (if already set)
-    2) Active in-memory ClassDiagram model from current context
-    3) Current model when it is a ClassDiagram
-    4) Project snapshot ClassDiagram model
+    1) The snapshot ClassDiagram the object tab is bound to
+    2) Current model when it is a ClassDiagram
+    3) The object diagram's own ``referenceDiagramData``, only when the live
+       class diagram has no classes: the editor's copy goes stale once the
+       class diagram changes
     """
-    if isinstance(target_model, dict):
-        reference_diagram = target_model.get("referenceDiagramData")
-        if isinstance(reference_diagram, dict):
-            return reference_diagram
+    live: Optional[Dict[str, Any]] = None
+    cd = referenced_class_diagram_tab(request.context, "ObjectDiagram")
+    if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
+        live = cd["model"]
+    else:
+        active_diagram_type = request.context.active_diagram_type or request.diagram_type
+        if (
+            active_diagram_type == "ClassDiagram"
+            and isinstance(request.current_model, dict)
+            and isinstance(request.current_model.get("elements"), dict)
+        ):
+            live = request.current_model
 
-    active_diagram_type = request.context.active_diagram_type or request.diagram_type
-
-    # Use current_model (resolved from snapshot by the adapter) when
-    # the active diagram is a ClassDiagram.
-    if active_diagram_type == "ClassDiagram" and isinstance(request.current_model, dict):
-        if isinstance(request.current_model.get("elements"), dict):
-            return request.current_model
-
-    # Project snapshot: handle both array (multi-tab) and legacy single-dict shapes.
-    if isinstance(request.context.project_snapshot, dict):
-        if hasattr(request.context, "get_diagram_from_snapshot"):
-            cd = request.context.get_diagram_from_snapshot("ClassDiagram")
-            if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
-                return cd["model"]
-        else:
-            diagrams = request.context.project_snapshot.get("diagrams")
-            if isinstance(diagrams, dict):
-                class_diagram = diagrams.get("ClassDiagram")
-                if isinstance(class_diagram, list):
-                    idx = (
-                        request.context.get_active_index("ClassDiagram")
-                        if hasattr(request.context, "get_active_index")
-                        else 0
-                    )
-                    # Try active index first.
-                    for i, d in enumerate(class_diagram):
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            if i == idx:
-                                return d["model"]
-                    # Fallback to first with a model.
-                    for d in class_diagram:
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            return d["model"]
-                elif isinstance(class_diagram, dict) and isinstance(class_diagram.get("model"), dict):
-                    return class_diagram["model"]
-
-    return None
+    if count_reference_classes(live) == 0 and isinstance(target_model, dict):
+        embedded = target_model.get("referenceDiagramData")
+        if isinstance(embedded, dict):
+            return embedded
+    return live
 
 
 # Element types the ObjectDiagram handler can instantiate objects from.
@@ -148,38 +100,33 @@ def count_reference_classes(reference_diagram: Optional[Dict[str, Any]]) -> int:
     )
 
 
-def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]:
-    """Return the ClassDiagram model from the workspace context, if available.
+def referenced_class_diagram_tab(
+    context: WorkspaceContext, from_diagram_type: str,
+) -> Optional[Dict[str, Any]]:
+    """Return the ClassDiagram tab the open *from_diagram_type* tab is bound to.
 
-    Checks the project snapshot first (handling both array/multi-tab and legacy
-    single-dict shapes), then falls back to the active/current model when the
-    active diagram type is ``ClassDiagram``.
+    Mirrors the editor's ``getReferencedDiagram``: the tab's
+    ``references.ClassDiagram`` id, else the active ClassDiagram tab.
     """
-    snapshot = request.context.project_snapshot
-    if isinstance(snapshot, dict):
-        if hasattr(request.context, "get_diagram_from_snapshot"):
-            cd = request.context.get_diagram_from_snapshot("ClassDiagram")
-            if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
-                return cd["model"]
-        else:
-            diagrams = snapshot.get("diagrams")
-            if isinstance(diagrams, dict):
-                cd = diagrams.get("ClassDiagram")
-                if isinstance(cd, list):
-                    idx = (
-                        request.context.get_active_index("ClassDiagram")
-                        if hasattr(request.context, "get_active_index")
-                        else 0
-                    )
-                    for i, d in enumerate(cd):
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            if i == idx:
-                                return d["model"]
-                    for d in cd:
-                        if isinstance(d, dict) and isinstance(d.get("model"), dict):
-                            return d["model"]
-                elif isinstance(cd, dict) and isinstance(cd.get("model"), dict):
-                    return cd["model"]
+    source = context.get_diagram_from_snapshot(from_diagram_type)
+    references = source.get("references") if isinstance(source, dict) else None
+    ref_id = references.get("ClassDiagram") if isinstance(references, dict) else None
+    if ref_id:
+        for tab in context.get_all_diagrams_of_type("ClassDiagram"):
+            if tab.get("id") == ref_id:
+                return tab
+    return context.get_diagram_from_snapshot("ClassDiagram")
+
+
+def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]:
+    """Return the model of the ClassDiagram the GUI tab is bound to, if available.
+
+    Checks the project snapshot first, then falls back to the current model
+    when the active diagram type is ``ClassDiagram``.
+    """
+    cd = referenced_class_diagram_tab(request.context, "GUINoCodeDiagram")
+    if isinstance(cd, dict) and isinstance(cd.get("model"), dict):
+        return cd["model"]
     if request.context.active_diagram_type == "ClassDiagram" and isinstance(request.current_model, dict):
         return request.current_model
     return None

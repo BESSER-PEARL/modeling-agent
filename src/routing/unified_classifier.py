@@ -36,27 +36,28 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
 from llm.byok_config import get_current
 from prompts.classifier import SYSTEM_PROMPT
 from protocol.types import AssistantRequest
 from routing.guards import auto_fix_verdict, frontend_event_verdict
 from routing.generation_signals import (
-    _GITHUB_CONTINUE_VERB_RE,
-    _extract_github_reference,
     recent_smart_gen_for_project,
     repo_holds_app,
 )
-from utilities.original_request import remember_target, request_project_id, target_for_project
+from utilities.original_request import (
+    original_request_for_project, remember_target, request_project_id, target_for_project,
+)
 from common.session_keys import (
     LAST_SUGGESTED_PROMPTS,
     REPLY_LANGUAGE,
     UNIFIED_CLASSIFICATION,
     UNIFIED_CLASSIFICATION_EVENT_ID,
 )
+from common.agent_config import TRACE_DIGEST_MAX_COUNT
 from common import pending_dialogs
 from common.pending_dialogs import PENDING_GENERATOR_CONFIG, PLAN_GENERATION_CONFIRM_FLAG
 
@@ -68,8 +69,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------
 
 
-# Top-level intent — mirrors the ``new_intent`` declarations in
-# ``modeling_agent.py``. If a new state is added there, mirror it here.
+# Top-level intent; ``register_all`` in ``app/state_bodies.py`` maps each one
+# to its state. A new intent goes in both.
 _INTENT_NAMES = Literal[
     "hello_intent",
     "create_complete_system_intent",
@@ -88,6 +89,11 @@ _INTENT_NAMES = Literal[
     # websites?", "what can you do") or value ("why use you instead of
     # Claude/GPT?") — answer the pitch, do NOT build anything.
     "meta_question_intent",
+    # User asks about the project's HISTORY / PROVENANCE (who created or
+    # changed what and when, which code came from which element, which
+    # requirement an element realizes, what is out of date, requirement
+    # coverage) — answered from the editor's trace record, never builds.
+    "traceability_question_intent",
     # Catch-all — BAF's own fallback state body runs when nothing
     # matches. Routed to whatever state fallback the current state
     # has (typically modeling_help_state).
@@ -95,8 +101,8 @@ _INTENT_NAMES = Literal[
 ]
 
 
-# Deterministic generators BESSER has built-in. Must stay in sync with
-# ``routing.generation_signals.GENERATOR_KEYWORDS`` and the TypeScript frontend.
+# Deterministic generators BESSER has built-in. Must stay in sync with the
+# TypeScript frontend.
 _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "django",
     "backend",
@@ -114,49 +120,14 @@ _DETERMINISTIC_GENERATOR_TYPES = Literal[
     "rdf",
     "export",
     "deploy",
+    "github",
 ]
-
-
-# Languages / frameworks BESSER has NO deterministic generator for. Its built-in
-# language generators are only Python and Java (plus SQL / Django / FastAPI /
-# SQLAlchemy / Pydantic / …). An explicit request for anything else must go the
-# smart (from-scratch, LLM-written) route — the LLM classifier is unreliable
-# here, mapping "c classes" -> java and "c++ classes" -> python. Distinctive
-# tokens are matched on a word boundary; ambiguous single words ("c", "go") only
-# count when a language noun follows.
-_UNSUPPORTED_STACK_RE = re.compile(
-    r"\b(rust|kotlin|swift|scala|elixir|golang|ruby|php|dart|perl|haskell|zig|"
-    r"nim|crystal|cpp|csharp|dotnet|fsharp|rails|nestjs|nextjs|express|"
-    r"springboot|spring|laravel|symfony|angular|vue|svelte|nuxt|flutter|"
-    r"objective-?c)\b",
-    re.I,
-)
-_UNSUPPORTED_STACK_LITERALS = ("c++", "c#", ".net", "f#")
-# Words that explicitly ask for screens. Shared with the planner's
-# from-scratch web-app route (orchestrator/request_planner.py).
-EXPLICIT_SCREEN_VOCAB_RE = re.compile(
-    r"\b(gui|screens?|ui|user interface|mockups?|wireframes?|"
-    r"pages?|frontend|front-end)\b",
-    re.I,
-)
-_BARE_LANG_RE = re.compile(
-    r"\b(?:c|go)\b[\s\-]{0,3}(?:classes|class|code|program|programs|language|"
-    r"structs?|headers?|files?|app|application)\b",
-    re.I,
-)
-
-
-def _names_unsupported_stack(message: str) -> bool:
-    """True when the message explicitly names a language/stack BESSER can't
-    generate deterministically (so it belongs on the smart/from-scratch route)."""
-    low = (message or "").lower()
-    if any(tok in low for tok in _UNSUPPORTED_STACK_LITERALS):
-        return True
-    if _UNSUPPORTED_STACK_RE.search(low):
-        return True
-    if _BARE_LANG_RE.search(low):
-        return True
-    return False
+# The generators that can run as a step once a model is built. Export, deploy
+# and the GitHub save are actions of their own.
+_PLAN_GENERATOR_TYPES = Literal[
+    "django", "backend", "web_app", "sql", "sqlalchemy", "python", "java",
+    "pydantic", "jsonschema", "smartdata", "agent", "qiskit", "rest_api", "rdf",
+]
 
 
 # Which diagram the user is talking about, for create_complete_system /
@@ -169,9 +140,6 @@ _TARGET_DIAGRAM_TYPES = Literal[
     "GUINoCodeDiagram",
     "QuantumCircuitDiagram",
     "BPMN",
-    # User Profile must be nameable here too: otherwise a request only reaches
-    # its handler when KEYWORD_TARGETS catch "user profile" / "persona" /
-    # "target user" at layer 2, and other phrasing falls through to the fallback.
     "UserDiagram",
     "ComponentDiagram",
     "DeploymentDiagram",
@@ -179,156 +147,65 @@ _TARGET_DIAGRAM_TYPES = Literal[
 
 
 class UnifiedClassification(BaseModel):
-    """Everything the state machine needs to route a message — in one shot."""
+    """Everything the state machine needs to route a message, in one shot.
 
-    intent: _INTENT_NAMES = Field(
-        ...,
-        description=(
-            "State-level intent — pick exactly one. The SYSTEM PROMPT is the "
-            "authoritative rulebook (single source of truth); one-line "
-            "summaries: hello_intent = greeting/small-talk/thanks; "
-            "create_complete_system_intent = new diagram or system from "
-            "scratch; modify_model_intent = add/remove/change elements of an "
-            "existing diagram; describe_model_intent = question or advice "
-            "about the current diagram; modeling_help_intent = conceptual "
-            "help, or how to run already-generated code; uml_spec_intent = "
-            "formal UML specification; generation_intent = source code / "
-            "export / deploy; decline_intent = user opts out ('nothing', 'no "
-            "thanks'); out_of_scope_intent = wants a non-software artifact "
-            "(picture/poem/joke); meta_question_intent = asks what the "
-            "assistant can do or why to use it; fallback_intent = none fit."
-        ),
-    )
+    The rules are in ``prompts.classifier.SYSTEM_PROMPT``; a field description
+    only says what the field holds.
+    """
 
-    # --- Generation-only fields (populated when intent == 'generation_intent') ---
+    intent: _INTENT_NAMES = Field(..., description="What the user wants (section 1).")
 
+    # --- Generation (intent == 'generation_intent') ---
     generation_route: Optional[Literal["smart", "deterministic", "modeling", "other"]] = Field(
         default=None,
-        description=(
-            "REQUIRED when intent='generation_intent'. Sub-routing:\n"
-            "  'deterministic' — user wants ONE BESSER built-in with NO extras "
-            "(auth, JWT, Docker, migrations, …). Pure scaffolding.\n"
-            "  'smart' — user wants a non-BESSER stack (rails, rust, kotlin, "
-            "...) OR a BESSER built-in PLUS extras the template can't produce "
-            "(auth, JWT, OAuth, Docker, custom DB, migrations, tests, rate-"
-            "limiting, custom middleware).\n"
-            "  'modeling' — this is actually a 'generate a diagram' request "
-            "misrouted here (use this to redirect).\n"
-            "  'other' — not a code-generation request at all."
-        ),
+        description="generation_intent only (section 2): 'deterministic' or 'smart'.",
     )
     generator_type: Optional[_DETERMINISTIC_GENERATOR_TYPES] = Field(
         default=None,
-        description=(
-            "REQUIRED when generation_route='deterministic'. Name of the "
-            "BESSER built-in generator to run."
-        ),
+        description="The built-in generator or action of a deterministic route; null when none is named.",
     )
     refined_instructions: Optional[str] = Field(
-        default=None,
-        description=(
-            "REQUIRED when generation_route='smart'. A polished prompt for the "
-            "smart generator naming the stack (e.g. 'Rails 7, PostgreSQL via "
-            "Active Record') and any non-functional requirements the user "
-            "mentioned. Invent nothing: authentication, login, sign-up, "
-            "roles, JWT, responsive design, styling and navigation go in "
-            "only if the user's own words asked for them, because the "
-            "generator builds whatever this field names. Keep the user's "
-            "concrete nouns (status values, named operations, stated rules). "
-            "Max 2000 chars. Do NOT describe the class diagram in detail — "
-            "the generator has the domain model."
-        ),
+        default=None, description="smart route only: the brief for the code generator (section 2).",
     )
     provider: Literal["anthropic", "openai"] = Field(
-        default="anthropic",
-        description=(
-            "Suggested LLM provider when generation_route='smart'. Ignored "
-            "for other routes. The frontend's BYOK dropdown can override."
-        ),
+        default="anthropic", description="Leave at the default.",
     )
-
-    # --- Target fields (any intent; see TARGET in the system prompt) ---
-
-    target_kind: Optional[Literal["web_app", "backend", "other"]] = Field(
-        default=None,
-        description=(
-            "What KIND of software the user wants built, when the USER MESSAGE "
-            "states it (any intent): 'web_app' = anything with a browser UI "
-            "(incl. mobile-friendly/responsive web app, PWA, website, "
-            "dashboard); 'backend' = API-only / headless service (incl. 'a REST "
-            "API for my mobile app'); 'other' = a NAMED non-browser platform "
-            "or form factor (native mobile, desktop/Windows/Mac, CLI, game, "
-            "browser extension, embedded, library/SDK, bot). NULL unless the "
-            "message names a platform or form factor: a bare 'app' / "
-            "'application' plus a domain ('an app to manage a library') is NULL."
-        ),
-    )
-    target_description: Optional[str] = Field(
-        default=None,
-        description=(
-            "When target_kind is set: a SHORT English noun phrase naming what "
-            "will be built, e.g. 'native Android/iOS app', 'Windows 11 desktop "
-            "app', 'Rust CLI', 'Chrome extension', 'web app'. Max 60 chars. "
-            "NULL otherwise."
-        ),
-    )
-    architecture: Optional[str] = Field(
-        default=None,
-        description=(
-            "A software architecture / pattern the USER MESSAGE explicitly "
-            "asks for ('MVC', 'MVVM', 'hexagonal', 'clean architecture', "
-            "'microservices'), as a short name. Any intent. NULL otherwise."
-        ),
-    )
-    reply_language: Optional[str] = Field(
-        default=None,
-        description=(
-            "ISO 639-1 code (e.g. 'en', 'es', 'fr', 'de', 'it') of the "
-            "language the USER MESSAGE is written in. For a message too short "
-            "or language-neutral to tell ('ok', '1', a class name) use the "
-            "CONVERSATION LANGUAGE line when present, else NULL."
-        ),
-    )
-
-    # --- Domain-mismatch fields (populated when generation_route='smart') ---
-    # Used to refuse silent code-rewrites when the user's request describes
-    # a different domain than their existing class diagram.
-
     domain_mismatch: Optional[bool] = Field(
-        default=None,
-        description=(
-            "ONLY when generation_route='smart' AND a class diagram with at "
-            "least one class is present in WORKSPACE CONTEXT. True if the "
-            "user's request describes a domain that DOES NOT match the "
-            "existing class diagram (e.g. classes are 'Team/Player' but the "
-            "request is 'a shoe store'). False if the request fits the "
-            "existing model OR the model is empty/absent. Be conservative: "
-            "if unsure, return False. Leave NULL when route != 'smart' or "
-            "when there's no existing class diagram to compare against."
-        ),
+        default=None, description="smart route with classes in the workspace only (section 2).",
     )
     suggested_new_domain: Optional[str] = Field(
         default=None,
-        description=(
-            "When domain_mismatch=True, a SHORT noun phrase naming the "
-            "domain the user actually wants (e.g. 'a shoe store', 'a hotel "
-            "booking system', 'a blog platform'). Used in the agent's "
-            "follow-up question. Max 80 chars. Leave NULL otherwise."
-        ),
+        description="When domain_mismatch is true: the domain the user wants, as a short noun phrase.",
+    )
+    start_over: bool = Field(
+        default=False, description="True only for an explicit rebuild of the generated app from zero.",
+    )
+    states_requirements: bool = Field(
+        default=True,
+        description="False only when the message asks to continue, retry or finish and states no requirement.",
+    )
+    about_last_run: bool = Field(
+        default=False, description="True only when the message asks what the last generation run produced.",
     )
 
-    # --- Modeling-side fields (create / modify / describe) ---
+    # --- Trace questions (intent == 'traceability_question_intent') ---
+    trace_view: Optional[Literal["lineage", "coverage", "timeline"]] = Field(
+        default=None, description="traceability_question_intent only: the view the question is about.",
+    )
 
+    # --- Diagrams (create / modify / describe / help; section 3) ---
     target_diagram_type: Optional[_TARGET_DIAGRAM_TYPES] = Field(
         default=None,
-        description=(
-            "For create_complete_system_intent / modify_model_intent / "
-            "describe_model_intent — which diagram the user is talking "
-            "about. Leave NULL if the user didn't specify and the "
-            "active diagram in the workspace context should be used."
-        ),
+        description="The diagram the message is about. Always set for create_complete_system_intent.",
     )
-
+    also_diagram_types: List[_TARGET_DIAGRAM_TYPES] = Field(
+        default_factory=list,
+        description="Further diagrams the same message asks to build or edit, in order.",
+    )
+    then_generate: Optional[_PLAN_GENERATOR_TYPES] = Field(
+        default=None,
+        description="create / modify only: the built-in generator the same message asks to run afterwards.",
+    )
     model_disposition: Optional[Literal[
         "extend_existing",
         "replace_existing",
@@ -336,87 +213,78 @@ class UnifiedClassification(BaseModel):
         "reuse_for_generation",
         "new_from_scratch",
     ]] = Field(
-        default=None,
-        description=(
-            "How the request relates to the EXISTING workspace model — judge "
-            "from WORKSPACE CONTEXT (does a usable model already exist?) plus "
-            "the wording. Populate for create / modify / generation "
-            "intents:\n"
-            "  'extend_existing'      — add to / change the current model "
-            "('add a Payment class', 'also include returns', 'expand this', "
-            "'add auth to my model').\n"
-            "  'replace_existing'     — user EXPLICITLY wants to discard the "
-            "current model and start over ('scrap this and start fresh with', "
-            "'replace it with a ...', 'redo it as').\n"
-            "  'new_tab'              — build a SEPARATE new diagram alongside "
-            "('in a new tab', 'a second diagram for', 'also model a ...').\n"
-            "  'reuse_for_generation' — generate code / an app FROM the "
-            "existing model WITHOUT changing it ('generate X from my model', "
-            "'build an app from this', 'from my class diagram', 'use what I "
-            "have', 'the diagram I've been working on').\n"
-            "  'new_from_scratch'     — no usable model exists yet, OR the "
-            "user clearly describes a brand-new system to build from nothing.\n"
-            "Leave NULL ONLY when genuinely ambiguous — the agent will ask "
-            "rather than guess destructively."
-        ),
+        default=None, description="How the request relates to the model in the workspace (section 3).",
     )
 
-    needs_clarification: bool = Field(
-        default=False,
-        description=(
-            "Set True ONLY when acting would require a GUESS: no resolvable "
-            "referent ('do the thing', 'make it better', 'fix it'), an "
-            "unresolved pronoun with no antecedent ('rename it', 'connect "
-            "them' with nothing prior to point at), two materially different "
-            "readings, or a missing target the WORKSPACE CONTEXT cannot "
-            "supply. Do NOT set it for requests you can reasonably act on, "
-            "for plain confirmations ('yes'/'no'), or merely because a "
-            "request is broad — bias toward acting when a sensible default "
-            "exists. When True, also write clarifying_question."
-        ),
+    # --- What kind of software (any intent; section 4) ---
+    target_kind: Optional[Literal["web_app", "backend", "other"]] = Field(
+        default=None, description="The platform the message names; null when it names none.",
     )
-    clarifying_question: Optional[str] = Field(
-        default=None,
-        description=(
-            "REQUIRED when needs_clarification=True. ONE short, specific "
-            "question that, once answered, lets you act — reference the "
-            "workspace where useful (e.g. 'Which class should I add the email "
-            "attribute to — Customer or Order?'). Max 200 chars. LEAVE NULL "
-            "otherwise."
-        ),
+    target_description: Optional[str] = Field(
+        default=None, description="When target_kind is set: the platform as a short English noun phrase.",
+    )
+    architecture: Optional[str] = Field(
+        default=None, description="An architecture or pattern the message explicitly asks for.",
     )
 
-    # --- Pending-flow fields (populated when the user block carries a
-    # PENDING QUESTION — i.e. the assistant just asked something) ---
-
+    # --- Pending question (section 5) ---
     pending_flow_action: Optional[Literal["answer", "new_request"]] = Field(
-        default=None,
-        description=(
-            "REQUIRED when the user block contains a PENDING QUESTION: "
-            "'answer' if the USER MESSAGE replies to that question (however "
-            "phrased); 'new_request' if it is an unrelated instruction or "
-            "request. None when no question is pending."
-        ),
+        default=None, description="Set when the input has a PENDING QUESTION; null otherwise.",
     )
     pending_flow_answer: Optional[Literal[
         "replace", "keep", "new_tab", "auto", "llm", "confirm", "cancel",
         "other_answer",
     ]] = Field(
-        default=None,
-        description=(
-            "When pending_flow_action='answer': the VALID ANSWER the message "
-            "maps to (listed with the question). 'other_answer' for free-form "
-            "values such as configuration input."
-        ),
+        default=None, description="When pending_flow_action is 'answer': the VALID ANSWER it maps to.",
     )
 
-    reason: str = Field(
-        ...,
-        description=(
-            "One short sentence (max 160 chars) explaining the classification. "
-            "Used for logs and surfaced to users as a hint."
-        ),
+    # --- Small fields (section 6) ---
+    needs_clarification: bool = Field(
+        default=False, description="True only when acting would be a guess.",
     )
+    clarifying_question: Optional[str] = Field(
+        default=None, description="When needs_clarification is true: one short question, max 200 characters.",
+    )
+    reply_language: Optional[str] = Field(
+        default=None, description="ISO 639-1 code of the language the USER MESSAGE is written in.",
+    )
+    screens_listed: Optional[bool] = Field(
+        default=None, description="True when the message names or counts the screens to build.",
+    )
+    reason: str = Field(..., description="One short sentence explaining the verdict, max 160 characters.")
+
+    @field_validator(
+        "generation_route", "generator_type", "trace_view", "target_diagram_type", "then_generate",
+        "model_disposition", "target_kind", "pending_flow_action", "pending_flow_answer",
+        "also_diagram_types",
+        mode="wrap",
+    )
+    @classmethod
+    def _unknown_value_is_unset(cls, value: Any, handler: Any, info: ValidationInfo) -> Any:
+        """A JSON-mode answer may invent a value for an optional field
+        (``model_disposition='keep_existing'``): read that field as unset
+        instead of losing the whole verdict. A list keeps its known items."""
+        try:
+            return handler(value)
+        except ValidationError:
+            logger.warning("Classifier sent %s=%r, not one of its values: reading it as unset", info.field_name, value)
+            if info.field_name == "also_diagram_types":
+                known = get_args(_TARGET_DIAGRAM_TYPES)
+                items = value if isinstance(value, list) else [value]
+                return [item for item in items if isinstance(item, str) and item in known]
+            return None
+
+    @field_validator(
+        "start_over", "states_requirements", "needs_clarification", "provider", "also_diagram_types",
+        "about_last_run",
+        mode="before",
+    )
+    @classmethod
+    def _null_is_default(cls, value: Any, info: ValidationInfo) -> Any:
+        """A JSON-mode answer may send null for a field it leaves unset: read it as the default."""
+        if value is None:
+            return cls.model_fields[info.field_name].get_default(call_default_factory=True)
+        return value
 
 
 # ---------------------------------------------------------------------
@@ -434,6 +302,7 @@ def classify_message(
     pending_flow: Optional[dict] = None,
     remembered_target: Optional[dict] = None,
     conversation_language: Optional[str] = None,
+    built_from_request: Optional[str] = None,
 ) -> UnifiedClassification:
     """Classify a user message into a state-level intent + sub-routing fields.
 
@@ -466,7 +335,7 @@ def classify_message(
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": _build_user_block(
                 request, history, recent_smart_gen, pending_flow,
-                remembered_target, conversation_language,
+                remembered_target, conversation_language, built_from_request,
             )},
         ]
         # Reasoning models (gpt-5* / o-series) burn hidden reasoning tokens
@@ -491,15 +360,7 @@ def classify_message(
         )
         if result is None:
             return _safe_fallback("LLM returned no result")
-        # The generated app keeps its target: a follow-up such as "add a
-        # settings screen" edits that app's code, not the web GUI diagram.
-        follow_up_kind = (remembered_target or {}).get("kind") if recent_smart_gen else None
-        ctx = getattr(request, "context", None)
-        return _post_validate(
-            result, message, follow_up_target_kind=follow_up_kind,
-            has_class_model=ctx is None or bool(_extract_class_names(ctx)),
-            linked_repo_has_app=(getattr(ctx, "github_repo", None) or {}).get("has_code") is True,
-        )
+        return _post_validate(result, message)
     except Exception:
         logger.exception("classify_message failed; falling back to fallback_intent")
         return _safe_fallback("LLM classifier failed")
@@ -524,6 +385,8 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                     "Answer 'auto' = option 1, basic CRUD pages; 'llm' = "
                     "option 2, experimental AI design (custom AI-designed "
                     "screens); 'cancel' = neither."
+                    + (" The AI design just failed: 'try again' = 'llm'."
+                       if (dialog.payload or {}).get(pending_dialogs.AI_DESIGN_FAILED) else "")
                 ),
                 "valid_answers": ["auto", "llm", "cancel"],
             }
@@ -536,8 +399,6 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                         "This modification would delete most or all of the "
                         "existing model — do you want to proceed?"
                     ),
-                    # 'confirm' maps to proceeding; 'replace' tolerated as a
-                    # synonym by the handler.
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
@@ -606,6 +467,7 @@ def get_or_classify(
     session: Any,
     request: AssistantRequest,
     llm_provider: Any,
+    answer_verdict: Optional[Dict[str, Any]] = None,
 ) -> UnifiedClassification:
     """Per-message cache wrapper around :func:`classify_message`.
 
@@ -615,7 +477,8 @@ def get_or_classify(
 
     Every transition condition and state body on a single incoming
     WebSocket message should go through this helper so the whole
-    request consumes exactly ONE classification call.
+    request consumes exactly ONE classification call. ``answer_verdict``
+    (the open dialog's own reading of the message) replaces that call.
     """
     event_id = _current_event_id(session)
     cached_event_id = session.get(UNIFIED_CLASSIFICATION_EVENT_ID)
@@ -630,6 +493,8 @@ def get_or_classify(
     frontend_event = frontend_event_verdict(request)
     if frontend_event is not None:
         result = UnifiedClassification(**frontend_event)
+    elif answer_verdict is not None:
+        result = UnifiedClassification(**answer_verdict)
     else:
         _pending_flow = _pending_flow_context(session)
         # Project-scoped: the SMART-GEN FOLLOW-UP rule is about the app in the
@@ -646,6 +511,7 @@ def get_or_classify(
             pending_flow=_pending_flow,
             remembered_target=target_for_project(session, _project_id),
             conversation_language=session.get(REPLY_LANGUAGE),
+            built_from_request=original_request_for_project(session, _project_id),
         )
         result = _generate_button_guard(result, request, session)
         _log_classification(request, result)
@@ -732,8 +598,6 @@ def _generate_button_guard(
         or result.generation_route == "smart"
     ):
         return result
-    from utilities.original_request import original_request_for_project, request_project_id
-
     if not original_request_for_project(session, request_project_id(request)):
         return result
     logger.warning(
@@ -806,6 +670,7 @@ def _build_user_block(
     pending_flow: Optional[dict] = None,
     remembered_target: Optional[dict] = None,
     conversation_language: Optional[str] = None,
+    built_from_request: Optional[str] = None,
 ) -> str:
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
@@ -827,6 +692,14 @@ def _build_user_block(
     if conversation_language:
         lines.append("")
         lines.append(f"CONVERSATION LANGUAGE: {conversation_language}")
+    if built_from_request:
+        # See MODEL BUILT FROM in the system prompt. A session record, so the
+        # scope does not depend on how the history reads.
+        lines.append("")
+        lines.append(
+            "MODEL BUILT FROM (the assistant built this project's model from this request of the user): "
+            + built_from_request.strip().replace("\n", " ")[:300]
+        )
 
     if pending_flow:
         # The assistant is awaiting a reply — see PENDING QUESTION HANDLING
@@ -889,6 +762,23 @@ def _build_user_block(
             "- all class names: " + ", ".join(class_names[:30])
         )
 
+    # Whether the editor sent its trace record (see traceability_question_intent).
+    trace_digest = getattr(ctx, "trace_digest", None)
+    if isinstance(trace_digest, dict):
+        counts = trace_digest.get("counts")
+        counts = counts if isinstance(counts, dict) else {}
+
+        def _count(key: str):
+            # The parser bounds counts; a hand-built context is bounded here too.
+            value = counts.get(key)
+            ok = isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= TRACE_DIGEST_MAX_COUNT
+            return value if ok else "?"
+
+        summary_lines.append(
+            "- traceability record: sent "
+            f"({_count('artifacts')} artifacts, {_count('outOfDateLinks')} out-of-date links)"
+        )
+
     if summary_lines:
         lines.append("")
         lines.append("WORKSPACE CONTEXT (what is currently in the editor):")
@@ -909,7 +799,7 @@ _RELEVANT_DIAGRAM_TYPES = [
     ("ObjectDiagram", "object(s)"),
     ("StateMachineDiagram", "state(s)"),
     ("AgentDiagram", "agent element(s)"),
-    ("GUINoCodeDiagram", "GUI element(s)"),
+    ("GUINoCodeDiagram", "GUI page(s)"),
     ("QuantumCircuitDiagram", "quantum element(s)"),
     ("BPMN", "process element(s)"),
     ("UserDiagram", "user profile element(s)"),
@@ -926,11 +816,26 @@ def _diagram_element_names(model: Any, limit: int = 8) -> tuple[int, list[str]]:
     """
     if not isinstance(model, dict):
         return 0, []
+    count = 0
+    names: list[str] = []
+    if isinstance(model.get("pages"), list):
+        # A GUI model holds pages, not elements. The editor's empty default
+        # page (no components) is not a screen yet.
+        for page in model["pages"]:
+            frames = page.get("frames") if isinstance(page, dict) else None
+            if not any(
+                isinstance(frame, dict) and (frame.get("component") or {}).get("components")
+                for frame in frames or []
+            ):
+                continue
+            count += 1
+            name = page.get("name")
+            if isinstance(name, str) and name.strip() and len(names) < limit:
+                names.append(name.strip())
+        return count, names
     elements = model.get("elements")
     if not isinstance(elements, dict):
         return 0, []
-    count = 0
-    names: list[str] = []
     for elem in elements.values():
         if not isinstance(elem, dict):
             continue
@@ -1009,288 +914,26 @@ def _extract_class_names(ctx: Any) -> list[str]:
     return names
 
 
-# Words that unambiguously signal a DEPLOY request in the safety nets
-# below. Checked alongside "no export/save/download wording" so we never
-# override a message that could genuinely mean export.
-_DEPLOY_WORDS = ("deploy", "publish", "push", "ship", "go live", "launch")
-_EXPORT_WORDS = ("export", "save", "download")
+def _post_validate(result: UnifiedClassification, message: str = "") -> UnifiedClassification:
+    """Complete a verdict the model left half-filled.
 
-
-def _looks_like_unambiguous_deploy(lower_message: str) -> bool:
-    """True when *lower_message* clearly means DEPLOY, not EXPORT.
-
-    Used by :func:`_post_validate` to repair the classic mix-up where a
-    deploy-shaped message ("deploy this model", "push this to prod") is
-    mis-typed as ``generator_type='export'`` (structurally similar to
-    "export the model") or dropped into the ``'other'`` (refusal) route.
-    """
-    return any(w in lower_message for w in _DEPLOY_WORDS) and not any(
-        w in lower_message for w in _EXPORT_WORDS
-    )
-
-
-def _post_validate(
-    result: UnifiedClassification, message: str = "", *,
-    follow_up_target_kind: Optional[str] = None,
-    has_class_model: bool = True,
-    linked_repo_has_app: bool = False,
-) -> UnifiedClassification:
-    """Defensive validation of LLM output.
-
-    Catches the classic "LLM returned route='smart' but forgot to write
-    instructions" and "intent='generation' but no generation_route"
-    bugs. Repairs them in place rather than collapsing a valid intent to a
-    worse one. Every rebuilt verdict keeps the target / language fields
-    (see :func:`_rebuilt`).
+    Shape only: this never re-reads the user's words to send the message
+    somewhere else. The verdict is final.
     """
     result = _normalize_target_fields(result)
-    # A "no" that names a non-web app to build instead ("no, una app nativa,
-    # no una web app") is a correction, never a cancel. Live, the classifier
-    # returned decline_intent for exactly that message while setting
-    # target_kind, so its own field is the signal. Web and backend targets
-    # have built-in generators and keep the classifier's verdict.
-    if result.target_kind == "other" and (
-        result.intent == "decline_intent" or result.pending_flow_answer == "cancel"
-    ):
-        logger.warning(
-            "decline_intent that names a non-web target; treating it as a "
-            "corrected %s request", "generation" if has_class_model else "create",
-        )
-        if not has_class_model:
-            return _rebuilt(
-                result,
-                intent="create_complete_system_intent",
-                target_diagram_type="ClassDiagram",
-                model_disposition="new_from_scratch",
-                pending_flow_action="new_request",
-                reason="Correction with no model yet: build the model for the new target",
-            )
-        return _rebuilt(
-            result,
-            intent="generation_intent",
-            generation_route="smart",
-            model_disposition="reuse_for_generation",
-            refined_instructions=(result.refined_instructions or message or "").strip(),
-            pending_flow_action="new_request",
-            reason="Correction: 'no' followed by a new target updates the request",
-        )
-    # Continue-from-GitHub guard (chat path for "continue from a repo"):
-    # "continue from github.com/x/y" carries no modeling vocabulary, so the
-    # LLM parks it in fallback ("none fit") or reads "continue" as a modify
-    # of the current model — either way it never reaches the generation
-    # handler, whose own deterministic guard emits the trigger_github_import
-    # action. A message naming BOTH a GitHub repo reference AND a
-    # continuation verb is unambiguous; reroute it deterministically. The
-    # verb requirement keeps e.g. "create a diagram like github.com/x/y"
-    # on its classified intent. pending_flow_action='new_request' frees the
-    # message from any pending question's answer gate.
     if result.intent != "generation_intent":
-        if _GITHUB_CONTINUE_VERB_RE.search(message or "") and (
-            _extract_github_reference(message or "") is not None
-        ):
-            logger.warning(
-                "Continue-from-GitHub message classified as %s; rerouting to "
-                "generation_intent for the github-import guard", result.intent,
-            )
-            return _rebuilt(
-                result,
-                intent="generation_intent",
-                generation_route="other",
-                pending_flow_action="new_request",
-                reason="GitHub-continuation guard: continue-from-repo routes to the generation handler",
-            )
-    # Data-model-first guard: a from-scratch build request can classify as
-    # create_complete_system with target=GUINoCodeDiagram (the LLM inherits
-    # the active tab / reads "app" as "screens"), which would jump straight to
-    # AI-generating screens on an EMPTY data model — no class diagram, and
-    # without asking the deterministic-vs-AI choice (that choice is gated on
-    # an existing class diagram downstream).
-    #
-    # An APPLICATION request ("todo app", "webapp", "dashboard", "a system to
-    # track X") is data-first: build the ClassDiagram (the specs) first; the user
-    # reviews it, then generates the screens/code as an explicit next step (at
-    # which point the GUI-mode choice fires because a class diagram now exists).
-    # ONLY an explicit SCREEN/GUI request — naming screens, gui, ui, pages, a
-    # mockup/wireframe, the frontend — goes straight to GUINoCodeDiagram.
-    if (
-        result.intent == "create_complete_system_intent"
-        and result.target_diagram_type == "GUINoCodeDiagram"
-        and result.model_disposition == "new_from_scratch"
-        and not EXPLICIT_SCREEN_VOCAB_RE.search(message or "")
-    ):
-        logger.warning(
-            "Data-model-first guard: from-scratch build request with no explicit "
-            "screen/GUI vocabulary — retargeting create_complete_system "
-            "GUINoCodeDiagram -> ClassDiagram (build the data model/specs first, "
-            "not screens)"
+        return result
+    if result.generation_route is None:
+        # The route follows from the fields the model did fill in.
+        result.generation_route = (
+            "smart" if (result.refined_instructions or "").strip() and not result.generator_type
+            else "deterministic"
         )
-        return _rebuilt(
-            result,
-            intent="create_complete_system_intent",
-            target_diagram_type="ClassDiagram",
-            model_disposition=result.model_disposition,
-            pending_flow_action=result.pending_flow_action,
-            reason="Data-model-first: a from-scratch app/system request builds the ClassDiagram; screens come as an explicit next step",
+    if result.generation_route == "smart" and not (result.refined_instructions or "").strip():
+        # The user's own words are the brief.
+        result.refined_instructions = (
+            (message or "").strip() or "Build a custom application from the current model."
         )
-    if result.intent == "generation_intent":
-        # GUI-diagram guard: "generate the GUI (model) / the
-        # screens / the UI" means building the GUI DIAGRAM, but the LLM
-        # sometimes reads it as web-app code generation — which then stashes
-        # a smart-gen confirmation that re-creates itself on every retry
-        # ("no, generate the gui model" loops the same prompt). Naming the
-        # gui/screens/ui WITHOUT naming an app/code artifact is a modeling
-        # request, deterministically.
-        _low = (message or "").lower()
-        # Both GUI-diagram guards below assume a web app: the GUI editor
-        # designs web pages. A non-web app keeps its follow-ups in its code.
-        _web_gui_guards = follow_up_target_kind != "other"
-        if (
-            _web_gui_guards
-            and re.search(r"\b(gui|screens?|user interface|\bui\b)\b", _low)
-            and re.search(r"\b(generate|create|build|make|design)\b", _low)
-            and not re.search(
-                r"\b(web ?app|application|app\b|code|backend|frontend|"
-                r"django|sql|api)\b", _low)
-        ):
-            logger.warning(
-                "Request asks for the GUI diagram, not code; rerouting "
-                "generation_intent -> create_complete_system_intent (GUI)"
-            )
-            return _rebuilt(
-                result,
-                intent="create_complete_system_intent",
-                target_diagram_type="GUINoCodeDiagram",
-                model_disposition=result.model_disposition,
-                pending_flow_action="new_request",
-                reason="GUI-diagram guard: 'generate the gui/screens' is modeling, not code generation",
-            )
-        # Same guard, EDIT form ("add a Reports page" with an existing GUI
-        # must not stash a spec-driven web-app confirmation). Adding/
-        # removing/renaming a page or screen edits the GUI DIAGRAM — unless a
-        # linked repo holds the app, whose pages live in its code.
-        if (
-            _web_gui_guards
-            and not linked_repo_has_app
-            and re.search(r"\b(pages?|screens?)\b", _low)
-            and re.search(r"\b(add|insert|remove|delete|rename)\b", _low)
-            and not re.search(
-                r"\b(web ?app|application|code|backend|frontend|"
-                r"django|sql|api)\b", _low)
-        ):
-            logger.warning(
-                "Request edits GUI pages, not code; rerouting "
-                "generation_intent -> modify_model_intent (GUI)"
-            )
-            return _rebuilt(
-                result,
-                intent="modify_model_intent",
-                target_diagram_type="GUINoCodeDiagram",
-                model_disposition="extend_existing",
-                pending_flow_action="new_request",
-                reason="GUI-diagram guard: adding/removing a page edits the GUI diagram, not code",
-            )
-        # Unsupported-language guard (see _names_unsupported_stack): BESSER's
-        # deterministic generators only cover Python/Java (+ SQL/Django/...).
-        # When the user explicitly asks for a language BESSER can't generate
-        # (C, C++, Rust, Kotlin, Go, ...), the LLM maps it to the nearest
-        # built-in (c->java, c++->python). Force the smart / from-scratch route
-        # so the LLM writes the actual language instead.
-        if (
-            result.generation_route in ("deterministic", "smart")
-            and result.generator_type not in ("export", "deploy")
-            and _names_unsupported_stack(message or "")
-        ):
-            if result.generation_route != "smart":
-                logger.warning(
-                    "Request names a language/stack with no BESSER generator; "
-                    "forcing smart/from-scratch (was route=%s type=%s)",
-                    result.generation_route,
-                    result.generator_type,
-                )
-            result.generation_route = "smart"
-            result.generator_type = None
-            if not (result.refined_instructions or "").strip():
-                result.refined_instructions = (message or "").strip() or (
-                    "Generate the requested code from the current model."
-                )
-        if result.generation_route is None:
-            logger.warning(
-                "LLM returned generation_intent with no generation_route; "
-                "demoting to fallback_intent"
-            )
-            return _rebuilt(
-                result,
-                intent="fallback_intent",
-                reason="classifier missed generation sub-routing",
-            )
-        if result.generation_route == "smart":
-            lower_msg = (message or "").lower()
-            # Safety net: "smartdata" is a deterministic BESSER built-in
-            # NAME that happens to contain the substring "smart" — the
-            # LLM sometimes lexically confuses that with the 'smart'
-            # (spec-driven) route. Only correct it when the message names
-            # smartdata AND doesn't also ask for something the template
-            # can't do (those genuinely belong on the smart path).
-            _smart_extras = (
-                "auth", "jwt", "oauth", "docker", "container", "migrat",
-                "rate limit", "middleware", "cors", "ci/cd", "role",
-                "permission", "login", "signup", "sign-in",
-            )
-            if re.search(r"\bsmart\s*data\b", lower_msg) and not any(
-                w in lower_msg for w in _smart_extras
-            ):
-                logger.warning(
-                    "LLM routed 'smartdata' request to smart via substring "
-                    "confusion; correcting to deterministic/smartdata"
-                )
-                result.generation_route = "deterministic"
-                result.generator_type = "smartdata"
-            elif not (result.refined_instructions or "").strip():
-                # Keep the smart route — do NOT collapse to the
-                # deterministic generator menu, which silently kills requests
-                # like "dashboard pls" or "vibe-code me something cool from my
-                # model". Fall back to the raw user message as the generator
-                # instructions so the smart path still runs.
-                logger.warning(
-                    "LLM returned smart route with no refined_instructions; "
-                    "synthesizing instructions from the user message"
-                )
-                result.refined_instructions = (
-                    (message or "").strip()
-                    or "Build a custom application from the current model."
-                )
-        elif result.generation_route == "deterministic":
-            # Safety net: a DEPLOY-shaped message ("deploy this model",
-            # "push this to prod") sometimes gets mis-typed as 'export'
-            # (structurally similar to "export the model") or left with
-            # generator_type=None (falls through to the generic menu).
-            lower_msg = (message or "").lower()
-            if result.generator_type in (None, "export") and _looks_like_unambiguous_deploy(
-                lower_msg
-            ):
-                logger.warning(
-                    "LLM routed a deploy-shaped message to generator_type=%s; "
-                    "correcting to deploy",
-                    result.generator_type,
-                )
-                result.generator_type = "deploy"
-            # Otherwise generator_type may legitimately be None — the
-            # caller will show the generator menu. That's fine; no
-            # demotion needed.
-        elif result.generation_route == "other":
-            # Safety net: an unambiguous deploy request ("go ahead and
-            # deploy it", "push this to prod") sometimes gets classified
-            # as 'other' (no clear code-generation request) and the agent
-            # refuses instead of deploying. Promote it the same way as
-            # the 'deterministic' branch above.
-            lower_msg = (message or "").lower()
-            if _looks_like_unambiguous_deploy(lower_msg):
-                logger.warning(
-                    "LLM routed a deploy-shaped message to 'other'; "
-                    "correcting to deterministic/deploy"
-                )
-                result.generation_route = "deterministic"
-                result.generator_type = "deploy"
     return result
 
 
@@ -1307,18 +950,6 @@ def _normalize_target_fields(result: UnifiedClassification) -> UnifiedClassifica
     arch = (result.architecture or "").strip()
     result.architecture = arch[:60] or None
     return result
-
-
-def _rebuilt(result: UnifiedClassification, **fields: Any) -> UnifiedClassification:
-    """A guard's replacement verdict, keeping what the user said about the
-    target and the language they write in."""
-    return UnifiedClassification(
-        target_kind=result.target_kind,
-        target_description=result.target_description,
-        architecture=result.architecture,
-        reply_language=result.reply_language,
-        **fields,
-    )
 
 
 def _safe_fallback(reason: str) -> UnifiedClassification:

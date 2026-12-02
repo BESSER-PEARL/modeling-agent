@@ -28,13 +28,10 @@ _TASK_TYPE = Literal[
 _GATEWAY_TYPE = Literal["exclusive", "parallel", "inclusive", "event-based", "complex"]
 
 # Editor ``BPMNAgentProfile`` — the authorable lane-role presets.
-AGENT_ROLE_VALUES = ("solution", "supervision")
 _AGENT_ROLE = Literal["solution", "supervision"]
 # Editor ``BPMNReflectionMode``.
-REFLECTION_MODE_VALUES = ("none", "self", "cross", "human")
 _REFLECTION_MODE = Literal["none", "self", "cross", "human"]
 # Editor ``BPMNGatewayRole``.
-GATEWAY_ROLE_VALUES = ("diverging", "merging")
 _GATEWAY_ROLE = Literal["diverging", "merging"]
 # Editor ``GOV_POLICY_TYPES``: the policy keyword the editor expands into the
 # merging gateway's Governance DSL text.

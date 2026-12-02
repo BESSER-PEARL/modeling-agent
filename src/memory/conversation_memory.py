@@ -15,7 +15,7 @@ Usage::
     mem = get_memory(session_id)
     mem.add_user("Create an e-commerce system")
     mem.add_assistant("Created 5 classes: User, Product, Order, Cart, Payment")
-    context = mem.build_context()  # returns list of message dicts
+    recent = mem.get_last_n(5)  # returns list of message dicts
 """
 
 import logging
@@ -23,7 +23,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from common.session_store import sessions
 from prompts import conversation_memory as memory_prompts
@@ -41,10 +41,9 @@ MAX_ASSISTANT_MEMORY_CHARS = 500
 
 @dataclass
 class _Message:
-    role: str  # "user", "assistant", "system"
+    role: str  # "user" or "assistant"
     content: str
     timestamp: float = field(default_factory=time.time)
-    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 class ConversationMemory:
@@ -71,19 +70,15 @@ class ConversationMemory:
     # Adding messages
     # ------------------------------------------------------------------
 
-    def add_user(self, content: str, **metadata) -> None:
+    def add_user(self, content: str) -> None:
         """Record a user message."""
-        self._add("user", content, metadata)
+        self._add("user", content)
 
-    def add_assistant(self, content: str, **metadata) -> None:
+    def add_assistant(self, content: str) -> None:
         """Record an assistant message."""
-        self._add("assistant", content, metadata)
+        self._add("assistant", content)
 
-    def add_system(self, content: str, **metadata) -> None:
-        """Record a system/context message."""
-        self._add("system", content, metadata)
-
-    def _add(self, role: str, content: str, metadata: dict) -> None:
+    def _add(self, role: str, content: str) -> None:
         # Check if compression is needed, and if so extract the data to
         # summarize while holding the lock, but do the LLM call outside
         # the lock to avoid blocking other WebSocket threads.
@@ -98,11 +93,7 @@ class ConversationMemory:
             ):
                 compress_text, compress_count = self._extract_for_compress()
 
-            self._messages.append(_Message(
-                role=role,
-                content=content,
-                metadata=metadata,
-            ))
+            self._messages.append(_Message(role=role, content=content))
             self._total_messages += 1
 
         # Run the summarizer outside the lock so it doesn't block other threads
@@ -132,10 +123,7 @@ class ConversationMemory:
                 content = turn["content"]
                 if turn["role"] == "assistant":
                     content = content[:MAX_ASSISTANT_MEMORY_CHARS]
-                self._messages.append(_Message(
-                    role=turn["role"], content=content,
-                    metadata={"source": "client_history"},
-                ))
+                self._messages.append(_Message(role=turn["role"], content=content))
             self._total_messages = len(self._messages)
             return self._total_messages
 
@@ -149,31 +137,6 @@ class ConversationMemory:
     # Context building
     # ------------------------------------------------------------------
 
-    def build_context(self, max_messages: Optional[int] = None) -> List[Dict[str, str]]:
-        """Build a list of message dicts suitable for the OpenAI messages array.
-
-        Returns most recent messages (up to *max_messages*), prepended with
-        the rolling summary if one exists.
-        """
-        with self._lock:
-            msgs: List[Dict[str, str]] = []
-
-            # Prepend rolling summary as a system message
-            if self._summary:
-                msgs.append({
-                    "role": "system",
-                    "content": (
-                        f"Previous conversation summary:\n{self._summary}"
-                    ),
-                })
-
-            limit = max_messages or self._window_size
-            recent = list(self._messages)[-limit:]
-            for m in recent:
-                msgs.append({"role": m.role, "content": m.content})
-
-            return msgs
-
     def get_last_n(self, n: int = 5) -> List[Dict[str, str]]:
         """Return the last *n* messages as dicts."""
         with self._lock:
@@ -184,17 +147,6 @@ class ConversationMemory:
         """Return the current rolling summary."""
         with self._lock:
             return self._summary
-
-    @property
-    def message_count(self) -> int:
-        """Total messages added (including those already compressed)."""
-        return self._total_messages
-
-    @property
-    def window_count(self) -> int:
-        """Messages currently in the sliding window."""
-        with self._lock:
-            return len(self._messages)
 
     # ------------------------------------------------------------------
     # Compression / summarization
@@ -249,32 +201,6 @@ class ConversationMemory:
             f"into summary ({len(new_summary)} chars)"
         )
 
-    def clear(self) -> None:
-        """Clear all messages and summary."""
-        with self._lock:
-            self._messages.clear()
-            self._summary = ""
-            self._total_messages = 0
-
-    # ------------------------------------------------------------------
-    # Serialization
-    # ------------------------------------------------------------------
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Serialize memory state for inspection/debugging."""
-        with self._lock:
-            return {
-                "session_id": self.session_id,
-                "total_messages": self._total_messages,
-                "window_count": len(self._messages),
-                "has_summary": bool(self._summary),
-                "summary": self._summary[:200] if self._summary else "",
-                "recent_messages": [
-                    {"role": m.role, "content": m.content[:100]}
-                    for m in list(self._messages)[-5:]
-                ],
-            }
-
 
 # ---------------------------------------------------------------------------
 # Module-level memory registry
@@ -301,12 +227,6 @@ def get_memory(
             mem = ConversationMemory(session_id, summarizer=summarizer)
             _memories[session_id] = mem
         return mem
-
-
-def remove_memory(session_id: str) -> None:
-    """Remove a session's memory (e.g. on disconnect)."""
-    with _memories_lock:
-        _memories.pop(session_id, None)
 
 
 def touch_memory(session_id: str) -> bool:

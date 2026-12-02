@@ -1,8 +1,6 @@
-"""The container's config.yaml is byte-identical to what the old Dockerfile
-heredoc wrote, and its log copy redacts the key the way the old ``sed`` did.
-
-The expected texts are the old entrypoint's output, captured from an image
-built from the old Dockerfile (Docker drops the heredoc's ``#`` lines).
+"""The container's config.yaml is the old Dockerfile heredoc's output without
+the NLP and Streamlit keys BAF never reads here, and its log copy redacts the
+key the way the old ``sed`` did.
 """
 
 import pytest
@@ -16,10 +14,6 @@ agent:
 
 nlp:
   language: en
-  region: US
-  timezone: Europe/Madrid
-  pre_processing: True
-  intent_threshold: 0.55
   openai:
     api_key: {key}
 
@@ -33,9 +27,6 @@ platforms:
       - "http://localhost:8080"
       - "http://localhost:5173"
       - "http://localhost:3000"
-    streamlit:
-      host: localhost
-      port: 5000
 """
 
 

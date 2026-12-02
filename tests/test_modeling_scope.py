@@ -15,6 +15,8 @@ Every closing line is English here and translated at the reply choke point
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,7 +31,7 @@ from common.pending_dialogs import (
     PENDING_WEBAPP_GENERATE,
     PLAN_GENERATION_CONFIRM_FLAG,
 )
-from conversation.reply_copy import REFINE_MODEL_PROMPT, continue_generating_prompt
+from conversation.reply_copy import REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt
 from conversation.suggestions import get_suggested_actions
 from protocol.types import AssistantRequest, WorkspaceContext
 from tests.conftest import MINIMAL_CLASS_MODEL, FakeSession
@@ -48,7 +50,8 @@ def _offers_generation(payload):
     return False
 
 
-def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, paused=False):
+def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, paused=False,
+         snapshot=None):
     """Run execute_model_operation with a stub handler; return the sent payload."""
     session = session or FakeSession()
     handler = MagicMock()
@@ -78,7 +81,7 @@ def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, 
     monkeypatch.setattr(mo, "reply_payload", lambda _s, payload: sent.append(payload))
     request = AssistantRequest(
         message=message,
-        context=WorkspaceContext(active_diagram_type=diagram_type),
+        context=WorkspaceContext(active_diagram_type=diagram_type, project_snapshot=snapshot),
     )
     operation = {"diagramType": diagram_type, "mode": mode, "request": message}
     if paused:  # as execution.planning marks the plan that paused its generation
@@ -178,7 +181,7 @@ _DIAGRAM_TYPES = [
     "ObjectDiagram", "QuantumCircuitDiagram", "BPMN", "UserDiagram",
     "ComponentDiagram", "DeploymentDiagram", "UnknownDiagram",
 ]
-_MODES = ["complete_system", "single_element", "modify_model"]
+_MODES = ["complete_system", "modify_model"]
 
 
 @pytest.mark.parametrize("diagram_type", _DIAGRAM_TYPES)
@@ -188,6 +191,17 @@ def test_no_modeling_suggestion_proposes_generation(diagram_type, mode, availabl
     actions = get_suggested_actions(diagram_type, mode, available_diagrams=available)
     assert actions
     assert not _offers_generation({"suggestedActions": actions}), actions
+
+
+def test_screens_on_a_new_project_offer_to_create_the_class_diagram(monkeypatch):
+    """A new editor project sends a non-empty default model for every type; its
+    empty class diagram is not one the screens can build on."""
+    snapshot = json.loads(
+        (Path(__file__).parent / "fixtures" / "editor_default_project.json").read_text(encoding="utf-8")
+    )
+    payload = _run(monkeypatch, "design a login screen", "complete_system",
+                   diagram_type="GUINoCodeDiagram", snapshot=snapshot)
+    assert payload["suggestedActions"][0]["label"] == "Create the backend model"
 
 
 @pytest.mark.parametrize("diagram_type", ["ClassDiagram", "StateMachineDiagram"])
@@ -202,7 +216,7 @@ def test_context_aware_suggestions_do_not_propose_generation(diagram_type, mode)
 def test_after_a_requested_generation_the_suggestions_may_still_mention_it():
     """Post-generation chips follow a generation the user ran; out of scope."""
     actions = get_suggested_actions("ClassDiagram", "generation", generator_type="python")
-    assert actions[0]["label"] == "Generate another format"
+    assert actions[0] == {"label": "Generate SQL", "prompt": "generate sql"}
 
 
 # ----------------------------------------------------------------------
@@ -232,8 +246,25 @@ def test_screens_alone_get_a_modeling_follow_up():
     (payload,) = payloads
     assert payload["action"] == "auto_generate_gui"
     assert not _offers_generation(payload), payload
-    assert payload["message"].endswith(REFINE_MODEL_PROMPT)
+    assert payload["message"].endswith(REFINE_SCREENS_PROMPT)
     assert not emit.called
+
+
+def test_designed_screens_close_with_a_line_about_the_screens(monkeypatch):
+    payload = _run(monkeypatch, "create screens for my classes", "complete_system",
+                   diagram_type="GUINoCodeDiagram")
+    assert payload["message"] == "I created the model.\n\n" + REFINE_SCREENS_PROMPT
+    assert not _offers_generation(payload), payload
+
+
+def test_designed_screens_of_a_web_app_plan_leave_the_closing_to_its_prompt(monkeypatch):
+    # The plan follows the screens with "Your screens are ready. ..."; a second
+    # closing line above it would say the same thing about "the model".
+    session = FakeSession()
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True)
+    payload = _run(monkeypatch, "create a GUI for a bookshop", "complete_system",
+                   diagram_type="GUINoCodeDiagram", session=session)
+    assert payload["message"] == "I created the model."
 
 
 def test_screens_for_a_requested_web_app_still_ask_to_generate_it_once():

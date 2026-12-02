@@ -1125,9 +1125,9 @@ class TestAdapterBoundary:
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
         assert "Customer | attributes: customerId: int" in detail
-        # The summary lists only plain ``Class`` elements (same for v3 input), so
-        # the abstract parent is shown by id.
-        assert "Generalizations (1): Customer extends" in detail
+        # The abstract parent (a stereotyped v4 class) is listed and named.
+        assert "Person (abstract)" in detail
+        assert "Generalizations (1): Customer extends Person" in detail
         assert 'Customer -> Order (association) [Customer 1, Order 0..*] "places"' in detail
 
     def test_class_modify_path_finds_v4_classes(self):
@@ -1138,9 +1138,6 @@ class TestAdapterBoundary:
         assert {"name", "customerid", "total"} <= attrs
         assert "greet" in methods
         assert handler._enum_names_in_model(model) == {"Status"}
-        impact = handler._build_impact_context(model)
-        # Person is abstract: its inheritance edge is part of the impact map too.
-        assert "Customer: ClassInheritance -> Person, ClassBidirectional -> Order" in impact
         # A removal naming an existing member survives the phantom-target check.
         spec = {"action": "modify_model", "modification": {
             "action": "remove_attribute",

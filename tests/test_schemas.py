@@ -21,7 +21,6 @@ from schemas.class_diagram import (
 from schemas.state_machine import (
     StateSpec,
     TransitionSpec,
-    SingleStateSpec,
     StateCodeBlockSpec,
     SystemStateMachineSpec,
     StateMachineModificationTarget,
@@ -49,7 +48,6 @@ from schemas.agent_diagram import (
     AgentReplySpec,
     AgentStateSpec,
     AgentIntentSpec,
-    AgentSingleElementSpec,
     AgentTransitionSpec,
     SystemAgentSpec,
     AgentModificationTarget,
@@ -62,16 +60,12 @@ from schemas.agent_diagram import (
 from schemas.gui_diagram import (
     GUISampleDataPoint,
     GUISectionSpec,
-    SingleGUIElementSpec,
-    GUIPageSpec,
-    SystemGUISpec,
     GUIModificationSpec,
 )
 
 # -- Quantum Circuit imports --
 from schemas.quantum_circuit import (
     QuantumOperationSpec,
-    SingleQuantumGateSpec,
     SystemQuantumCircuitSpec,
     QuantumModificationSpec,
 )
@@ -373,17 +367,6 @@ class TestTransitionSpec:
         assert t.effect == "initialize()"
 
 
-class TestSingleStateSpec:
-    def test_valid_creation(self):
-        s = SingleStateSpec(stateName="Ready")
-        assert s.stateName == "Ready"
-        assert s.stateType == "regular"
-
-    def test_rejects_empty_stateName(self):
-        with pytest.raises(ValidationError):
-            SingleStateSpec(stateName="")
-
-
 class TestSystemStateMachineSpec:
     def test_valid_creation(self):
         s = SystemStateMachineSpec(
@@ -654,37 +637,6 @@ class TestAgentIntentSpec:
             trainingPhrases=["hello", "hi", "hey there"],
         )
         assert len(i.trainingPhrases) == 3
-
-
-class TestAgentSingleElementSpec:
-    def test_valid_state_type(self):
-        e = AgentSingleElementSpec(type="state", stateName="Idle")
-        assert e.type == "state"
-        assert e.stateName == "Idle"
-
-    def test_valid_intent_type(self):
-        e = AgentSingleElementSpec(type="intent", intentName="greet")
-        assert e.type == "intent"
-        assert e.intentName == "greet"
-
-    def test_valid_initial_type(self):
-        e = AgentSingleElementSpec(type="initial", description="Start node")
-        assert e.type == "initial"
-        assert e.description == "Start node"
-
-    def test_defaults(self):
-        e = AgentSingleElementSpec()
-        assert e.type == "state"
-        assert e.stateName is None
-        assert e.intentName is None
-        assert e.replies == []
-        assert e.fallbackBodies == []
-        assert e.trainingPhrases == []
-        assert e.description is None
-
-    def test_rejects_invalid_type(self):
-        with pytest.raises(ValidationError):
-            AgentSingleElementSpec(type="unknown")
 
 
 class TestAgentTransitionSpec:
@@ -1021,62 +973,6 @@ class TestGUISectionSpec:
         assert len(s.fields) == 2
 
 
-class TestSingleGUIElementSpec:
-    def test_valid_creation(self):
-        e = SingleGUIElementSpec(
-            pageName="Home",
-            section=GUISectionSpec(type="hero", title="Welcome"),
-        )
-        assert e.pageName == "Home"
-        assert e.section.type == "hero"
-
-    def test_rejects_empty_pageName(self):
-        with pytest.raises(ValidationError):
-            SingleGUIElementSpec(
-                pageName="",
-                section=GUISectionSpec(),
-            )
-
-
-class TestGUIPageSpec:
-    def test_valid_creation(self):
-        p = GUIPageSpec(pageName="Dashboard")
-        assert p.pageName == "Dashboard"
-        assert p.sections == []
-
-    def test_rejects_empty_pageName(self):
-        with pytest.raises(ValidationError):
-            GUIPageSpec(pageName="")
-
-    def test_with_sections(self):
-        p = GUIPageSpec(
-            pageName="Home",
-            sections=[
-                GUISectionSpec(type="hero", title="Banner"),
-                GUISectionSpec(type="footer"),
-            ],
-        )
-        assert len(p.sections) == 2
-
-
-class TestSystemGUISpec:
-    def test_valid_creation(self):
-        s = SystemGUISpec(
-            systemName="MyApp",
-            pages=[GUIPageSpec(pageName="Home")],
-        )
-        assert s.systemName == "MyApp"
-        assert len(s.pages) == 1
-
-    def test_rejects_empty_pages(self):
-        with pytest.raises(ValidationError):
-            SystemGUISpec(pages=[])
-
-    def test_default_systemName(self):
-        s = SystemGUISpec(pages=[GUIPageSpec(pageName="Home")])
-        assert s.systemName == ""
-
-
 class TestGUIModificationSpec:
     def test_valid_append_section(self):
         m = GUIModificationSpec(
@@ -1132,7 +1028,7 @@ class TestQuantumOperationSpec:
         op = QuantumOperationSpec(gate="H")
         assert op.gate == "H"
         assert op.row is None
-        assert op.column == 0
+        assert op.column is None
         assert op.controlRow is None
         assert op.targetRow is None
         assert op.controlRow2 is None
@@ -1156,12 +1052,6 @@ class TestQuantumOperationSpec:
         assert op.controlRow2 == 2
         assert op.label == "CX"
         assert op.height == 2
-
-
-class TestSingleQuantumGateSpec:
-    def test_valid_creation(self):
-        g = SingleQuantumGateSpec(operation=QuantumOperationSpec(gate="X"))
-        assert g.operation.gate == "X"
 
 
 class TestSystemQuantumCircuitSpec:

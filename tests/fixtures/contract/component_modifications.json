@@ -4,7 +4,8 @@
     {"action": "add_component", "target": {"elementName": "Critic"}, "changes": {"stereotype": "supervision", "owner": "Agents"}},
     {"action": "add_component", "target": {"elementName": "Calculator"}, "changes": {"stereotype": "tool", "owner": "Tools"}},
     {"action": "add_dependency", "target": {}, "changes": {"source": "Critic", "target": "Writer", "dependencyStereotype": "supervises"}},
-    {"action": "add_dependency", "target": {}, "changes": {"source": "Writer", "target": "Calculator", "dependencyStereotype": "granted"}},
+    {"action": "add_dependency", "target": {}, "changes": {"source": "Writer", "target": "Calculator", "dependencyStereotype": "uses"}},
+    {"action": "add_dependency", "target": {}, "changes": {"source": "Writer", "target": "Retriever", "dependencyStereotype": "collaborates", "collaborationDirection": "directed"}},
     {"action": "modify_element", "target": {"elementName": "Writer"}, "changes": {"name": "Author", "stereotype": "solution"}},
     {"action": "remove_dependency", "target": {}, "changes": {"source": "Planner", "target": "Retriever"}},
     {"action": "remove_element", "target": {"elementId": "comp-legacy"}}

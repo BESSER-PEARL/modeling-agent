@@ -28,34 +28,34 @@ class _FakeErr(Exception):
 def test_insufficient_quota_via_code_is_permanent():
     e = _FakeErr(code="insufficient_quota")
     assert llm_retry._permanent_error_code(e) == "insufficient_quota"
-    assert llm_retry._is_transient(e) is False
+    assert llm_retry.is_transient(e) is False
 
 
 def test_insufficient_quota_via_body_is_permanent():
     e = _FakeErr(body={"error": {"code": "insufficient_quota"}})
     assert llm_retry._permanent_error_code(e) == "insufficient_quota"
-    assert llm_retry._is_transient(e) is False
+    assert llm_retry.is_transient(e) is False
 
 
 def test_insufficient_quota_message_fallback_is_permanent():
     e = _FakeErr("Error code: 429 - You exceeded your current quota (insufficient_quota)")
     assert llm_retry._permanent_error_code(e) == "insufficient_quota"
-    assert llm_retry._is_transient(e) is False
+    assert llm_retry.is_transient(e) is False
 
 
 def test_invalid_api_key_is_permanent():
-    assert llm_retry._is_transient(_FakeErr(code="invalid_api_key")) is False
+    assert llm_retry.is_transient(_FakeErr(code="invalid_api_key")) is False
 
 
 def test_plain_429_without_permanent_code_stays_transient():
     # a genuine rate-limit (not a billing wall) must still be retried
     e = _FakeErr("rate limited", status_code=429)
     assert llm_retry._permanent_error_code(e) is None
-    assert llm_retry._is_transient(e) is True
+    assert llm_retry.is_transient(e) is True
 
 
 def test_5xx_stays_transient():
-    assert llm_retry._is_transient(_FakeErr("server error", status_code=503)) is True
+    assert llm_retry.is_transient(_FakeErr("server error", status_code=503)) is True
 
 
 # ── with_retry behaviour ──────────────────────────────────────────────────

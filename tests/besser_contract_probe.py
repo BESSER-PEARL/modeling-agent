@@ -3,8 +3,7 @@
 Used by ``test_hotel_model_contract.py``. Runs in its own interpreter so the
 checks come from the BESSER checkout named in ``argv[1]`` (the workspace
 sibling) even when the test process has already bound ``besser`` to another
-install — ``test_confirmation.py`` does, and a failed ``import besser.agent``
-still leaves the package in ``sys.modules``.
+install.
 
 stdin:  ``{"kind": "spec", "data": <systemSpec>}`` — the agent's
         ``inject_complete_system`` payload, converted to editor JSON the way

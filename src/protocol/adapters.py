@@ -4,22 +4,15 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from baf.core.session import Session
-from baf.library.transition.events.base_events import ReceiveJSONEvent
 
 from .types import AssistantRequest, FileAttachment, WorkspaceContext, SUPPORTED_DIAGRAM_TYPES
 from .v4_to_v3 import normalize_project_snapshot
+from common import agent_config
 from common.session_keys import PARSED_ASSISTANT_REQUEST, PARSED_REQUEST_EVENT_ID, VOICE_CONTEXT
 from .message_limits import validate_message_length
 from .actions import Action
 
-
-def _cap_user_message(msg: str) -> str:
-    """Accept the full request or reject it; a partial spec is not safe input."""
-    return validate_message_length(msg)
-
 logger = logging.getLogger(__name__)
-
-DIAGRAM_PREFIX_PATTERN = re.compile(r"^\[DIAGRAM_TYPE:(\w+)\]\s*(.+)$", re.DOTALL)
 
 # Opt-in study participant labels (short tokens). Mirrors the telemetry
 # collector's contract; anything else is dropped at the protocol boundary.
@@ -28,6 +21,7 @@ PILOT_PARTICIPANT_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 
 # Well above what the editor sends; the client is not trusted to keep it small.
 MAX_REPO_RECAP_CHARS = 4_000
+MAX_LAST_GENERATION_REQUEST_CHARS = 4_000
 # ``recentHistory`` caps, the same as the editor's (MAX_RECENT_HISTORY_TURNS /
 # _CHARS in AssistantClient.ts): enough turns to rebuild the conversation memory
 # (its window is 20 messages), enforced again here.
@@ -60,6 +54,220 @@ def _parse_github_repo(context_payload: Dict[str, Any]) -> Optional[Dict[str, An
         "full_name": repo["fullName"],
         "has_code": repo.get("hasCode") is True,
         "recap": recap[:MAX_REPO_RECAP_CHARS] if isinstance(recap, str) else "",
+    }
+
+
+# ``context.traceDigest`` (the editor's summary of the project trace). The
+# enumerations the agent explains to the user; any other value is dropped.
+TRACE_OUT_OF_DATE_REASONS = ("SOURCE_CHANGED", "TARGET_CHANGED", "UPSTREAM_CHANGED")
+TRACE_CHANGE_KINDS = ("CREATED", "UPDATED", "DELETED")
+TRACE_OPERATION_TYPES = ("ModelingSession", "CodeGeneration", "RequirementExtraction", "Conversation")
+
+
+def _digest_str(value: Any, cap: int) -> Optional[str]:
+    """*value* stripped and cut at *cap* characters, or None when it is not a non-empty string."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value[:cap] if value else None
+
+
+def _digest_count(value: Any) -> Optional[int]:
+    """A non-negative int (never a bool) up to ``TRACE_DIGEST_MAX_COUNT``, else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if not 0 <= value <= agent_config.TRACE_DIGEST_MAX_COUNT:
+        return None
+    return value
+
+
+def _digest_names(value: Any, allowed: Optional[Tuple[str, ...]] = None) -> List[str]:
+    """A list of short strings (only *allowed* ones when given), capped."""
+    if not isinstance(value, list):
+        return []
+    names = [_digest_str(v, agent_config.TRACE_DIGEST_MAX_NAME_CHARS) for v in value]
+    names = [n for n in names if n and (allowed is None or n in allowed)]
+    return names[:agent_config.TRACE_DIGEST_MAX_LIST_ITEMS]
+
+
+def _digest_fields(item: Dict[str, Any], names=(), texts=(), lists=(), counts=()) -> Dict[str, Any]:
+    """The valid fields of *item*, by kind; invalid and unknown ones are dropped."""
+    out: Dict[str, Any] = {}
+    for key in names:
+        value = _digest_str(item.get(key), agent_config.TRACE_DIGEST_MAX_NAME_CHARS)
+        if value:
+            out[key] = value
+    for key in texts:
+        value = _digest_str(item.get(key), agent_config.TRACE_DIGEST_MAX_TEXT_CHARS)
+        if value:
+            out[key] = value
+    for key in lists:
+        value = _digest_names(item.get(key))
+        if value:
+            out[key] = value
+    for key in counts:
+        value = _digest_count(item.get(key))
+        if value is not None:
+            out[key] = value
+    return out
+
+
+def _digest_list(value: Any, cap: int, parse_item) -> List[Dict[str, Any]]:
+    """The first *cap* items of *value* that *parse_item* accepts (it returns None to drop one)."""
+    if not isinstance(value, list):
+        return []
+    items = []
+    for raw in value:
+        if len(items) >= cap:
+            break
+        item = parse_item(raw) if isinstance(raw, dict) else None
+        if item:
+            items.append(item)
+    return items
+
+
+def _digest_operation(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("id", "type", "status", "startedAt"), texts=("summary",),
+                          lists=("by", "tools"))
+    return item if item.get("type") or item.get("summary") else None
+
+
+def _digest_requirement(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("id", "kind"), texts=("text", "quote"), lists=("realizedBy",))
+    if isinstance(raw.get("covered"), bool):
+        item["covered"] = raw["covered"]
+    return item if item.get("id") or item.get("text") else None
+
+
+def _digest_out_of_date(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("source", "target", "generation"))
+    reasons = _digest_names(raw.get("reasons"), TRACE_OUT_OF_DATE_REASONS)
+    if reasons:
+        item["reasons"] = reasons
+    return item if item.get("source") or item.get("target") else None
+
+
+def _digest_generation(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("generator", "at"), counts=("files", "outOfDateFiles"))
+    return item if item.get("generator") else None
+
+
+def _digest_change(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    kind = raw.get("kind")
+    if kind not in TRACE_CHANGE_KINDS:
+        return None
+    return {"kind": kind, **_digest_fields(raw, names=("feature", "at", "by", "via"), texts=("old", "new"))}
+
+
+def _digest_source(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("type", "name"), texts=("evidence",))
+    return item if item.get("name") or item.get("type") else None
+
+
+def _digest_derived(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("path", "lines"))
+    reasons = _digest_names(raw.get("outOfDate"), TRACE_OUT_OF_DATE_REASONS)
+    if reasons:
+        item["outOfDate"] = reasons
+    return item if item.get("path") else None
+
+
+def _digest_focus(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    item = _digest_fields(raw, names=("artifactId", "name", "elementType"))
+    if not item.get("artifactId") or not item.get("name"):
+        return None
+    for key, cap, parse_item in (
+        ("history", agent_config.TRACE_DIGEST_MAX_FOCUS_HISTORY, _digest_change),
+        ("derivedFrom", agent_config.TRACE_DIGEST_MAX_FOCUS_DERIVED_FROM, _digest_source),
+        ("derived", agent_config.TRACE_DIGEST_MAX_FOCUS_DERIVED, _digest_derived),
+    ):
+        entries = _digest_list(raw.get(key), cap, parse_item)
+        if entries:
+            item[key] = entries
+    return item
+
+
+def _digest_counts(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    counts: Dict[str, Any] = _digest_fields(raw, counts=("artifacts", "links", "outOfDateLinks", "requirements"))
+    operations = raw.get("operations")
+    if isinstance(operations, dict):
+        per_type = {k: _digest_count(operations.get(k)) for k in TRACE_OPERATION_TYPES}
+        per_type = {k: v for k, v in per_type.items() if v is not None}
+        if per_type:
+            counts["operations"] = per_type
+    return counts
+
+
+_DIGEST_LISTS = (
+    ("recentOperations", agent_config.TRACE_DIGEST_MAX_RECENT_OPERATIONS, _digest_operation),
+    ("requirements", agent_config.TRACE_DIGEST_MAX_REQUIREMENTS, _digest_requirement),
+    ("outOfDate", agent_config.TRACE_DIGEST_MAX_OUT_OF_DATE, _digest_out_of_date),
+    ("generations", agent_config.TRACE_DIGEST_MAX_GENERATIONS, _digest_generation),
+    ("focus", agent_config.TRACE_DIGEST_MAX_FOCUS, _digest_focus),
+)
+
+
+def _parse_trace_digest(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``context.traceDigest`` (or drop it).
+
+    Returns a copy holding only the known fields (the wire's names) that have
+    the right shape, every list and string capped (``agent_config.TRACE_DIGEST_*``):
+    ``schemaVersion``, ``recording``, ``counts``, ``recentOperations``,
+    ``requirements``, ``outOfDate``, ``generations``, ``focus``. A digest
+    that is not an object, or whose ``schemaVersion`` is not a positive int,
+    is dropped (None). Never raises: the strings in it are user data.
+    """
+    raw = context_payload.get("traceDigest")
+    if not isinstance(raw, dict):
+        return None
+    version = raw.get("schemaVersion", 1)
+    if _digest_count(version) is None or version < 1:
+        return None
+    digest: Dict[str, Any] = {
+        "schemaVersion": version,
+        "recording": raw.get("recording") is not False,
+    }
+    counts = _digest_counts(raw.get("counts"))
+    if counts:
+        digest["counts"] = counts
+    for key, cap, parse_item in _DIGEST_LISTS:
+        items = _digest_list(raw.get(key), cap, parse_item)
+        if items:
+            digest[key] = items
+    return digest
+
+
+_GENERATION_KEY_TIERS = ("own", "free", "none")
+
+
+def _parse_generation_key(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``context.generationKey`` (or drop it)."""
+    key = context_payload.get("generationKey")
+    if not isinstance(key, dict) or key.get("tier") not in _GENERATION_KEY_TIERS:
+        return None
+    provider, model = key.get("provider"), key.get("model")
+    return {
+        "tier": key["tier"],
+        "provider": provider.strip().lower()[:40] or None if isinstance(provider, str) else None,
+        "model": model.strip()[:100] or None if isinstance(model, str) else None,
+    }
+
+
+def _parse_last_generation(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``context.lastGeneration`` (or drop it)."""
+    last = context_payload.get("lastGeneration")
+    if not isinstance(last, dict):
+        return None
+    request = last.get("request")
+    request = request.strip()[:MAX_LAST_GENERATION_REQUEST_CHARS] if isinstance(request, str) else ""
+    run_id = last.get("runId")
+    return {
+        "request": request or None,
+        "expired": last.get("expired") is True,
+        # The editor still holds its last run, so without an explicit mode it edits that app.
+        "editable": isinstance(run_id, str) and bool(run_id.strip()) and last.get("expired") is False,
     }
 
 
@@ -100,13 +308,6 @@ def extract_event_payload(session: Session) -> Dict[str, Any]:
     if isinstance(payload_attr, dict):
         return payload_attr
 
-    # Legacy path for explicit JSON event class.
-    if isinstance(event, ReceiveJSONEvent):
-        if isinstance(json_payload, dict):
-            return json_payload
-        if isinstance(data_payload, dict):
-            return data_payload
-
     message = getattr(event, "message", None)
     if isinstance(message, dict):
         return message
@@ -135,6 +336,9 @@ def _unwrap_v2_envelope(raw_payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     if not isinstance(raw_payload, dict):
         return {}
+    # Already the v2 payload (BAF unwraps the frame once): its message is the user's text.
+    if raw_payload.get("protocolVersion") == "2.0":
+        return raw_payload
 
     nested_message = raw_payload.get("message")
     nested_payload = safe_json_loads(nested_message)
@@ -194,15 +398,6 @@ def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[Dict[
     return summaries
 
 
-def strip_diagram_prefix(message: str) -> Tuple[str, Optional[str]]:
-    if not isinstance(message, str):
-        return "", None
-    match = DIAGRAM_PREFIX_PATTERN.match(message.strip())
-    if not match:
-        return message.strip(), None
-    return match.group(2).strip(), match.group(1)
-
-
 def _normalize_context_models(raw_payload: Dict[str, Any], active_diagram_type: str) -> Dict[str, Any]:
     """Convert v4 (React Flow) diagram models in ``context.projectSnapshot`` to the v3 shape.
 
@@ -245,14 +440,13 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
     elif isinstance(message_envelope.get("message"), str):
         message_text = message_envelope["message"]
 
-    cleaned_message, prefixed_diagram = strip_diagram_prefix(message_text)
-    cleaned_message = _cap_user_message(cleaned_message)
+    # A partial spec is not safe input: the full request is accepted or rejected.
+    cleaned_message = validate_message_length(message_text.strip())
 
     payload_diagram_type = (
         context_payload.get("activeDiagramType")
         or raw_payload.get("diagramType")
         or message_envelope.get("diagramType")
-        or prefixed_diagram
         or default_diagram_type
     )
 
@@ -320,6 +514,10 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         current_diagram_indices=current_diagram_indices,
         pilot_participant=pilot_participant,
         github_repo=_parse_github_repo(context_payload),
+        trace_digest=_parse_trace_digest(context_payload),
+        traceability_enabled=context_payload.get("traceabilityEnabled") is True,
+        generation_key=_parse_generation_key(context_payload),
+        last_generation=_parse_last_generation(context_payload),
     )
 
     # ── Parse file attachments ──
@@ -338,7 +536,6 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
 
     return AssistantRequest(
         action=raw_payload.get("action") if isinstance(raw_payload.get("action"), str) else Action.USER_MESSAGE,
-        protocol_version="2.0",
         client_mode=raw_payload.get("clientMode") if isinstance(raw_payload.get("clientMode"), str) else "workspace",
         session_id=raw_payload.get("sessionId")
         if isinstance(raw_payload.get("sessionId"), str)
@@ -388,9 +585,8 @@ def _parse_turn_id(raw_payload: Dict[str, Any]) -> Optional[str]:
 
 def parse_assistant_request(session: Session, default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
     # Cache the parsed request on the session to avoid redundant JSON
-    # parsing — this function is called 3-5 times per message from
-    # get_user_message(), get_diagram_type(), get_current_model(),
-    # _common_preamble(), reply_message(), and route_to_generation().
+    # parsing — this function is called several times per message, e.g. from
+    # _common_preamble(), reply_message() and route_to_generation().
     #
     # IMPORTANT: The cache is keyed on the *identity* of ``session.event``
     # so that a new incoming WebSocket message (which assigns a fresh event
@@ -414,9 +610,10 @@ def parse_assistant_request(session: Session, default_diagram_type: str = "Class
 
     if not raw_payload:
         event_message = getattr(session.event, "message", "")
-        cleaned_message, prefixed_diagram = strip_diagram_prefix(event_message if isinstance(event_message, str) else "")
-        cleaned_message = _cap_user_message(cleaned_message)
-        diagram_type = normalize_diagram_type(prefixed_diagram or default_diagram_type, default=default_diagram_type)
+        cleaned_message = validate_message_length(
+            event_message.strip() if isinstance(event_message, str) else ""
+        )
+        diagram_type = normalize_diagram_type(default_diagram_type, default=default_diagram_type)
 
         # Voice messages arrive as plain text (after STT) with no JSON context.
         # The frontend sends the workspace context as a session variable
@@ -444,7 +641,6 @@ def parse_assistant_request(session: Session, default_diagram_type: str = "Class
         context = WorkspaceContext(active_diagram_type=diagram_type)
         request = AssistantRequest(
             action=Action.USER_MESSAGE,
-            protocol_version="2.0",
             client_mode="workspace",
             message=cleaned_message,
             diagram_type=diagram_type,

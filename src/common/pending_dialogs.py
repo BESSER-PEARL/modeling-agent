@@ -13,6 +13,8 @@ chain keeps the Spec-Driven stash while the rebuild asks replace-or-keep; a
 asks the same). :data:`PRECEDENCE` decides which one a message is checked
 against first: ``app.confirmation.resume_pending`` resumes them in this order
 and the classifier is shown the first open one (``_pending_flow_context``).
+A message from another editor conversation closes them all
+(:func:`follow_conversation`).
 
 Like every BAF session variable, the slots live in process memory only (BAF's
 monitoring database is not enabled) and are freed by ``Agent.close_session``.
@@ -35,6 +37,9 @@ from common.session_keys import PENDING_DIALOGS
 PENDING_COMPLETE_SYSTEM = "pending_complete_system"
 # Basic CRUD pages vs AI design, asked before a GUI build.
 PENDING_GUI_CHOICE = "pending_gui_choice"
+# Set on the open screen question once the AI design has failed: from then on
+# a typed "try again" means the AI design.
+AI_DESIGN_FAILED = "ai_design_failed"
 
 # Web-app pause: set when a "create a web app" plan builds a GUI.
 # The plan's auto-generation op is STRIPPED at the source so nothing can auto-run
@@ -75,11 +80,13 @@ PENDING_SMART_GEN_PROVIDER = "_pending_smart_gen_provider"
 # later, unrelated request.
 PENDING_SMART_GEN_TIMESTAMP = "_pending_smart_gen_timestamp"
 PENDING_SMART_GEN_ORIGINAL_REQUEST = "_pending_smart_gen_original_request"
-# ORIGINAL_APP_REQUEST as it was before the pending run was armed; restored
-# when that run is abandoned so its request cannot resurface later.
-PENDING_SMART_GEN_PRIOR_ORIGINAL = "_pending_smart_gen_prior_original"
 # The run mode to force on the editor; unset leaves the choice to the editor.
 PENDING_SMART_GEN_MODE = "_pending_smart_gen_mode"
+# False when the stashed request ends with a message that states nothing new.
+PENDING_SMART_GEN_REMEMBER_NEWEST = "_pending_smart_gen_remember_newest"
+# ``{"request", "project"}`` remembered before this card's request replaced it,
+# put back when the user cancels the run.
+PENDING_SMART_GEN_REPLACED_REQUEST = "_pending_smart_gen_replaced_request"
 # Set to the EXACT rebuild prompt ("create a class diagram for X") when the
 # domain-mismatch "Update model + generate" quick action is offered. That
 # action rebuilds the class diagram via a plain create; the guard and the
@@ -141,6 +148,31 @@ def clear(session: Any, *slots: str) -> None:
         for slot in slots:
             current.pop(slot, None)
         session.set(PENDING_DIALOGS, current)
+
+
+# Kept in the same dict, not a slot: the editor conversation (payload
+# ``sessionId``) of the last turn that carried one.
+_CONVERSATION = "_conversation"
+
+
+def follow_conversation(session: Any, conversation_id: Optional[str]) -> bool:
+    """Close every dialog when *conversation_id* is not the last turn's: the BAF
+    session outlives a project switch or a new chat, their questions do not.
+    A turn without an id changes nothing; a spoken one carries its tab's id. True when dialogs
+    were dropped."""
+    if not conversation_id:
+        return False
+    with _lock:
+        slots = dict(session.get(PENDING_DIALOGS) or {})
+        previous = slots.get(_CONVERSATION)
+        if previous == conversation_id:
+            return False
+        dropped = previous is not None and any(key != _CONVERSATION for key in slots)
+        if previous is not None:
+            slots = {}
+        slots[_CONVERSATION] = conversation_id
+        session.set(PENDING_DIALOGS, slots)
+    return dropped
 
 
 def is_open(session: Any, kind: str) -> bool:

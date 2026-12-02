@@ -15,8 +15,8 @@ class QuantumOperationSpec(BaseModel):
         default=None,
         description="Zero-based qubit index for single-qubit gates",
     )
-    column: int = Field(
-        default=0,
+    column: Optional[int] = Field(
+        default=None,
         description="Zero-based time-step (column) position in the circuit",
     )
     controlRow: Optional[int] = Field(
@@ -38,13 +38,6 @@ class QuantumOperationSpec(BaseModel):
     height: Optional[int] = Field(
         default=None,
         description="Number of qubits the gate spans vertically (for multi-qubit gates).",
-    )
-
-
-class SingleQuantumGateSpec(BaseModel):
-    """Schema for a single quantum gate operation."""
-    operation: QuantumOperationSpec = Field(
-        description="The quantum gate operation to perform",
     )
 
 

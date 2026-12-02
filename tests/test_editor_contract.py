@@ -1,7 +1,8 @@
 """Shared contract between the agent's structured output and the editor.
 
 ``tests/fixtures/contract/editor_tokens.json`` is a copy of the editor-side
-vocabulary (``bpmn/common/types.ts``, ``agentic-tokens.ts``) and of the field
+vocabulary (``bpmn/common/types.ts``, ``agentic-tokens.ts``,
+``component-tokens.ts``) and of the field
 names the assistant converters read. The spec / modification fixtures are
 payloads the editor accepts; the agent's schemas must accept them and must
 offer exactly the editor's literals — no more, no fewer.
@@ -14,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
+from diagram_handlers.types.component_diagram_handler import _fit_dependencies
 from schemas import (
     BPMNModificationResponse,
     ComponentModificationResponse,
@@ -94,6 +96,13 @@ def test_agentic_bpmn_fixture_survives_the_handler_repair_pass():
     assert nodes["review"]["owner"] == "reviewers"
 
 
+def test_component_fixture_survives_the_handler_profile_check():
+    spec = SystemComponentSpec.model_validate(_load("component_spec")).model_dump()
+    before = copy.deepcopy(spec)
+    assert _fit_dependencies(spec) == []
+    assert spec == before
+
+
 # ---------------------------------------------------------------------------
 # Literals and field names match the editor
 # ---------------------------------------------------------------------------
@@ -156,8 +165,9 @@ class TestComponentContract:
         _schema, defs = _defs(SystemComponentSpec)
         expected = self.component["AGENT_CATEGORY_TOKENS"] + self.component["CAPABILITY_TOKENS"]
         assert set(_enum(_props(defs["ComponentSpec"])["stereotype"])) == set(expected)
-        edges = _enum(_props(defs["ComponentDependencySpec"])["stereotype"])
-        assert edges == self.component["AGENTIC_EDGE_KIND_TOKENS"]
+        dependency = _props(defs["ComponentDependencySpec"])
+        assert _enum(dependency["stereotype"]) == self.component["AGENTIC_EDGE_KIND_TOKENS"]
+        assert _enum(dependency["collaborationDirection"]) == self.component["CollaborationDirection"]
 
     def test_modification_literals(self):
         _schema, defs = _defs(ComponentModificationResponse)
@@ -165,6 +175,7 @@ class TestComponentContract:
         expected = self.component["AGENT_CATEGORY_TOKENS"] + self.component["CAPABILITY_TOKENS"] + ["subsystem"]
         assert set(_enum(changes["stereotype"])) == set(expected)
         assert _enum(changes["dependencyStereotype"]) == self.component["AGENTIC_EDGE_KIND_TOKENS"]
+        assert _enum(changes["collaborationDirection"]) == self.component["CollaborationDirection"]
 
 
 class TestDeploymentContract:

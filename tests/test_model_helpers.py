@@ -298,6 +298,39 @@ class TestDetailedModelSummaryClassDiagram:
         result = detailed_model_summary(CLASS_MODEL_FULL, "ClassDiagram")
         assert result.startswith("Current class diagram:")
 
+    def test_abstract_classes_interfaces_and_enumerations_are_named(self):
+        model = {
+            "elements": {
+                "c-pub": {"type": "AbstractClass", "name": "Publication"},
+                "c-book": {"type": "Class", "name": "Book"},
+                "c-lend": {"type": "Interface", "name": "Lendable"},
+                "c-genre": {"type": "Enumeration", "name": "Genre"},
+                "a-title": {"type": "ClassAttribute", "name": "title: str", "owner": "c-pub"},
+            },
+            "relationships": {
+                "r1": {"type": "ClassInheritance", "source": {"element": "c-book"},
+                       "target": {"element": "c-pub"}},
+                "r2": {"type": "ClassBidirectional", "source": {"element": "c-lend"},
+                       "target": {"element": "c-genre"}},
+            },
+        }
+        result = detailed_model_summary(model, "ClassDiagram")
+        assert "Classes (3): Publication, Book, Lendable" in result
+        assert "Publication (abstract) | attributes: title: str" in result
+        assert "Enumerations (1): Genre" in result
+        assert "  - Lendable (interface)" in result
+        assert "Book extends Publication" in result
+        assert "Lendable -> Genre" in result
+        assert "c-" not in result
+
+    def test_enumerations_line_is_capped(self):
+        model = {"elements": {f"e{i}": {"type": "Enumeration", "name": f"Kind{i}"} for i in range(25)},
+                 "relationships": {}}
+        result = detailed_model_summary(model, "ClassDiagram")
+        assert "Enumerations (25): Kind0, " in result
+        assert "Kind19 (+5 more)" in result
+        assert "Kind20" not in result
+
     def test_empty_elements(self):
         # Reconciled to feature behavior (commit 2cfcee9): the explicit
         # "Classes (N):" count header is now always emitted (even for N=0)
@@ -825,6 +858,18 @@ class TestIsDiagramNontrivial:
     def test_gui_without_pages_is_trivial(self):
         assert is_diagram_nontrivial({"pages": []}, "GUINoCodeDiagram") is False
         assert is_diagram_nontrivial({}, "GUINoCodeDiagram") is False
+
+    # UserDiagram: the editor seeds an empty one in every project
+    def test_the_editors_empty_user_diagram_seed_is_trivial(self):
+        seed = {"version": "3.0.0", "type": "UserDiagram", "size": {"width": 1400, "height": 740},
+                "interactive": {"elements": {}, "relationships": {}}, "elements": {}, "relationships": {},
+                "assessments": {}}
+        assert is_diagram_nontrivial(seed, "UserDiagram") is False
+
+    def test_a_user_diagram_with_a_profile_box_is_nontrivial(self):
+        model = {"elements": {"u1": {"id": "u1", "type": "UserModelName", "name": "Elderly", "className": "User"}},
+                 "relationships": {}}
+        assert is_diagram_nontrivial(model, "UserDiagram") is True
 
     # QuantumCircuitDiagram
     def test_quantum_circuit_no_gates_is_trivial(self):

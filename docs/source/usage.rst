@@ -13,8 +13,9 @@ For the technical details of how requests are processed, see
 How Operation Mode is Selected
 ------------------------------
 
-The agent infers the operation mode from your phrasing. There are two plan
-modes (``ALLOWED_MODEL_MODES``):
+The agent's classifier reads what you ask for and picks one of two plan
+modes: ``complete_system`` (create state) or ``modify_model`` (modify
+state):
 
 .. list-table::
    :header-rows: 1
@@ -162,7 +163,8 @@ Profiles describe a *target user* as matching criteria (``age >= 18``,
 Multi-step Requests
 -------------------
 
-The planner can split combined requests into ordered operations:
+One message can ask for several diagrams and a generator. The classifier
+names them, and the planner runs them in order:
 
 .. code-block:: text
 
@@ -174,7 +176,8 @@ The planner can split combined requests into ordered operations:
    create a banking system and generate SQL schema
 
 The planner ensures correct ordering (e.g., ClassDiagram is always created
-before ObjectDiagram or GUI generation).
+before ObjectDiagram or GUI generation). A generator asked for in the same
+message runs only after you confirm the model.
 
 Generation Requests
 -------------------
@@ -313,10 +316,10 @@ Attachments are converted into diagram specifications:
    * - Knowledge Graph
      - ``.ttl``, ``.rdf``, ``.owl``, ``.n3``, ``.nt``, ``.nq``, ``.trig``,
        ``.jsonld``
-     - ClassDiagram
+     - Detected by the model (usually a ClassDiagram)
    * - XMI / Ecore
      - ``.xmi``, ``.uml``, ``.ecore``
-     - ClassDiagram
+     - Detected by the model (usually a ClassDiagram)
    * - PDF
      - ``.pdf``
      - Converted via the vision model
@@ -326,13 +329,15 @@ Attachments are converted into diagram specifications:
        GUINoCodeDiagram (see below)
    * - Generic text
      - any other
-     - ClassDiagram (via LLM interpretation)
+     - Detected by the model
 
 Upload a file alongside your message and the agent converts it automatically.
 Conversion can target any of ``ClassDiagram``, ``StateMachineDiagram``,
 ``ObjectDiagram``, ``AgentDiagram`` or ``BPMN``
-(``CONVERTIBLE_DIAGRAM_TYPES``); the target is auto-detected when you do not
-name one. If the resulting diagram would overwrite something already on the
+(``CONVERTIBLE_DIAGRAM_TYPES``); a type you name applies to every format, and
+the table above is what each becomes when you name none. What you type with the
+file reaches the conversion as instructions ("only the billing part"). If the
+resulting diagram would overwrite something already on the
 canvas, the agent asks whether to replace, keep, or use a new tab first.
 
 From a screenshot or mockup to a GUI
@@ -361,29 +366,32 @@ Voice Input
 -----------
 
 Voice messages are transcribed with OpenAI speech-to-text and then handled
-exactly like typed messages. The language is auto-detected by default; a
-deployment can pin one with ``BESSER_AGENT_STT_LANGUAGE``. Because a
+exactly like typed messages. The language is auto-detected. Because a
 transcript arrives as plain text with no JSON context, the frontend sends the
 workspace context separately just before the audio.
 
 Using Your Own API Key
 ----------------------
 
-If you supply your own OpenAI, Anthropic or Mistral key in the editor, the
-agent routes its generation and conversational calls through a per-request
-client built from that key instead of the shared server key. The Spec-Driven
-Agent always uses your key. See :doc:`configuration` for what is and is not routed.
+If you supply your own OpenAI, Anthropic, Mistral or Nebius key in the editor
+(or a key for a gateway in the deployment's model catalog, or for a custom
+OpenAI-compatible endpoint when the deployment allows one), the agent routes its
+generation and conversational calls through a per-request client built from that
+key instead of the shared server key. See :doc:`configuration` for what is and is
+not routed.
 
 UML Specification Queries
 -------------------------
 
-The agent can answer questions about the UML specification using RAG:
+The agent can answer questions about the UML specification using RAG when the
+question cites the specification or the standard. A plain concept question
+("what is a composition in UML?") gets a modeling-help answer instead.
 
 .. code-block:: text
 
-   what is a composite state in UML?
-   explain the difference between aggregation and composition
-   what are the metaclasses in UML?
+   what does the UML 2.5 spec say about composite states?
+   according to the UML standard, how does aggregation differ from composition?
+   which metaclasses does the UML specification define?
 
 Model Description
 -----------------

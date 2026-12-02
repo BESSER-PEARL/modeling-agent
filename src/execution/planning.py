@@ -11,16 +11,13 @@ from typing import Dict, List, Optional, Tuple
 
 from baf.core.session import Session
 
-from conversation import agent_context as ctx
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
-from orchestrator import plan_assistant_operations
-from orchestrator.workspace_orchestrator import _collect_explicit_targets
+from orchestrator import plan_assistant_operations, verdict_targets
+from orchestrator.request_builders import build_request_for_target
+from routing.generation_signals import GENERATOR_PREREQUISITES
 from conversation.reply_copy import unsupported_editor_reply
-from codegen.generation_handler import handle_generation_request
-from orchestrator.request_builders import build_request_for_target, build_generation_request
 from utilities.original_request import current_target
-from conversation.suggestions import get_suggested_actions
 from common.errors import ErrorCode, ModelRefusal, classify_error, build_error_response
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -33,7 +30,9 @@ from common.pending_dialogs import (
     PLAN_PAUSED_GENERATION_OP_KEY,
 )
 
-from .model_operations import Deferred, execute_model_operation, _collect_available_diagrams
+from .model_operations import (
+    FAILED, SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
+)
 from .progress import _report_progress
 
 logger = logging.getLogger(__name__)
@@ -62,15 +61,20 @@ def _classify_error(error: Exception) -> str:
     return classify_error(error).value
 
 
-def _clear_paused_plan_generation(session: Session) -> None:
+def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] = None) -> None:
     """Drop a plan-paused generation stash after a model-op failure.
 
     Only clears the pending-generation state when it carries the plan-pause
     marker — a user-driven config flow (no marker) is never touched. A
     broken build must never leave a generator armed to fire on a later,
-    unrelated affirmative."""
+    unrelated affirmative. A failed *failed_type* the generator is not built
+    from leaves it armed: its question was already asked."""
     config = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
     if isinstance(config, dict) and config.get(PLAN_GENERATION_CONFIRM_FLAG):
+        needed = set(GENERATOR_PREREQUISITES.get(pending_dialogs.get(session, PENDING_GENERATOR_TYPE), ()))
+        needed |= {source for diagram in needed for source in _DIAGRAM_DEPENDENCIES.get(diagram, ())}
+        if failed_type and needed and failed_type not in needed:
+            return
         pending_dialogs.put(session, PENDING_GENERATOR_TYPE, None)
         pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, None)
         logger.info("[PlannedOps] Cleared paused generation after a model-op failure")
@@ -80,19 +84,21 @@ def _clear_paused_plan_generation(session: Session) -> None:
 # Parallel operation dispatch helpers
 # ------------------------------------------------------------------
 
+# A diagram built from another one: it waits for it, and is skipped when it failed.
+_DIAGRAM_DEPENDENCIES: Dict[str, set] = {
+    "GUINoCodeDiagram": {"ClassDiagram"},
+    "ObjectDiagram": {"ClassDiagram"},
+}
+
+
 def _can_run_parallel(operations: List[dict]) -> Tuple[List[List[dict]], List[dict]]:
     """Split operations into parallel-safe groups.
 
     Model operations for DIFFERENT diagram types with no dependencies can run
-    in parallel.  Generation ops always run after their prerequisite model ops.
+    in parallel. Generation ops are returned apart.
     """
     model_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "model"]
     gen_ops = [op for op in operations if isinstance(op, dict) and op.get("type") == "generation"]
-
-    _DIAGRAM_DEPENDENCIES: Dict[str, set] = {
-        "GUINoCodeDiagram": {"ClassDiagram"},
-        "ObjectDiagram": {"ClassDiagram"},
-    }
 
     independent_model_groups: Dict[str, List[dict]] = {}
     for op in model_ops:
@@ -118,41 +124,43 @@ def execute_planned_operations(
     session: Session,
     request: AssistantRequest,
     default_mode: str,
-    matched_intent: Optional[str],
+    use_verdict: bool = True,
 ) -> None:
-    """Run the orchestrator planner and dispatch each resulting operation."""
-    # The frontend has editors the assistant cannot model in (their type is
-    # normalized to ClassDiagram); without an explicitly named target, a
-    # request typed there would edit the class diagram instead.
+    """Plan the request from the classifier's verdict and dispatch each operation.
+
+    ``use_verdict=False`` is for a request that is not the message the cached
+    verdict classified (a stashed rebuild prompt): its plan is the default one.
+    """
+    from common.session_keys import UNIFIED_CLASSIFICATION
+
+    _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
+    _targets = verdict_targets(_uc, request, default_mode)
+    # An editor the assistant cannot model in has its type normalized to
+    # ClassDiagram: unless the verdict names a diagram, the request would edit
+    # the class diagram instead.
     _raw_context = (request.raw_payload or {}).get("context")
     _raw_active = _raw_context.get("activeDiagramType") if isinstance(_raw_context, dict) else None
     _unsupported = unsupported_editor_reply(_raw_active)
-    if _unsupported and not _collect_explicit_targets((request.message or "").lower()):
+    if _unsupported and not _targets:
         reply_message(session, _unsupported)
         return
-    # Consume the unified classifier's diagram-type verdict (it read the full
-    # message + workspace) as the PRIMARY diagram target; keyword lists are
-    # only the fallback.
-    _llm_target = None
-    try:
-        from common.session_keys import UNIFIED_CLASSIFICATION
-        _uc = session.get(UNIFIED_CLASSIFICATION)
-        _llm_target = getattr(_uc, "target_diagram_type", None) if _uc is not None else None
-    except Exception:
-        _llm_target = None
     _app_target = current_target(session, request) or {}
     operations = plan_assistant_operations(
         request=request,
         default_mode=default_mode,
-        matched_intent=matched_intent,
-        llm_predict=ctx.gpt_predict_json,
-        llm_target_type=_llm_target,
+        targets=_targets,
+        then_generate=getattr(_uc, "then_generate", None),
         app_target_kind=_app_target.get("kind"),
     )
 
     if not operations:
         reply_message(session, "I couldn't determine an execution plan from your request.")
         return
+
+    if getattr(_uc, "screens_listed", None):
+        for op in operations:
+            if isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram":
+                op[SCREENS_LISTED_OP_KEY] = True
 
     model_groups, gen_ops = _can_run_parallel(operations)
 
@@ -162,16 +170,16 @@ def execute_planned_operations(
     # source, so there is nothing to auto-run on ANY execution path (this is the
     # single source of truth — it supersedes the per-path gates). A session flag
     # then drives the "generate the web app?" prompt once the GUI is built; the
-    # user triggers generation explicitly afterwards. Explicit non-GUI plans
-    # ("create X and generate django") have no GUINoCodeDiagram op, so their
-    # generation is untouched and still runs.
+    # user triggers generation explicitly afterwards. Every other generator
+    # (django, sql, ..., with or without screens) takes the general pause below.
     _webapp_build = (
         any(isinstance(op, dict) and op.get("diagramType") == "GUINoCodeDiagram" for op in operations)
-        and any(isinstance(op, dict) and op.get("type") == "generation" for op in operations)
+        and any(op.get("generatorType") == "web_app" for op in gen_ops)
     )
+    # The flag belongs to this plan: one left by an earlier web-app plan that
+    # failed or was abandoned must not announce screens for this one.
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True if _webapp_build else None)
     if _webapp_build:
-        gen_ops = []  # nothing auto-runs
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True)
         logger.info("⏸️ [PlannedOps] Web-app build — stripped auto-generation; "
                     "user will be asked to generate after the GUI is built")
 
@@ -185,8 +193,8 @@ def execute_planned_operations(
     # awaiting confirmation. The injected model's follow-up question and
     # quick actions then let the user decide; an affirmative answer fires
     # the stashed generator through handle_generation_request's pending
-    # path. A DIRECT generation request (no model op in the plan) is
-    # untouched and still runs immediately.
+    # path. Every plan has a model step (the planner always names a diagram),
+    # so after these two pauses no generation op runs here.
     _mixed_plan = (
         bool(gen_ops)
         and not _webapp_build
@@ -213,7 +221,6 @@ def execute_planned_operations(
             pending_dialogs.put(session,
                 PENDING_GENERATOR_CONFIG, {**_paused_config, PLAN_GENERATION_CONFIRM_FLAG: True},
             )
-            gen_ops = []  # nothing auto-runs
             for group in model_groups:
                 for model_op in group:
                     model_op[PLAN_PAUSED_GENERATION_OP_KEY] = True
@@ -223,10 +230,18 @@ def execute_planned_operations(
                 _paused_op["generatorType"],
             )
 
-    total_steps = sum(len(g) for g in model_groups) + len(gen_ops)
+    total_steps = sum(len(g) for g in model_groups)
 
     working_request = request
     step_counter = 0
+    screens_built = False  # a GUINoCodeDiagram step of this plan produced its diagram
+    failed_types = set()  # diagram types this plan failed to build
+
+    def _step_failed(operation: dict) -> None:
+        failed_types.add(operation.get("diagramType"))
+        _clear_paused_plan_generation(session, operation.get("diagramType"))
+        if operation.get("diagramType") == "GUINoCodeDiagram":
+            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
 
     # ── Phase 1: Model operations ────────────────────────────────────
     if len(model_groups) > 1:
@@ -250,6 +265,13 @@ def execute_planned_operations(
                     results.append((op, None, exc))
             return results
 
+        # Steps are announced before they run: a line sent after a result would
+        # end the turn on a progress frame.
+        for op in operations:
+            if isinstance(op, dict) and op.get("type") == "model":
+                step_counter += 1
+                _report_progress(session, step_counter - 1, total_steps, op)
+
         with pending_dialogs.one_per_plan() as plan_dialog, concurrent.futures.ThreadPoolExecutor(
             max_workers=min(len(model_groups), 4),
         ) as executor:
@@ -265,24 +287,19 @@ def execute_planned_operations(
                     group_results = future.result()
                 except Exception as exc:
                     for op in group:
-                        step_counter += 1
-                        _report_progress(session, step_counter - 1, total_steps, op)
                         error_code = _classify_error(exc)
                         error_payload = _build_error_payload(op, exc, error_code)
                         reply_payload(session, error_payload)
                         logger.error(f"❌ [PlannedOps] Parallel group error: {exc}")
-                    _clear_paused_plan_generation(session)
+                        _step_failed(op)
                     continue
 
                 for op, executed_target, error in group_results:
-                    step_counter += 1
-                    _report_progress(session, step_counter - 1, total_steps, op)
-
                     if error is not None:
                         error_code = _classify_error(error)
                         error_payload = _build_error_payload(op, error, error_code)
                         reply_payload(session, error_payload)
-                        _clear_paused_plan_generation(session)
+                        _step_failed(op)
                         logger.error(f"❌ [PlannedOps] Model op error: {error}")
                         continue
 
@@ -294,11 +311,16 @@ def execute_planned_operations(
                         )
                         continue
 
+                    if executed_target is FAILED:
+                        _step_failed(op)
+                        continue
+
                     if executed_target is None:
                         confirmation_triggered = True
                         continue
 
                     if isinstance(executed_target, str) and executed_target:
+                        screens_built = screens_built or op.get("diagramType") == "GUINoCodeDiagram"
                         working_request = build_request_for_target(
                             working_request, executed_target,
                         )
@@ -317,7 +339,7 @@ def execute_planned_operations(
             step_counter -= len(queued)  # their steps were counted above
         elif confirmation_triggered or queued:
             _store_remaining_ops(
-                session, queued + gen_ops, request,
+                session, queued, request,
                 slots=(plan_dialog.slot,) if plan_dialog.slot else None,
             )
             logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
@@ -328,21 +350,27 @@ def execute_planned_operations(
     if flat_model_ops:
         for idx, operation in enumerate(flat_model_ops):
             step_counter += 1
+            if _DIAGRAM_DEPENDENCIES.get(operation.get("diagramType"), set()) & failed_types:
+                logger.info("[PlannedOps] Skipping %s: the diagram it is built from failed",
+                            operation.get("diagramType"))
+                _step_failed(operation)
+                continue
             _report_progress(session, step_counter - 1, total_steps, operation)
 
             try:
                 executed_target = execute_model_operation(
                     session, working_request, operation, default_mode=default_mode,
                 )
+                if executed_target is FAILED:
+                    _step_failed(operation)
+                    continue
                 if executed_target is None:
-                    remaining = (
-                        [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
-                        + gen_ops
-                    )
+                    remaining = [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
                     _store_remaining_ops(session, remaining, request)
                     logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
                     return
                 if isinstance(executed_target, str) and executed_target:
+                    screens_built = screens_built or operation.get("diagramType") == "GUINoCodeDiagram"
                     working_request = build_request_for_target(working_request, executed_target)
             except Exception as error:
                 error_code = _classify_error(error)
@@ -351,56 +379,22 @@ def execute_planned_operations(
                 for key in (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
                     if pending_dialogs.get(session, key):
                         pending_dialogs.put(session, key, None)
-                _clear_paused_plan_generation(session)
+                _step_failed(operation)
                 logger.error(f"❌ [PlannedOps] Model op error ({error_code}): {error}")
             continue
 
-    # ── Phase 2: Generation operations (always sequential) ───────────
     # Web-app builds had their generation stripped above; show the pause prompt
     # once the GUI is built. This is the FALL-THROUGH path (the GUI op did NOT
     # halt for a choice, e.g. a slow/timeout auto-completion, so execution reached
     # here directly). The GUI-choice path emits the same prompt from
-    # confirmation._resume_remaining_ops. Non-web-app generations still run below.
+    # confirmation._resume_remaining_ops.
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
         pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
-        logger.info("⏸️ [PlannedOps] Web-app GUI built — asking the user to generate")
-        emit_webapp_generate_prompt(session)
-        return
-
-    for operation in gen_ops:
-        step_counter += 1
-        _report_progress(session, step_counter - 1, total_steps, operation)
-
-        generator_type = operation.get("generatorType")
-        if not isinstance(generator_type, str) or not generator_type:
-            continue
-
-        generation_message = operation.get("request") if isinstance(operation.get("request"), str) else None
-        generation_request = build_generation_request(
-            working_request,
-            generator_type=generator_type,
-            config=operation.get("config") if isinstance(operation.get("config"), dict) else {},
-            message_override=generation_message,
-        )
-        try:
-            response_payload = handle_generation_request(session, generation_request)
-        except Exception as error:
-            error_code = _classify_error(error)
-            response_payload = _build_error_payload(operation, error, error_code)
-            logger.error(f"❌ [PlannedOps] Generation error ({error_code}): {error}")
-
-        if isinstance(response_payload, dict):
-            gen_suggestions = get_suggested_actions(
-                diagram_type="",
-                operation_mode="generation",
-                available_diagrams=_collect_available_diagrams(working_request),
-                generator_type=generator_type,
-            )
-            if gen_suggestions:
-                response_payload["suggestedActions"] = gen_suggestions
-            reply_payload(session, response_payload)
-        elif isinstance(response_payload, str):
-            reply_message(session, response_payload)
+        # Only when the screen step produced screens: a step that raised has
+        # already sent its error.
+        if screens_built:
+            logger.info("⏸️ [PlannedOps] Web-app GUI built — asking the user to generate")
+            emit_webapp_generate_prompt(session)
 
 
 def _store_remaining_ops(

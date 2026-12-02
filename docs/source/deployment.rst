@@ -13,9 +13,9 @@ Requirements
 
 - Python 3.11 (3.10 minimum)
 - An OpenAI API key
-- ``besser-agentic-framework[tensorflow] == 4.5.3`` — the version
+- ``besser-agentic-framework == 4.5.3`` — the version
   is pinned because ``patches/websocket_platform.py`` is vendored over it
-  (see `Vendored BAF patch`_). Only the ``tensorflow`` extra: what the agent
+  (see `Vendored BAF patch`_). No extras: what the agent
   uses from BAF's ``llms`` and ``extras`` sets (the OpenAI and Anthropic SDKs,
   LangChain, ChromaDB) is listed in ``requirements.txt`` with the same bounds,
   and the rest of those sets (transformers, spaCy, OpenCV, librosa,
@@ -211,20 +211,27 @@ The generated file also whitelists ``http://localhost`` on ports 8080, 5173 and
 Health Monitoring
 -----------------
 
-The image's healthcheck simply opens a TCP connection to the WebSocket port:
+The image's healthcheck (``src/app/healthcheck.py``) sends a plain HTTP request
+to the WebSocket port and reads the agent's open file descriptors from ``/proc``:
 
 .. code-block:: dockerfile
 
-   HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
-       CMD python -c "import socket; s=socket.socket(); s.connect(('localhost', 8765)); s.close()" || exit 1
+   HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+       CMD python -m app.healthcheck || exit 1
+
+It reports ``unhealthy`` when the server does not answer that request (the
+handshake answers it with an HTTP error and opens no session) or when the agent
+(PID 1) holds more than 90% of its soft open-file limit. A TCP connect alone is
+not enough: the kernel completes it on a listening socket nobody serves, so a
+dead serve loop or an agent out of descriptors would still pass. To see the count by hand:
+``docker exec besser-wme-modeling-agent sh -c 'ls /proc/1/fd | wc -l'``.
 
 .. warning::
 
-   The ``start-period`` must cover the **full** boot, not just process start.
-   BAF trains a NER model plus one intent classifier per state before opening
-   the socket; container start to listening socket takes about **3.5 minutes**.
-   A shorter start-period marks a healthy container ``unhealthy`` during boot,
-   which makes a real failure easy to dismiss as the slow boot.
+   The socket opens a few seconds after container start: BAF trains no
+   classifier (no state has an intent) and the UML specification index builds
+   in the background. A container still not listening after the 60 s
+   ``start-period`` has a real fault, not a slow boot.
 
 - **WebSocket keep-alive:** handled by the BESSER framework.
 - **Logs:** the agent logs to stdout. Use Docker log drivers (the production
@@ -282,6 +289,14 @@ Scaling Considerations
   conversation memories idle for more than an hour. A connected tab's keep-alive
   heartbeat keeps its conversation in use, so the hour only starts once the tab
   is gone.
+- **Session event loops:** each BAF session runs its own asyncio loop, and BAF
+  4.5.3 does not close it when the session ends. Until the garbage collector
+  reached it, each closed session kept one epoll descriptor and two sockets
+  open, and after days of traffic the agent ran out of file descriptors
+  (``OSError: [Errno 24] Too many open files``). ``src/app/session_loops.py``,
+  installed at startup, closes the loop when its session ends, wakes it at
+  once instead of at its next timer, and joins it for at most 30 s so a
+  session busy in a long turn cannot block the reaper.
 - **Session continuity:** conversation memory is keyed on the v2 payload's
   ``sessionId``, which survives reconnects — see :doc:`architecture`.
 

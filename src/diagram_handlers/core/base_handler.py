@@ -13,7 +13,6 @@ import logging
 import random
 import sys
 import time
-import uuid
 from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Type
 from abc import ABC, abstractmethod
 
@@ -21,13 +20,14 @@ from pydantic import BaseModel
 
 from common.agent_config import LLM_MAX_TOKENS_SMALL, LLM_MAX_TOKENS_LARGE, LLM_TEMPERATURE
 from common.settings import AgentSettings
-from llm.byok import user_key_fault
-from llm.model_config import MODEL_CLASSIFIER, MODEL_GENERATION_SMALL
+from llm.byok import is_active as byok_is_active, user_key_fault
+from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
+from llm.retry import is_transient
 from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
-    non_recoverable_cause, _RECOVERY_HINTS,
+    is_key_rejection, non_recoverable_cause, _RECOVERY_HINTS,
 )
 
 from utilities.image_inputs import content_text, openai_content
@@ -102,18 +102,6 @@ SINGLE_CLASS_OPTIONAL = {"attributes": list, "methods": list}
 SYSTEM_CLASS_REQUIRED = {"classes": list}
 SYSTEM_CLASS_OPTIONAL = {"systemName": str, "relationships": list}
 
-SINGLE_OBJECT_REQUIRED = {"objectName": str, "className": str}
-SINGLE_OBJECT_OPTIONAL = {"classId": str, "attributes": list}
-
-SYSTEM_OBJECT_REQUIRED = {"objects": list}
-SYSTEM_OBJECT_OPTIONAL = {"systemName": str, "links": list}
-
-SINGLE_STATE_REQUIRED = {"stateName": str}
-SINGLE_STATE_OPTIONAL = {"stateType": str, "entryAction": str, "exitAction": str, "doActivity": str}
-
-SYSTEM_STATE_REQUIRED = {"states": list}
-SYSTEM_STATE_OPTIONAL = {"systemName": str, "transitions": list}
-
 MODIFICATION_REQUIRED = {"modification": dict}
 MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 
@@ -124,12 +112,38 @@ MODIFICATION_INNER_REQUIRED = {"action": str, "target": dict}
 # ---------------------------------------------------------------------------
 _ERROR_RECOVERY = _RECOVERY_HINTS
 
+# Appended to the request when a structured reply was cut off at the token cap.
+_CONCISE_RETRY_NOTE = (
+    "\n\nIMPORTANT: Your previous response was too long and was "
+    "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
+    "the schema — no extra fields, no elaboration, no unnecessary data."
+)
 
-def _raise_if_user_key_at_fault(error: Exception) -> None:
-    """A refused or limited user key is no case for "please rephrase" or a fallback
-    diagram: hand the provider's error to the caller, which says what to do."""
-    if user_key_fault(error) is not None:
-        raise non_recoverable_cause(error) from None
+
+def _raise_if_provider_fault(error: Exception) -> None:
+    """A refused or limited key (the user's or the shared one) is no case for
+    "please rephrase" or a fallback diagram: hand the provider's error to the
+    caller, which says what to do."""
+    cause = non_recoverable_cause(error)
+    if (
+        user_key_fault(error) is not None
+        or is_key_rejection(error)
+        or type(cause).__name__ == "RateLimitError"
+    ):
+        raise cause from None
+
+
+def _after_transport_retries(error: Optional[BaseException]) -> bool:
+    """Whether *error* or its cause is a timeout, connection error or 5xx: the
+    client's own retries (``llm.retry`` on the shared key, the SDK's on a
+    user's key) already gave up on it, so another attempt only adds waiting."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if is_transient(error):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 class ReplyNow(NamedTuple):
@@ -160,14 +174,6 @@ class BaseDiagramHandler(ABC):
         """Return the system prompt for this diagram type"""
         pass
 
-    @abstractmethod
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        """Starter element returned when single-element generation crashes.
-
-        It must not call ``generate_single_element``: this is that entry
-        point's crash reply.
-        """
-
     # ------------------------------------------------------------------
     # Generation template. Each public entry point runs the handler's
     # ``_prepare_*`` hook (everything before the LLM call: prompts, model
@@ -181,10 +187,13 @@ class BaseDiagramHandler(ABC):
 
     #: Reply when the LLM call of ``generate_complete_system`` fails.
     _SYSTEM_FAILURE_MESSAGE: str = "I couldn't generate that diagram. Please try again or rephrase your request."
-    #: Reply when the LLM call of ``generate_single_element`` fails.
-    _SINGLE_FAILURE_MESSAGE: str = "I couldn't generate that element. Please try again or rephrase your request."
     #: ``errorCode`` of those replies; None keeps ``_error_response``'s default.
     _LLM_FAILURE_CODE: Optional[str] = None
+    #: Reply when ``_build_system`` crashes; nothing is applied.
+    _SYSTEM_CRASH_MESSAGE: str = (
+        "Something went wrong while building that diagram, so your current diagram is unchanged. "
+        "Please try again."
+    )
 
     def generate_complete_system(
         self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
@@ -198,11 +207,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_system(user_request, existing_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system LLM FAILED: {exc}")
             return self._system_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_complete_system FAILED: {exc}", exc_info=True)
             return self._system_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
 
@@ -226,52 +235,7 @@ class BaseDiagramHandler(ABC):
     def _system_crash_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
     ) -> Dict[str, Any]:
-        return self.generate_fallback_system()
-
-    @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Starter diagram returned when complete-system generation crashes."""
-
-    def generate_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]] = None, **kwargs,
-    ) -> Dict[str, Any]:
-        """Generate one element (template method around ``_build_single_element``)."""
-        tag = self.get_diagram_type()
-        prepared = self._prepare_single_element(user_request, existing_model, **kwargs)
-        if isinstance(prepared, ReplyNow):
-            return prepared.reply
-        try:
-            return self._build_single_element(user_request, existing_model, prepared=prepared, **kwargs)
-        except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
-            logger.error(f"[{tag}] generate_single_element LLM FAILED: {exc}")
-            return self._single_failure_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
-        except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
-            logger.error(f"[{tag}] generate_single_element FAILED: {exc}", exc_info=True)
-            return self._single_crash_reply(exc, user_request, existing_model, prepared=prepared, **kwargs)
-
-    def _prepare_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Any:
-        """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
-        return None
-
-    @abstractmethod
-    def _build_single_element(
-        self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
-    ) -> Dict[str, Any]:
-        """LLM → repair → layout → reply envelope for one element."""
-
-    def _single_failure_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
-        return self._error_response(self._SINGLE_FAILURE_MESSAGE, code=self._LLM_FAILURE_CODE)
-
-    def _single_crash_reply(
-        self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
-    ) -> Dict[str, Any]:
-        return self.generate_fallback_element(user_request)
+        return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
     def _error_response(
         self,
@@ -631,11 +595,11 @@ class BaseDiagramHandler(ABC):
         try:
             return self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
         except LLMPredictionError as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification LLM FAILED: {exc}")
             return self._modification_failure_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         except Exception as exc:
-            _raise_if_user_key_at_fault(exc)
+            _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
             return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
 
@@ -645,21 +609,11 @@ class BaseDiagramHandler(ABC):
         """Work before the LLM call; a crash here propagates. May return ``ReplyNow``."""
         return None
 
+    @abstractmethod
     def _build_modification(
         self, user_request: str, current_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
     ) -> Dict[str, Any]:
-        """LLM → validate → ``modify_model`` envelope. The default is a
-        placeholder for diagram types without modification support."""
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_element",
-                "target": {"elementName": "unknown"},
-                "changes": {"name": "modified"}
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "Modification not implemented for this diagram type."
-        }
+        """LLM → validate → ``modify_model`` envelope."""
 
     def _modification_failure_reply(
         self, exc: Exception, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
@@ -678,6 +632,11 @@ class BaseDiagramHandler(ABC):
             f"{type(self).__name__} implements neither generate_fallback_modification "
             "nor _modification_crash_reply"
         )
+
+    def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:
+        """Of a reply whose ops all lack changes, those the handler resolves
+        itself instead of having them dropped (none by default)."""
+        return []
 
     # ------------------------------------------------------------------
     # Shared modification response handling
@@ -737,6 +696,37 @@ class BaseDiagramHandler(ABC):
         if post_processor is not None:
             mod_list = post_processor(mod_list)
 
+        # A modify_* op without changes has nothing to apply. Dropped after the
+        # post-processor so a handler's own checks (e.g. a missing target) run first.
+        unchanged = [
+            m for m in mod_list
+            if str(m.get("action", "")).startswith("modify_") and not isinstance(m.get("changes"), dict)
+        ]
+        # Only when no op has changes: a kept op would still be listed in a batch reply.
+        resolved = (
+            self._keep_ops_without_changes(unchanged, elements)
+            if unchanged and len(unchanged) == len(mod_list) else []
+        )
+        no_changes = [
+            {"index": i, "reason": f"{m.get('action')} has no changes"}
+            for i, m in enumerate(mod_list)
+            if any(m is u for u in unchanged) and not any(m is r for r in resolved)
+        ]
+        if no_changes:
+            for skip in no_changes:
+                logger.warning(
+                    f"[{self.get_diagram_type()}] Skipping invalid modifications[{skip['index']}]: {skip['reason']}"
+                )
+            dropped = {skip["index"] for skip in no_changes}
+            if len(dropped) == len(mod_list):
+                # The generation-error code lets an editor repair request report it unchanged.
+                return self._error_response(
+                    "I couldn't turn that request into a concrete change to the diagram. "
+                    "Could you say which element to change and how?",
+                    code=ErrorCode.GENERATION_ERROR.value, retryable=False,
+                )
+            mod_list = [m for i, m in enumerate(mod_list) if i not in dropped]
+
         if len(mod_list) == 1:
             modification_spec: Dict[str, Any] = {
                 "action": Action.MODIFY_MODEL, "modification": mod_list[0],
@@ -753,10 +743,23 @@ class BaseDiagramHandler(ABC):
                 return modification_spec  # nothing left to apply
 
         self.validate_modification_spec(modification_spec)
+        if no_changes:
+            modification_spec['_skipped_modifications'] = (
+                no_changes + modification_spec.get('_skipped_modifications', [])
+            )
 
         modification_spec.setdefault('action', Action.MODIFY_MODEL)
         modification_spec.setdefault('diagramType', self.get_diagram_type())
 
+        self._write_modification_message(modification_spec, elements)
+
+        return modification_spec
+
+    def _write_modification_message(
+        self, modification_spec: Dict[str, Any], elements: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Describe the operations of *modification_spec* in its ``message``
+        unless one is set, and note the operations skipped as invalid."""
         if 'message' not in modification_spec:
             message = self._default_modification_message(modification_spec, elements=elements)
             if message:
@@ -772,8 +775,6 @@ class BaseDiagramHandler(ABC):
                 f"parse — the rest were applied."
             )
             modification_spec['message'] = (existing + note).strip()
-
-        return modification_spec
 
     # ------------------------------------------------------------------
     # Server-side reference guardrail (opt-in per handler)
@@ -933,19 +934,11 @@ class BaseDiagramHandler(ABC):
     # Layout helpers – deterministic positioning after LLM generation
     # ------------------------------------------------------------------
 
-    def apply_single_layout(
-        self, spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """Apply the deterministic layout engine to a single-element spec."""
-        return apply_layout(spec, self.get_diagram_type(), mode="single",
-                            existing_model=existing_model)
-
     def apply_system_layout(
         self, system_spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Apply the deterministic layout engine to a complete-system spec."""
-        return apply_layout(system_spec, self.get_diagram_type(), mode="system",
-                            existing_model=existing_model)
+        return apply_layout(system_spec, self.get_diagram_type(), existing_model=existing_model)
 
     # ------------------------------------------------------------------
     # LLM call with retry
@@ -953,20 +946,21 @@ class BaseDiagramHandler(ABC):
 
     def _predict_raw(
         self, prompt: str, model: Optional[str] = None, *, max_tokens: Optional[int] = None,
-        images: Sequence[str] = (),
+        images: Sequence[str] = (), system: Optional[str] = None, json_mode: bool = False,
     ) -> str:
-        """Single free-text LLM call honoring a per-call model override
-        (see ``model_config``) on the user's key when one is active.
-        ``images`` (data URLs) go with the prompt."""
+        """Single free-text (or JSON-mode) LLM call honoring a per-call model
+        override (see ``model_config``) on the user's key when one is active.
+        ``images`` (data URLs) go with the prompt; ``system`` is a static prefix."""
         return self.llm_provider.complete(
             prompt, model=model, temperature=LLM_TEMPERATURE, max_tokens=max_tokens,
-            images=images,
+            images=images, system=system, json_mode=json_mode,
         )
 
     # NOTE: This adds an extra LLM round-trip (2–4s latency).
     def predict_with_retry(
         self, prompt: str, max_retries: int = 1, *, model: Optional[str] = None,
-        max_tokens: Optional[int] = None, images: Sequence[str] = (),
+        max_tokens: Optional[int] = None, images: Sequence[str] = (), system: Optional[str] = None,
+        json_mode: bool = False,
     ) -> str:
         """Call the LLM with automatic retry and jittered exponential backoff.
 
@@ -981,6 +975,9 @@ class BaseDiagramHandler(ABC):
             max_retries: Number of additional attempts after the first (default 1).
             model: Optional per-call model override (see ``model_config``).
             images: Optional image data URLs sent with the prompt.
+            system: Optional static instruction prefix (cached on an Anthropic key).
+            json_mode: Ask for a JSON object; a reply cut off at the token cap
+                raises ``OutputTruncated``.
 
         Returns:
             Non-empty string response.
@@ -1014,6 +1011,7 @@ class BaseDiagramHandler(ABC):
                 )
                 response = self._predict_raw(
                     effective_prompt, model=model, max_tokens=max_tokens, images=images,
+                    system=system, json_mode=json_mode,
                 )
 
                 if response and response.strip():
@@ -1043,7 +1041,10 @@ class BaseDiagramHandler(ABC):
                     ) from exc
                 if non_recoverable_cause(exc) is not None:
                     raise LLMPredictionError(f"LLM call failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"LLM call failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(str(exc))
+                last_error.__cause__ = exc  # the reply reads the provider's status from it
                 last_error_type = "llm_failure"
                 logger.warning(
                     f"[{self.get_diagram_type()}] LLM call failed "
@@ -1055,11 +1056,9 @@ class BaseDiagramHandler(ABC):
     # Structured output via OpenAI .parse() — eliminates JSON repair
     # ------------------------------------------------------------------
 
-    # Schema names that produce small outputs (single element or modification).
+    # Schema names that produce small outputs (modifications).
     # These get a lower max_completion_tokens to speed up the API call.
     _SMALL_OUTPUT_SCHEMAS = {
-        "SingleClassSpec", "SingleObjectSpec", "SingleStateSpec",
-        "SingleGUIElementSpec", "SingleQuantumGateSpec", "AgentSingleElementSpec",
         "ObjectModificationResponse",
         "StateMachineModificationResponse", "GUIModificationSpec",
         "QuantumModificationSpec", "AgentModificationResponse",
@@ -1091,6 +1090,7 @@ class BaseDiagramHandler(ABC):
         temperature: float = LLM_TEMPERATURE,
         model: Optional[str] = None,
         images: Sequence[str] = (),
+        max_tokens: Optional[int] = None,
     ) -> BaseModel:
         """Call the LLM with OpenAI Structured Outputs, returning a validated Pydantic model.
 
@@ -1110,6 +1110,8 @@ class BaseDiagramHandler(ABC):
             model: Optional per-call model override (see ``model_config``);
                 defaults to the handler's LLM instance model.
             images: Optional image data URLs sent with the prompt.
+            max_tokens: Completion budget; defaults to the schema's
+                (``_structured_max_tokens``).
 
         Returns:
             Validated Pydantic model instance.
@@ -1118,18 +1120,21 @@ class BaseDiagramHandler(ABC):
             LLMPredictionError: If all attempts fail.
         """
         provider = self.llm_provider
-        # Anthropic / Mistral / custom endpoints and clients without
-        # ``.parse()``: JSON on the same provider (BYOK-routed).
-        if not provider.supports_structured_outputs():
+        max_tokens = max_tokens or self._structured_max_tokens(response_schema)
+        # A user's Anthropic / Mistral / custom key goes through provider.parse
+        # (JSON mode, cached system prefix), which carries no images. Image
+        # calls on such a key and server clients without ``.parse()`` take the
+        # prompt-only fallback.
+        if not provider.supports_structured_outputs() and (images or not byok_is_active()):
             logger.info(
                 f"[{self.get_diagram_type()}] Structured outputs unavailable, "
                 "falling back to predict_with_retry"
             )
             return self._structured_fallback(
                 prompt, response_schema, system_prompt, max_retries, model=model,
-                images=images,
+                images=images, max_tokens=max_tokens,
             )
-        effective_model = provider.structured_model(model)
+        effective_model = provider.model_for(model)[1]
 
         messages = []
         if system_prompt:
@@ -1162,15 +1167,10 @@ class BaseDiagramHandler(ABC):
                         if msg.get("role") == "user":
                             # With images the content is a part list, text first.
                             part, key = (msg["content"][0], "text") if images else (msg, "content")
-                            part[key] += (
-                                "\n\nIMPORTANT: Your previous response was too long and was "
-                                "truncated. Be CONCISE. Output ONLY the minimal JSON matching "
-                                "the schema — no extra fields, no elaboration, no unnecessary data."
-                            )
+                            part[key] += _CONCISE_RETRY_NOTE
                             break
 
             try:
-                max_tokens = self._structured_max_tokens(response_schema)
                 logger.info(
                     f"🤖 [{self.get_diagram_type()}] Structured LLM call started "
                     f"(attempt {attempt + 1}/{total_attempts}, "
@@ -1223,9 +1223,15 @@ class BaseDiagramHandler(ABC):
             except Exception as exc:
                 # Non-retryable errors: bail immediately instead of wasting retries
                 exc_name = type(exc).__name__
-                if "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name or "429" in str(exc):
+                if (
+                    "BadRequestError" in exc_name or "AuthenticationError" in exc_name or "RateLimitError" in exc_name
+                    or "429" in str(exc) or non_recoverable_cause(exc) is not None
+                ):
                     raise LLMPredictionError(f"Structured parse failed (non-retryable): {exc}") from exc
+                if is_transient(exc):
+                    raise LLMPredictionError(f"Structured parse failed after the client's retries: {exc}") from exc
                 last_error = LLMPredictionError(f"Structured parse failed: {exc}")
+                last_error.__cause__ = exc
                 logger.warning(
                     f"[{self.get_diagram_type()}] Structured parse attempt "
                     f"{attempt + 1}/{total_attempts} failed: {exc}"
@@ -1241,6 +1247,7 @@ class BaseDiagramHandler(ABC):
         max_retries: int,
         model: Optional[str] = None,
         images: Sequence[str] = (),
+        max_tokens: Optional[int] = None,
     ) -> BaseModel:
         """Fallback path when structured outputs API is unavailable.
 
@@ -1254,16 +1261,26 @@ class BaseDiagramHandler(ABC):
         except Exception as exc:
             logger.debug(f"Could not serialize schema for prompt (best-effort): {exc}")
 
-        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        full_prompt += schema_desc
-        full_prompt += (
-            "\n\nIMPORTANT: Return ONLY valid JSON matching this schema. "
-            "No markdown, no explanation."
-        )
+        # The rules and the schema are the static prefix, ahead of the request.
+        system = (
+            f"{system_prompt}{schema_desc}\n\nIMPORTANT: Return ONLY valid JSON matching "
+            "this schema. No markdown, no explanation."
+        ).strip()
 
-        response = self.predict_with_retry(
-            full_prompt, max_retries=max_retries, model=model, images=images,
-        )
+        def _predict(request: str) -> str:
+            return self.predict_with_retry(
+                request, max_retries=max_retries, model=model, images=images, max_tokens=max_tokens,
+                system=system, json_mode=True,
+            )
+
+        try:
+            response = _predict(prompt)
+        except OutputTruncated:
+            logger.warning(
+                f"⚠️ [{self.get_diagram_type()}] JSON response TRUNCATED; "
+                "retrying once with a concise instruction"
+            )
+            response = _predict(prompt + _CONCISE_RETRY_NOTE)
         json_text = self.clean_json_response(response)
 
         try:
@@ -1292,6 +1309,7 @@ class BaseDiagramHandler(ABC):
         model: Optional[str] = None,
         reasoning_model: Optional[str] = None,
         images: Sequence[str] = (),
+        max_tokens: Optional[int] = None,
     ) -> BaseModel:
         """Two-pass generation with structured output for pass 2.
 
@@ -1319,6 +1337,8 @@ class BaseDiagramHandler(ABC):
             reasoning_model: Optional per-call model override for the
                 free-text reasoning pass (see ``model_config``).
             images: Optional image data URLs sent with both passes.
+            max_tokens: Completion budget of the structured pass; defaults to
+                the schema's (``_structured_max_tokens``).
         """
         # Fast path: simple requests don't need a reasoning pass.
         # Judge "simple" by the raw user message length when the caller
@@ -1337,6 +1357,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         # Pass 1: Design reasoning (free-text)
@@ -1348,7 +1369,7 @@ class BaseDiagramHandler(ABC):
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
+            if non_recoverable_cause(exc) is not None or _after_transport_retries(exc):
                 raise  # the single-pass call would fail the same way
             logger.warning(
                 f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
@@ -1361,6 +1382,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         if not reasoning or not reasoning.strip():
@@ -1372,6 +1394,7 @@ class BaseDiagramHandler(ABC):
                 temperature=temperature,
                 model=model,
                 images=images,
+                max_tokens=max_tokens,
             )
 
         logger.info(
@@ -1399,6 +1422,7 @@ class BaseDiagramHandler(ABC):
             temperature=temperature,
             model=model,
             images=images,
+            max_tokens=max_tokens,
         )
 
     # ------------------------------------------------------------------
@@ -1422,10 +1446,6 @@ class BaseDiagramHandler(ABC):
                 return text[i:].strip()
         # No JSON opener found — return text as-is and let the caller handle it
         return text
-
-    def generate_uuid(self) -> str:
-        """Generate a unique UUID"""
-        return str(uuid.uuid4())
 
     def parse_json_safely(self, json_text: str) -> Optional[Dict[str, Any]]:
         """Parse JSON with error handling"""
@@ -1522,366 +1542,11 @@ class BaseDiagramHandler(ABC):
 
         return spec
 
-    def extract_name_from_request(self, request: str, default: str = "New") -> str:
-        """Extract a name from user request"""
-        words = request.split()
-        for i, word in enumerate(words):
-            if word.lower() in ['create', 'add', 'make', 'new', 'generate']:
-                if i + 1 < len(words):
-                    next_word = words[i + 1]
-                    if next_word.lower() not in ['a', 'an', 'the', 'class', 'object', 'state', 'agent']:
-                        if i + 2 < len(words):
-                            return words[i + 2].capitalize()
-                        return next_word.capitalize()
-        return default
-
     # ------------------------------------------------------------------
     # Two-pass generation (design reasoning → structured JSON)
     # ------------------------------------------------------------------
-
-    def predict_two_pass(
-        self,
-        user_request: str,
-        system_prompt: str,
-        reasoning_prompt: str,
-        *,
-        model: Optional[str] = None,
-        reasoning_model: Optional[str] = None,
-        max_tokens: Optional[int] = None,
-    ) -> str:
-        """Two-pass LLM generation: first reason about the design, then generate JSON.
-
-        Pass 1 (reasoning): The LLM thinks step-by-step about what the domain
-        needs — which entities, attributes, and relationships make sense.
-        This pass uses free-text output (no JSON mode).
-
-        Pass 2 (structured): The LLM converts the reasoning into the target
-        JSON schema.  The reasoning from pass 1 is included as context.
-
-        ``model`` / ``reasoning_model`` are optional per-call overrides for
-        the JSON and reasoning passes respectively (see ``model_config``).
-
-        Returns the raw JSON string from pass 2.
-        """
-        # Pass 1: Design reasoning (free-text) — delegates to predict_with_retry
-        # which handles retry and backoff internally.
-        logger.info(f"[{self.get_diagram_type()}] Two-pass: starting reasoning pass")
-        try:
-            reasoning = self.predict_with_retry(
-                reasoning_prompt, max_retries=1, model=reasoning_model,
-            )
-        except ModelRefusal:
-            raise  # the single-pass fallback would only be declined again
-        except Exception as exc:
-            if non_recoverable_cause(exc) is not None:
-                raise  # the single-pass call would fail the same way
-            logger.warning(
-                f"[{self.get_diagram_type()}] Reasoning pass failed ({exc}), "
-                "falling back to single-pass"
-            )
-            return self.predict_with_retry(
-                f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
-            )
-
-        if not reasoning or not reasoning.strip():
-            logger.warning(f"[{self.get_diagram_type()}] Reasoning pass returned empty, falling back")
-            return self.predict_with_retry(
-                f"{system_prompt}\n\nUser Request: {user_request}",
-                model=model, max_tokens=max_tokens,
-            )
-
-        logger.info(
-            f"[{self.get_diagram_type()}] Two-pass: reasoning complete "
-            f"({len(reasoning)} chars), starting JSON pass"
-        )
-
-        # Pass 2: Structured JSON generation using the reasoning as context
-        structured_prompt = (
-            f"{system_prompt}\n\n"
-            f"Design analysis (use this as your guide):\n{reasoning}\n\n"
-            f"User Request: {user_request}\n\n"
-            "Now convert the design analysis above into the exact JSON format specified. "
-            "Return ONLY the JSON, no explanations."
-        )
-
-        return self.predict_with_retry(structured_prompt, model=model, max_tokens=max_tokens)
 
     # ------------------------------------------------------------------
     # Error recovery: JSON repair
     # ------------------------------------------------------------------
 
-    def self_correct(
-        self,
-        original_response: str,
-        validation_errors: List[str],
-        system_prompt: str,
-        user_request: str,
-    ) -> Optional[str]:
-        """Self-correcting error recovery: show the LLM its validation errors
-        and ask it to fix them.
-
-        This is called when a generated spec passes JSON parsing but fails
-        schema or domain validation.  Instead of falling back to a static
-        template, the LLM gets a second chance with explicit feedback about
-        what went wrong.
-
-        Returns the corrected JSON string, or ``None`` if correction fails.
-        """
-        error_list = "\n".join(f"- {e}" for e in validation_errors[:10])
-        correction_prompt = (
-            f"{system_prompt}\n\n"
-            f"Your previous response had these validation errors:\n{error_list}\n\n"
-            f"Original user request: {user_request}\n\n"
-            f"Your previous (invalid) response:\n{original_response[:3000]}\n\n"
-            "Fix ALL the validation errors listed above and return the corrected JSON. "
-            "Return ONLY valid JSON, no explanations."
-        )
-
-        try:
-            logger.info(
-                f"[{self.get_diagram_type()}] Self-correcting: "
-                f"{len(validation_errors)} error(s) to fix"
-            )
-            # Mechanical fix-up → cheapest tier (see model_config).
-            corrected = self._predict_raw(correction_prompt, model=MODEL_CLASSIFIER)
-
-            if corrected and corrected.strip():
-                cleaned = self.clean_json_response(corrected)
-                # Verify it parses
-                json.loads(cleaned)
-                logger.info(f"[{self.get_diagram_type()}] Self-correction succeeded")
-                return cleaned
-        except Exception as exc:
-            logger.warning(f"[{self.get_diagram_type()}] Self-correction failed: {exc}")
-        return None
-
-    def parse_validate_or_correct(
-        self,
-        raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
-        label: str = "LLM response",
-        system_prompt: str = "",
-        user_request: str = "",
-    ) -> Dict[str, Any]:
-        """Parse, validate, and self-correct if validation fails.
-
-        This is the most resilient parsing pipeline:
-        1. Clean + parse JSON
-        2. Validate against schema
-        3. If validation fails, try self-correction (LLM fixes its own errors)
-        4. If that fails, try JSON repair
-        5. If everything fails, raise ValueError
-
-        Returns the validated dict.
-        """
-        json_text = self.clean_json_response(raw_response)
-        spec = self.parse_json_safely(json_text)
-
-        if spec is None:
-            # Try repair first
-            schema_hint = f"Required keys: {list(required_keys.keys())}"
-            repaired = self.repair_json_response(json_text, schema_hint)
-            if repaired:
-                spec = self.parse_json_safely(repaired)
-            if spec is None:
-                raise ValueError(f"Could not parse JSON: {json_text[:200]}")
-
-        errors = validate_spec(spec, required_keys, optional_keys, label=label)
-        if not errors:
-            return spec
-
-        # Try self-correction
-        if system_prompt and user_request:
-            corrected_json = self.self_correct(
-                raw_response, errors, system_prompt, user_request,
-            )
-            if corrected_json:
-                corrected_spec = self.parse_json_safely(corrected_json)
-                if corrected_spec is not None:
-                    retry_errors = validate_spec(
-                        corrected_spec, required_keys, optional_keys, label=label,
-                    )
-                    if not retry_errors:
-                        return corrected_spec
-                    logger.warning(
-                        f"[{self.get_diagram_type()}] Self-corrected response still has errors: "
-                        f"{retry_errors}"
-                    )
-
-        joined = "; ".join(errors)
-        logger.warning(f"[{self.get_diagram_type()}] Schema validation failed: {joined}")
-        raise ValueError(f"Schema validation failed: {joined}")
-
-    def repair_json_response(self, malformed_json: str, schema_hint: str) -> Optional[str]:
-        """Attempt to repair malformed JSON by sending it back to the LLM.
-
-        This is a last-resort recovery step when ``parse_json_safely`` fails.
-        The LLM receives the broken JSON and the expected schema, and tries
-        to fix syntax errors.
-
-        Returns the repaired JSON string, or ``None`` if repair also fails.
-        """
-        repair_prompt = (
-            "The following JSON is malformed and could not be parsed. "
-            "Fix the syntax errors and return ONLY the corrected JSON, nothing else.\n\n"
-            f"Expected schema: {schema_hint}\n\n"
-            f"Malformed JSON:\n{malformed_json[:3000]}"
-        )
-        try:
-            # Mechanical fix-up → cheapest tier (see model_config).
-            response = self._predict_raw(repair_prompt, model=MODEL_CLASSIFIER)
-            if response and response.strip():
-                cleaned = self.clean_json_response(response)
-                # Verify it actually parses
-                import json as _json
-                _json.loads(cleaned)
-                logger.info(f"[{self.get_diagram_type()}] JSON repair succeeded")
-                return cleaned
-        except Exception as exc:
-            logger.warning(f"[{self.get_diagram_type()}] JSON repair failed: {exc}")
-        return None
-
-    def parse_and_validate_with_repair(
-        self,
-        raw_response: str,
-        required_keys: Dict[str, type],
-        optional_keys: Optional[Dict[str, type]] = None,
-        label: str = "LLM response",
-    ) -> Dict[str, Any]:
-        """Like ``parse_and_validate`` but attempts JSON repair on parse failure.
-
-        Falls back to ``repair_json_response`` when the initial parse fails,
-        giving the LLM a second chance to produce valid JSON.
-        """
-        json_text = self.clean_json_response(raw_response)
-        spec = self.parse_json_safely(json_text)
-
-        if spec is None:
-            # Attempt repair
-            schema_hint = f"Required keys: {list(required_keys.keys())}"
-            if optional_keys:
-                schema_hint += f", Optional keys: {list(optional_keys.keys())}"
-            repaired = self.repair_json_response(json_text, schema_hint)
-            if repaired:
-                spec = self.parse_json_safely(repaired)
-
-        if spec is None:
-            raise ValueError(f"Could not parse JSON from LLM response (even after repair): {json_text[:200]}")
-
-        errors = validate_spec(spec, required_keys, optional_keys, label=label)
-        if errors:
-            joined = "; ".join(errors)
-            logger.warning(f"[{self.get_diagram_type()}] Schema validation failed: {joined}")
-            raise ValueError(f"Schema validation failed: {joined}")
-
-        return spec
-
-    # ------------------------------------------------------------------
-    # Degraded generation fallback for complex failures
-    # ------------------------------------------------------------------
-
-    def _extract_element_names(self, user_request: str, element_label: str = "entity") -> List[str]:
-        """Ask the LLM to extract element names from a user request.
-
-        This is used by the degraded fallback path when full system generation
-        fails.  The LLM is asked to return just the names (a simple task that
-        is much less likely to fail than generating a full schema).
-
-        Args:
-            user_request: The original user request text.
-            element_label: What to call the elements (e.g. "class", "state",
-                "entity") in the extraction prompt.
-
-        Returns:
-            A list of name strings.  Empty list on failure.
-        """
-        extraction_prompt = (
-            f"From this request, extract ONLY the {element_label} names the user wants. "
-            "Return a JSON array of strings. Example: [\"User\", \"Product\", \"Order\"]\n\n"
-            f"Request: {user_request}\n\n"
-            "Return ONLY the JSON array, no explanations."
-        )
-        try:
-            # Name extraction is a trivial task → cheapest tier (see model_config).
-            response = self.predict_with_retry(
-                extraction_prompt, max_retries=1, model=MODEL_CLASSIFIER,
-            )
-            cleaned = self.clean_json_response(response)
-            names = json.loads(cleaned)
-            if isinstance(names, list) and len(names) > 0:
-                return [str(n) for n in names if isinstance(n, str) and n.strip()]
-        except Exception as exc:
-            logger.warning(
-                f"[{self.get_diagram_type()}] Could not extract {element_label} names: {exc}"
-            )
-        return []
-
-    def _generate_degraded_system(
-        self,
-        user_request: str,
-        existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Optional[Dict[str, Any]]:
-        """Attempt degraded generation: extract names first, then fill details.
-
-        This two-step approach is a safety net when ``generate_complete_system``
-        fails after all retries.  It is cheaper and more reliable because each
-        LLM call is smaller.
-
-        Subclasses that override ``generate_complete_system`` can call this
-        from their exception handler as a last resort before falling back to
-        ``generate_fallback_element``.
-
-        Returns ``None`` if even the degraded approach fails, so the caller
-        can fall through to a static fallback.
-        """
-        diagram_type = self.get_diagram_type()
-        logger.info(f"[{diagram_type}] Attempting degraded generation fallback")
-
-        # Step 1: Extract just the names (simple, high success rate)
-        element_label = {
-            "ClassDiagram": "class",
-            "StateMachine": "state",
-            "ObjectDiagram": "object",
-            "AgentDiagram": "agent",
-        }.get(diagram_type, "entity")
-
-        names = self._extract_element_names(user_request, element_label)
-        if not names:
-            logger.warning(f"[{diagram_type}] Degraded fallback: no names extracted")
-            return None
-
-        # Step 2: Generate each element individually
-        elements: List[Dict[str, Any]] = []
-        for name in names[:10]:  # Cap to prevent excessive LLM calls
-            try:
-                single_prompt = (
-                    f"{self.get_system_prompt()}\n\n"
-                    f"User Request: Create a {name} {element_label} with appropriate "
-                    f"attributes for a system about: {user_request}\n\n"
-                    "Return ONLY valid JSON, no markdown, no explanation."
-                )
-                resp = self.predict_with_retry(single_prompt, max_retries=1)
-                cleaned = self.clean_json_response(resp)
-                spec = self.parse_json_safely(cleaned)
-                if spec and isinstance(spec, dict):
-                    spec.pop("position", None)
-                    elements.append(spec)
-                    logger.info(f"[{diagram_type}] Degraded fallback: generated {name}")
-            except Exception as exc:
-                logger.warning(
-                    f"[{diagram_type}] Degraded fallback: failed to generate {name}: {exc}"
-                )
-
-        if not elements:
-            return None
-
-        logger.info(
-            f"[{diagram_type}] Degraded fallback: produced "
-            f"{len(elements)}/{len(names)} elements"
-        )
-        return {
-            "elements": elements,
-            "names": [n for n in names[:10] if n.strip()],
-        }

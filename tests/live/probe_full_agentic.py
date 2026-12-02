@@ -26,16 +26,18 @@ except Exception:
 
 import websockets  # noqa: E402
 from _agent_ws import connect as agent_ws_connect  # noqa: E402
+from protocol.actions import Action  # noqa: E402
 from test_nl_generation_scenarios import _unwrap, AGENT_WS_URL  # noqa: E402
 
 CONC = int(os.environ.get("CONC", "4"))
 TIMEOUT = int(os.environ.get("GEN_TIMEOUT", "180"))
 ONLY = {c.strip() for c in os.environ.get("ONLY", "").lower().split(",") if c.strip()}
-# Every action that concludes a turn with a real result — code-gen triggers,
-# a built/modified model, an export/import, a GUI hand-off, a diagram switch.
-TERMINAL = {"trigger_generator", "trigger_smart_generator", "inject_complete_system",
-            "auto_generate_gui", "modify_model", "trigger_export", "trigger_import",
-            "switch_diagram", "inject_element"}
+# Every action that concludes a turn: the wire's outbound terminal actions.
+TERMINAL = set(Action) - {
+    Action.USER_MESSAGE, Action.USER_VOICE, Action.USER_SET_VARIABLE, Action.FRONTEND_EVENT,
+    Action.REPLAY_LAST_RESPONSE, Action.PROGRESS, Action.STREAM_START, Action.STREAM_CHUNK,
+    Action.STREAM_DONE, Action.AGENT_REPLY_STR,
+}
 _SEM = None
 
 

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import copy
 import re
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # System-only font stacks (no external webfonts — CSP blocks @font-face/<link>)
@@ -362,6 +362,24 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r}, {g}, {b}, {alpha})"
 
 
+def _rgb(hex_color: str) -> Optional[tuple]:
+    """``(r, g, b)`` of a ``#rrggbb`` colour, else None."""
+    h = str(hex_color).lstrip("#")
+    try:
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) if len(h) == 6 else None
+    except ValueError:
+        return None
+
+
+def _readable_on(color: str) -> str:
+    """White or near-black text, whichever reads on *color* (white when unknown)."""
+    rgb = _rgb(color)
+    if not rgb:
+        return "#ffffff"
+    r, g, b = rgb
+    return "#0f172a" if (0.299 * r + 0.587 * g + 0.114 * b) > 160 else "#ffffff"
+
+
 # CSS-value sanitizer for LLM-supplied theme overrides: colors, gradients and
 # lengths only — anything with braces/semicolons/urls is rejected outright.
 _SAFE_CSS_VALUE_RE = re.compile(r"^[#a-zA-Z0-9(),.%\s/+-]{1,120}$")
@@ -392,9 +410,30 @@ def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
     if radius:
         t["radius"] = radius
     hero_bg = _safe_css_value(overrides.get("heroBackground"))
+    hero_text = _safe_css_value(overrides.get("heroText"))
+    preset = THEMES.get(domain) or THEMES[DEFAULT_DOMAIN]
+    if any(t["palette"][k] != preset["palette"][k] for k in ("primary", "accent")):
+        # The preset's gradient, hero and shadow are drawn in the preset's own
+        # colours: re-derive them, or a teal app keeps violet buttons.
+        primary, accent = t["palette"]["primary"], t["palette"]["accent"]
+        band = f"linear-gradient(135deg, {primary} 0%, {accent} 100%)"
+        if "gradient" in t:
+            t["gradient"] = band
+        # Only a hero drawn in the preset's primary / accent follows them; a
+        # solid or light hero of its own stays as the preset made it.
+        swap = {preset["palette"][k].lower(): t["palette"][k] for k in ("primary", "accent")}
+        hero = re.sub("|".join(map(re.escape, swap)), lambda m: swap[m.group(0).lower()],
+                      t["hero_bg"], flags=re.IGNORECASE)
+        if hero != t["hero_bg"]:
+            t["hero_bg"] = hero
+            t["hero_text"] = _readable_on(primary)
+        t["shadow"] = re.sub(
+            r"rgba\([^)]*,\s*([\d.]+)\)",
+            lambda m: _hex_to_rgba(primary, float(m.group(1))) if _rgb(primary) else m.group(0),
+            t["shadow"],
+        )
     if hero_bg:
         t["hero_bg"] = hero_bg
-    hero_text = _safe_css_value(overrides.get("heroText"))
     if hero_text:
         t["hero_text"] = hero_text
     return t
@@ -471,6 +510,12 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-bottom": sp["section"],
         "padding-left": sp["md"],
         "padding-right": sp["md"],
+    }))
+
+    # Stacked in the page column, sections sit closer than full-width bands.
+    rules.append(_raw_rule(".assistant-main > .ds-section", {
+        "padding-top": sp["lg"],
+        "padding-bottom": sp["lg"],
     }))
 
     # --- Navigation ------------------------------------------------------
@@ -656,9 +701,12 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "border-color": p["primary"],
         "color": "#ffffff",
     }))
+    # Restates the primary look: .ds-btn:hover would otherwise put the page
+    # background and a muted border under the white label.
     rules.append(_raw_rule(".ds-btn-primary:hover", {
         "filter": "brightness(1.08)",
-        "background-color": "transparent",
+        "background": btn_primary_bg,
+        "border-color": p["primary"],
         "transform": "translateY(-1px)",
     }))
 

@@ -9,32 +9,50 @@ System Overview
 
 The BESSER Modeling Agent is a WebSocket-based conversational AI system built on
 the `BESSER Agentic Framework <https://besser-agentic-framework.readthedocs.io/latest/>`_. It
-connects the `BESSER Web Modeling Editor <https://editor.besser-pearl.org>`_ (a
-React/TypeScript SPA) with OpenAI models, routed per call site through the
-model tier table in ``src/llm/model_config.py``. Code generation is powered by
-`BESSER generators <https://besser.readthedocs.io/en/latest/generators.html>`_
-(Django, Python, Java, SQL, SQLAlchemy, and more).
+serves the `BESSER Web Modeling Editor <https://editor.besser-pearl.org>`_ (a
+React/TypeScript SPA). Calls on the shared server key go to OpenAI, with the
+model chosen per call site from the tier table in ``src/llm/model_config.py``;
+a user who supplies their own key is served by OpenAI, Anthropic, Mistral,
+Nebius or a gateway of the deployment's model catalog instead (``src/llm/byok.py``).
+The agent does not run code generators itself: it replies with a
+``trigger_generator`` or ``trigger_smart_generator`` action, and the editor runs
+the `BESSER generators <https://besser.readthedocs.io/en/latest/generators.html>`_
+or the Spec-Driven Agent on the BESSER backend and reports the outcome back as a
+``frontend_event``.
 
-.. mermaid::
+.. figure:: _static/architecture.svg
+   :alt: Architecture of the BESSER Modeling Agent. The Web Modeling Editor sends a v2
+         envelope over the WebSocket to the patched BAF WebSocket platform, which raises
+         an event in the BAF agent. A priority-0 transition hook parses the envelope into
+         an AssistantRequest (protocol.adapters) and makes one structured-output call to
+         the unified classifier (routing.unified_classifier). Its verdict picks one of the
+         11 BAF states. Every state body first runs a preamble that replays dropped
+         replies, resumes open dialogs (app.confirmation, common.pending_dialogs), hands
+         attachments to file ingestion and records the turn in conversation memory. Create
+         and modify go to the request planner (orchestrator), the execution engine and the
+         diagram handlers (registry, per-type handlers, layout engine); generation goes to
+         codegen, which emits trigger actions for the editor; help, describe, trace and UML
+         questions are answered by streamed LLM replies or the BAF RAG over the UML
+         specification. All replies pass through conversation.session_helpers back to the
+         platform. LLM calls go through the llm layer to OpenAI on the server key or to the
+         user's own provider. A strip at the bottom lists the import layers that
+         lint-imports enforces.
+   :width: 100%
+   :target: _static/architecture.svg
 
-   graph TD
-       FE["BESSER Web Modeling Editor<br/>(React/TypeScript SPA)"]
-       FE -->|"WebSocket (JSON v2 protocol)"| PA
+   The modeling agent, from an editor message to the reply. Click the figure to
+   open it at full size.
 
-       subgraph AGENT["MODELING AGENT"]
-           PA["Protocol Adapters"] --> UC["Unified Classifier<br/>(1 LLM call / message)"]
-           UC --> SM["State Machine<br/>(10 states)"]
-           SM --> EE["Execution Engine<br/>(plan + dispatch)"]
-           EE --> ORCH["Orchestrator<br/>(planner + type resolver)"]
-           ORCH --> DH["Diagram Handlers"]
-           DH --> LE["Layout Engine"]
-           EE --> FC["File Conversion"]
-           EE --> GH["Generation Handler"]
-       end
-
-       DH --> LLM["OpenAI models<br/>(per-tier: classifier / generation / vision)"]
-       SM --> RAG["ChromaDB<br/>(RAG store)"]
-       RAG --> UML["UML Specs<br/>(PDF source)"]
+**How to read it.** Follow the arrows from the editor at the top left: the
+platform turns the frame into a BAF event, the classifier makes the turn's one
+routing call, its verdict picks a state, and the state's work (below the
+"request + verdict" bus) produces the payload that the reply choke point sends
+back. Colours mark layers; dashed boxes are systems outside this repository. The
+``LLM`` badge marks a box that calls a model through ``llm.provider``; the BAF
+agent also calls OpenAI directly for the UML RAG answer, its embeddings and
+speech-to-text. The strip at the bottom is the package order that
+``lint-imports`` enforces (contracts in ``pyproject.toml``): a package imports
+only the packages to its right.
 
 Technology Stack
 ----------------
@@ -47,8 +65,8 @@ Technology Stack
      - Technology
      - Notes
    * - Agent Framework
-     - ``besser-agentic-framework[tensorflow] == 4.5.3``
-     - State machine, WebSocket platform, local intent classification.
+     - ``besser-agentic-framework == 4.5.3``
+     - State machine, WebSocket platform.
        One file is vendored over the pip install — see
        ``patches/websocket_platform.py``.
    * - Routing LLM
@@ -61,10 +79,6 @@ Technology Stack
    * - Vision LLM
      - ``MODEL_VISION`` (default ``gpt-4o``)
      - Image / PDF → diagram conversion
-   * - Local intent classifier
-     - ``SimpleIntentClassifier`` (TensorFlow)
-     - Free, trained at startup on each intent's training sentences;
-       exception-path and voice/text-event fallback only
    * - RAG
      - LangChain + ChromaDB
      - Vector store over UML 2.5.1 specification
@@ -100,7 +114,7 @@ The system is organized into these layers, processed in order for each request:
 5. **Execution Engine** (``src/execution/``): Dispatches operations to diagram
    handlers and manages confirmation flows.
 
-6. **Diagram Handler System** (``src/diagram_handlers/``): Eight specialized
+6. **Diagram Handler System** (``src/diagram_handlers/``): Ten specialized
    handlers that generate diagram JSON via LLM calls. See :doc:`diagram_handlers`.
 
 7. **Utility Layer** (``src/utilities/``): Model resolution, context building,
@@ -126,9 +140,8 @@ The system is organized into these layers, processed in order for each request:
     used by the structured-output pass of diagram handlers.
 
 12. **Token Tracking** (``src/llm/tracking/``): Process-wide token usage and
-    estimated cost, logged periodically at INFO. Per-session buckets exist
-    but no call site passes a session id, so only the global totals are
-    populated — see :ref:`cost-and-model-routing`.
+    estimated cost, logged periodically at INFO — see
+    :ref:`cost-and-model-routing`.
 
 13. **Suggestion Engine** (``src/conversation/suggestions.py``): Contextual next-step
     action suggestions returned to the frontend after each operation.
@@ -151,7 +164,7 @@ type or state: ``classifier`` (the routing rulebook), ``class_diagram``,
 ``object_diagram``, ``state_machine``, ``agent_diagram``, ``bpmn``, ``gui``,
 ``quantum_circuit``, ``user_profile``, ``component_diagram``,
 ``deployment_diagram``, ``fragments`` (rules several handlers share),
-``planner``, ``modeling_help``, ``describe_model``, ``fallback``,
+``modeling_help``, ``describe_model``, ``fallback``,
 ``uml_rag``, ``file_conversion`` (file-upload schemas and conversion prompts),
 ``reply_language``, ``spec_driven``, ``model_operations`` and
 ``conversation_memory``. A prompt that never changes is a constant
@@ -173,12 +186,10 @@ Entry Point
 ``modeling_agent.py`` performs the following startup sequence:
 
 1. Creates the BESSER ``Agent`` object and the WebSocket platform (``use_ui=False``)
-2. Calls the five ``init_*`` functions from ``agent_setup`` — ``init_llm``,
-   ``init_stt``, ``init_rag``, ``init_diagram_factory``,
-   ``init_intent_classifier_config``
+2. Calls the ``init_*`` functions from ``agent_setup`` — ``init_llm``,
+   ``init_stt``, ``init_rag``, ``init_diagram_factory``
 3. Populates ``agent_context`` module-level globals
-4. Defines all 10 states and 10 intents (each intent with training sentences,
-   required by the local Simple classifier)
+4. Defines the 11 states (no state has a BAF intent, so BAF trains no classifier)
 5. Calls ``state_bodies.register_all()`` to wire state bodies and transitions
 6. Starts the session reaper thread
 7. Calls ``agent.run()``
@@ -200,9 +211,6 @@ Shared Runtime Context
    * - Variable
      - Type
      - Description
-   * - ``agent``
-     - ``Agent``
-     - BESSER Agent instance
    * - ``gpt``
      - ``LLMOpenAI``
      - Structured / JSON call path. Defaults to the ``MODEL_CLASSIFIER``
@@ -225,9 +233,6 @@ Shared Runtime Context
    * - ``openai_api_key``
      - ``str``
      - Server API key from config.yaml
-   * - ``stt``
-     - ``OpenAISpeech2Text``
-     - Whisper speech-to-text for voice messages
 
 All modules import these at call-time (not import-time) to ensure they are
 populated when user messages arrive.
@@ -238,8 +243,8 @@ State Machine and Intent Classification
 The agent uses 10 states with corresponding intents. The authoritative
 classification comes from ``src/routing/unified_classifier.py`` — one structured-output
 LLM call per message, cached, read by the ``json_intent_matches`` transition
-condition. BAF's own local ``SimpleIntentClassifier`` is only an
-exception-path and voice/text-event fallback. See :doc:`intent_recognition`.
+condition, for typed and spoken messages alike. BAF's own intent classifier is
+not used. See :doc:`intent_recognition`.
 
 .. list-table::
    :header-rows: 1
@@ -279,6 +284,9 @@ exception-path and voice/text-event fallback. See :doc:`intent_recognition`.
    * - ``meta_question_intent``
      - ``meta_question_state``
      - Answer "what can you do / why use you" questions
+   * - ``traceability_question_intent``
+     - ``trace_question_state``
+     - Answer history / provenance questions from the editor's trace record
 
 Both modeling states (``create_complete_system``, ``modify_model``) share the
 same body function ``_modeling_state_body()`` with different ``default_mode``
@@ -294,16 +302,17 @@ Execution Engine
 **execute_planned_operations():**
 
 1. Calls ``plan_assistant_operations()`` to get operation list
-2. Loops over operations:
-
-   - ``type == "model"`` → ``execute_model_operation()``
-   - ``type == "generation"`` → ``handle_generation_request()``
+2. Loops over the model operations (``execute_model_operation()``). Every
+   plan has one, so its generation step never runs here: a web-app plan asks
+   "generate the web app?" once the screens are built, any other plan stashes
+   the generator and asks first (the plan pause); the answer reaches
+   ``handle_generation_request()``.
 
 3. If an operation returns ``None`` (pending confirmation), saves remaining ops
 
 **execute_model_operation()** — the most complex function:
 
-1. Resolve diagram type (from operation or heuristic)
+1. Resolve diagram type (the operation's, else ``default_diagram_type()``)
 2. Resolve operation mode (``complete_system`` / ``modify_model`` — a
    ``modify_model`` op on a flow-style diagram that does not exist yet is
    promoted to ``complete_system``)
@@ -314,8 +323,7 @@ Execution Engine
 7. Dispatch to handler method
 8. Inject metadata (diagramType, diagramId, replaceExisting)
 9. Send reply payload to frontend
-10. Record action in session history
-11. Run quality review
+10. Run quality review
 
 Confirmation Flows
 ~~~~~~~~~~~~~~~~~~
@@ -365,18 +373,13 @@ via ``reply_progress()`` so that the user sees real-time step indicators (e.g.,
 Request Planner
 ----------------
 
-``src/orchestrator/request_planner.py`` decomposes a user message into an
-ordered list of operations using a 3-tier approach:
-
-- **Tier 0 -- Fast heuristic regex patterns:** A bank of compiled regular
-  expressions matches common request shapes (e.g., "create a web app", "generate
-  Python code", "design a state machine"). This tier handles ~90% of simple
-  requests with zero LLM calls.
-- **Tier 1 -- Keyword-based fallback with intent-aware fast path:** When no
-  regex matches, a keyword-based classifier determines the operation type and
-  target diagram without calling the LLM.
-- **Tier 2 -- LLM planner:** Only genuinely complex multi-step requests that
-  escape both fast paths are sent to the LLM for decomposition.
+``src/orchestrator/request_planner.py`` turns the classifier's verdict into
+an ordered list of operations, with no regex and no LLM call. The verdict
+names the diagrams (``target_diagram_type``, ``also_diagram_types``) and the
+generator to run afterwards (``then_generate``). The planner adds only what
+follows from facts: a default diagram when none is named, prerequisite
+diagrams the workspace lacks, the class diagram first, and the web-app route
+(class diagram, then GUI, then ``web_app``). See :doc:`orchestration`.
 
 Two-Pass Generation
 -------------------
@@ -398,7 +401,9 @@ Session Identity
 
 Conversation memory is keyed on ``memory_session_key()``
 (``src/memory/__init__.py``), which prefers the v2 payload's ``sessionId``
-(``AssistantRequest.session_id``) because it survives WebSocket reconnects.
+(``AssistantRequest.session_id``) because it survives WebSocket reconnects,
+namespaced by the BAF session it arrives on (the stable ``?user_id=``), so a
+``sessionId`` sent on another user's socket reaches a different conversation.
 It falls back to the BAF session id only when no parsed request is available
 — the BAF id changes on every reconnect without a stable user query param,
 which would silently drop all conversation context.
@@ -420,8 +425,9 @@ reply-route-to-sender to fix this.
 Rate Limiting, Retries and Caching
 -----------------------------------
 
-**Rate Limiting:** Handled by the provider API directly. HTTP 429 and 5xx
-responses are treated as transient by the retry layer; other 4xx are
+**Rate Limiting:** Handled by the provider API directly. HTTP 429, 5xx and
+connect timeouts are treated as transient by the retry layer; a read timeout
+(the provider took the connection and did not answer) and other 4xx are
 permanent and fail fast.
 
 **Shared-client retry** (``src/llm/retry.py``): the shared server
@@ -431,15 +437,15 @@ call on the server key, vision included — inherits the same bounded
 backoff. ``MAX_ATTEMPTS = 4`` (1 try + 3 retries), base delay 0.6 s, per-attempt
 cap 6 s, ±0.3 s jitter — roughly 5 s of backoff sleep per call, on top of the
 failed attempts themselves. The SDK's own retries are disabled on these
-clients (``max_retries=0``) so the two do not multiply. BYOK's per-request
-client is a separate object this patch never touches; it keeps the SDK
-default of 2 retries.
+clients (``max_retries=0``) so the two do not multiply, and each call waits at
+most 300 s for a reply (connect 5 s). BYOK's per-request client is a separate
+object this patch never touches; it has the same 300 s bound and 1 SDK retry.
 
 **Handler-level retry** (``base_handler.predict_with_retry``): jittered
 exponential backoff over ``1 + max_retries`` attempts (default 1 retry),
-then the graceful-degradation chain below. Rate-limit, authentication and
-bad-request errors are not retried here and skip the degradation chain, so
-the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
+then the graceful-degradation chain below. Rate-limit, authentication,
+bad-request and timeout errors are not retried here and skip the degradation
+chain, so the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
 
 **Parsed-Request Cache:** ``parse_assistant_request()`` caches its result
 per-event using ``id(session.event)`` as the key, avoiding redundant JSON
@@ -474,7 +480,7 @@ Design Patterns
 execution. Downstream code works only with typed Python objects.
 
 **Handler Extensibility:** Adding a new diagram type requires implementing the
-6 abstract methods of ``BaseDiagramHandler`` and registering the class in
+4 abstract methods of ``BaseDiagramHandler`` and registering the class in
 ``HANDLER_CLASSES``. Layout, retry, structured output, and two-pass generation
 are inherited. See :doc:`diagram_handlers` for the full checklist.
 

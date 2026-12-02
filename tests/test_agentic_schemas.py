@@ -83,7 +83,7 @@ def test_lane_roles_are_limited_to_the_editor_profiles(role):
 
 def test_supervision_component_and_new_edge_kinds_are_accepted():
     assert ComponentSpec(id="sup", name="Supervisor", stereotype="supervision").stereotype == "supervision"
-    for kind in ("has", "granted", "implements"):
+    for kind in ("knows", "submits", "collaborates"):
         assert ComponentDependencySpec(source="a", target="b", stereotype=kind).stereotype == kind
         assert ComponentModificationChanges(dependencyStereotype=kind).dependencyStereotype == kind
 

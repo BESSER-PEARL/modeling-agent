@@ -2,6 +2,16 @@
 
 from typing import Any, Dict
 
+# Code the user already generated or downloaded: how to start it.
+_RUN_GENERATED_CODE = (
+    "If they ask how to run code they generated or downloaded: unzip it; if it has a "
+    "docker-compose.yml, run `docker compose up --build` and open the URL it prints (usually "
+    "http://localhost:8000 for the backend, http://localhost:3000 for the frontend). Otherwise, "
+    "by stack: FastAPI / Python, `pip install -r requirements.txt` then `uvicorn main:app --reload`; "
+    "Django, `pip install -r requirements.txt`, `python manage.py migrate`, `python manage.py runserver`; "
+    "React / Next.js, `npm install` then `npm run dev`. The project's README has the exact command."
+)
+
 
 def _expert_help_prompt(message: str, expert: str, editor: str, knowledge: str, advice: str) -> str:
     """The frame shared by the per-editor help prompts: who answers, for which editor, what it knows."""
@@ -12,6 +22,7 @@ def _expert_help_prompt(message: str, expert: str, editor: str, knowledge: str, 
         "You have deep knowledge of:\n"
         f"{knowledge}\n\n"
         f"{advice}\n\n"
+        f"{_RUN_GENERATED_CODE}\n\n"
         "Keep your response conversational, encouraging, and technically accurate."
     )
 
@@ -47,9 +58,10 @@ def component_help_prompt(message: str) -> str:
         "that oversees other agents)\n"
         "- Capability stereotypes (not agents): «llm» (language model), «db» (database/storage), "
         "«rag» (retrieval-augmented knowledge), «tool» (callable utility), «skill» (reusable capability)\n"
-        "- Dependency stereotypes: agent→agent delegates (task handoff), supervises "
-        "(supervision→solution), revises (feedback loop), collaborates (peer exchange); "
-        "agent→capability has, uses, granted; capability implements\n"
+        "- Dependency stereotypes: knows (agent→skill), uses (agent→llm, db, rag or tool), "
+        "supervises (supervision agent→solution agent), submits (solution agent→supervision "
+        "agent), collaborates (two different agents with the same role, one per pair, "
+        "directed or reciprocal); any other dependency stays a plain UML dependency\n"
         "- Architecture patterns: layered systems, microservices, agent pipelines, AI-assisted workflows",
         "Provide clear, practical advice about component architecture modeling. "
         "If they ask about an architecture pattern, explain the key components and how to express it. "
@@ -102,6 +114,7 @@ def generic_help_prompt(message: str, diagram_info: Dict[str, Any]) -> str:
         "Provide helpful, practical advice about modeling for this diagram type. "
         "If they're asking about concepts, explain them clearly. "
         "If they want to create something, guide them on how to express their requirements.\n\n"
+        f"{_RUN_GENERATED_CODE}\n\n"
         "Keep your response conversational and encouraging. Suggest specific things they can ask you to create."
     )
 
@@ -136,6 +149,7 @@ def user_profile_help_prompt(message: str, guide: str) -> str:
         "which attaches under User).\n"
         "- Remember attribute rows are matching CRITERIA with a comparison "
         "operator, not fixed values.\n\n"
+        f"{_RUN_GENERATED_CODE}\n\n"
         "Keep the answer concise and well-formatted in Markdown. Where useful, "
         "tell them they can ask you to build it (e.g. \"create a profile for a "
         "user older than 65 with a sight disability\")."

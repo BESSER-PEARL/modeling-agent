@@ -18,12 +18,12 @@ logger = logging.getLogger(__name__)
 # Pools are ordered by relevance; the engine picks from these based on
 # context and available diagrams.
 
-# Modeling follow-ups only (BESSER-PEARL/BESSER#747). The assistant lives in
-# the modeling editor: after it builds or edits a diagram, the next steps it
-# offers are about the model (refine, review, explain, extend) — never a
-# "Generate ..." button. Generation stays one sentence away ("generate the
-# application", "generate django"), and the editor's own Generate menu is
-# right there; the assistant just does not push it.
+# Modeling follow-ups (BESSER-PEARL/BESSER#747): after it builds or edits a
+# diagram, the next steps the small widget offers are about the model (refine,
+# review, explain, extend), never a "Generate ..." button; generation stays one
+# sentence away and the editor's own Generate menu is right there. The agentic
+# interface (the drawer) adds "Generate the code" first after a complete class
+# diagram (get_suggested_actions).
 #
 # - "Review the model" sends the ``wme:review-spec`` sentinel, which the
 #   frontend intercepts to CLOSE the assistant drawer so the user sees the
@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 # - "Explain the specs" is relayed like any chip; its wording routes to
 #   describe_model, which streams a plain-language overview of the model.
 _REVIEW_MODEL = ("Review the model", "wme:review-spec")
+# The agentic interface (the assistant drawer, clientMode "workspace") offers
+# generation first after a complete class diagram; #747 asked for the small
+# widget only, which keeps the modeling follow-ups above.
+_GENERATE_CODE = ("Generate the code", "generate the application")
+_AGENTIC_CLIENT_MODE = "workspace"
 _EXPLAIN_SPECS = (
     "Explain the specs",
     "Give me a plain-language overview of my current model — the "
@@ -43,16 +48,9 @@ _CLASS_DIAGRAM_COMPLETE = [
     _REVIEW_MODEL,
 ]
 
-_CLASS_DIAGRAM_SINGLE = [
-    ("Add another class", "create another class"),
-    ("Add a relationship", "add a relationship between classes"),
-    ("Describe my diagram", "describe my diagram"),
-]
-
 _CLASS_DIAGRAM_MODIFY = [
     ("Describe my diagram", "describe my diagram"),
     _REVIEW_MODEL,
-    ("Make another change", ""),
 ]
 
 _STATE_MACHINE_SUGGESTIONS = [
@@ -61,14 +59,18 @@ _STATE_MACHINE_SUGGESTIONS = [
     ("Describe my state machine", "describe my state machine"),
 ]
 
+# The editor opens the GUI tab on ``action: "open-gui"``, whatever the label is
+# translated to; the empty prompt is never sent.
+_SEE_GUI = ("See GUI", "", "open-gui")
+
 _GUI_SUGGESTIONS_WITH_CLASS = [
     ("Describe my GUI", "describe my gui"),
-    ("See GUI", ""),
+    _SEE_GUI,
 ]
 
 _GUI_SUGGESTIONS_WITHOUT_CLASS = [
     ("Create the backend model", "create a class diagram for this GUI"),
-    ("See GUI", ""),
+    _SEE_GUI,
 ]
 
 _AGENT_SUGGESTIONS = [
@@ -77,7 +79,6 @@ _AGENT_SUGGESTIONS = [
 ]
 
 _OBJECT_DIAGRAM_SUGGESTIONS = [
-    ("Modify the object diagram", ""),
     ("Describe my object diagram", "describe my object diagram"),
 ]
 
@@ -112,12 +113,6 @@ _DEPLOYMENT_SUGGESTIONS = [
     ("Describe the topology", "describe my deployment diagram"),
 ]
 
-_GENERATION_SUGGESTIONS = [
-    ("Generate another format", "generate sql"),
-    ("Modify the model", ""),
-    ("Describe my diagram", "describe my diagram"),
-]
-
 # Maps generator keys to friendly artifact display names (used in post-spec messages
 # and button labels).
 GENERATOR_ARTIFACT_LABELS: Dict[str, str] = {
@@ -135,7 +130,6 @@ GENERATOR_ARTIFACT_LABELS: Dict[str, str] = {
     "rdf": "RDF vocabulary",
     "agent": "BESSER agent",
     "qiskit": "Qiskit circuit",
-    "react": "React frontend",
 }
 
 # Maps generator keys to the prompt that reliably routes back into that generator.
@@ -154,7 +148,6 @@ _GENERATOR_PROMPTS: Dict[str, str] = {
     "rdf": "generate rdf",
     "agent": "generate agent",
     "qiskit": "generate qiskit",
-    "react": "generate react",
 }
 
 
@@ -170,10 +163,10 @@ def _has_diagram(available_diagrams: Optional[List[str]], diagram_type: str) -> 
 
 
 def _build_actions(candidates: List[tuple], limit: int = 4) -> List[Dict[str, str]]:
-    """Convert (label, prompt) tuples into action dicts, capped at *limit*."""
+    """Convert (label, prompt[, action]) tuples into action dicts, capped at *limit*."""
     actions: List[Dict[str, str]] = []
-    for label, prompt in candidates[:limit]:
-        actions.append({"label": label, "prompt": prompt})
+    for label, prompt, *action in candidates[:limit]:
+        actions.append({"label": label, "prompt": prompt, **({"action": action[0]} if action else {})})
     return actions
 
 
@@ -195,9 +188,8 @@ def get_post_spec_suggestions(
     generate Y" plan, a web-app build): a plain modeling reply never offers
     generation (BESSER-PEARL/BESSER#747) and uses :func:`get_suggested_actions`.
 
-    When the original prompt signals a specific generator (e.g. 'database' → sql),
-    the primary button names that artifact. Falls back to 'application' when no
-    generator was detected. ``label`` names a non-web target instead
+    The primary button names the generator's artifact (sql → 'database'), or
+    'application' without a generator. ``label`` names a non-web target instead
     ("native mobile app"); the prompt stays the generic one.
     """
     label = label or get_artifact_label(detected_generator)
@@ -215,14 +207,16 @@ def get_suggested_actions(
     available_diagrams: Optional[List[str]] = None,
     model_summary: Optional[Dict[str, Any]] = None,
     generator_type: Optional[str] = None,
+    client_mode: Optional[str] = None,
 ) -> List[Dict[str, str]]:
     """Return a list of suggested next actions.
 
     Each action is a dict with:
       - ``label``: Human-readable display text
-      - ``prompt``: Message the user can send (empty string for free-form)
+      - ``prompt``: Message the chip sends (empty only with ``action``)
+      - ``action`` (optional): what the editor does instead of sending, e.g. ``"open-gui"``
 
-    Returns 2-4 of the most relevant suggestions based on the diagram
+    Returns up to 4 of the most relevant suggestions based on the diagram
     type, what operation just completed, and which diagrams already
     exist in the project.
 
@@ -235,15 +229,31 @@ def get_suggested_actions(
         available_diagrams: List of diagram type strings in the project.
         model_summary: Optional dict with model metadata for context-aware suggestions.
         generator_type: If the last action was code generation, the generator used.
+        client_mode: The surface that sent the request: ``"workspace"`` (the drawer,
+            the agentic interface) puts "Generate the code" first after a complete
+            class diagram; ``"widget"`` or unknown keeps modeling follow-ups only.
     """
+    actions = _modeling_suggestions(diagram_type, operation_mode, available_diagrams, model_summary, generator_type)
+    if (client_mode == _AGENTIC_CLIENT_MODE and diagram_type == "ClassDiagram"
+            and operation_mode == "complete_system"):
+        return _build_actions([_GENERATE_CODE] + [(a["label"], a["prompt"]) for a in actions])
+    return actions
+
+
+def _modeling_suggestions(
+    diagram_type: str,
+    operation_mode: str,
+    available_diagrams: Optional[List[str]],
+    model_summary: Optional[Dict[str, Any]],
+    generator_type: Optional[str],
+) -> List[Dict[str, str]]:
+    """The follow-ups every surface offers: see :func:`get_suggested_actions`."""
     if not diagram_type and not generator_type:
         return []
 
     # --- Post-generation suggestions ---
     if operation_mode == "generation" or generator_type:
-        return _suggestions_after_generation(
-            generator_type, available_diagrams,
-        )
+        return _suggestions_after_generation(generator_type)
 
     # --- Context-aware suggestions using model content ---
     if model_summary:
@@ -261,7 +271,6 @@ def get_suggested_actions(
     # Fallback: generic next-step suggestions
     return _build_actions([
         ("Describe my diagram", "describe my diagram"),
-        ("Make another change", ""),
     ])
 
 
@@ -273,8 +282,6 @@ def _suggestions_for_class_diagram(
     operation_mode: str,
     available_diagrams: Optional[List[str]],
 ) -> List[Dict[str, str]]:
-    if operation_mode == "single_element":
-        return _build_actions(_CLASS_DIAGRAM_SINGLE)
     if operation_mode == "modify_model":
         return _build_actions(_CLASS_DIAGRAM_MODIFY)
     # complete_system or other
@@ -363,10 +370,7 @@ _DIAGRAM_SUGGESTION_HANDLERS = {
 # Post-generation suggestions
 # ------------------------------------------------------------------
 
-def _suggestions_after_generation(
-    generator_type: Optional[str],
-    available_diagrams: Optional[List[str]],
-) -> List[Dict[str, str]]:
+def _suggestions_after_generation(generator_type: Optional[str]) -> List[Dict[str, str]]:
     """Suggestions shown after a code-generation step."""
     candidates: List[tuple] = []
 
@@ -376,18 +380,16 @@ def _suggestions_after_generation(
         "django": ("Generate SQLAlchemy", "generate sqlalchemy"),
         "sql": ("Generate Python code", "generate python"),
         "sqlalchemy": ("Generate Django", "generate django"),
-        "react": ("Generate Python code", "generate python"),
         "qiskit": ("Add more gates", "add more quantum gates"),
         "agent": ("Add more intents", "add a new intent"),
     }
     gen_key = (generator_type or "").lower()
     alt = alt_generators.get(gen_key)
     if alt:
-        candidates.append(("Generate another format", alt[1]))
+        candidates.append(alt)
     else:
         candidates.append(("Generate another format", "generate sql"))
 
-    candidates.append(("Modify the model", ""))
     candidates.append(("Describe my diagram", "describe my diagram"))
 
     return _build_actions(candidates)
@@ -444,22 +446,3 @@ def _context_aware_suggestions(
         return []
 
     return _build_actions(candidates, limit=4)
-
-
-def format_suggestions_as_text(actions: List[Dict[str, str]]) -> str:
-    """Format a list of suggested actions into a Markdown-friendly string.
-
-    Used when the suggestions need to be embedded in a chat message
-    alongside quality tips.
-    """
-    if not actions:
-        return ""
-    lines = ["**What's next?**"]
-    for action in actions:
-        label = action.get("label", "")
-        prompt = action.get("prompt", "")
-        if prompt:
-            lines.append(f'- {label} \u2014 *"{prompt}"*')
-        else:
-            lines.append(f"- {label}")
-    return "\n".join(lines)

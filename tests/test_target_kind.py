@@ -5,8 +5,8 @@ requested MVC architecture was ignored, "no, una app nativa, no una web app"
 was classified ``decline_intent`` (which dropped the request), and every reply
 was in English. These tests pin the fix: the classifier names the target, it is
 remembered per project, the planner and the confirmation honour it, a "no, X
-instead" corrects instead of cancelling, and replies come in the user's
-language.
+instead" verdict reissues the request with the new target, and replies come in
+the user's language.
 """
 
 import itertools
@@ -28,7 +28,6 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_TIMESTAMP,
 )
-from prompts.classifier import SYSTEM_PROMPT
 from routing.unified_classifier import (
     UnifiedClassification,
     _post_validate,
@@ -109,21 +108,8 @@ class TestClassifierCarriesTheTarget:
             assert name in fields
         verdict = _uc(target_kind="other", target_description="native mobile app")
         assert verdict.target_kind == "other"
-        with pytest.raises(Exception):
-            _uc(target_kind="mobile")
-
-    def test_rulebook_names_the_traps(self):
-        # Named targets and the look-alikes that are not targets.
-        for phrase in ("mobile-friendly", "REST API for my mobile app", "Windows server",
-                       "cancellation windows", "native speakers", "una app de Windows 11",
-                       "no, una app nativa, no una web app",
-                       # Live findings on gpt-4o-mini: a domain was returned as the
-                       # target, a correction kept the remembered target, and a
-                       # screen added to a generated native app became a web GUI edit.
-                       "never a target", "never the REMEMBERED one",
-                       "'añade una pantalla de ajustes'"):
-            assert phrase in SYSTEM_PROMPT, phrase
-        assert "FIRST state the target explicitly" in SYSTEM_PROMPT
+        # A kind outside the three is read as none stated, never passed on.
+        assert _uc(target_kind="mobile").target_kind is None
 
     def test_classifier_sees_the_remembered_target_and_language(self):
         provider = _Provider(_uc(generation_route="smart", refined_instructions="x"))
@@ -137,14 +123,16 @@ class TestClassifierCarriesTheTarget:
         assert "REMEMBERED TARGET" in block and "native mobile app" in block and "MVC" in block
         assert "CONVERSATION LANGUAGE: es" in block
 
-    def test_guards_keep_the_target_when_they_rebuild_the_verdict(self):
+    def test_post_validate_keeps_the_target_and_normalises_the_language(self):
+        """Shape repair only: the target survives, the language code is
+        normalised, and the diagram the classifier chose is kept."""
         verdict = UnifiedClassification(
             intent="create_complete_system_intent", target_diagram_type="GUINoCodeDiagram",
             model_disposition="new_from_scratch", target_kind="other",
-            target_description="Windows 11 desktop app", reply_language="ES", reason="stub",
+            target_description="  Windows 11 desktop app ", reply_language="ES", reason="stub",
         )
         result = _post_validate(verdict, "quiero una app de windows 11 local para el inventario")
-        assert result.target_diagram_type == "ClassDiagram"  # data-model-first guard ran
+        assert result.target_diagram_type == "GUINoCodeDiagram"
         assert (result.target_kind, result.target_description) == ("other", "Windows 11 desktop app")
         assert result.reply_language == "es"
 
@@ -155,32 +143,6 @@ class TestClassifierCarriesTheTarget:
 
 
 class TestNoInsteadIsACorrection:
-    def test_decline_that_names_a_new_target_becomes_the_corrected_request(self):
-        verdict = UnifiedClassification(
-            intent="decline_intent", target_kind="other", target_description="native mobile app",
-            reply_language="es", reason="stub",
-        )
-        result = _post_validate(verdict, "no, una app nativa, no una web app")
-        assert result.intent == "generation_intent"
-        assert result.generation_route == "smart"
-        assert result.pending_flow_action == "new_request"
-        assert result.target_description == "native mobile app"
-        assert "una app nativa" in result.refined_instructions
-
-    def test_cancel_answer_that_names_a_new_target_is_not_a_cancel(self):
-        verdict = _uc(generation_route="smart", refined_instructions="Build a desktop app",
-                      pending_flow_action="answer", pending_flow_answer="cancel",
-                      target_kind="other", target_description="desktop app")
-        result = _post_validate(verdict, "no, make it a desktop app")
-        assert result.pending_flow_action == "new_request"
-        assert result.pending_flow_answer is None
-        assert result.refined_instructions == "Build a desktop app"
-
-    @pytest.mark.parametrize("message", ["no", "no thanks", "nada"])
-    def test_bare_no_still_declines(self, message):
-        result = _post_validate(UnifiedClassification(intent="decline_intent", reason="stub"), message)
-        assert result.intent == "decline_intent"
-
     def test_correction_at_the_confirmation_reissues_it_with_the_new_target(self, monkeypatch):
         import codegen.generation_handler as generation
         session = make_session("no, una app nativa, no una web app",
@@ -190,9 +152,11 @@ class TestNoInsteadIsACorrection:
         pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, "Build a web app for the shop")
         pending_dialogs.put(session, PENDING_SMART_GEN_PROVIDER, "anthropic")
         pending_dialogs.put(session, PENDING_SMART_GEN_TIMESTAMP, time.time())
-        verdict = _post_validate(UnifiedClassification(
-            intent="decline_intent", target_kind="other", target_description="native mobile app",
-            reason="stub"), "no, una app nativa, no una web app")
+        # The classifier's verdict for a correction (section 5 of its rulebook).
+        verdict = _post_validate(_uc(
+            generation_route="smart", model_disposition="reuse_for_generation",
+            pending_flow_action="new_request", target_kind="other",
+            target_description="native mobile app"), "no, una app nativa, no una web app")
         session.set(UNIFIED_CLASSIFICATION, verdict)
         from utilities.original_request import remember_target
         remember_target(session, "shop-1", kind="other", description="native mobile app")
@@ -261,16 +225,6 @@ class TestTargetMemory:
                                reply_language="fr"), monkeypatch)
         assert session.get(REPLY_LANGUAGE) == "fr"  # a typed message does switch it
 
-    def test_non_web_follow_up_screen_is_not_a_web_gui_edit(self):
-        # Row 6: "add a settings screen" to a generated native app edits its code.
-        verdict = _uc(generation_route="smart", refined_instructions="Add a settings screen")
-        kept = _post_validate(verdict.model_copy(), "add a settings screen",
-                              follow_up_target_kind="other")
-        assert kept.intent == "generation_intent"
-        web = _post_validate(verdict.model_copy(), "add a settings screen")
-        assert web.target_diagram_type == "GUINoCodeDiagram"  # web behaviour unchanged
-
-
 # ---------------------------------------------------------------------
 # Planner
 # ---------------------------------------------------------------------
@@ -283,56 +237,24 @@ class TestPlannerForNonWebTargets:
     def test_ui_request_for_a_native_app_plans_no_web_gui(self):
         from orchestrator import plan_assistant_operations
         message = "build a mobile app with screens for tracking my expenses"
-        web = plan_assistant_operations(_empty_request(message), "complete_system",
-                                        "create_complete_system_intent", lambda p: "{}")
+        targets = ["ClassDiagram", "GUINoCodeDiagram"]
+        web = plan_assistant_operations(_empty_request(message), "complete_system", targets)
         assert any(op.get("diagramType") == "GUINoCodeDiagram" for op in web)
-        native = plan_assistant_operations(_empty_request(message), "complete_system",
-                                           "create_complete_system_intent", lambda p: "{}",
+        native = plan_assistant_operations(_empty_request(message), "complete_system", targets,
                                            app_target_kind="other")
         assert [op.get("diagramType") for op in native] == ["ClassDiagram"]
         assert not any(op.get("generatorType") == "web_app" for op in native)
-
-    def test_llm_planner_web_plan_is_filtered_and_told(self):
-        from orchestrator import plan_assistant_operations
-        prompts = []
-
-        def predict(prompt):
-            prompts.append(prompt)
-            return json.dumps({"operations": [
-                {"type": "model", "diagramType": "ClassDiagram", "mode": "complete_system",
-                 "request": "inventory"},
-                {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "complete_system",
-                 "request": "gui"},
-                {"type": "generation", "generatorType": "web_app"},
-            ]})
-        # Multi-clause and long enough that the LLM planner runs.
-        message = ("I need an expense tracker for my phone, with budgets per category, recurring "
-                   "expenses, monthly reports, and reminders when I overspend my budget.")
-        ops = plan_assistant_operations(
-            _empty_request(message), "complete_system", None, predict, app_target_kind="other",
-        )
-        assert prompts and "NOT a web app" in prompts[0]
-        assert [op.get("diagramType") for op in ops] == ["ClassDiagram"]
 
     def test_explicit_gui_request_is_kept_for_a_native_target(self):
         # With a remembered native target, "create the GUI screens" used to be
         # turned into a ClassDiagram complete_system that rebuilt the model.
         from orchestrator import plan_assistant_operations
-        message = "create the GUI screens for my model"
-
-        def predict(prompt):
-            return json.dumps({"operations": [
-                {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "complete_system",
-                 "request": message},
-                {"type": "generation", "generatorType": "web_app"},
-            ]})
-        for planner_reply in (predict, lambda p: "{}"):
-            ops = plan_assistant_operations(
-                _request(message), "complete_system", "create_complete_system_intent",
-                planner_reply, llm_target_type="GUINoCodeDiagram", app_target_kind="other",
-            )
-            assert [(op.get("diagramType"), op.get("mode")) for op in ops] == [
-                ("GUINoCodeDiagram", "complete_system")]
+        ops = plan_assistant_operations(
+            _request("create the GUI screens for my model"), "complete_system",
+            ["GUINoCodeDiagram"], app_target_kind="other",
+        )
+        assert [(op.get("diagramType"), op.get("mode")) for op in ops] == [
+            ("GUINoCodeDiagram", "complete_system")]
 
     def test_flutter_generator_is_never_offered(self):
         from routing.generation_signals import GENERATOR_PREREQUISITES
@@ -364,7 +286,7 @@ class TestConfirmationNamesTheTarget:
         assert "can't compile" in payload["message"]
         assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS).startswith(
             "Target: Windows 11 desktop app (not a web app).")
-        assert payload["suggestedActions"][0]["prompt"] == "generate anyway with my current model"
+        assert payload["suggestedActions"][0]["prompt"] == "continue with the generation"
 
     def test_target_line_reaches_the_spec_driven_agent_in_its_parsed_format(self, monkeypatch):
         # Cross-repo contract: BESSER's spec-driven agent reads this line with
@@ -446,7 +368,7 @@ class TestReplyTranslation:
         session = _spanish_session()
         model = {"elements": {"c1": {"name": "Book"}}}
         actions = [{"label": label, "prompt": prompt} for label, prompt in (
-            ("Continue", "generate anyway with my current model"),
+            ("Continue", "continue with the generation"),
             ("Review the model", "wme:review-spec"),
             ("Cancel", "cancel"),
         )]
@@ -565,11 +487,11 @@ class TestTranslationIsolation:
         reply_language.localize_payload(_spanish_session(), {
             "action": "assistant_message",
             "message": f"I'll build a **x; {fake.HOSTILE}** from your specs.",
-            "suggestedActions": [{"label": "Continue", "prompt": "generate anyway with my current model"}],
+            "suggestedActions": [{"label": "Continue", "prompt": "continue with the generation"}],
         })
         other_user = reply_language.localize_payload(_spanish_session(), {
             "action": "assistant_message", "message": "Do you want to continue?",
-            "suggestedActions": [{"label": "Continue", "prompt": "generate anyway with my current model"}],
+            "suggestedActions": [{"label": "Continue", "prompt": "continue with the generation"}],
         })
         assert other_user["suggestedActions"][0]["label"] == "ES<Continue>"
 
@@ -619,41 +541,6 @@ class TestTranslationIsolation:
         assert reply_language.translate_texts(["Hello"], "es") == ["Hello"]
         assert reply_language.translate_texts(["Bye"], "es") == ["Bye"]
         assert len(attempts) == 1
-
-
-class TestCorrectionGuardIsNarrow:
-    def test_a_decline_naming_a_web_target_stays_a_decline(self):
-        verdict = UnifiedClassification(intent="decline_intent", target_kind="web_app",
-                                        target_description="web app", reason="stub")
-        assert _post_validate(verdict, "no thanks, not the web app").intent == "decline_intent"
-
-    def test_a_correction_with_no_model_builds_the_model(self):
-        empty = AssistantRequest(message="no, a native Android app instead",
-                                 context=WorkspaceContext(active_diagram_type="ClassDiagram",
-                                                          project_snapshot={"id": "p", "diagrams": {}}))
-        verdict = UnifiedClassification(intent="decline_intent", target_kind="other",
-                                        target_description="native Android app", reason="stub")
-        result = classify_message(empty, _Provider(verdict))
-        assert result.intent == "create_complete_system_intent"
-        assert result.target_diagram_type == "ClassDiagram"
-        assert result.target_description == "native Android app"
-
-    def test_the_rulebook_keeps_a_refusal_target_free(self):
-        assert "I don't want the mobile app anymore" in SYSTEM_PROMPT
-
-
-class TestNonWebFollowUpWiring:
-    def _classify(self, recent):
-        verdict = _uc(generation_route="smart", refined_instructions="Add a settings screen")
-        return classify_message(_request("add a settings screen"), _Provider(verdict),
-                                remembered_target={"kind": "other", "description": "native mobile app"},
-                                recent_smart_gen=recent)
-
-    def test_after_a_native_app_was_generated_a_screen_edits_its_code(self):
-        assert self._classify(recent=True).intent == "generation_intent"
-
-    def test_without_a_generated_app_the_web_gui_guard_still_applies(self):
-        assert self._classify(recent=False).target_diagram_type == "GUINoCodeDiagram"
 
 
 class TestProductNamesSurviveTranslation:

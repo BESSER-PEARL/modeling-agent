@@ -112,14 +112,16 @@ def _nn_request(message):
 
 
 class TestUnsupportedEditorModelling:
-    def _execute(self, message):
+    def _execute(self, message, target=None):
         from execution import planning
         session = FakeSession()
+        session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+            intent="modify_model_intent", reason="t", target_diagram_type=target))
         with patch.object(planning, "plan_assistant_operations", return_value=[]) as plan, \
              patch.object(planning, "reply_message") as reply:
             planning.execute_planned_operations(
                 session=session, request=_nn_request(message),
-                default_mode="modify_model", matched_intent="modify_model_intent",
+                default_mode="modify_model",
             )
         return plan, [c.args[1] for c in reply.call_args_list]
 
@@ -132,7 +134,9 @@ class TestUnsupportedEditorModelling:
         assert replies and "doesn't support the **Neural Network** editor" in replies[0]
 
     def test_naming_another_diagram_still_edits_it(self):
-        plan, _ = self._execute("In the class diagram add a class Layer with name: str")
+        # The verdict names the class diagram; null would mean "the open editor".
+        plan, _ = self._execute("In the class diagram add a class Layer with name: str",
+                                target="ClassDiagram")
         plan.assert_called_once()
 
 

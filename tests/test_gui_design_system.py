@@ -225,3 +225,60 @@ def test_pick_domain_handles_empty_and_invalid_input():
 def test_pick_domain_result_is_always_a_known_domain():
     for text in ("hospital appointment booking", "invoice ledger", "random words", ""):
         assert pick_domain(text) in DOMAINS
+
+
+def test_primary_button_keeps_its_background_on_hover():
+    # A transparent hover background left the white label on the page colour:
+    # the button text vanished under the pointer when the theme had no gradient.
+    from diagram_handlers.types.gui_design_system import (
+        merge_theme_overrides, stylesheet_rules_from_tokens,
+    )
+
+    for tokens in (theme_tokens("default"), merge_theme_overrides("default", {"primary": "#4f46e5"})):
+        rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules_from_tokens(tokens)}
+        base = next(r["style"] for r in stylesheet_rules_from_tokens(tokens)
+                    if r.get("selectors") == [{"name": "ds-btn-primary"}] and not r.get("selectorsAdd"))
+        hover = rules[".ds-btn-primary:hover"]
+        assert hover.get("background-color") != "transparent"
+        assert hover["background"] == base["background"]
+        assert hover["border-color"] == base["border-color"]
+
+
+def test_overridden_colours_reach_the_gradient_hero_and_shadow():
+    # A teal look on the startup preset kept violet-to-pink primary buttons, a
+    # violet hero and a violet shadow: only the palette keys were replaced.
+    import json
+
+    from diagram_handlers.types.gui_design_system import (
+        merge_theme_overrides, stylesheet_rules_from_tokens,
+    )
+
+    tokens = merge_theme_overrides("startup", {"primary": "#0f766e", "accent": "#14b8a6"})
+    sheet = json.dumps(stylesheet_rules_from_tokens(tokens))
+    for preset_colour in ("#6d28d9", "#ec4899", "109, 40, 217"):
+        assert preset_colour not in sheet
+    assert tokens["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #14b8a6 100%)"
+    assert tokens["hero_text"] == "#ffffff"
+    # An explicit hero wins, and a look that keeps the brand colours keeps the preset.
+    kept = merge_theme_overrides("startup", {"primary": "#0f766e", "heroBackground": "#111827"})
+    assert kept["hero_bg"] == "#111827"
+    dark = merge_theme_overrides("startup", {"background": "#0b1020", "text": "#f8fafc"})
+    assert dark["gradient"] == theme_tokens("startup")["gradient"]
+    # A pale primary gets dark hero text.
+    assert merge_theme_overrides("default", {"primary": "#fde68a"})["hero_text"] == "#0f172a"
+
+
+def test_a_hero_not_drawn_in_the_brand_colours_keeps_its_look():
+    # A primary override turned government's solid navy hero and health's light
+    # pastel hero into a primary-to-accent gradient, and finance's gradient to
+    # near-black into one to its accent: only a hero drawn in the preset's
+    # primary / accent follows the new colours, and keeps its shape.
+    from diagram_handlers.types.gui_design_system import merge_theme_overrides
+
+    government = merge_theme_overrides("government", {"primary": "#0f766e"})
+    assert government["hero_bg"] == "#0f766e"
+    health = merge_theme_overrides("health", {"primary": "#0f766e"})
+    assert (health["hero_bg"], health["hero_text"]) == (
+        theme_tokens("health")["hero_bg"], theme_tokens("health")["hero_text"])
+    finance = merge_theme_overrides("finance", {"primary": "#0f766e"})
+    assert finance["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #1f2933 100%)"

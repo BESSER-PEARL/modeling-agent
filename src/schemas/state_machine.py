@@ -55,31 +55,6 @@ class TransitionSpec(BaseModel):
     )
 
 
-class SingleStateSpec(BaseModel):
-    """Schema for a single state element."""
-    stateName: str = Field(
-        min_length=1,
-        max_length=30,
-        description="State name in PascalCase representing a lifecycle stage.",
-    )
-    stateType: Literal["initial", "final", "regular"] = Field(
-        default="regular",
-        description="State type: initial, final, or regular.",
-    )
-    entryAction: Optional[str] = Field(
-        default=None,
-        description="Action executed once when entering this state.",
-    )
-    exitAction: Optional[str] = Field(
-        default=None,
-        description="Action executed once when leaving this state.",
-    )
-    doActivity: Optional[str] = Field(
-        default=None,
-        description="Ongoing activity while the state is active.",
-    )
-
-
 class StateCodeBlockSpec(BaseModel):
     name: str = Field(description="Name/label for the code block")
     code: str = Field(description="Python code content")

@@ -7,6 +7,7 @@ variants live here so every handler and the workspace-context builder can
 share the same logic.
 """
 
+import re
 from typing import Any, Dict, List, Tuple
 
 from .whole_part import whole_part_kind
@@ -146,6 +147,45 @@ def _clean_attr_name(raw: str) -> str:
 
 # Edges in a class diagram that are not associations between classes.
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
+# The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
+# ``context Class[::op(params)] inv|pre|post [name]:``.
+_OCL_HEADER_RE = re.compile(
+    r"\bcontext\s+(?P<cls>\w+)(?:::(?P<op>\w+)\s*\([^)]*\))?"
+    r"\s+(?P<kw>inv|pre|post)\b(?:\s+(?P<name>\w+))?\s*:",
+    re.IGNORECASE,
+)
+
+
+def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Every OCL constraint of a class diagram, one entry per ``context`` block.
+
+    One ``ClassOCLConstraint`` box may hold several blocks (the generator puts
+    all invariants of a class in one box). ``label`` is how a block is named in
+    a ``remove_element`` (``target.constraintName``): its own name, else
+    ``Class::op pre`` / ``Class inv``. The editor's ClassDiagramModifier
+    labels blocks the same way.
+    """
+    elements = model.get("elements") if isinstance(model, dict) else None
+    if not isinstance(elements, dict):
+        return []
+    blocks: List[Dict[str, str]] = []
+    for eid, el in elements.items():
+        if not isinstance(el, dict) or el.get("type") != "ClassOCLConstraint":
+            continue
+        text = el.get("constraint")
+        if not isinstance(text, str):
+            continue
+        headers = list(_OCL_HEADER_RE.finditer(text))
+        for i, m in enumerate(headers):
+            end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
+            owner = f"{m.group('cls')}::{m.group('op')}" if m.group("op") else m.group("cls")
+            blocks.append({
+                "label": m.group("name") or f"{owner} {m.group('kw').lower()}",
+                "context": m.group("cls"),
+                "text": " ".join(text[m.start():end].split()),
+                "element_id": eid,
+            })
+    return blocks
 
 
 def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, max_attrs: int = 10) -> List[str]:
@@ -214,13 +254,14 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
             parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}")
         lines.append(" | ".join(parts))
     if enum_items:
-        lines.append(
-            f"Enumerations ({len(enum_items)}): "
-            + "; ".join(
-                f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
-                for _, cd in enum_items
-            )
+        enums = ", ".join(
+            f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
+            for _, cd in enum_items[:max_classes]
         )
+        if len(enum_items) > max_classes:
+            enums += f" (+{len(enum_items) - max_classes} more)"
+        lines.append(f"Enumerations ({len(enum_items)}): {enums}")
+    names = {eid: cd["name"] for eid, cd in class_data.items()}
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
@@ -240,8 +281,8 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
             target = rel.get("target")
             if not isinstance(source, dict) or not isinstance(target, dict):
                 continue
-            src_name = class_data.get(source.get("element", ""), {}).get("name", source.get("element", ""))
-            tgt_name = class_data.get(target.get("element", ""), {}).get("name", target.get("element", ""))
+            src_name = names.get(source.get("element", ""), source.get("element", ""))
+            tgt_name = names.get(target.get("element", ""), target.get("element", ""))
             rtype = rel.get("type", "ClassBidirectional")
             if rtype in _GEN_TYPES:
                 # Apollon inheritance arrow points child -> parent.
@@ -264,26 +305,36 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
                 name_str = f' "{rel_name}"' if rel_name else ""
                 assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}")
     if gens:
-        lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:15]))
+        lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:_SECTION_CAP]))
     if assocs:
-        more = f" (+{len(assocs) - 15} more)" if len(assocs) > 15 else ""
-        lines.append(f"Relationships ({len(assocs)}): " + "; ".join(assocs[:15]) + more)
+        more = f" (+{len(assocs) - _SECTION_CAP} more)" if len(assocs) > _SECTION_CAP else ""
+        lines.append(f"Relationships ({len(assocs)}): " + "; ".join(assocs[:_SECTION_CAP]) + more)
 
-    constraints: List[str] = []
-    for el in elements.values():
-        if not isinstance(el, dict) or el.get("type") != "ClassOCLConstraint":
-            continue
-        text = el.get("constraint") or el.get("expression") or el.get("name")
-        if isinstance(text, str) and text.strip():
-            constraints.append(" ".join(text.split()))
+    constraints = ocl_constraint_blocks(model)
     if constraints:
-        more = f" (+{len(constraints) - 15} more)" if len(constraints) > 15 else ""
-        lines.append(f"OCL constraints ({len(constraints)}): " + "; ".join(constraints[:15]) + more)
+        lines.append(f"OCL constraints ({len(constraints)}):")
+        for con in constraints[:30]:
+            text = con["text"] if len(con["text"]) <= 160 else con["text"][:157] + "..."
+            lines.append(f"  - {con['label']}: {text}")
+        if len(constraints) > 30:
+            lines.append(f"  (+{len(constraints) - 30} more)")
 
     return lines
 
 
-def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
+# Lines per section (elements, relationships) of a summary: an edit prompt must
+# see every relationship of a mid-size model to change one.
+_SECTION_CAP = 100
+
+
+def _capped(lines: List[str], noun: str) -> List[str]:
+    """*lines* cut at ``_SECTION_CAP``, with a count of the lines cut."""
+    if len(lines) <= _SECTION_CAP:
+        return lines
+    return lines[:_SECTION_CAP] + [f"  …and {len(lines) - _SECTION_CAP} more {noun}"]
+
+
+def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = _SECTION_CAP) -> List[str]:
     """Summarize a StateMachineDiagram model: real states, bodies, transitions.
 
     Only genuine ``State`` elements are counted/listed as states — the editor
@@ -374,6 +425,7 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
         lines.append("Pseudostates (not counted as states): " + ", ".join(bits))
 
     # Transitions
+    transitions: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict):
@@ -399,12 +451,11 @@ def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = 20) -> L
                 detail_parts.append(f"/{effect}")
             if detail_parts:
                 parts[0] += f" {' '.join(detail_parts)}"
-            lines.append(parts[0])
+            transitions.append(parts[0])
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more state/transition item(s)")
+    if transitions:
+        lines.append(f"Transitions ({len(transitions)}):")
+        lines.extend(_capped(transitions, "transition(s)"))
     return lines
 
 
@@ -681,13 +732,13 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
                 detail = ""
             transitions.append(f"{src_name} -> {tgt_name}{detail}")
         if transitions:
-            trans_str = "; ".join(transitions[:15])
-            more = f" (+{len(transitions) - 15} more)" if len(transitions) > 15 else ""
+            trans_str = "; ".join(transitions[:_SECTION_CAP])
+            more = f" (+{len(transitions) - _SECTION_CAP} more)" if len(transitions) > _SECTION_CAP else ""
             lines.append(f"Transitions ({len(transitions)}): {trans_str}{more}")
 
     return lines
 
-def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
     """Summarize BPMN pools, lanes, nodes, and flows for safe LLM modifications.
 
     WME stores pools and lanes as BPMNPool/BPMNSwimlane elements. Node owner
@@ -769,6 +820,8 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
         display = f" {name}" if name else ""
         lines.append(f"[{eid}]{display} ({', '.join(details)})")
 
+    lines = _capped(lines, "BPMN element(s)")
+    flows: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "BPMNFlow":
@@ -791,13 +844,11 @@ def _summarize_bpmn(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
             )
             label = rel.get("name", "")
             suffix = f" [{label}]" if label else ""
-            lines.append(f"Flow: {source_display} -> {target_display}{suffix}")
+            flows.append(f"Flow: {source_display} -> {target_display}{suffix}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more BPMN item(s)")
-
+    if flows:
+        lines.append(f"Flows ({len(flows)}):")
+        lines.extend(_capped(flows, "flow(s)"))
     return lines
 
 # Mapping of Quirk-style gate symbols to human-readable names.
@@ -989,7 +1040,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
     return lines
 
 
-def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_component_diagram(model: Dict[str, Any]) -> List[str]:
     """Summarize a ComponentDiagram model: subsystems, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
@@ -1020,6 +1071,8 @@ def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) 
         owner_str = f" [in {owner_name}]" if owner_name else ""
         lines.append(f"[{eid}] {name} (Component:{stereotype}{owner_str})")
 
+    lines = _capped(lines, "element(s)")
+    dependencies: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "ComponentDependency":
@@ -1031,16 +1084,15 @@ def _summarize_component_diagram(model: Dict[str, Any], *, max_items: int = 25) 
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
             stereotype = rel.get("stereotype", "uses")
-            lines.append(f"Dependency: [{s_id}] {s_name} --{stereotype}--> [{t_id}] {t_name}")
+            dependencies.append(f"Dependency: [{s_id}] {s_name} --{stereotype}--> [{t_id}] {t_name}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more item(s)")
+    if dependencies:
+        lines.append(f"Dependencies ({len(dependencies)}):")
+        lines.extend(_capped(dependencies, "dependency(ies)"))
     return lines
 
 
-def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25) -> List[str]:
+def _summarize_deployment_diagram(model: Dict[str, Any]) -> List[str]:
     """Summarize a DeploymentDiagram model: nodes, artifacts, components, dependencies."""
     elements = model.get("elements")
     relationships = model.get("relationships")
@@ -1076,6 +1128,8 @@ def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25)
         stereotype = el.get("stereotype", "solution")
         lines.append(f"[{eid}] {name} (Component:{stereotype})")
 
+    lines = _capped(lines, "element(s)")
+    dependencies: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
             if not isinstance(rel, dict) or rel.get("type") != "DeploymentDependency":
@@ -1086,12 +1140,11 @@ def _summarize_deployment_diagram(model: Dict[str, Any], *, max_items: int = 25)
             t_id = target.get("element", "") if isinstance(target, dict) else ""
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
-            lines.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
+            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
 
-    if len(lines) > max_items:
-        overflow = len(lines) - max_items
-        lines = lines[:max_items]
-        lines.append(f"  …and {overflow} more item(s)")
+    if dependencies:
+        lines.append(f"Dependencies ({len(dependencies)}):")
+        lines.extend(_capped(dependencies, "dependency(ies)"))
     return lines
 
 
@@ -1190,6 +1243,8 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
     - StateMachineDiagram / AgentDiagram / ObjectDiagram: at least one
       element the user added (any element is enough).
     - GUINoCodeDiagram: at least one page.
+    - UserDiagram: at least one profile box (``UserModelName``); the editor
+      seeds an empty one in every project.
     - QuantumCircuitDiagram: see :func:`_quantum_circuit_is_nontrivial` —
       filters out the 0-gate / sparse-default circuits the editor seeds.
     - Unknown types: True if the model dict is non-empty.
@@ -1241,6 +1296,12 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
             }:
                 return True
         return False
+
+    if diagram_type == "UserDiagram":
+        elements = model_data.get("elements")
+        return isinstance(elements, dict) and any(
+            isinstance(el, dict) and el.get("type") == "UserModelName" for el in elements.values()
+        )
 
     if diagram_type == "GUINoCodeDiagram":
         pages = model_data.get("pages")

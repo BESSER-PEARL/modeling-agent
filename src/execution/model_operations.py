@@ -6,6 +6,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 
 import logging
 import threading
+import uuid
 from typing import Any, Dict, NamedTuple, Optional
 
 from baf.core.session import Session
@@ -13,13 +14,13 @@ from baf.core.session import Session
 from conversation import agent_context as ctx
 from common.agent_config import MAX_TABS, CONVERSATION_HISTORY_DEPTH
 from common.errors import ErrorCode
+from common.flow_answers import is_bare_flow_answer, normalize_flow_token
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
 from utilities.model_utils import model_has_elements
 from diagram_handlers.registry.metadata import get_diagram_type_info
-from orchestrator import determine_target_diagram_type, resolve_diagram_id
+from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
 from prompts import model_operations as operation_prompts
-from routing.generation_signals import detect_generator_type
 from routing.guards import auto_fix_verdict
 from utilities.model_resolution import (
     resolve_target_model,
@@ -28,30 +29,29 @@ from utilities.model_resolution import (
     resolve_agent_diagram_refs,
     resolve_class_diagram,
 )
-from utilities.workspace_context import build_workspace_context_block, record_session_action
+from utilities.workspace_context import build_workspace_context_block
 from utilities.class_metadata import extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
 )
-from conversation.reply_copy import AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, continue_generating_prompt
-from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
-from common.session_keys import (
-    LAST_EXECUTED_DIAGRAM_TYPE,
-    LAST_MATCHED_INTENT,
-    UNIFIED_CLASSIFICATION,
+from conversation.reply_copy import (
+    AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
 )
+from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
+from common.session_keys import UNIFIED_CLASSIFICATION
 from common import pending_dialogs
 from common.pending_dialogs import (
+    AI_DESIGN_FAILED,
     MISMATCH_REGEN_PENDING,
     PENDING_COMPLETE_SYSTEM,
     PENDING_GENERATOR_CONFIG,
     PENDING_GENERATOR_TYPE,
     PENDING_GUI_CHOICE,
+    PENDING_WEBAPP_GENERATE,
     PLAN_GENERATION_CONFIRM_FLAG,
     PLAN_PAUSED_GENERATION_OP_KEY,
     PENDING_SMART_GEN_INSTRUCTIONS,
-    PENDING_SMART_GEN_PRIOR_ORIGINAL,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_TIMESTAMP,
 )
@@ -70,11 +70,80 @@ class Deferred(NamedTuple):
     operation: Dict[str, Any]
 
 
+class Failed:
+    """execute_model_operation's result when the step built nothing; its
+    failure reply is already sent and no question is open."""
+
+    def __repr__(self) -> str:
+        return "FAILED"
+
+
+FAILED = Failed()
+
+
 _QUEUED_DESTRUCTIVE = "_queued_destructive_confirmation"
+# The user's request on an operation parked behind the replace/keep question.
+_ORIGINAL_REQUEST_KEY = "_original_request"
+# Set by the planner on the screen step of a request that lists its screens.
+SCREENS_LISTED_OP_KEY = "_screens_listed"
+# The screen question to re-offer after a failed design, parked behind the
+# plan's open dialog so asking later designs nothing again.
+_QUEUED_GUI_REOFFER = "_queued_gui_reoffer"
 
 # Handler replies that ask the user to rephrase: the LLM call failed, or the
 # handler crashed (generate_fallback_modification).
 _REPHRASE_ERROR_CODES = frozenset({ErrorCode.LLM_FAILURE.value, ErrorCode.GENERATION_ERROR.value})
+
+
+def gui_choice_actions() -> list:
+    """The two buttons of the screen-creation question.
+
+    Neither is pre-selected. Each sends its own label, which
+    confirmation.handle_pending_gui_choice routes by keyword
+    ("basic"/"crud" vs "experimental"/"ai"/"design").
+    """
+    return [
+        {"label": "Basic CRUD pages", "prompt": "Basic CRUD pages"},
+        {"label": "Experimental AI design", "prompt": "Experimental AI design"},
+    ]
+
+
+def destructive_confirm_actions() -> list:
+    """The two buttons of the destructive-edit question."""
+    return [
+        {"label": "Confirm — apply the change", "prompt": "confirm"},
+        {"label": "Cancel — keep my model", "prompt": "cancel"},
+    ]
+
+
+# The answer each button label stands for.
+_GUI_CHOICE_LABELS = {
+    "basic crud pages": "auto",
+    "experimental ai design": "llm",
+}
+
+# Set on a screen question opened by a message that already answers it.
+GUI_CHOICE_IN_REQUEST = "answered_in_request"
+
+
+def gui_choice_from_label(message: Optional[str]) -> Optional[str]:
+    """"auto" / "llm" when *message* is, or starts with, a button label."""
+    token = normalize_flow_token(message)
+    return next(
+        (answer for label, answer in _GUI_CHOICE_LABELS.items()
+         if token == label or token.startswith(label + " ")),
+        None,
+    )
+
+
+def reoffer_gui_choice(session: Session, pending: dict, lead: str = "") -> None:
+    """After a failed AI screen build: the question stays open, so the user can
+    retry or take the other option from the same two buttons."""
+    pending_dialogs.put(session, PENDING_GUI_CHOICE, {**pending, AI_DESIGN_FAILED: True})
+    reply_payload(session, assistant_message(
+        f"{lead}You can try the AI design again, or use basic CRUD pages instead.",
+        suggestedActions=gui_choice_actions(),
+    ))
 
 
 def _non_web_target_label(session, request):
@@ -181,7 +250,39 @@ def _elements_from_result(
                 if not isinstance(cls, dict):
                     continue
                 name = cls.get("className") or cls.get("name") or f"class_{i}"
-                elements[f"created-{i}-{name}"] = {"type": "Class", "name": str(name)}
+                class_id = cls.get("id") or f"created-{i}-{name}"
+                # The element types the editor gives the spec's classes.
+                class_type = (
+                    "Interface" if cls.get("isInterface")
+                    else "Enumeration" if cls.get("isEnumeration")
+                    else "AbstractClass" if cls.get("isAbstract")
+                    else "Class"
+                )
+                elements[class_id] = {"id": class_id, "type": class_type, "name": str(name), "owner": None}
+                for j, attr in enumerate(cls.get("attributes") or []):
+                    if isinstance(attr, dict) and attr.get("name"):
+                        attr_id = attr.get("id") or f"{class_id}-attr-{j}"
+                        element = {
+                            "id": attr_id, "type": "ClassAttribute", "owner": class_id,
+                            "name": str(attr["name"]), "attributeType": str(attr.get("type") or ""),
+                        }
+                        for flag in ("isOptional", "isDerived", "isExternalId"):
+                            if attr.get(flag):
+                                element[flag] = True
+                        if attr.get("defaultValue") is not None:
+                            element["defaultValue"] = attr["defaultValue"]
+                        elements[attr_id] = element
+                for j, method in enumerate(cls.get("methods") or []):
+                    if isinstance(method, dict) and method.get("name"):
+                        method_id = method.get("id") or f"{class_id}-method-{j}"
+                        params = ", ".join(
+                            str(p.get("name")) for p in method.get("parameters") or []
+                            if isinstance(p, dict) and p.get("name")
+                        )
+                        elements[method_id] = {
+                            "id": method_id, "type": "ClassMethod", "owner": class_id,
+                            "name": f"{method['name']}({params})",
+                        }
         # May be {} when the spec had no classes → guard should still fire.
         return elements
 
@@ -194,6 +295,63 @@ def _elements_from_result(
     # Unrecognized but successful create → mark non-empty with a placeholder so
     # a later generate step doesn't think the workspace is empty.
     return {"created-marker": {"type": "Element"}}
+
+
+_SPEC_RELATIONSHIP_TYPES = {
+    "inheritance": "ClassInheritance",
+    "generalization": "ClassInheritance",
+    "realization": "ClassRealization",
+    "dependency": "ClassDependency",
+    "composition": "ClassComposition",
+    "aggregation": "ClassAggregation",
+}
+
+
+def _relationships_from_spec(spec: Any, elements: Dict[str, Any]) -> Dict[str, Any]:
+    """The class systemSpec's relationships between the classes in *elements*,
+    with the editor's relationship types (anything else is an association)."""
+    if not isinstance(spec, dict):
+        return {}
+    class_ids = {
+        el["name"]: eid for eid, el in elements.items()
+        if isinstance(el, dict) and el.get("owner") is None and el.get("name")
+    }
+    relationships: Dict[str, Any] = {}
+    for i, rel in enumerate(spec.get("relationships") or []):
+        if not isinstance(rel, dict):
+            continue
+        source = class_ids.get(rel.get("sourceClass") or rel.get("source"))
+        target = class_ids.get(rel.get("targetClass") or rel.get("target"))
+        if not (source and target):
+            continue
+        rel_id = rel.get("id") or f"created-rel-{i}"
+        kind = str(rel.get("type") or "").strip().lower().removeprefix("class")
+        relationships[rel_id] = {
+            "id": rel_id,
+            "type": _SPEC_RELATIONSHIP_TYPES.get(kind, "ClassBidirectional"),
+            "name": str(rel.get("name") or ""),
+            "source": {"element": source},
+            "target": {"element": target},
+        }
+    return relationships
+
+
+def _stamp_class_spec_ids(spec: Any) -> None:
+    """Give each class, member and relationship of a class systemSpec an id.
+
+    The editor keeps a spec's ids when it builds the system onto an empty
+    diagram, so a later step of the same turn (the screens) binds to the ids
+    the canvas will have.
+    """
+    if not isinstance(spec, dict):
+        return
+    items = list(spec.get("relationships") or [])
+    for cls in spec.get("classes") or []:
+        if isinstance(cls, dict):
+            items += [cls, *(cls.get("attributes") or []), *(cls.get("methods") or [])]
+    for item in items:
+        if isinstance(item, dict) and not item.get("id"):
+            item["id"] = str(uuid.uuid4())
 
 
 def _record_created_model_in_snapshot(
@@ -252,7 +410,10 @@ def _record_created_model_in_snapshot(
         if not elements:
             # The create genuinely produced nothing — leave the guard to fire.
             return False
-        bridged_model = {"elements": elements}
+        bridged_model = {
+            "elements": elements,
+            "relationships": _relationships_from_spec(result_payload.get("systemSpec"), elements),
+        }
 
     if not is_diagram_nontrivial(bridged_model, diagram_type):
         # Do not let a generic placeholder satisfy a typed prerequisite (for
@@ -293,6 +454,20 @@ def _classifier_asked_for_new_tab(
     return (len(tabs) if tabs else 1) < MAX_TABS
 
 
+def existing_model_actions(can_add_tab: bool) -> list:
+    """The buttons of the replace / keep question."""
+    actions = [
+        {"label": "Replace existing", "prompt": "replace"},
+        {"label": "Keep and add alongside", "prompt": "keep"},
+    ]
+    if can_add_tab:
+        # "new diagram tab" disambiguates from a browser tab. The prompt stays
+        # "new tab" so the existing NEW_TAB_KEYWORDS / classifier routing is
+        # unchanged — only the user-visible label is clearer.
+        actions.append({"label": "Create in a new diagram tab", "prompt": "new tab"})
+    return actions
+
+
 def _build_existing_model_confirmation(
     session: Session,
     request: AssistantRequest,
@@ -311,16 +486,7 @@ def _build_existing_model_confirmation(
     max_tabs = MAX_TABS
     can_add_tab = tab_count < max_tabs
 
-    # Build confirmation actions
-    confirmation_actions = [
-        {"label": "Replace existing", "prompt": "replace"},
-        {"label": "Keep and add alongside", "prompt": "keep"},
-    ]
-    if can_add_tab:
-        # "new diagram tab" disambiguates from a browser tab. The prompt stays
-        # "new tab" so the existing NEW_TAB_KEYWORDS / classifier routing is
-        # unchanged — only the user-visible label is clearer.
-        confirmation_actions.append({"label": "Create in a new diagram tab", "prompt": "new tab"})
+    confirmation_actions = existing_model_actions(can_add_tab)
 
     # Store pending state
     pending_data['can_add_tab'] = can_add_tab
@@ -356,7 +522,7 @@ def _build_existing_model_confirmation(
 # ------------------------------------------------------------------
 
 # Target fields that scope a remove_element to a CHILD of a top-level
-# element (an attribute, method, relationship, or transition endpoint)
+# element (an attribute, method, relationship, OCL constraint, or transition endpoint)
 # rather than to the top-level element itself. Deleting ONE class together
 # with its relationships requires several remove_element entries -- one per
 # relationship, per class_diagram_handler's REMOVE_ELEMENT_RULE -- so these
@@ -365,6 +531,7 @@ def _build_existing_model_confirmation(
 _CHILD_SCOPE_TARGET_KEYS = (
     "attributeName", "attributeId",
     "methodName", "methodId",
+    "constraintName",
     "relationshipName", "relationshipId",
     "sourceClass", "targetClass",
     "sourceStateName", "targetStateName",
@@ -505,13 +672,7 @@ def _build_destructive_modify_confirmation(
         "confirm before applying such a large change. **Confirm** to go "
         "ahead, or **cancel** to keep your model as is."
     )
-    reply_payload(session, assistant_message(
-        message,
-        suggestedActions=[
-            {"label": "Confirm — apply the change", "prompt": "confirm"},
-            {"label": "Cancel — keep my model", "prompt": "cancel"},
-        ],
-    ))
+    reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
 
 # ------------------------------------------------------------------
@@ -558,10 +719,16 @@ def execute_model_operation(
     """Execute a single model operation (create, modify, etc.).
 
     Returns the target diagram type on success, ``None`` if a confirmation
-    prompt was stored (existing-model guard or GUI-choice prompt) or on failure,
-    and :class:`Deferred` when that prompt must wait for another dialog of the
-    same parallel plan.
+    prompt was stored (existing-model guard or GUI-choice prompt),
+    :data:`FAILED` when the step built nothing, and :class:`Deferred` when that
+    prompt must wait for another dialog of the same parallel plan.
     """
+    queued_reoffer = operation.get(_QUEUED_GUI_REOFFER)
+    if isinstance(queued_reoffer, dict):
+        if not pending_dialogs.may_open(PENDING_GUI_CHOICE):
+            return Deferred(operation)
+        reoffer_gui_choice(session, queued_reoffer)
+        return None
     queued_destructive = operation.get(_QUEUED_DESTRUCTIVE)
     if isinstance(queued_destructive, dict):
         if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
@@ -571,9 +738,7 @@ def execute_model_operation(
 
     target_diagram_type = operation.get("diagramType")
     if not isinstance(target_diagram_type, str) or not target_diagram_type:
-        target_diagram_type = determine_target_diagram_type(
-            request, last_intent=session.get(LAST_MATCHED_INTENT),
-        )
+        target_diagram_type = default_diagram_type(request, operation.get("mode") or default_mode)
 
     operation_mode = operation.get("mode")
     if not isinstance(operation_mode, str) or not operation_mode:
@@ -583,6 +748,17 @@ def execute_model_operation(
     if not isinstance(operation_request, str) or not operation_request.strip():
         operation_request = request.message
     operation_request = operation_request.strip()
+
+    # A bare answer ("replace") is no description: building from it invents a
+    # model from the project name (prod, 2026-11-20).
+    if operation_mode == "complete_system" and is_bare_flow_answer(operation_request):
+        logger.info("[ModelOp] Bare answer %r as a system request — asking for the description", operation_request)
+        reply_message(
+            session,
+            "I don't have a description to build from. Please describe what you "
+            "want, or send your earlier request again.",
+        )
+        return FAILED
 
     # ── Modify-without-target guard ──────────────────────────────────────
     # A modify_model op on a flow-style diagram only makes sense when that
@@ -621,20 +797,23 @@ def execute_model_operation(
         f"request={operation_request[:120]!r}"
     )
 
-    spec_to_stash = original_request_to_stash(
+    # A queued operation carries the user's own words: when it resumes, the
+    # request holds the prompt of the step that asked first.
+    spec_to_stash = operation.get(_ORIGINAL_REQUEST_KEY) or original_request_to_stash(
         request, operation_mode, target_diagram_type,
     )
     resuming_spec = _skip_existing_check or _matches_regen_prompt(session, request)
+    if _skip_existing_check and operation.get(_ORIGINAL_REQUEST_KEY):
+        # A replace/keep answer resumes with the planner's step request; the
+        # user's own words come back on the operation the question stored.
+        remember_original_request(session, operation[_ORIGINAL_REQUEST_KEY], request_project_id(request))
     if resuming_spec and operation_mode == "complete_system" and target_diagram_type == "ClassDiagram":
         # Resume requests may contain only the planner summary or the mismatch
         # button's synthesized prompt. Reuse only a proven same-project source.
         spec_to_stash = original_request_for_project(session, request_project_id(request)) or operation_request
-        # The model is rebuilt from the pending spec: abandoning the run no longer reverts it.
-        pending_dialogs.clear(session, PENDING_SMART_GEN_PRIOR_ORIGINAL)
-    elif spec_to_stash and not resuming_spec:
-        # Confirmation resumes and mismatch buttons can carry synthesized
-        # sub-prompts. They must not overwrite the original create request.
-        remember_original_request(session, spec_to_stash, request_project_id(request))
+    # Confirmation resumes and mismatch buttons can carry synthesized
+    # sub-prompts. They must not overwrite the original create request.
+    remember_request = spec_to_stash if spec_to_stash and not resuming_spec else None
 
     # ── Existing-model guard for complete_system ─────────────────────────
     if (
@@ -669,9 +848,14 @@ def execute_model_operation(
                 from utilities.model_context import compact_model_summary
 
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
-                    return Deferred(operation)
+                    return Deferred(
+                        {**operation, _ORIGINAL_REQUEST_KEY: remember_request}
+                        if remember_request else operation
+                    )
                 summary = compact_model_summary(existing_model, target_diagram_type)
                 stored_operation = {**operation, 'mode': operation_mode}
+                if remember_request:
+                    stored_operation[_ORIGINAL_REQUEST_KEY] = remember_request
 
                 _build_existing_model_confirmation(
                     session=session,
@@ -691,9 +875,14 @@ def execute_model_operation(
                 )
                 return None
 
+    # Remembered only once the build goes ahead: a reply that only raised the
+    # replace/keep question again (a mistyped answer) must not replace it.
+    if remember_request:
+        remember_original_request(session, remember_request, request_project_id(request))
+
     # ── GUI generation-mode choice ───────────────────────────────────────
-    # Always asked. A keyword shortcut would read the planner's rewritten step
-    # request, so screens the planner invented would skip the user's choice.
+    # Asked unless this step's request listed the screens (the classifier read
+    # the user's message, not the planner's rewritten step request).
     _resolved_class_diagram = None
     if target_diagram_type == "GUINoCodeDiagram" and operation_mode in ("complete_system", None, ""):
         _resolved_class_diagram = resolve_class_diagram(request)
@@ -703,18 +892,41 @@ def execute_model_operation(
             and len(_resolved_class_diagram["elements"]) > 0
         )
 
+        # A typed answer ("Basic CRUD pages") wins over listed screens.
+        _typed_answer = gui_choice_from_label(getattr(request, "message", ""))
         # A mockup (operation["images"]) is reproduced by the AI design path;
         # Basic CRUD pages would ignore it, so there is nothing to choose.
         if _has_class_diagram and not _skip_gui_choice and not operation.get("images"):
-            if not pending_dialogs.may_open(PENDING_GUI_CHOICE):
-                return Deferred(operation)
-            pending_dialogs.put(session, PENDING_GUI_CHOICE, {
+            pending = {
                 'operation_request': operation_request,
                 'operation': operation,
                 'default_mode': default_mode,
                 'diagram_type': target_diagram_type,
                 '_replace_existing': _replace_existing,
-            })
+            }
+            if not _typed_answer and operation.get(SCREENS_LISTED_OP_KEY):
+                logger.info("[ModelOp] The request lists its screens; designing them without the CRUD/AI question")
+                built = execute_model_operation(
+                    session, request, operation, default_mode,
+                    _skip_existing_check=_skip_existing_check, _replace_existing=_replace_existing,
+                    _skip_gui_choice=True, _create_new_tab=_create_new_tab,
+                )
+                if not isinstance(built, str):
+                    # Failed: open the question for a retry or Basic CRUD pages.
+                    if not pending_dialogs.may_open(PENDING_GUI_CHOICE):
+                        return Deferred({**operation, _QUEUED_GUI_REOFFER: pending})
+                    reoffer_gui_choice(session, pending)
+                    return None
+                return built
+            if not pending_dialogs.may_open(PENDING_GUI_CHOICE):
+                return Deferred(operation)
+            if _typed_answer:
+                # A button label typed with no question open (the screens were
+                # built before): the app layer applies it, nothing is asked.
+                pending_dialogs.put(session, PENDING_GUI_CHOICE, {**pending, GUI_CHOICE_IN_REQUEST: True})
+                logger.info("[ModelOp] The request answers the screen question; not asking it")
+                return None
+            pending_dialogs.put(session, PENDING_GUI_CHOICE, pending)
             reply_payload(session, {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
@@ -724,13 +936,7 @@ def execute_model_operation(
                     "2️⃣ **Experimental AI design** — custom-designed screens "
                     "with navigation, styling and realistic content."
                 ),
-                # Neither option is pre-selected. Each button sends its own label,
-                # which confirmation.handle_pending_gui_choice routes by keyword
-                # ("basic"/"crud" vs "experimental"/"ai"/"design").
-                "suggestedActions": [
-                    {"label": "Basic CRUD pages", "prompt": "Basic CRUD pages"},
-                    {"label": "Experimental AI design", "prompt": "Experimental AI design"},
-                ],
+                "suggestedActions": gui_choice_actions(),
             })
             logger.info("[ModelOp] Asked user to choose GUI generation mode")
             return None
@@ -742,7 +948,7 @@ def execute_model_operation(
             session,
             f"{target_diagram_type} is not supported by the modeling handler yet.",
         )
-        return None
+        return FAILED
 
     # Send progress feedback
     diagram_info = get_diagram_type_info(target_diagram_type)
@@ -806,7 +1012,7 @@ def execute_model_operation(
         f"{conversation_context}"
         f"{spec_block}"
         f"{operation_request}\n\n"
-        f"{build_workspace_context_block(request, target_diagram_type)}"
+        f"{build_workspace_context_block(request, target_diagram_type, operation_mode == 'modify_model')}"
     )
 
     # ── Resolve class metadata for GUI diagram ──
@@ -855,6 +1061,12 @@ def execute_model_operation(
         {"images": operation["images"]}
         if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
     )
+    # The requirements a class diagram realizes are extracted only for a project
+    # that records them in its trace: otherwise the extraction is an LLM call for nothing.
+    class_kwargs: Dict[str, Any] = (
+        {"record_requirements": request.context.traceability_enabled}
+        if target_diagram_type == "ClassDiagram" else {}
+    )
     # The editor's validation repair: a failure reply must not ask its author,
     # the editor, to rephrase. The editor lists the open issues.
     auto_fix = operation_mode == "modify_model" and auto_fix_verdict(request.message or "") is not None
@@ -867,6 +1079,7 @@ def execute_model_operation(
             extra_kwargs: Dict[str, Any] = {
                 "class_metadata": gui_class_metadata,
                 "raw_request": operation_request,
+                "conversation_context": conversation_context,
                 **bpmn_kwargs,
             }
             if target_diagram_type == "ObjectDiagram":
@@ -891,7 +1104,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 else:
                     logger.warning(
                         "[ModelOp] ObjectDiagram modify reference is missing or empty; output may drift."
@@ -919,7 +1132,7 @@ def execute_model_operation(
                         "Please create a **Class Diagram** first — Object Diagrams "
                         "need class definitions to instantiate from.",
                     )
-                    return None
+                    return FAILED
                 result = handler.generate_complete_system(
                     modeling_prompt,
                     reference_diagram=reference_diagram,
@@ -934,6 +1147,7 @@ def execute_model_operation(
                     raw_request=spec_to_stash or operation_request,
                     **bpmn_kwargs,
                     **mockup_kwargs,
+                    **class_kwargs,
                 )
     except Exception as exc:
         logger.error(f"❌ [ModelOp] Handler exception: {exc}", exc_info=True)
@@ -942,7 +1156,9 @@ def execute_model_operation(
         # own key, prompt them to add one (BYOK); when the user's OWN key
         # fails, tell them to check it. errorCode (rate_limit / auth_error) is
         # carried so the frontend can offer "Add your API key".
-        from common.errors import classify_error, ErrorCode
+        from common.errors import (
+            classify_error, ErrorCode, ran_on_server_key, SERVER_IMAGE_FALLBACK_MESSAGE,
+        )
         try:
             _code = classify_error(exc)
         except Exception:
@@ -957,6 +1173,14 @@ def execute_model_operation(
         _key_reply = user_key_reply(exc)
         if _key_reply is not None:
             reply_payload(session, _key_reply)
+        elif _byok_active and ran_on_server_key(exc) and _code in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
+            # The user's key cannot read images, and the server key's fallback failed.
+            reply_payload(session, {
+                "action": Action.AGENT_ERROR,
+                "errorCode": ErrorCode.LLM_FAILURE.value,
+                "message": SERVER_IMAGE_FALLBACK_MESSAGE,
+                "retryable": True,
+            })
         elif _byok_active and _code in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
             # No SDK error to go by. Not retryable: the "Try again" chip would
             # send suggestedRecovery as the prompt.
@@ -1010,7 +1234,7 @@ def execute_model_operation(
                 f"Something went wrong while processing your {diagram_label} request. "
                 "Please try again or rephrase.",
             )
-        return None
+        return FAILED
     finally:
         _progress_stop.set()
         if progress_thread is not None:
@@ -1024,7 +1248,7 @@ def execute_model_operation(
 
     if not isinstance(result, dict):
         reply_message(session, f"I could not create a valid {target_diagram_type} response.")
-        return None
+        return FAILED
 
     if result.get("action") == Action.ASSISTANT_MESSAGE:
         # Only the "rephrase" failures; a refusal or a handler's own guidance
@@ -1033,7 +1257,7 @@ def execute_model_operation(
             reply_message(session, AUTO_FIX_UNFIXED)
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
-        return None
+        return FAILED
 
     # When a modify_model op was silently promoted to a full complete_system
     # build (no existing diagram to edit), tell the user the scope changed so
@@ -1056,20 +1280,21 @@ def execute_model_operation(
     if _create_new_tab:
         result["createNewTab"] = True
 
-    available_diagrams = _collect_available_diagrams(request)
+    available_diagrams = sorted(workspace_diagram_types(request))
     model_summary = _get_model_summary(result)
     suggestions = get_suggested_actions(
         diagram_type=target_diagram_type,
         operation_mode=operation_mode,
         available_diagrams=available_diagrams,
         model_summary=model_summary,
+        client_mode=request.client_mode,
     )
     if suggestions:
         result["suggestedActions"] = suggestions
 
-    # Closing line and quick actions. The assistant lives in the modeling
-    # editor, so a modeling reply offers modeling next steps only — never
-    # "continue with generating your application?" nor a "Generate ..." button
+    # Closing line and quick actions. A modeling reply never closes with
+    # "continue with generating your application?", and only the drawer's
+    # suggestions above offer a "Generate ..." button
     # (BESSER-PEARL/BESSER#747). The one exception is a request that itself
     # asked to generate ("design X and generate Y"): planning paused that
     # generation (PLAN_GENERATION_CONFIRM_FLAG) and this reply is where the
@@ -1077,8 +1302,9 @@ def execute_model_operation(
     # web_app is left to the GUI-choice flow's own prompt.
     if operation_mode in ("complete_system", "modify_model") and isinstance(result.get("message"), str):
         _paused_gen = _paused_generator(session, operation)
-        # The paused generator names the artifact and the button, not a guess from the wording.
-        _detected_gen = _paused_gen or detect_generator_type(request.message)
+        # The paused generator (web_app for a web-app plan) names the artifact
+        # and the button, never a guess from the wording.
+        _detected_gen = _paused_gen or ("web_app" if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE) else None)
         if _detected_gen != "web_app":
             if _paused_gen:
                 _artifact = _non_web_target_label(session, request) or get_artifact_label(_detected_gen)
@@ -1093,7 +1319,11 @@ def execute_model_operation(
                     _detected_gen, label=_non_web_target_label(session, request),
                 )
             elif operation_mode == "complete_system":
-                result["message"] += "\n\n" + REFINE_MODEL_PROMPT
+                if target_diagram_type != "GUINoCodeDiagram":
+                    result["message"] += "\n\n" + REFINE_MODEL_PROMPT
+                elif not pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
+                    # A web-app plan closes its screens with "Your screens are ready ...".
+                    result["message"] += "\n\n" + REFINE_SCREENS_PROMPT
 
     # ── Destructive modify-model guard ───────────────────────────────────
     # Block a modify_model plan whose net effect would delete most/all of
@@ -1121,6 +1351,13 @@ def execute_model_operation(
                 _build_destructive_modify_confirmation(session=session, **confirmation)
                 return None
 
+    if (
+        result.get("action") == Action.INJECT_COMPLETE_SYSTEM
+        and target_diagram_type == "ClassDiagram"
+        and not model_has_elements(target_model)
+    ):
+        _stamp_class_spec_ids(result.get("systemSpec"))
+
     logger.info(
         f"📤 [ModelOp] Sending result: action={result.get('action')}, "
         f"replaceExisting={result.get('replaceExisting', 'NOT SET')}, "
@@ -1138,8 +1375,6 @@ def execute_model_operation(
             getattr(request, "context", None), target_diagram_type, result,
         )
 
-    session.set(LAST_EXECUTED_DIAGRAM_TYPE, target_diagram_type)
-
     # ── Mismatch "Update model + generate" resume ────────────────────────
     # When this build is the model-rebuild half of the domain-mismatch
     # "Update model + generate" quick action, fire the stashed Spec-Driven
@@ -1148,18 +1383,11 @@ def execute_model_operation(
     # over-promises). Gated on the incoming message EQUALLING the exact rebuild
     # prompt stashed in MISMATCH_REGEN_PENDING, so a different create typed
     # after a mismatch never triggers this. Skipped on an explicit "keep".
-    _regen_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
-    _regen_msg = " ".join((getattr(request, "message", "") or "").strip().lower().split())
-    _regen_expect = (
-        " ".join(_regen_prompt.strip().lower().split())
-        if isinstance(_regen_prompt, str) else None
-    )
     if (
         operation_mode == "complete_system"
         and result.get("action") == Action.INJECT_COMPLETE_SYSTEM
         and _replace_existing is not False
-        and _regen_expect is not None
-        and _regen_msg == _regen_expect
+        and _matches_regen_prompt(session, request)
     ):
         pending_dialogs.clear(session, MISMATCH_REGEN_PENDING)  # consume once
         try:
@@ -1183,32 +1411,7 @@ def execute_model_operation(
         except Exception:
             logger.exception("[ModelOp] mismatch smart-gen resume failed")
 
-    action_label = result.get("action", "unknown")
-    record_session_action(
-        session,
-        f"{action_label} on {target_diagram_type} (mode={operation_mode}): "
-        f"{operation_request[:80]}",
-    )
-
     return target_diagram_type
-
-
-def _collect_available_diagrams(request: AssistantRequest) -> list:
-    """Collect diagram types that have at least one non-empty diagram."""
-    snapshot = request.context.project_snapshot
-    if not isinstance(snapshot, dict):
-        return []
-    diagrams = snapshot.get("diagrams")
-    if not isinstance(diagrams, dict):
-        return []
-    available = []
-    for dtype, value in diagrams.items():
-        if isinstance(value, list):
-            if any(isinstance(d, dict) and d.get("model") for d in value):
-                available.append(dtype)
-        elif isinstance(value, dict) and value.get("model"):
-            available.append(dtype)
-    return available
 
 
 def _get_model_summary(result: dict) -> dict:
@@ -1218,23 +1421,22 @@ def _get_model_summary(result: dict) -> dict:
     summary: Dict[str, Any] = {
         "action": result.get("action", "unknown"),
     }
-    elements = result.get("elements")
-    if isinstance(elements, dict):
+    # A class reply's systemSpec has classes + relationships, a state
+    # machine's has states + transitions.
+    spec = result.get("systemSpec")
+    if not isinstance(spec, dict):
+        return summary
+    for elements_key, name_key, links_key in (
+        ("classes", "className", "relationships"),
+        ("states", "stateName", "transitions"),
+    ):
+        elements = spec.get(elements_key)
+        if not isinstance(elements, list):
+            continue
+        names = [el.get(name_key) or el.get("name") for el in elements if isinstance(el, dict)]
         summary["element_count"] = len(elements)
-        names = [
-            el.get("name") or el.get("id", "")
-            for el in elements.values()
-            if isinstance(el, dict)
-        ]
-        summary["element_names"] = names[:20]
-    elif isinstance(elements, list):
-        summary["element_count"] = len(elements)
-
-    relationships = result.get("relationships")
-    if isinstance(relationships, (list, dict)):
-        summary["relationship_count"] = (
-            len(relationships) if isinstance(relationships, list)
-            else len(relationships.keys()) if isinstance(relationships, dict)
-            else 0
-        )
+        summary["element_names"] = [n for n in names if n][:20]
+        links = spec.get(links_key)
+        summary["relationship_count"] = len(links) if isinstance(links, list) else 0
+        break
     return summary

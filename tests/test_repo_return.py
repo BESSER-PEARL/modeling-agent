@@ -21,14 +21,13 @@ from common.session_keys import (
     UNIFIED_CLASSIFICATION,
 )
 from memory import get_memory, memory_session_key
-from memory.conversation_memory import remove_memory
 from protocol.actions import Action
 from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest, WorkspaceContext
 from routing import unified_classifier
 from routing.generation_signals import linked_repo_recap, remember_repo_recap, repo_holds_app
-from routing.unified_classifier import UnifiedClassification, _post_validate, get_or_classify
-from tests.conftest import FakeSession
+from routing.unified_classifier import UnifiedClassification, get_or_classify
+from tests.conftest import FakeSession, forget_memory
 
 RECAP = "**Recent work**\n- 2026-11-01: `add a search bar`"
 REPO = {"fullName": "ana/library", "hasCode": True, "recap": RECAP}
@@ -97,15 +96,21 @@ def test_no_repo_keeps_the_session_evidence():
     assert _looks_like_fix_request(_session(), "build the app", "p1") is False
 
 
+def _asks_about_last_run(session: FakeSession) -> FakeSession:
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", about_last_run=True, reason="r"))
+    return session
+
+
 def test_a_question_days_later_is_answered_from_the_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     result = handle_generation_request(session, _request(session, "what did we generate?"))
     assert result["action"] == "assistant_message"
     assert "add a search bar" in result["message"]
 
 
 def test_a_fresh_run_summary_wins_over_the_older_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     session.set(LAST_SMART_GEN_AT, time.time())
     session.set(LAST_SMART_GEN_PROJECT_ID, "p1")
     session.set(LAST_SMART_GEN_SUMMARY, "Finished a minute ago.")
@@ -114,7 +119,7 @@ def test_a_fresh_run_summary_wins_over_the_older_recap():
 
 
 def test_an_old_summary_gives_way_to_the_recap():
-    session = _session(REPO, "what did we generate?")
+    session = _asks_about_last_run(_session(REPO, "what did we generate?"))
     session.set(LAST_SMART_GEN_AT, time.time() - 3 * 24 * 60 * 60)
     session.set(LAST_SMART_GEN_SUMMARY, "Finished days ago.")
     result = handle_generation_request(session, _request(session, "what did we generate?"))
@@ -171,7 +176,7 @@ def test_memory_cleared_with_the_session_kept_gets_the_recap_again():
     chat = uuid.uuid4().hex
     session = _session(REPO, session_id=chat)
     remember_repo_recap(session)
-    remove_memory(chat)
+    forget_memory(chat)
     remember_repo_recap(session)
     assert _recorded(chat) == 1
 
@@ -192,7 +197,7 @@ def test_a_user_message_quoting_the_recap_does_not_count_as_the_record():
     session = _session(REPO, session_id=chat)
     remember_repo_recap(session)
     record = get_memory(chat).get_last_n(1)[0]["content"]
-    remove_memory(chat)
+    forget_memory(chat)
     get_memory(chat).add_user(record)
     remember_repo_recap(session)
     assert _recorded(chat) == 2
@@ -256,7 +261,7 @@ def _generation_turn(message: str, disposition, repo=REPO):
 
 
 def _confirm(session: FakeSession) -> dict:
-    _next_message(session, _session(REPO, "generate anyway with my current model"))
+    _next_message(session, _session(REPO, "continue with the generation"))
     session.delete(UNIFIED_CLASSIFICATION)
     return handle_generation_request(session, parse_assistant_request(session))
 
@@ -267,25 +272,6 @@ def test_a_change_with_a_question_shape_reaches_the_run_instead_of_the_recap():
     _, result = _generation_turn(message, "reuse_for_generation")
     assert "add a search bar" not in result["message"]
     assert "update your existing app" in result["message"]
-
-
-def test_a_page_change_on_a_repo_holding_the_app_stays_a_code_change():
-    # The GUI-diagram guard read this as a diagram edit, so no run ever started.
-    message = "show the login page we generated and add a logout button"
-    verdict = lambda: UnifiedClassification(
-        intent="generation_intent", generation_route="smart", refined_instructions=message, reason="test",
-    )
-    assert _post_validate(verdict(), message, linked_repo_has_app=True).intent == "generation_intent"
-    assert _post_validate(verdict(), message).intent == "modify_model_intent"
-
-
-def test_a_page_change_with_only_a_model_in_the_repo_edits_the_diagram():
-    session = _session({**REPO, "hasCode": False}, "add a Reports page")
-    decision = UnifiedClassification(
-        intent="generation_intent", generation_route="smart", refined_instructions="add a Reports page", reason="test",
-    )
-    verdict = get_or_classify(session, parse_assistant_request(session), _Provider(decision))
-    assert verdict.intent == "modify_model_intent"
 
 
 def test_discarding_the_app_says_which_repo_is_replaced_and_rebuilds():

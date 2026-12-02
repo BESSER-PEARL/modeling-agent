@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional, Union
+import re
+from typing import Any, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class GUISampleDataPoint(BaseModel):
@@ -57,6 +58,45 @@ class GUITableRow(BaseModel):
     )
 
 
+# A filter written as one line of text: ``status == active``.
+_FILTER_TEXT_RE = re.compile(r"^\s*([\w.]+)\s*(==|=|!=|<>|>=|<=|>|<)\s*(.+?)\s*$")
+
+
+# Concrete-typed for OpenAI strict structured output (see ``GUISampleDataPoint``)
+# and loose about spelling: the handler decides whether a condition can be
+# used, so one it cannot read costs its own card, never the whole design.
+class GUIBindFilter(BaseModel):
+    """One condition on an attribute of the bound class."""
+    field: str = Field(
+        default="",
+        description="Attribute of className the condition tests.",
+    )
+    operator: str = Field(
+        default="==",
+        description=(
+            "Comparison: ==, !=, >, >=, < or <=. Enumeration, boolean and text "
+            "attributes take only == and !=; numbers and dates take all six."
+        ),
+    )
+    value: Optional[Union[str, int, float, bool]] = Field(
+        default=None,
+        description=(
+            "Fixed value to compare with: an enumeration literal of the "
+            "attribute, true / false, a number, or an ISO date (2026-01-31)."
+        ),
+    )
+
+    @field_validator("field", "operator", mode="before")
+    @classmethod
+    def _as_text(cls, value: Any) -> str:
+        return "" if value is None else str(value)
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _as_scalar(cls, value: Any) -> Any:
+        return value if value is None or isinstance(value, (str, int, float, bool)) else str(value)
+
+
 class GUIBindSpec(BaseModel):
     """Data-binding spec for a DATA section (Phase 3).
 
@@ -106,6 +146,33 @@ class GUIBindSpec(BaseModel):
             "on a chart only to plot valueField of each record."
         ),
     )
+    filter: Optional[GUIBindFilter] = Field(
+        default=None,
+        description=(
+            "metric_card only: count or aggregate only the records that match "
+            "this condition ('Active loans' = count with status == active). "
+            "Omit for a figure over all records."
+        ),
+    )
+    editable: Optional[bool] = Field(
+        default=None,
+        description=(
+            "table / dashboard only: true when users add, edit and delete records "
+            "of className in this table; false when it only shows them."
+        ),
+    )
+    @field_validator("filter", mode="before")
+    @classmethod
+    def _filter_as_condition(cls, value: Any) -> Any:
+        """Read a filter written as text; keep any other shape as a condition
+        the handler will find unusable."""
+        if value is None or isinstance(value, (dict, GUIBindFilter)):
+            return value
+        match = _FILTER_TEXT_RE.match(value) if isinstance(value, str) else None
+        if match:
+            return {"field": match.group(1), "operator": match.group(2), "value": match.group(3)}
+        return {"value": str(value)}
+
     columns: List[str] = Field(
         default_factory=list,
         description="Column / field names for table and form widgets.",
@@ -201,47 +268,6 @@ class GUISectionSpec(BaseModel):
     right: Optional["GUISectionSpec"] = Field(
         default=None,
         description="Nested section rendered in the RIGHT column of a 'two_column' layout.",
-    )
-
-
-class SingleGUIElementSpec(BaseModel):
-    """Schema for a single GUI element (page with one section)."""
-    pageName: str = Field(
-        min_length=1,
-        description="Name of the page this element belongs to",
-    )
-    section: GUISectionSpec = Field(
-        description="The GUI section to add to the page",
-    )
-
-
-class GUIPageSpec(BaseModel):
-    pageName: str = Field(
-        min_length=1,
-        description="Unique display name for this page",
-    )
-    sections: List[GUISectionSpec] = Field(
-        default_factory=list,
-        description="Ordered list of sections that make up this page",
-    )
-
-
-class SystemGUISpec(BaseModel):
-    """Schema for a complete GUI system with multiple pages."""
-    systemName: str = Field(
-        default="",
-        description="Name of the GUI application or system",
-    )
-    domain: Optional[str] = Field(
-        default=None,
-        description=(
-            "Design domain driving the visual theme: one of government, finance, "
-            "health, startup, default."
-        ),
-    )
-    pages: List[GUIPageSpec] = Field(
-        min_length=1,
-        description="List of pages in the GUI system (at least one required)",
     )
 
 
@@ -368,6 +394,7 @@ class GUIModificationSpec(BaseModel):
         "recolor_section",
         "recolor_page",
         "reorder_section",
+        "copy_section",
     ] = Field(
         default="append_section",
         description=(
@@ -377,7 +404,9 @@ class GUIModificationSpec(BaseModel):
             "up/down, append_section/remove_section to add or delete a section, "
             "edit_section to REWRITE an existing section's content in place "
             "(target via sectionTitle, replacement in 'section'), "
-            "add_page/remove_page to add or delete a page."
+            "add_page/remove_page to add or delete a page, copy_section to "
+            "copy an EXISTING section, navigation bar or footer from pageName "
+            "to other pages (target via sectionTitle and targetPages)."
         ),
     )
     pageName: str = Field(
@@ -394,8 +423,16 @@ class GUIModificationSpec(BaseModel):
         description=(
             "Current title/heading or type of the target section to find "
             "(used with rename_section, recolor_section, remove_section, "
-            "reorder_section). May be a heading like 'Recent edits' or a type "
-            "like 'hero'/'table'."
+            "reorder_section, copy_section). May be a heading like 'Recent "
+            "edits' or a type like 'hero'/'table'; 'nav' is the page's "
+            "navigation bar / menu and 'footer' its footer."
+        ),
+    )
+    targetPages: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Pages to copy the section to (used with 'copy_section'). "
+            "Omit it to copy to every other page."
         ),
     )
     newSectionTitle: Optional[str] = Field(

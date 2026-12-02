@@ -24,7 +24,7 @@ Scope
 ``llm.provider.LLMProvider`` asks :func:`get_active_client` on every call,
 so these run on the user's key when one is active: free text and JSON mode,
 structured output (``.parse()`` on the user's OpenAI client, JSON mode for the
-other providers) and streaming (one chunk). A call with images (file
+other providers) and streaming (one chunk on Anthropic). A call with images (file
 conversion, a GUI mockup) uses the user's key only when the provider can read
 images (the ``vision`` entry of the tier table, ``BYOKClient.vision_model``);
 otherwise it runs on the server key.
@@ -49,7 +49,7 @@ from common.agent_config import (
     LLM_MAX_TOKENS_LARGE,
     LLM_TEMPERATURE,
 )
-from common.errors import is_key_rejection, non_recoverable_cause
+from common.errors import OutputTruncated, is_key_rejection, non_recoverable_cause, ran_on_server_key
 from common.settings import AgentSettings
 from llm.model_config import (
     MODEL_CLASSIFIER,
@@ -71,6 +71,8 @@ from utilities.image_inputs import anthropic_content, openai_content
 logger = logging.getLogger(__name__)
 
 SUPPORTED_PROVIDERS = ("openai", "anthropic", "mistral", "nebius")
+# How a provider is named to the user.
+PROVIDER_NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "mistral": "Mistral", "nebius": "Nebius"}
 
 # Mistral speaks the OpenAI Chat Completions protocol at this endpoint.
 MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
@@ -81,6 +83,8 @@ NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1/"
 # which would let a hung BYOK call stall a whole turn. 120 s was too short
 # for a long-spec reasoning pass on slower providers.
 _SDK_TIMEOUT_SECONDS = 300.0
+# The SDK retries a read timeout too: its default of 2 made a hung call wait 15 minutes.
+_SDK_MAX_RETRIES = 1
 
 
 class BYOKError(RuntimeError):
@@ -283,8 +287,9 @@ def _account_exhausted(error: BaseException) -> bool:
 
 def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
     """How *error* says the provider refused this request's BYOK key, else None.
-    With no key active the credentials and limits are the server's own."""
-    if not is_active():
+    With no key active, or for a call the server key made in its place, the
+    credentials and limits are the server's own."""
+    if not is_active() or ran_on_server_key(error):
         return None
     if is_key_rejection(error):
         return KeyFault.REJECTED
@@ -328,7 +333,10 @@ class BYOKClient:
                 raise BYOKError(
                     "The 'openai' SDK is required for OpenAI/Mistral BYOK."
                 ) from exc
-            client_kwargs = {"api_key": api_key, "timeout": _SDK_TIMEOUT_SECONDS}
+            client_kwargs = {
+                "api_key": api_key, "timeout": _SDK_TIMEOUT_SECONDS,
+                "max_retries": _SDK_MAX_RETRIES,
+            }
             if base_url:
                 # A catalog gateway (e.g. PIA) or the 'local' provider: a
                 # custom OpenAI-compatible endpoint.
@@ -347,7 +355,9 @@ class BYOKClient:
                     "unavailable. Install it with `pip install anthropic`, or use "
                     "an OpenAI or Mistral key instead."
                 ) from exc
-            self._client = anthropic.Anthropic(api_key=api_key, timeout=_SDK_TIMEOUT_SECONDS)
+            self._client = anthropic.Anthropic(
+                api_key=api_key, timeout=_SDK_TIMEOUT_SECONDS, max_retries=_SDK_MAX_RETRIES,
+            )
 
     @property
     def openai_client(self):
@@ -436,19 +446,39 @@ class BYOKClient:
             prompt, target, json_mode, temp, reasoning_effort, cap, images, timeout,
         )
 
+    def stream(
+        self, prompt: str, *, model: Optional[str], temperature: float, max_tokens: int,
+    ):
+        """Open a streamed completion on an OpenAI-compatible provider, as
+        ``(events, model called)``. ``None`` on Anthropic, whose stream has
+        another shape, or when the endpoint refuses the streaming options."""
+        if self.provider == "anthropic":
+            return None
+        import openai
+
+        target = resolve_model(self.provider, model, self._user_model)
+        kwargs = self._openai_kwargs(prompt, target, False, temperature, None, max_tokens)
+        kwargs.update(stream=True, stream_options={"include_usage": True})
+        try:
+            return self._client.chat.completions.create(**kwargs), target
+        except (openai.BadRequestError, openai.UnprocessableEntityError) as exc:
+            logger.warning("BYOK %s: streaming refused, answering in one chunk: %s", self.provider, exc)
+            return None
+
     # -- provider implementations ------------------------------------------
 
-    def _openai_call(
+    def _openai_kwargs(
         self,
         prompt: str,
         model: str,
         json_mode: bool,
         temperature: float,
         reasoning_effort: Optional[str],
-        max_tokens: int = LLM_MAX_TOKENS_LARGE,
+        max_tokens: int,
         images: Sequence[str] = (),
         timeout: Optional[float] = None,
-    ) -> str:
+    ) -> dict:
+        """``chat.completions.create`` arguments with this provider's parameter rules."""
         kwargs = {
             "model": model,
             "messages": [{"role": "user", "content": openai_content(prompt, images)}],
@@ -470,12 +500,30 @@ class BYOKClient:
             effort = reasoning_effort_for(model) and (reasoning_effort or reasoning_effort_for(model))
             if effort:
                 kwargs["reasoning_effort"] = effort
+        return kwargs
+
+    def _openai_call(
+        self,
+        prompt: str,
+        model: str,
+        json_mode: bool,
+        temperature: float,
+        reasoning_effort: Optional[str],
+        max_tokens: int = LLM_MAX_TOKENS_LARGE,
+        images: Sequence[str] = (),
+        timeout: Optional[float] = None,
+    ) -> str:
+        kwargs = self._openai_kwargs(
+            prompt, model, json_mode, temperature, reasoning_effort, max_tokens, images, timeout,
+        )
         completion = self._client.chat.completions.create(**kwargs)
         self._track_openai(getattr(completion, "usage", None), model)
         if not completion.choices:
             return ""
         from common.errors import raise_if_openai_refusal
         raise_if_openai_refusal(completion.choices[0])
+        if json_mode and getattr(completion.choices[0], "finish_reason", None) == "length":
+            raise OutputTruncated(f"JSON reply truncated at max_tokens={max_tokens} ({model})")
         return completion.choices[0].message.content or ""
 
     def _anthropic_call(
@@ -515,6 +563,8 @@ class BYOKClient:
         self._track_anthropic(getattr(message, "usage", None), model)
         from common.errors import raise_if_anthropic_refusal
         raise_if_anthropic_refusal(message)
+        if json_mode and getattr(message, "stop_reason", None) == "max_tokens":
+            raise OutputTruncated(f"JSON reply truncated at max_tokens={max_tokens} ({model})")
         text = "".join(
             getattr(block, "text", "")
             for block in getattr(message, "content", []) or []
