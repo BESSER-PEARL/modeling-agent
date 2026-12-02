@@ -666,9 +666,10 @@ def _section_model(html, extra=(), theme="default"):
             "styles": copy.deepcopy(stylesheet_rules(theme))}
 
 
-def _recolored_section(handler, model, color="#0b1f3a"):
-    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "Probe", "color": color}
-    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+def _recolored_section(handler, model, color="#0b1f3a", query="Probe"):
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": query, "color": color}
+    applied, message = handler._apply_modification_spec(model, spec, ["Home"], None)
+    assert "Changed" in message
     return applied, _ensure_page_wrapper(applied["pages"][0])["components"][0]
 
 
@@ -715,6 +716,21 @@ def test_dark_recolor_reaches_a_button_the_ai_stylesheet_makes_transparent(handl
     _, section = _recolored_section(handler, model)
     node = next(n for n in _walk(section) if n.get("tagName") == "button")
     assert node["style"]["color"] == "#ffffff"
+
+
+@pytest.mark.parametrize("html, color, query", [
+    ("<footer class='ds-footer'><p>&copy; 2026 Acme</p><a href='/privacy'>Privacy</a></footer>", "#ffffff", "footer"),
+    ("<section class='ds-section'><h2 class='ds-heading'>Probe</h2><a href='/x'>Read <b>more</b></a></section>",
+     "#0b1f3a", "Probe"),
+])
+def test_recolor_leaves_a_link_without_a_colour_alone(handler, html, color, query):
+    """A link no rule colours shows the browser's link blue, not the section's
+    text colour: the footer's 'Privacy' was turned near-black on white."""
+    _, section = _recolored_section(handler, _section_model(html), color, query)
+    assert section["components"][0]["style"]["color"] in ("#ffffff", "#0f172a")  # the text beside it changes
+    link = next(n for n in _walk(section) if n.get("tagName") == "a")
+    for node in _walk(link):
+        assert "color" not in (node.get("style") or {})
 
 
 @pytest.mark.parametrize("theme, color, text", [("health", "#0b1f3a", "#ffffff"), ("startup", "#fef3c7", "#0f172a")])

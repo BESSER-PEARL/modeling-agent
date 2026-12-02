@@ -3746,7 +3746,7 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
     # A rule inside the section (.ds-hero .ds-heading) outranks a class rule.
     nested = [(i, chain, r) for i, r in enumerate(rules) for chain in _selector_chains(r) if len(chain) > 1]
 
-    def visit(node: Any, top: bool, inherited: str, ancestors: List[_Simple]) -> None:
+    def visit(node: Any, top: bool, inherited: Optional[str], ancestors: List[_Simple]) -> None:
         if not isinstance(node, dict):
             return
         style = node.get("style") if isinstance(node.get("style"), dict) else None
@@ -3762,7 +3762,11 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
         if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s], cleared):
             return
         class_color = next((s["color"] for s in class_styles if s.get("color")), None)
-        color = (style or {}).get("color") or (rule and rule["style"].get("color")) or class_color or inherited
+        color = (style or {}).get("color") or (rule and rule["style"].get("color")) or class_color
+        if not color and (node.get("tagName") == "a" or node.get("type") == "link"):
+            # It shows the browser's link blue, not *inherited*: leave it and what inherits it.
+            inherited = None
+        color = color or inherited
         # Only an element holding text changes: one around a card would pass the
         # new colour on to the card's text. Its children inherit what it shows.
         if _has_own_text(node):
