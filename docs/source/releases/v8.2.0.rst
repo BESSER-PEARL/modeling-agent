@@ -87,7 +87,7 @@ Features
   catalog's rate for the route, else the vendor list price). When more than
   one model served the turn, ``models`` gives each model's own totals.
   ``costUsd`` is left out when any call of the turn ran on a model with no
-  price, so a cost is never understated
+  price, so a partial sum is never reported as the turn's total
   (`#110 <https://github.com/BESSER-PEARL/modeling-agent/pull/110>`_).
 
 Changes
@@ -140,8 +140,8 @@ Changes
 * **GUI edits start from what the section shows.** A GUI edit now sends the
   model the current markup of the app's sections with the request (at most
   40,000 characters; a menu or footer repeated unchanged on several pages is
-  sent once), and a section edit starts from that markup and changes only
-  what was asked. Live tables, charts and wired buttons appear as markers: a
+  sent once), and the model is asked to start a section edit from that
+  markup and change only what was asked. Live tables, charts and wired buttons appear as markers: a
   marker kept in the rewrite puts the same element back, one left out removes
   it. Before, the model rewrote a section it had not seen, so rewording a line
   could lose the table or buttons next to it
