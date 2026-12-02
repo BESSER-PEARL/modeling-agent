@@ -2719,7 +2719,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """Lowercased name pairs of the elements each relationship connects, in
         either order as the editor matches them, or ``None`` when the model has
         no relationship map. A class renamed by a ``modify_class`` in *mods* is
-        also found by its new name."""
+        also found by its new name, and a link an ``add_relationship`` in *mods*
+        creates is included."""
         if not isinstance(current_model, dict):
             return None
         elements, relationships = current_model.get("elements"), current_model.get("relationships")
@@ -2746,6 +2747,13 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 continue
             links.add(frozenset((src, tgt)))
             links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
+        # The editor applies ops in order: a link an add_relationship in the batch creates is found too.
+        for m in mods or []:
+            target = m.get("target") if isinstance(m, dict) and m.get("action") == "add_relationship" else None
+            src, tgt = (target.get("sourceClass"), target.get("targetClass")) if isinstance(target, dict) else (None, None)
+            if isinstance(src, str) and isinstance(tgt, str):
+                src, tgt = src.strip().lower(), tgt.strip().lower()
+                links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
         return frozenset(links)
 
     def _describe_modification(

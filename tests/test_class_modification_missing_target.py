@@ -460,3 +460,24 @@ class TestConnectionTargets:
         ], self._model())
 
         assert _remaining_actions(result) == ["modify_class", "remove_element"]
+
+    def test_a_connection_added_earlier_in_the_batch_is_found(self, handler):
+        result = _modify(handler, [
+            {"action": "add_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"relationshipType": "Association"}},
+            {"action": "modify_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], self._model())
+
+        assert _remaining_actions(result) == ["add_relationship", "modify_relationship"]
+
+    def test_the_link_a_merge_redirects_is_found(self, handler):
+        model = self._model()
+        model["elements"]["c-label"] = {"id": "c-label", "name": "Label", "type": "Class", "owner": None}
+        result = _modify(handler, [
+            {"action": "merge_classes", "target": {"className": "Tag"}, "changes": {"name": "Label"}},
+            {"action": "modify_relationship", "target": {"sourceClass": "Task", "targetClass": "Label"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], model)
+
+        assert "modify_relationship" in _remaining_actions(result)
