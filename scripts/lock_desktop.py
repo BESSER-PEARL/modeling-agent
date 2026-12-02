@@ -9,7 +9,9 @@ installing its dependencies with ``pip install --require-hashes --no-deps -r
   of besser-agentic-framework is dropped; the desktop launcher replaces BAF's
   Keras intent classifier with a lexical one);
 * ``requirements-desktop-tensorflow.lock`` (``--tensorflow``): with it, for
-  ``bundle-python.mjs --with-tensorflow``.
+  ``bundle-python.mjs --with-tensorflow``. Since develop dropped the extra from
+  ``requirements.txt`` (the agent trains no BAF classifier), it holds the same
+  pins as the plain lock; it is kept so that flag still finds a lock.
 
 Both are ``uv pip compile --universal --generate-hashes`` for Python 3.11, so
 one file covers Linux x64, macOS arm64/x64 and Windows x64 (environment
