@@ -71,10 +71,10 @@ def _types(kind):
 
 
 def test_schema_is_the_vendored_one():
-    assert SCHEMA["diagramSchemaVersion"] == "1.2.0"
+    assert SCHEMA["diagramSchemaVersion"] == "1.3.0"
     assert SCHEMA["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
-    assert "fecf7e18" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
+    assert "85e4a586" in (ROOT / "schemas" / "diagram-v4.schema.SOURCE.txt").read_text(encoding="utf-8")
 
 
 def test_the_fixtures_cover_the_agents_v4_diagram_types():
@@ -129,4 +129,16 @@ def test_an_options_reply_label_is_a_schema_field():
     errors = sorted(VALIDATOR.iter_errors(model), key=lambda e: list(e.absolute_path))
     assert not errors, errors[0].message
     row["ws_options_label"] = 3
+    assert not VALIDATOR.is_valid(model)
+
+
+def test_a_collaboration_direction_is_a_schema_field():
+    """1.3.0: a ComponentDependency carries collaborationDirection (develop's component profile writes it);
+    the v4 team model test_v4_develop_refresh converts validates, and null is refused."""
+    from tests import test_v4_develop_refresh
+
+    model = test_v4_develop_refresh._team_v4()
+    errors = sorted(VALIDATOR.iter_errors(model), key=lambda e: list(e.absolute_path))
+    assert not errors, errors[0].message
+    model["edges"][0]["data"]["collaborationDirection"] = None
     assert not VALIDATOR.is_valid(model)
