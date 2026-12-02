@@ -2366,12 +2366,15 @@ def _normalize_html_section(
     nodes: List[Dict[str, Any]],
     title: str = "Section",
     class_hint: str = "ds-section",
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Collapse a converted-HTML node list into ONE stable section node.
 
     Guarantees exactly one top-level node with a class + a leading heading so
     downstream edit-ops (which treat one section == one node) keep matching.
     Returns ``None`` when there is nothing renderable (caller then falls back).
+    *kept* is set when edit_section rebuilds a section from its own source:
+    that markup is taken as written, with no heading or class added.
     """
     real = [n for n in nodes if isinstance(n, dict)]
     if not real:
@@ -2382,6 +2385,8 @@ def _normalize_html_section(
         section = real[0]
     else:
         section = {"tagName": "section", "attributes": {"class": class_hint}, "components": real}
+    if kept is not None:
+        return section
     _ensure_section_class(section, class_hint)
     # Only inject a heading when we have a REAL title. Prepending a generic
     # "Section" (the old fallback) leaked ugly placeholder headings onto every
@@ -2578,7 +2583,7 @@ def _build_bound_section(
             nodes = list(nodes) + [
                 {"tagName": "div", "attributes": {"class": "ds-card"}, "components": [widget_node]}
             ]
-        section = _normalize_html_section(nodes, title=title)
+        section = _normalize_html_section(nodes, title=title, kept=kept)
         if section is not None:
             return section
 
@@ -2671,7 +2676,7 @@ def _build_section_component(
         try:
             nodes, _ = splice_widget(restore_kept(html_to_components(html), kept or []))
             section = _normalize_html_section(
-                nodes, title=_clean_text(section_spec.get("title"), fallback="Section")
+                nodes, title=_clean_text(section_spec.get("title"), fallback="Section"), kept=kept,
             )
             if section is not None:
                 return section

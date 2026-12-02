@@ -185,3 +185,35 @@ def test_recolor_wins_over_a_background_in_the_id_rule(handler, model):
     rule = next(r for r in model["styles"] if r.get("selectors") == [f"#{nav['attributes']['id']}"])
     assert "background" not in rule["style"] and "background-image" not in rule["style"]
     assert nav["style"]["background-color"] == "#1abc9c"
+
+
+@pytest.mark.parametrize("query, title, html, tag", [
+    ("Manage Booking data", "Manage Booking data", "<p id='iavc1'>Manage your bookings here.</p>", "p"),
+    ("Manage Booking data", "Manage Booking data", "<p>Manage your bookings here.</p>", "p"),
+    ("Booking", "Bookings", "<h1>Bookings</h1>", "h1"),
+])
+def test_an_edited_part_stays_as_written(handler, model, query, title, html, tag):
+    """edit_section on one part of a CRUD page, with the title the schema asks
+    for: the p came back with an <h2> inside it, and a part without its id got
+    class ds-section and the section padding."""
+    model, message = _apply(
+        handler, model, operation="edit_section", pageName="Booking", sectionTitle=query,
+        section={"title": title, "html": html},
+    )
+    assert "Updated" in message
+    part = next(c for c in _shell(model, "Booking")["components"][1]["components"] if c.get("tagName") == tag)
+    assert not any(n.get("tagName") == "h2" for n in _nodes(part))
+    assert "ds-section" not in str((part.get("attributes") or {}).get("class"))
+
+
+def test_an_edited_table_part_stays_a_bare_table(handler, model):
+    """The table of a CRUD page is a part of its own: rebuilt from its keep
+    marker, it comes back as it was, not wrapped in a section."""
+    table = copy.deepcopy(next(
+        c for c in _shell(model, "Booking")["components"][1]["components"] if c.get("type") == "table"
+    ))
+    model, _ = _apply(
+        handler, model, operation="edit_section", pageName="Booking", sectionTitle="Booking List",
+        section={"title": "Booking List", "html": '<!--WIDGET:keep-0 table "Booking List"-->'},
+    )
+    assert table in _shell(model, "Booking")["components"][1]["components"]
