@@ -31,9 +31,10 @@ Application (``src/app/``)
 ``src/app/state_bodies.py``
   All state body functions and transition wiring:
 
-  - ``register_all(*, agent, states, intents)`` — Wires state bodies and
+  - ``register_all(*, agent, states)`` — Wires state bodies and
     transitions (keyword-only)
   - ``add_unified_transitions(state, intents_map, fallback_state, generation_state)``
+    — ``intents_map`` maps an intent name to its state
   - ``route_to_generation(session)`` — priority-2 condition; frontend events
     and pending generator flows only, no LLM call
   - ``greetings_body(session)`` — Welcome message handler
@@ -76,8 +77,9 @@ Application (``src/app/``)
 
 ``src/app/healthcheck.py``
   The Docker health check (``python -m app.healthcheck``): exits 1 when the
-  WebSocket port refuses or the agent holds more than 90% of its soft
-  open-file limit (``fd_verdict(open_fds, limit)``).
+  WebSocket server does not answer an HTTP request
+  (``server_answers(port, timeout)``) or the agent holds more than 90% of its
+  soft open-file limit (``fd_verdict(open_fds, limit)``).
 
 Ingestion (``src/ingestion/``)
 ------------------------------
@@ -107,7 +109,7 @@ Execution (``src/execution/``)
 ``src/execution/`` (package)
   Operation execution engine:
 
-  - ``execute_planned_operations(session, request, default_mode, matched_intent)`` — ``planning.py``
+  - ``execute_planned_operations(session, request, default_mode)`` — ``planning.py``
   - ``execute_model_operation(session, request, operation, default_mode, ...)`` — ``model_operations.py``
 
 Code Generation (``src/codegen/``)
@@ -135,8 +137,10 @@ Code Generation (``src/codegen/``)
 ``src/codegen/smart_generation_handler.py``
   Smart (LLM-authored) generation dispatch:
 
-  - ``GenerationClassification`` — the sub-routing schema
-  - ``build_trigger_smart_generator_payload(classification, reason_prefix)``
+  - ``GenerationClassification`` — a generation verdict in the shape the
+    dispatch code reads (built from the unified verdict; no LLM fills it)
+  - ``build_trigger_smart_generator_payload(classification, original_request,
+    mode, previous_result_gone, remember_newest)``
 
 Orchestration (``src/orchestrator/``)
 -------------------------------------
@@ -145,24 +149,25 @@ Orchestration (``src/orchestrator/``)
   Re-exports for convenience.
 
 ``src/orchestrator/request_planner.py``
-  Multi-operation planning:
+  The classifier's verdict as ordered operations (see :doc:`orchestration`):
 
-  - ``plan_assistant_operations(session, request, default_mode, matched_intent)``
-  - ``_should_use_llm_planner(message, matched_intent, inferred_target_count)`` — Complexity check with fast-path (returns ``False`` for single-target intents)
-  - ``_fallback_operations(request, default_mode)`` — Heuristic operations
-  - ``_normalize_operations(operations)`` — Deduplicate and validate
+  - ``plan_assistant_operations(request, default_mode, targets, then_generate, app_target_kind)``:
+    one model step per named diagram, the web-app route, the follow-up
+    generator, then ``_with_prerequisites()``. No regex, no LLM call
+  - ``ALLOWED_GENERATORS``: generators that can be a plan step
 
 ``src/orchestrator/workspace_orchestrator.py``
-  Diagram type targeting:
+  Workspace facts:
 
-  - ``determine_target_diagram_type(request, last_intent)`` — Three-level resolution
-  - ``KEYWORD_TARGETS`` — Explicit keyword-to-type mappings
+  - ``default_diagram_type(request, mode)``: the diagram a step works on
+    when the verdict names none (create: ``ClassDiagram``; modify: the open
+    diagram, then ``FALLBACK_PRIORITY`` over the snapshot)
+  - ``resolve_diagram_id(request, diagram_type)``: the tab an operation targets
 
 ``src/orchestrator/request_builders.py``
   Derived request factories:
 
   - ``build_request_for_target(request, target_type, ...)``
-  - ``build_generation_request(request, generator_type, config, message_override)``
 
 Conversation (``src/conversation/``)
 ------------------------------------
@@ -180,7 +185,6 @@ Conversation (``src/conversation/``)
   - ``json_no_intent_matched(session)`` — the fallback condition
   - ``replay_last_reply(session, request)`` — re-sends the buffered terminal
     reply after a reconnect
-  - ``get_user_message`` / ``get_diagram_type`` / ``get_current_model``
 
 ``src/conversation/suggestions.py``
   Context-aware next-step suggestions after operations:
@@ -189,7 +193,6 @@ Conversation (``src/conversation/``)
     model_summary=None, generator_type=None, client_mode=None)`` — returns 2–4
     ``{label, prompt}`` dicts; ``client_mode="workspace"`` (the drawer) puts
     *Generate the code* first after a complete class diagram
-  - ``format_suggestions_as_text(actions)``
   - ``get_post_spec_suggestions(detected_generator)`` /
     ``get_artifact_label(detected_generator)``
   - ``_DIAGRAM_SUGGESTION_HANDLERS`` — per-diagram-type suggestion builders,
@@ -206,9 +209,9 @@ Conversation (``src/conversation/``)
   ``pilotParticipant`` label. Every exception is swallowed.
 
 ``src/conversation/agent_context.py``
-  Shared runtime context container. Stores module-level globals (``agent``,
-  ``gpt``, ``gpt_text``, ``gpt_predict_json``, ``uml_rag``, ``diagram_factory``,
-  ``openai_api_key``, ``stt``) populated at startup.
+  Shared runtime context container. Stores module-level globals (``gpt``,
+  ``gpt_text``, ``gpt_predict_json``, ``uml_rag``, ``diagram_factory``,
+  ``openai_api_key``) populated at startup.
 
 Routing (``src/routing/``)
 --------------------------
@@ -217,8 +220,12 @@ Routing (``src/routing/``)
   The router. One structured-output call per message:
 
   - ``UnifiedClassification`` — the wide Pydantic verdict schema
-  - ``classify_message(request, llm_provider, history, recent_smart_gen, pending_flow)``
-  - ``get_or_classify(session, request, llm_provider)`` — per-message cache
+  - ``classify_message(request, llm_provider, history, recent_smart_gen, pending_flow, remembered_target, conversation_language)``
+  - ``get_or_classify(session, request, llm_provider, answer_verdict)``: per-message cache
+  - ``_post_validate(result, message)``: shape only: fills a missing
+    ``generation_route`` or ``refined_instructions``, never changes the intent
+  - ``_generate_button_guard(result, request, session)``: the post-build
+    "Generate application" button prompt goes to the smart route
   - its system prompt, the authoritative routing rulebook, is ``SYSTEM_PROMPT`` in
     ``src/prompts/classifier.py``
   - re-exports the modules below it: ``classification.py`` (``UnifiedClassification``
@@ -232,21 +239,20 @@ Routing (``src/routing/``)
 
   - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``
     — before the classifier
-  - ``reconcile_intent``, ``modeling_guard``, ``quick_response_key``,
-    ``is_mixed_modeling_and_generation``, ``is_past_generation_question``,
-    ``trace_question_guard``, ``generation_route`` — in the state that
-    received the message
+  - ``reconcile_intent``, ``modeling_guard(message, intent_name)``,
+    ``quick_response_key``, ``trace_question_guard``, ``generation_route`` — in the state that
+    received the message; they choose its reply and never move the message
+    to another intent
 
 ``src/routing/generation_signals.py``
-  Generation vocabulary and session signals shared by the classifier, the
+  Generator prerequisites and session signals shared by the classifier, the
   planner and the generation handler:
 
-  - ``detect_generator_type(message)`` — pure keyword/regex detection
-  - ``GENERATOR_KEYWORDS`` — Keyword-to-generator mappings
   - ``GENERATOR_PREREQUISITES`` — Diagrams each generator consumes
   - ``recent_smart_gen_for_project(session, window_seconds)``
   - ``_extract_github_reference(message)`` with ``_GITHUB_URL_RE`` /
-    ``_GITHUB_CONTINUE_VERB_RE`` — the continue-from-GitHub guard
+    ``_GITHUB_CONTINUE_VERB_RE``: owner, repo and branch of a
+    continue-from-GitHub message the classifier sent to generation
 
 ``src/routing/intents.py``
   Intent name constants:
@@ -262,7 +268,7 @@ Conversation Memory
 
   - ``memory_session_key(session, request)`` — prefers the v2 ``sessionId``,
     which survives reconnects
-  - ``get_memory(session_id, ...)`` / ``remove_memory(session_id)``
+  - ``get_memory(session_id, ...)``
   - ``cleanup_stale_memories(max_age_seconds)`` — the reaper runs it through
     ``common.session_store.sessions.expire``; it drops memories with no new
     message and no heartbeat for ``max_age_seconds``
@@ -279,18 +285,14 @@ Diagram Handlers
 ``src/diagram_handlers/core/base_handler.py``
   Abstract base handler with shared infrastructure:
 
-  - ``BaseDiagramHandler`` (abstract class; 6 abstract methods)
+  - ``BaseDiagramHandler`` (abstract class; 4 abstract methods)
   - ``predict_with_retry(prompt, max_retries=1, *, model=None, ...)``
   - ``predict_structured(prompt, response_schema, *, system_prompt, temperature, model)``
   - ``predict_two_pass_structured(user_request, system_prompt, reasoning_prompt, response_schema, ...)``
-  - ``predict_two_pass(...)``
-  - ``generate_complete_system`` / ``generate_single_element`` /
-    ``generate_modification`` — template methods over the ``_prepare_*`` and
-    ``_build_system`` / ``_build_single_element`` / ``_build_modification`` hooks
-  - ``self_correct(...)`` / ``parse_validate_or_correct(...)``
-  - ``repair_json_response(malformed_json, schema_hint)`` /
-    ``parse_and_validate_with_repair(...)``
-  - ``apply_single_layout(...)`` / ``apply_system_layout(...)``
+  - ``generate_complete_system`` / ``generate_modification`` — template
+    methods over the ``_prepare_*`` and ``_build_system`` /
+    ``_build_modification`` hooks
+  - ``apply_system_layout(...)``
   - ``LLMPredictionError``, ``validate_spec``
 
 ``src/diagram_handlers/core/layout_engine/``
@@ -301,21 +303,21 @@ Diagram Handlers
   ``from diagram_handlers.core.layout_engine import ...`` works for all of them.
   Public entry point plus per-type layouts:
 
-  - ``apply_layout(...)`` — dispatches by diagram type and mode
-  - ``layout_class_single`` / ``layout_class_system`` (Sugiyama layered layout)
-  - ``layout_object_single`` / ``layout_object_system``
-  - ``layout_state_single`` / ``layout_state_system``
-  - ``layout_agent_single`` / ``layout_agent_system``
-  - ``layout_user_single`` / ``layout_user_system``
+  - ``apply_layout(...)`` — dispatches by diagram type
+  - ``layout_class_system`` (Sugiyama layered layout)
+  - ``layout_object_system``
+  - ``layout_state_system``
+  - ``layout_agent_system``
+  - ``layout_user_system``
   - ``estimate_class_size`` / ``estimate_object_size`` / ``estimate_state_size`` /
     ``estimate_agent_element_size``
   - ``extract_occupied_rects(...)``
-  - Constants: ``H_GAP``, ``V_GAP``, ``REL_EXTRA_GAP``, ``MARGIN``,
-    ``GRID_SNAP``, ``CANVAS_MIN_X`` … ``CANVAS_MAX_Y``
+  - Constants: ``H_GAP``, ``V_GAP``, ``MARGIN``, ``GRID_SNAP``,
+    ``CANVAS_MIN_X`` … ``CANVAS_MAX_Y``
 
 ``src/prompts/``
   The prompt text, one module per diagram type or state (``class_diagram``,
-  ``bpmn``, ``gui``, ``classifier``, ``planner``, ``modeling_help``, …). Static
+  ``bpmn``, ``gui``, ``classifier``, ``modeling_help``, …). Static
   prompts are constants, request-built ones are functions of the request
   values. ``fragments.py`` holds the snippets several handlers share —
   ``EXACT_NAMES_RULE``, ``REMOVE_ELEMENT_RULE``, ``MULTI_MOD_ARRAY_RULE``,
@@ -329,7 +331,6 @@ Diagram Handlers
     ``get_diagram_type()``
   - ``get_handler(diagram_type) -> Optional[BaseDiagramHandler]``
   - ``get_supported_types() -> list[str]``
-  - ``is_supported(diagram_type) -> bool``
 
 ``src/diagram_handlers/registry/metadata.py``
   Per-type display metadata (labels, descriptions).
@@ -402,9 +403,8 @@ LLM (``src/llm/``)
   raises ``ModelRefusal`` on a refusal:
 
   - ``complete(prompt, *, model, json_mode, temperature, max_tokens, images)``
-    — free text or JSON mode; on the server key without a ``model`` (and
-    images) it is BAF's ``predict`` with an estimated usage. Images follow
-    the same rule as ``vision``
+    — free text or JSON mode; on the server key without a ``model`` it runs
+    on the instance's model. Images follow the same rule as ``vision``
   - ``parse(messages, schema, *, temperature, max_tokens, model)`` — one
     structured-output attempt (OpenAI Structured Outputs, else JSON mode);
     raises ``OutputTruncated`` when the reply hits ``max_tokens``.
@@ -497,7 +497,6 @@ Utilities
   - ``load_user_metamodel_semantics()`` — curated element/attribute descriptions
   - ``format_user_metamodel_guide()`` — the metamodel as prompt text; the help
     prompt around it is ``prompts.modeling_help.user_profile_help_prompt``
-  - ``is_user_profile_help(message)``
 
 ``src/llm/retry.py``
   Retry-with-backoff for the *shared* server LLM's raw SDK call:
@@ -512,7 +511,6 @@ Utilities
   Cross-diagram reference and workspace helpers:
 
   - ``build_workspace_context_block(request, ...)``
-  - ``record_session_action(session, action_summary)``
 
 Protocol Layer
 --------------
@@ -529,7 +527,7 @@ Protocol Layer
   The wire action names and the repeated envelopes:
 
   - ``Action`` — ``StrEnum`` of every inbound and outbound ``action``
-  - ``assistant_message(message, **fields)``, ``inject_element(...)``,
+  - ``assistant_message(message, **fields)``,
     ``inject_complete_system(...)``, ``model_reply(action, ...)``
 
 ``src/protocol/message_limits.py``
@@ -543,7 +541,6 @@ Protocol Layer
   - ``extract_event_payload(session)`` — Extract from BESSER event
   - ``parse_v2_payload(payload)`` — Parse v2 protocol format
   - ``normalize_diagram_type(diagram_type)`` — Normalize type strings
-  - ``strip_diagram_prefix(message)`` — Remove diagram type prefixes
 
 Common (``src/common/``)
 ------------------------

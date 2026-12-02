@@ -22,8 +22,11 @@ Design constraints baked in here:
   ``type:"text"`` ourselves — that is the frontend's job and stamping it here
   would break editability.
 * **Sanitised** — ``<script>``/``<style>`` dropped, ``on*`` handlers stripped,
-  external ``href``/``src`` values dropped (CSP blocks them), only ``data:``
-  URIs and ``#`` anchors survive, plus in-app ``/route`` hrefs on links.
+  external URL attributes (``href``, ``src``, ``xlink:href``, ``srcset``,
+  ``poster``, ``background``) dropped, only ``data:image/`` URIs and ``#``
+  anchors survive, plus in-app ``/route`` hrefs on links. Any other attribute
+  holding a ``javascript:``/``vbscript:`` value is dropped. Form ``action`` and
+  ``formaction`` are always dropped.
   Raw button-action attributes are dropped too: the handler wires actions.
 * **Widget-spoof guarded** — LLM markup can never masquerade as a data-bound
   widget: ``data-gjs-type``/``data-source``/``series``/``columns`` attributes
@@ -36,6 +39,7 @@ The module is pure/standalone — it never imports the handler.
 from __future__ import annotations
 
 import copy
+import html as html_lib
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -168,6 +172,12 @@ _ACTION_ATTR_BLOCKLIST = frozenset(
     }
 )
 
+#: Other attributes that load a URL: kept only under the ``src`` rule.
+_URL_ATTRS = frozenset({"src", "xlink:href", "srcset", "poster", "background"})
+
+#: Form targets: forms are wired by the handler, never by markup.
+_FORM_TARGET_ATTRS = frozenset({"action", "formaction"})
+
 #: html.parser lowercases attribute names; restore the few camelCase SVG
 #: attributes that are case-sensitive so icons still render correctly.
 _SVG_ATTR_CASE = {
@@ -186,22 +196,34 @@ _WIDGET_COMMENT_RE = re.compile(r"^\s*WIDGET:\s*(.+?)\s*$")
 # ---------------------------------------------------------------------------
 
 
-def _is_safe_url(value: str) -> bool:
-    """A ``href``/``src`` value survives only if it is a data: URI or #anchor.
+def _is_safe_url(value: str, name: str = "src") -> bool:
+    """A URL value survives only if it is a ``data:image/`` URI or #anchor.
 
-    Everything else (http(s), protocol-relative, ``javascript:``, bare paths)
-    is an external asset the same-origin CSP blocks, so it is dropped.
+    Everything else (http(s), protocol-relative, ``javascript:``, other data:
+    types, bare paths) is dropped. An SVG data URI is kept as an image source
+    but not as a link ``href``, where it would open as a script-capable page.
     """
     v = (value or "").strip()
     if not v:
         return False
-    return v.lower().startswith("data:") or v.startswith("#")
+    lower = v.lower()
+    if lower.startswith("data:image/"):
+        return not (name == "href" and lower.startswith("data:image/svg"))
+    return v.startswith("#")
+
+
+def _has_script_scheme(value: str) -> bool:
+    """True for a ``javascript:``/``vbscript:`` value, after the whitespace and
+    control characters browsers ignore inside a scheme are removed."""
+    v = "".join(c for c in (value or "") if c > " ").lower()
+    return v.startswith(("javascript:", "vbscript:"))
 
 
 def _is_page_route(value: str) -> bool:
     """An in-app route (``/tasks``) for a link ``href`` — not protocol-relative."""
     v = (value or "").strip()
-    return v.startswith("/") and not v.startswith("//")
+    # Browsers read '/\host' like '//host'.
+    return v.startswith("/") and v[1:2] not in ("/", "\\")
 
 
 def _split_declarations(style_str: str) -> list[str]:
@@ -311,15 +333,17 @@ class _ComponentTreeBuilder(HTMLParser):
 
             if name.startswith("on"):
                 continue  # strip event handlers (onclick, onerror, ...)
-            if name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST:
+            if name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST or name in _FORM_TARGET_ATTRS:
                 continue  # never let markup spoof a data-bound widget or action
             if name == "style":
                 style.update(_parse_style(value))
                 continue
-            if name in ("href", "src"):
-                if _is_safe_url(value) or (name == "href" and _is_page_route(value)):
+            if name == "href" or name in _URL_ATTRS:
+                if _is_safe_url(value, name) or (name == "href" and _is_page_route(value)):
                     attributes[name] = value.strip()
                 continue  # external asset → drop the attribute, keep the element
+            if _has_script_scheme(value):
+                continue
             if name in ("class", "id"):
                 if value:
                     attributes[name] = value
@@ -445,6 +469,111 @@ def html_to_components(html: str) -> list[dict[str, Any]]:
     builder.feed(html)
     builder.close()
     return lift_controls_from_labels(lift_actions_from_text(builder.result()))
+
+
+# ---------------------------------------------------------------------------
+# Components -> markup (what an edit starts from)
+# ---------------------------------------------------------------------------
+
+#: Component types that are plain markup; any other typed node is a live
+#: widget or a wired control and is kept as it is across an edit.
+_PLAIN_TYPES = frozenset(
+    {
+        "",
+        "text",
+        "textnode",
+        "link",
+        "default",
+        "image",
+        "wrapper",
+        "label",
+        "input",
+        "select",
+        "option",
+        "textarea",
+        "form",
+        "button",
+        "checkbox",
+        "radio",
+        "svg",
+        "svg-in",
+        "row",
+        "cell",
+        "thead",
+        "tbody",
+        "tfoot",
+        "table",
+    }
+)
+_TYPE_TAGS = {"link": "a", "image": "img"}
+_KEEP_SLOT_RE = re.compile(r"^keep-(\d+)")
+
+
+def _is_kept(node: dict[str, Any]) -> bool:
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    node_type = node.get("type") or ""
+    return node_type not in _PLAIN_TYPES or (node_type == "table" and bool(attrs.get("data-source")))
+
+
+def components_to_html(
+    node: Any,
+    kept: list[dict[str, Any]],
+    class_names: dict[str, str] | None = None,
+) -> str:
+    """The markup of a component, as ``html_to_components`` reads it back.
+    A form bound to a class of *class_names* (id -> name) states it as ``data-class``.
+
+    A live widget or wired button is written as ``<!--WIDGET:keep-N kind
+    "title"-->`` and appended to *kept* at index N: ``restore_kept`` puts the
+    very same node back where an edit left the marker.
+    """
+    if not isinstance(node, dict):
+        return ""
+    if node.get("type") == "textnode":
+        return html_lib.escape(str(node.get("content") or ""), quote=False)
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    if _is_kept(node):
+        kept.append(node)
+        title = attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("data-button-label") or ""
+        label = f'{node.get("type")} "{title}"'.replace("--", "-") if title else str(node.get("type"))
+        return f"<!--WIDGET:keep-{len(kept) - 1} {label}-->"
+    tag = node.get("tagName") or _TYPE_TAGS.get(node.get("type") or "", "div")
+    classes = (attrs.get("class") or "").split() if isinstance(attrs.get("class"), str) else []
+    for item in node.get("classes") or []:
+        name = item.get("name") if isinstance(item, dict) else item
+        if isinstance(name, str) and name not in classes:
+            classes.append(name)
+    parts = [tag]
+    if classes:
+        parts.append(f"class='{html_lib.escape(' '.join(classes))}'")
+    for name, value in attrs.items():
+        if name == "class" or name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST:
+            continue
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            parts.append(f"{name}='{html_lib.escape(str(value))}'")
+    if tag == "form" and (class_names or {}).get(attrs.get("data-source")):
+        parts.append(f"data-class='{html_lib.escape(class_names[attrs['data-source']])}'")
+    style = node.get("style")
+    if isinstance(style, dict) and style:
+        css = "; ".join(f"{k}: {v}" for k, v in style.items())
+        parts.append(f"style='{html_lib.escape(css)}'")
+    opening = "<" + " ".join(parts) + ">"
+    if tag in VOID_TAGS:
+        return opening
+    inner = "".join(components_to_html(child, kept, class_names) for child in node.get("components") or [])
+    if not inner and isinstance(node.get("content"), str):
+        inner = html_lib.escape(node["content"], quote=False)
+    return f"{opening}{inner}</{tag}>"
+
+
+def restore_kept(nodes: list[dict[str, Any]], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Put each kept node back at its ``keep-N`` marker, once; a marker that
+    names no kept node stays for ``splice_widget`` to handle."""
+    for slot_id in dict.fromkeys(find_widget_slots(nodes)):
+        match = _KEEP_SLOT_RE.match(slot_id)
+        if match and int(match.group(1)) < len(kept):
+            nodes = replace_widget_slot(nodes, slot_id, kept[int(match.group(1))])
+    return nodes
 
 
 # Tags BESSER's GUI processor turns into one plain Text, dropping every child

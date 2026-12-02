@@ -63,6 +63,7 @@ def _build_user_block(
     pending_flow: dict | None = None,
     remembered_target: dict | None = None,
     conversation_language: str | None = None,
+    built_from_request: str | None = None,
 ) -> str:
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
@@ -82,6 +83,14 @@ def _build_user_block(
     if conversation_language:
         lines.append("")
         lines.append(f"CONVERSATION LANGUAGE: {conversation_language}")
+    if built_from_request:
+        # See MODEL BUILT FROM in the system prompt. A session record, so the
+        # scope does not depend on how the history reads.
+        lines.append("")
+        lines.append(
+            "MODEL BUILT FROM (the assistant built this project's model from this request of the user): "
+            + built_from_request.strip().replace("\n", " ")[:300]
+        )
 
     if pending_flow:
         # The assistant is awaiting a reply — see PENDING QUESTION HANDLING
@@ -179,7 +188,7 @@ _RELEVANT_DIAGRAM_TYPES = [
     ("ObjectDiagram", "object(s)"),
     ("StateMachineDiagram", "state(s)"),
     ("AgentDiagram", "agent element(s)"),
-    ("GUINoCodeDiagram", "GUI element(s)"),
+    ("GUINoCodeDiagram", "GUI page(s)"),
     ("QuantumCircuitDiagram", "quantum element(s)"),
     ("BPMN", "process element(s)"),
     ("UserDiagram", "user profile element(s)"),
@@ -196,11 +205,25 @@ def _diagram_element_names(model: Any, limit: int = 8) -> tuple[int, list[str]]:
     """
     if not isinstance(model, dict):
         return 0, []
+    count = 0
+    names: list[str] = []
+    if isinstance(model.get("pages"), list):
+        # A GUI model holds pages, not elements. The editor's empty default
+        # page (no components) is not a screen yet.
+        for page in model["pages"]:
+            frames = page.get("frames") if isinstance(page, dict) else None
+            if not any(
+                isinstance(frame, dict) and (frame.get("component") or {}).get("components") for frame in frames or []
+            ):
+                continue
+            count += 1
+            name = page.get("name")
+            if isinstance(name, str) and name.strip() and len(names) < limit:
+                names.append(name.strip())
+        return count, names
     elements = model.get("elements")
     if not isinstance(elements, dict):
         return 0, []
-    count = 0
-    names: list[str] = []
     for elem in elements.values():
         if not isinstance(elem, dict):
             continue

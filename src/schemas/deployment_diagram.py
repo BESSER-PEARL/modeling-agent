@@ -17,8 +17,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-NODE_STEREOTYPE_TOKENS = ("node", "device", "cloud", "server")
-
 _NODE_STEREOTYPE = Literal["node", "device", "cloud", "server"]
 _DEPLOY_COMPONENT_STEREOTYPE = Literal["solution", "supervision", "skill", "tool", "llm", "db", "rag"]
 _MODIFICATION_STEREOTYPE = Literal[

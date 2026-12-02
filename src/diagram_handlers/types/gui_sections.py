@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from .gui_blocks import _card_wrap, _footer_component, _metric_binding, _metric_card_component, _stats_grid_component
@@ -14,8 +13,17 @@ from .gui_forms_charts import (
     _resolve_class_binding,
     _table_component,
 )
-from .gui_html_converter import html_to_components, splice_widget
-from .gui_widgets_base import _clean_text, _content_component, _feature_list_component, _hero_component, _human_label
+from .gui_html_converter import html_to_components, restore_kept, splice_widget
+from .gui_widgets_base import (
+    _classes_of,
+    _clean_text,
+    _content_component,
+    _feature_list_component,
+    _hero_component,
+    _human_label,
+    _node_text,
+    _section_has_heading,
+)
 
 # The log name of the module this code came from, so log lines stay as they were.
 logger = logging.getLogger("diagram_handlers.types.gui_nocode_diagram_handler")
@@ -159,27 +167,6 @@ _BIND_CHART_KINDS = {
 }
 
 
-def _section_has_heading(node: dict[str, Any]) -> bool:
-    """True if *node* contains an h1/h2/h3 with text (recursively).
-
-    Mirrors ``_section_label``'s heading probe so an injected heading is
-    findable by the modification edit-ops (_match_section / _set_section_heading).
-    """
-    if not isinstance(node, dict):
-        return False
-    comps = node.get("components")
-    if not isinstance(comps, list):
-        return False
-    for child in comps:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in _HEADING_TAGS and _clean_text(child.get("content")):
-            return True
-        if _section_has_heading(child):
-            return True
-    return False
-
-
 def _ensure_section_class(node: dict[str, Any], fallback: str = "ds-section") -> None:
     """Guarantee *node* carries a non-empty ``class`` so edit-ops can locate it."""
     attrs = node.get("attributes")
@@ -224,20 +211,27 @@ def _normalize_html_section(
     nodes: list[dict[str, Any]],
     title: str = "Section",
     class_hint: str = "ds-section",
+    kept: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Collapse a converted-HTML node list into ONE stable section node.
 
     Guarantees exactly one top-level node with a class + a leading heading so
     downstream edit-ops (which treat one section == one node) keep matching.
     Returns ``None`` when there is nothing renderable (caller then falls back).
+    *kept* is set when edit_section rebuilds a section from its own source:
+    that markup is taken as written, with no heading or class added.
     """
     real = [n for n in nodes if isinstance(n, dict)]
     if not real:
         return None
+    if len(real) == 1 and real[0] in (kept or []):
+        return real[0]  # a lone widget restored from its keep marker (a copy) is the section
     if len(real) == 1 and _clean_text(real[0].get("tagName")):
         section = real[0]
     else:
         section = {"tagName": "section", "attributes": {"class": class_hint}, "components": real}
+    if kept is not None:
+        return section
     _ensure_section_class(section, class_hint)
     # Only inject a heading when we have a REAL title. Prepending a generic
     # "Section" (the old fallback) leaked ugly placeholder headings onto every
@@ -304,22 +298,6 @@ def _remove_heading(nodes: Any, text: str) -> bool:
         if _remove_heading(node.get("components"), text):
             return True
     return False
-
-
-def _node_text(node: Any) -> str:
-    """All visible text under *node*, whitespace-collapsed."""
-    parts: list[str] = []
-
-    def _walk(n: Any) -> None:
-        if not isinstance(n, dict):
-            return
-        if isinstance(n.get("content"), str):
-            parts.append(n["content"])
-        for child in n.get("components") or []:
-            _walk(child)
-
-    _walk(node)
-    return re.sub(r"\s+", " ", " ".join(parts)).strip()
 
 
 def _widget_fallback_title(
@@ -406,10 +384,11 @@ def _build_bound_section(
     section_spec: dict[str, Any],
     bind: dict[str, Any],
     class_metadata: list[dict[str, Any]] | None,
+    kept: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Splice a typed widget into optional LLM chrome, or card-wrap it."""
     chrome = section_spec.get("html")
-    nodes = html_to_components(chrome) if _clean_text(chrome) else []
+    nodes = restore_kept(html_to_components(chrome), kept or []) if _clean_text(chrome) else []
     widget_node = _build_bind_widget(
         bind, {**section_spec, "_chromeHeading": _first_heading_text(nodes)}, class_metadata
     )
@@ -433,7 +412,7 @@ def _build_bound_section(
             # Chrome without a marker: keep the authored skin AND append the
             # widget in a card so its data still renders (nothing lost).
             nodes = list(nodes) + [{"tagName": "div", "attributes": {"class": "ds-card"}, "components": [widget_node]}]
-        section = _normalize_html_section(nodes, title=title)
+        section = _normalize_html_section(nodes, title=title, kept=kept)
         if section is not None:
             return section
 
@@ -441,11 +420,59 @@ def _build_bound_section(
     return _ds_card_section(title, widget_node, heading=not widget_title)
 
 
+def _kpi_rows(built: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The section nodes of a page, with each run of two or more metric-card
+    sections laid side by side in one grid section: a section holds one
+    widget, so a KPI row arrives as one full-width section per figure."""
+    out: list[dict[str, Any]] = []
+    run: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        if len(run) < 2:
+            out.extend(run)
+        else:
+            items = []
+            for node in run:
+                classes = [c for c in _classes_of(node) if c != "ds-section"]
+                attrs = {k: v for k, v in (node.get("attributes") or {}).items() if k != "class"}
+                if classes:
+                    attrs["class"] = " ".join(classes)
+                items.append({**node, "tagName": "div", "attributes": attrs})
+            out.append(
+                {
+                    "tagName": "section",
+                    "attributes": {"class": "ds-section"},
+                    "components": [
+                        {
+                            "tagName": "div",
+                            "attributes": {"class": "ds-grid-2" if len(run) == 2 else "ds-grid-3"},
+                            "components": items,
+                        }
+                    ],
+                }
+            )
+        run.clear()
+
+    for spec, node in built:
+        bind = spec.get("bind") if isinstance(spec, dict) else None
+        if isinstance(bind, dict) and _clean_text(bind.get("kind")).lower() == "metric_card":
+            run.append(node)
+            continue
+        flush()
+        out.append(node)
+    flush()
+    return out
+
+
 def _build_section_component(
     section_spec: dict[str, Any],
     class_metadata: list[dict[str, Any]] | None = None,
+    kept: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Turn one section spec into ONE GrapesJS section node.
+
+    *kept* holds the live widgets of the section an edit replaces: each goes
+    back at its ``<!--WIDGET:keep-N-->`` marker.
 
     Branches: ``bind`` -> typed widget in LLM chrome; ``html`` -> authored
     themed markup; else -> legacy typed builder. Each branch is guarded so any
@@ -461,7 +488,7 @@ def _build_section_component(
     # -- (1) DATA section: structured binding (+ optional LLM chrome) --------
     if isinstance(bind, dict) and _clean_text(bind.get("kind")):
         try:
-            return _build_bound_section(section_spec, bind, class_metadata)
+            return _build_bound_section(section_spec, bind, class_metadata, kept)
         except Exception:
             logger.warning(
                 "[GUINoCode] bind section failed; falling back to typed builder",
@@ -479,8 +506,12 @@ def _build_section_component(
     # -- (2) HTML section: LLM-authored themed markup -----------------------
     if _clean_text(html):
         try:
-            nodes, _ = splice_widget(html_to_components(html))  # no widget to place
-            section = _normalize_html_section(nodes, title=_clean_text(section_spec.get("title"), fallback="Section"))
+            nodes, _ = splice_widget(restore_kept(html_to_components(html), kept or []))
+            section = _normalize_html_section(
+                nodes,
+                title=_clean_text(section_spec.get("title"), fallback="Section"),
+                kept=kept,
+            )
             if section is not None:
                 return section
         except Exception:

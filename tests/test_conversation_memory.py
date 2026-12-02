@@ -7,7 +7,6 @@ from memory.conversation_memory import (
     MAX_ASSISTANT_MEMORY_CHARS,
     ConversationMemory,
     get_memory,
-    remove_memory,
     cleanup_stale_memories,
     touch_memory,
     _memories,
@@ -37,7 +36,7 @@ def test_basic_add_and_retrieve():
     mem.add_assistant("Hi there")
     mem.add_user("Create a class diagram")
 
-    ctx = mem.build_context()
+    ctx = mem.get_last_n(10)
     assert len(ctx) == 3
     assert ctx[0] == {"role": "user", "content": "Hello"}
     assert ctx[1] == {"role": "assistant", "content": "Hi there"}
@@ -53,14 +52,9 @@ def test_sliding_window():
     for i in range(25):
         mem.add_user(f"msg-{i}")
 
-    # Total messages added is 25
-    assert mem.message_count == 25
     # Window only keeps the most recent 20
-    assert mem.window_count == 20
-
-    ctx = mem.build_context()
-    # Without a summarizer, no summary is prepended -- only window messages
-    contents = [m["content"] for m in ctx]
+    contents = [m["content"] for m in mem.get_last_n(100)]
+    assert len(contents) == 20
     assert contents[0] == "msg-5"
     assert contents[-1] == "msg-24"
 
@@ -110,69 +104,7 @@ def test_summary_without_summarizer():
 
     # Should not crash, and no summary should be set
     assert mem.get_summary() == ""
-    assert mem.window_count == 20
-
-
-# ------------------------------------------------------------------
-# 6. build_context with summary prepended
-# ------------------------------------------------------------------
-
-def test_build_context_with_summary():
-    mock_summarizer = lambda text: "SUMMARY OF CONVERSATION"  # noqa: E731
-    mem = ConversationMemory("s-ctx-summary", window_size=20, summarizer=mock_summarizer)
-
-    # Trigger compression
-    for i in range(19):
-        mem.add_user(f"msg-{i}")
-
-    ctx = mem.build_context()
-
-    # First message should be the summary as a system message
-    assert ctx[0]["role"] == "system"
-    assert "SUMMARY OF CONVERSATION" in ctx[0]["content"]
-
-    # Remaining messages are the window contents
-    non_system = [m for m in ctx if m["role"] != "system"]
-    assert len(non_system) > 0
-    assert all(m["role"] == "user" for m in non_system)
-
-
-# ------------------------------------------------------------------
-# 7. clear()
-# ------------------------------------------------------------------
-
-def test_clear():
-    mem = ConversationMemory("s-clear")
-    mem.add_user("hello")
-    mem.add_assistant("hi")
-    assert mem.message_count == 2
-
-    mem.clear()
-    assert mem.message_count == 0
-    assert mem.window_count == 0
-    assert mem.get_summary() == ""
-    assert mem.build_context() == []
-
-
-# ------------------------------------------------------------------
-# 8. to_dict()
-# ------------------------------------------------------------------
-
-def test_to_dict():
-    mem = ConversationMemory("s-dict")
-    mem.add_user("hello")
-    mem.add_assistant("hi")
-
-    d = mem.to_dict()
-    assert d["session_id"] == "s-dict"
-    assert d["total_messages"] == 2
-    assert d["window_count"] == 2
-    assert d["has_summary"] is False
-    assert d["summary"] == ""
-    assert isinstance(d["recent_messages"], list)
-    assert len(d["recent_messages"]) == 2
-    assert d["recent_messages"][0]["role"] == "user"
-    assert d["recent_messages"][1]["role"] == "assistant"
+    assert len(mem.get_last_n(100)) == 20
 
 
 # ------------------------------------------------------------------
@@ -183,21 +115,6 @@ def test_get_memory_same_instance():
     m1 = get_memory("s1")
     m2 = get_memory("s1")
     assert m1 is m2
-
-
-# ------------------------------------------------------------------
-# 10. remove_memory -- new instance after removal
-# ------------------------------------------------------------------
-
-def test_remove_memory():
-    m1 = get_memory("s1")
-    m1.add_user("important data")
-
-    remove_memory("s1")
-
-    m2 = get_memory("s1")
-    assert m2 is not m1
-    assert m2.message_count == 0
 
 
 # ------------------------------------------------------------------
@@ -217,7 +134,8 @@ def test_cleanup_stale_memories():
 
     # The session should be gone -- get_memory returns a fresh instance
     m2 = get_memory("stale-session")
-    assert m2.message_count == 0
+    assert m2 is not mem
+    assert m2.get_last_n(5) == []
 
 
 def _age_last_message(mem, seconds):
@@ -273,8 +191,8 @@ def test_thread_safety():
     for t in threads:
         t.join()
 
-    assert mem.message_count == num_threads * msgs_per_thread
-    assert mem.window_count == 200  # window capped at 200
+    assert mem._total_messages == num_threads * msgs_per_thread
+    assert len(mem.get_last_n(1000)) == 200  # window capped at 200
 
 
 # ------------------------------------------------------------------
@@ -283,28 +201,8 @@ def test_thread_safety():
 
 def test_empty_memory():
     mem = ConversationMemory("s-empty")
-    assert mem.build_context() == []
-    assert mem.message_count == 0
-    assert mem.window_count == 0
+    assert mem.get_last_n(5) == []
     assert mem.get_summary() == ""
-
-
-# ------------------------------------------------------------------
-# 14. Message metadata
-# ------------------------------------------------------------------
-
-def test_message_metadata():
-    mem = ConversationMemory("s-meta")
-    mem.add_user("hello", diagram_type="class", version=2)
-
-    d = mem.to_dict()
-    assert d["total_messages"] == 1
-
-    # Verify metadata stored on the internal _Message object
-    with mem._lock:
-        msg = mem._messages[0]
-        assert msg.metadata["diagram_type"] == "class"
-        assert msg.metadata["version"] == 2
 
 
 def test_seeded_assistant_turns_are_cut_like_the_servers_own():
@@ -316,3 +214,34 @@ def test_seeded_assistant_turns_are_cut_like_the_servers_own():
     user, assistant = mem._messages
     assert len(user.content) == 2000
     assert len(assistant.content) == MAX_ASSISTANT_MEMORY_CHARS
+
+
+def test_a_generator_result_event_is_not_recorded_as_a_user_turn(monkeypatch):
+    """The editor's run-finished callback carries the outcome text as its
+    message; it was stored as a user turn the user never wrote, pushing the
+    real request out of the classifier's recent-conversation window."""
+    import json
+
+    from app import state_bodies as sb
+    from tests.conftest import FakeSession
+    from routing import unified_classifier as uc
+
+    outcome = "Spec-Driven Agent finished successfully - app.zip is ready for the user to download."
+    inner = {
+        "action": "frontend_event", "protocolVersion": "2.0", "clientMode": "workspace",
+        "sessionId": "conv-fe-1", "eventType": "generator_result", "ok": True,
+        "message": outcome, "metadata": {"smart": True, "runId": "r1"},
+    }
+    session = FakeSession({"action": "user_message", "user_id": "u", "message": json.dumps(inner)})
+    monkeypatch.setattr(sb, "remember_repo_recap", lambda s: None)
+    mem = get_memory("conv-fe-1")
+    mem.add_user("build me a library app")
+    mem.add_assistant("Created the library model. Want to keep refining?")
+    mem.add_user("generate the application")
+    mem.add_assistant("Starting the Spec-Driven Agent on your model...")
+
+    sb.generation_body(session)
+
+    history = uc._history_lines(uc._recent_history(session, None))
+    assert not any(line.startswith("user:") and "finished successfully" in line for line in history)
+    assert any("build me a library app" in line for line in history)

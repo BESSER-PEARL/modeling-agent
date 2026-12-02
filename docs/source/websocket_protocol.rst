@@ -93,7 +93,7 @@ payload and merges it over the outer one.
    Session identity does **not** travel in the envelope. The frontend appends a
    persisted ``?user_id=`` query parameter to the WebSocket **URL**, and the
    platform reads it off the HTTP request that opened the socket
-   (``_extract_user_id_from_request`` in ``patches/websocket_platform.py``).
+   (``_extract_parameter_from_request('user_id', ...)`` in ``patches/websocket_platform.py``).
    Inside the payload, continuity comes from the v2 ``sessionId`` field.
 
 .. note::
@@ -448,7 +448,7 @@ is optional):
 .. code-block:: json
 
    {"schemaVersion": 1, "recording": true,
-    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2,
+    "counts": {"artifacts": 42, "links": 30, "outOfDateLinks": 2, "requirements": 1,
                "operations": {"ModelingSession": 3, "CodeGeneration": 1,
                               "RequirementExtraction": 1, "Conversation": 4}},
     "recentOperations": [{"id": "op1", "type": "CodeGeneration", "status": "COMPLETED",
@@ -503,7 +503,9 @@ from their end in the editor's ``fitDigest`` order: recent operations,
 generations, requirements, out-of-date links, and last the focus, whose own
 lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
-are not shown.
+are not shown. ``counts.requirements`` is the project's current requirement
+rows: when it is larger than the list sent (the editor caps and trims it), the
+missing rows count as not shown too.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -536,7 +538,7 @@ Every action name, inbound and outbound, is a member of ``Action`` in
 ``src/protocol/actions.py`` (a ``StrEnum``, so ``json.dumps`` writes the bare
 string). Code uses the members, never the string literals
 (``tests/test_protocol_actions.py`` checks), and builds the repeated envelopes
-with its builders: ``assistant_message``, ``inject_element``,
+with its builders: ``assistant_message``,
 ``inject_complete_system``, ``model_reply`` and ``show_trace``. A builder keeps the key order of
 the literal it replaced, so the JSON is byte-identical
 (``tests/test_handler_envelopes.py`` pins every handler's envelopes).
@@ -623,13 +625,26 @@ an LLM call, the totals of its LLM calls so far:
 
    {"action": "stream_done", "streamId": "a1b2c3d4", "fullText": "...", "done": true,
     "llmUsage": {"model": "gpt-6-sol", "provider": "openai",
-                 "inputTokens": 4100, "outputTokens": 1300}}
+                 "inputTokens": 4100, "outputTokens": 1300,
+                 "cachedTokens": 2000, "costUsd": 0.01456,
+                 "models": [
+                   {"model": "gpt-6-luna", "provider": "openai", "inputTokens": 1100,
+                    "outputTokens": 100, "cachedTokens": 0, "costUsd": 0.00016},
+                   {"model": "gpt-6-sol", "provider": "openai", "inputTokens": 3000,
+                    "outputTokens": 1200, "cachedTokens": 2000, "costUsd": 0.0144}]}}
 
 * ``inputTokens`` / ``outputTokens`` sum every call of the turn made before the
   reply was sent: the classifier, the generation or answer, translations of
   templated replies. A turn that sends several terminal replies stamps each
   with the running totals, so the last one holds them all; the frontend keeps
   the latest per turn.
+* ``cachedTokens`` is the part of ``inputTokens`` read from a prompt cache.
+  ``costUsd`` is the turn's estimated cost at the rates the agent prices calls
+  with (the model catalog's for the route, else the vendor list price). It is
+  absent when any call of the turn ran on a model with no price: the tokens are
+  still sent, never a placeholder cost.
+* ``models`` lists each model's own totals, with the same fields, when more
+  than one model served the turn; it is absent otherwise.
 * ``model`` / ``provider`` name the model that used the most tokens (the first
   one on a tie). ``provider`` is the user's own key's provider (``openai``,
   ``anthropic``, ``mistral``, …) when one is active, else ``openai`` (the
@@ -638,14 +653,13 @@ an LLM call, the totals of its LLM calls so far:
   deterministic guard) still carries the turn's usage. The field is absent
   while the turn has made no LLM call (a ``frontend_event`` callback, an
   ``[auto-fix]`` routed without the classifier), on non-terminal frames
-  (``progress``, ``stream_start``, ``stream_chunk``), on the oversized-message
-  rejection and on the replies of a pre-v2 (plain-text) client. A replayed
-  reply keeps the field it was sent with.
-* Tokens come from the provider's usage report, with two estimates (about
-  4 characters a token, ``TokenTracker.record_estimate``) where none exists: a
-  call through BAF's own ``predict``, and the UML-spec answer of BAF's RAG
-  engine (``uml_spec_intent``), which calls its LLM outside ``LLMProvider`` on
-  the server key (``provider`` ``openai`` even under a user's key; its
+  (``progress``, ``stream_start``, ``stream_chunk``) and on the
+  oversized-message rejection. A replayed reply keeps the field it was sent
+  with.
+* Tokens come from the provider's usage report, with one estimate (about
+  4 characters a token, ``TokenTracker.record_estimate``) where none exists:
+  the UML-spec answer of BAF's RAG engine (``uml_spec_intent``), which calls
+  its LLM outside ``LLMProvider`` on the server key (``provider`` ``openai`` even under a user's key; its
   prompt is re-built without the chat history the engine may add, so the
   estimate is a lower bound). Not counted at all: Whisper speech-to-text
   (``user_voice``), the RAG query embedding, and calls made after the turn's
@@ -873,6 +887,14 @@ Apply multiple modifications in a single message.
      "message": "Added **phone** to User and removed **deprecatedMethod** from Order."
    }
 
+A class-diagram ``remove_element`` whose target has ``constraintName`` removes
+one OCL constraint, never its class: ``{"className": "Book", "constraintName":
+"book_has_title"}``, where ``className`` is the constraint's context. The name
+is the label from the model summary (the block's own name, else ``Class::op
+pre`` / ``Class inv``). The editor removes that ``context`` block from its
+``ClassOCLConstraint`` box and deletes the box once it is empty. Deploy the
+editor first: an older editor reads only ``className`` and deletes the class.
+
 Nested Modification Actions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -1089,6 +1111,12 @@ flag that the caller may override.
    * - ``timeout``
      - yes
      - The request was too complex to process in time
+   * - ``output_truncated``
+     - yes
+     - The model's answer hit the token cap and was cut off
+   * - ``input_too_long``
+     - —
+     - The request exceeded the model's context window
    * - ``rate_limit``
      - yes
      - Provider rate limit or shared quota reached. On the user's own key it
@@ -1281,10 +1309,11 @@ repository's default branch.
 
 .. note::
 
-   This route is matched **deterministically** by regex, not inferred by the
-   classifier — an import must never be invented, missed, or swallowed. The
-   bare ``owner/repo`` form only fires alongside an explicit continuation verb,
-   so "create a diagram like github.com/x/y" is never hijacked.
+   The classifier decides the route: only a ``generation_intent`` verdict with
+   ``generation_route`` ``other`` (continue from a repository) imports. The
+   agent then reads owner, repository and branch from the message. A URL in a
+   save, a generate-and-push or a request citing a repository as an example
+   imports nothing.
 
 auto_generate_gui
 ~~~~~~~~~~~~~~~~~
@@ -1323,9 +1352,9 @@ Traceability page on that view (and artifact):
   ``trace_view`` verdict; ``lineage`` when the classifier gave none but the
   question names one artifact. No view and no artifact: no ``show_trace``.
 * ``artifactId`` — optional. Only ever the ``artifactId`` of an entry of the
-  request's ``traceDigest.focus``: the one entry, or the one entry the message
-  names (a member over its owner, ``Book.isbn`` over ``Book``); absent when
-  several are named. Never taken from the model's answer or the message text.
+  request's ``traceDigest.focus`` when it holds exactly one (the editor has
+  already matched the message); absent when it holds several. Never taken from
+  the model's answer or the message text.
 * ``message`` — a short button label in the user's language; not recorded in
   the conversation memory. Its template is translated with a slot for the
   element name, which is put in afterwards (never translated; one cached
@@ -1335,11 +1364,12 @@ Not sent when the answer failed (the provider raised, refused, was cut off or re
 nothing; the stream then carries the error text) or when the request carried no
 ``traceDigest``. Without a ``traceDigest``, an explicit trace question (generated
 code, out of date, requirement coverage, who / when, the project's history) gets
-a fixed ``assistant_message`` (no trace record arrived: recording is off, nothing
-is recorded yet or the record is not loaded yet; check or turn it on in the
-Traceability page; no LLM call), and a design-rationale or summary question
-about the model ("why does Book have an Author association?") the describe-model
-answer, from the current model.
+a fixed ``assistant_message`` with no LLM call. With ``traceabilityEnabled: true``
+it says recording is on but nothing is recorded or loaded yet; otherwise it says
+recording is off, nothing is recorded yet or the record is not loaded yet, and to
+check or turn it on in the Traceability page. A design-rationale or summary
+question about the model ("why does Book have an Author association?") gets the
+describe-model answer, from the current model.
 
 Message Flow Examples
 ---------------------

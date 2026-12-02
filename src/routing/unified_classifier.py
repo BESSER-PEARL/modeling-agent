@@ -59,6 +59,7 @@ from routing.generation_signals import (
 )
 from routing.guards import auto_fix_verdict, frontend_event_verdict
 from utilities.original_request import (
+    original_request_for_project,
     remember_target,
     request_project_id,
     target_for_project,
@@ -73,15 +74,11 @@ logger = logging.getLogger(__name__)
 
 
 from routing.classification import (
-    _BARE_LANG_RE,
     _DETERMINISTIC_GENERATOR_TYPES,
     _INTENT_NAMES,
+    _PLAN_GENERATOR_TYPES,
     _TARGET_DIAGRAM_TYPES,
-    _UNSUPPORTED_STACK_LITERALS,
-    _UNSUPPORTED_STACK_RE,
-    EXPLICIT_SCREEN_VOCAB_RE,
     UnifiedClassification,
-    _names_unsupported_stack,
 )
 from routing.classifier_context import (
     _HISTORY_MAX_CHARS,
@@ -96,13 +93,9 @@ from routing.classifier_context import (
     _workspace_summary_lines,
 )
 from routing.classifier_postprocess import (
-    _DEPLOY_WORDS,
-    _EXPORT_WORDS,
     _LANGUAGE_CODE_RE,
-    _looks_like_unambiguous_deploy,
     _normalize_target_fields,
     _post_validate,
-    _rebuilt,
     _safe_fallback,
 )
 
@@ -115,6 +108,7 @@ def classify_message(
     pending_flow: dict | None = None,
     remembered_target: dict | None = None,
     conversation_language: str | None = None,
+    built_from_request: str | None = None,
 ) -> UnifiedClassification:
     """Classify a user message into a state-level intent + sub-routing fields.
 
@@ -154,6 +148,7 @@ def classify_message(
                     pending_flow,
                     remembered_target,
                     conversation_language,
+                    built_from_request,
                 ),
             },
         ]
@@ -179,18 +174,7 @@ def classify_message(
         )
         if result is None:
             return _safe_fallback("LLM returned no result")
-        # The generated app keeps its target: a follow-up such as "add a
-        # settings screen" edits that app's code, not the web GUI diagram.
-        follow_up_kind = (remembered_target or {}).get("kind") if recent_smart_gen else None
-        ctx = getattr(request, "context", None)
-        return _post_validate(
-            result,
-            message,
-            follow_up_target_kind=follow_up_kind,
-            has_class_model=ctx is None or bool(_extract_class_names(ctx)),
-            linked_repo_has_app=(getattr(ctx, "github_repo", None) or {}).get("has_code") is True,
-            generated_app=bool(recent_smart_gen),
-        )
+        return _post_validate(result, message)
     except Exception:
         logger.exception("classify_message failed; falling back to fallback_intent")
         return _safe_fallback("LLM classifier failed")
@@ -215,6 +199,11 @@ def _pending_flow_context(session: Any) -> dict | None:
                     "Answer 'auto' = option 1, basic CRUD pages; 'llm' = "
                     "option 2, experimental AI design (custom AI-designed "
                     "screens); 'cancel' = neither."
+                    + (
+                        " The AI design just failed: 'try again' = 'llm'."
+                        if (dialog.payload or {}).get(pending_dialogs.AI_DESIGN_FAILED)
+                        else ""
+                    )
                 ),
                 "valid_answers": ["auto", "llm", "cancel"],
             }
@@ -226,8 +215,6 @@ def _pending_flow_context(session: Any) -> dict | None:
                     "question": (
                         "This modification would delete most or all of the existing model — do you want to proceed?"
                     ),
-                    # 'confirm' maps to proceeding; 'replace' tolerated as a
-                    # synonym by the handler.
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
@@ -331,6 +318,7 @@ def get_or_classify(
             pending_flow=_pending_flow,
             remembered_target=target_for_project(session, _project_id),
             conversation_language=session.get(REPLY_LANGUAGE),
+            built_from_request=original_request_for_project(session, _project_id),
         )
         result = _generate_button_guard(result, request, session)
         _log_classification(request, result)
@@ -416,11 +404,6 @@ def _generate_button_guard(
     message = re.sub(r"[\s.!]+$", "", (request.message or "").strip().lower())
     if message != _GENERATE_BUTTON_PROMPT or result.intent != "generation_intent" or result.generation_route == "smart":
         return result
-    from utilities.original_request import (
-        original_request_for_project,
-        request_project_id,
-    )
-
     if not original_request_for_project(session, request_project_id(request)):
         return result
     logger.warning(

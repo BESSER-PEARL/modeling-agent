@@ -859,6 +859,18 @@ class TestIsDiagramNontrivial:
         assert is_diagram_nontrivial({"pages": []}, "GUINoCodeDiagram") is False
         assert is_diagram_nontrivial({}, "GUINoCodeDiagram") is False
 
+    # UserDiagram: the editor seeds an empty one in every project
+    def test_the_editors_empty_user_diagram_seed_is_trivial(self):
+        seed = {"version": "3.0.0", "type": "UserDiagram", "size": {"width": 1400, "height": 740},
+                "interactive": {"elements": {}, "relationships": {}}, "elements": {}, "relationships": {},
+                "assessments": {}}
+        assert is_diagram_nontrivial(seed, "UserDiagram") is False
+
+    def test_a_user_diagram_with_a_profile_box_is_nontrivial(self):
+        model = {"elements": {"u1": {"id": "u1", "type": "UserModelName", "name": "Elderly", "className": "User"}},
+                 "relationships": {}}
+        assert is_diagram_nontrivial(model, "UserDiagram") is True
+
     # QuantumCircuitDiagram
     def test_quantum_circuit_no_gates_is_trivial(self):
         model = {"qubitCount": 16, "cols": []}

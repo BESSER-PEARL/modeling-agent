@@ -1,6 +1,4 @@
-"""Tests for the User Profile (UserDiagram) handler, schemas, and routing."""
-
-import sys
+"""Tests for the User Profile (UserDiagram) handler and schemas."""
 
 
 def _mods(result):
@@ -8,50 +6,6 @@ def _mods(result):
     if "modifications" in result:
         return result["modifications"]
     return [result["modification"]]
-
-
-# ---------------------------------------------------------------------------
-# Routing
-# ---------------------------------------------------------------------------
-
-def _load_orchestrator():
-    """Load workspace_orchestrator directly (avoids baf import in __init__)."""
-    import importlib.util
-    import os
-
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-    spec = importlib.util.spec_from_file_location(
-        "orchestrator.workspace_orchestrator",
-        os.path.join(src, "orchestrator", "workspace_orchestrator.py"),
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("orchestrator.workspace_orchestrator", mod)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_user_profile_routing_explicit():
-    mod = _load_orchestrator()
-    from protocol.types import AssistantRequest, WorkspaceContext
-
-    assert mod.determine_target_diagram_type(
-        AssistantRequest(
-            message="create a user profile for a teenage Spanish speaker",
-            context=WorkspaceContext(),
-        )
-    ) == "UserDiagram"
-
-
-def test_user_profile_routing_persona():
-    mod = _load_orchestrator()
-    from protocol.types import AssistantRequest, WorkspaceContext
-
-    assert mod.determine_target_diagram_type(
-        AssistantRequest(
-            message="build a persona for an elderly low-vision user",
-            context=WorkspaceContext(),
-        )
-    ) == "UserDiagram"
 
 
 def test_user_diagram_supported_and_registered():
@@ -357,15 +311,6 @@ def test_modification_reuses_existing_ancestor(monkeypatch):
     assert link_pairs == {("Accessibility", "disability1")}
 
 
-def test_fallback_system_envelope():
-    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
-
-    r = UserProfileDiagramHandler(None).generate_fallback_system()
-    assert r["action"] == "inject_complete_system"
-    assert r["diagramType"] == "UserDiagram"
-    assert "profiles" in r["systemSpec"]
-
-
 # ---------------------------------------------------------------------------
 # Summaries & suggestions
 # ---------------------------------------------------------------------------
@@ -435,18 +380,6 @@ def test_metamodel_guide_lists_elements_enums_and_semantics():
     assert "CRITERION" in guide
 
 
-def test_is_user_profile_help_detection():
-    from utilities.user_metamodel import is_user_profile_help
-
-    assert is_user_profile_help("in user profile modeling, what is Accessibility?")
-    assert is_user_profile_help("explain the user metamodel")
-    assert is_user_profile_help("build a persona for an elderly user")
-    # Not user-profile help — must not hijack class-diagram questions.
-    assert not is_user_profile_help("what is a class?")
-    assert not is_user_profile_help("explain composition in UML")
-    assert not is_user_profile_help(None)
-
-
 def test_user_profile_help_prompt_embeds_question_and_guide():
     from prompts.modeling_help import user_profile_help_prompt
     from utilities.user_metamodel import format_user_metamodel_guide
@@ -458,3 +391,67 @@ def test_user_profile_help_prompt_embeds_question_and_guide():
     assert format_user_metamodel_guide() in prompt
     # Instructs the model to stay within the metamodel.
     assert "Do not invent" in prompt
+
+
+def _add_personal_information_response():
+    """What the modify prompt makes the LLM send: an add_object with every
+    attribute filled, the requested age plus an invented gender."""
+    from schemas import UserProfileModificationResponse
+    return UserProfileModificationResponse.model_validate({"modifications": [{
+        "action": "add_object",
+        "target": {"profileName": "personal_information1"},
+        "changes": {"className": "Personal_Information", "attributes": [
+            {"name": "age", "operator": ">=", "value": "18"},
+            {"name": "gender", "operator": "==", "value": "male"},
+        ]},
+    }]})
+
+
+def _profile_with_personal_information(linked: bool):
+    model = {
+        "elements": {
+            "u": {"type": "UserModelName", "name": "user_1", "className": "User", "attributes": []},
+            "pi": {"type": "UserModelName", "name": "personal_information", "className": "Personal_Information",
+                   "attributes": ["a1", "a2"]},
+            "a1": {"type": "UserModelAttribute", "name": "age == ", "owner": "pi"},
+            "a2": {"type": "UserModelAttribute", "name": "gender == female", "owner": "pi"},
+        },
+        "relationships": {},
+    }
+    if linked:
+        model["relationships"]["r1"] = {"type": "ObjectLink", "source": {"element": "u"}, "target": {"element": "pi"}}
+    return model
+
+
+def test_criteria_for_an_existing_singleton_box_set_its_empty_attributes(monkeypatch):
+    """'The user must be at least 18' on a profile that already has a Personal_Information
+    box dropped the age criterion; the reply only claimed a link was added."""
+    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
+
+    monkeypatch.setattr(UserProfileDiagramHandler, "predict_structured",
+                        lambda self, *a, **k: _add_personal_information_response())
+
+    result = UserProfileDiagramHandler(None).generate_modification(
+        "the user must be at least 18", current_model=_profile_with_personal_information(linked=False))
+
+    mods = _mods(result)
+    assert not [m for m in mods if m["action"] == "add_object"]
+    sets = [(m["target"]["profileName"], m["target"]["attributeName"], m["changes"]["operator"], m["changes"]["value"])
+            for m in mods if m["action"] == "modify_attribute_value"]
+    # gender already has a value the user set: the invented one must not overwrite it.
+    assert sets == [("personal_information", "age", ">=", "18")]
+
+
+def test_criteria_for_an_existing_linked_singleton_box_still_reach_the_editor(monkeypatch):
+    """With the box already linked, the batch was empty and the user got a
+    'couldn't apply' reply instead of the age criterion."""
+    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
+
+    monkeypatch.setattr(UserProfileDiagramHandler, "predict_structured",
+                        lambda self, *a, **k: _add_personal_information_response())
+
+    result = UserProfileDiagramHandler(None).generate_modification(
+        "the user must be at least 18", current_model=_profile_with_personal_information(linked=True))
+
+    mods = _mods(result)
+    assert [(m["action"], m["target"].get("attributeName")) for m in mods] == [("modify_attribute_value", "age")]

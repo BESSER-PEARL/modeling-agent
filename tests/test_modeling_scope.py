@@ -15,6 +15,8 @@ Every closing line is English here and translated at the reply choke point
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -48,7 +50,8 @@ def _offers_generation(payload):
     return False
 
 
-def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, paused=False):
+def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, paused=False,
+         snapshot=None):
     """Run execute_model_operation with a stub handler; return the sent payload."""
     session = session or FakeSession()
     handler = MagicMock()
@@ -78,7 +81,7 @@ def _run(monkeypatch, message, mode, diagram_type="ClassDiagram", session=None, 
     monkeypatch.setattr(mo, "reply_payload", lambda _s, payload: sent.append(payload))
     request = AssistantRequest(
         message=message,
-        context=WorkspaceContext(active_diagram_type=diagram_type),
+        context=WorkspaceContext(active_diagram_type=diagram_type, project_snapshot=snapshot),
     )
     operation = {"diagramType": diagram_type, "mode": mode, "request": message}
     if paused:  # as execution.planning marks the plan that paused its generation
@@ -178,7 +181,7 @@ _DIAGRAM_TYPES = [
     "ObjectDiagram", "QuantumCircuitDiagram", "BPMN", "UserDiagram",
     "ComponentDiagram", "DeploymentDiagram", "UnknownDiagram",
 ]
-_MODES = ["complete_system", "single_element", "modify_model"]
+_MODES = ["complete_system", "modify_model"]
 
 
 @pytest.mark.parametrize("diagram_type", _DIAGRAM_TYPES)
@@ -188,6 +191,17 @@ def test_no_modeling_suggestion_proposes_generation(diagram_type, mode, availabl
     actions = get_suggested_actions(diagram_type, mode, available_diagrams=available)
     assert actions
     assert not _offers_generation({"suggestedActions": actions}), actions
+
+
+def test_screens_on_a_new_project_offer_to_create_the_class_diagram(monkeypatch):
+    """A new editor project sends a non-empty default model for every type; its
+    empty class diagram is not one the screens can build on."""
+    snapshot = json.loads(
+        (Path(__file__).parent / "fixtures" / "editor_default_project.json").read_text(encoding="utf-8")
+    )
+    payload = _run(monkeypatch, "design a login screen", "complete_system",
+                   diagram_type="GUINoCodeDiagram", snapshot=snapshot)
+    assert payload["suggestedActions"][0]["label"] == "Create the backend model"
 
 
 @pytest.mark.parametrize("diagram_type", ["ClassDiagram", "StateMachineDiagram"])
@@ -202,7 +216,7 @@ def test_context_aware_suggestions_do_not_propose_generation(diagram_type, mode)
 def test_after_a_requested_generation_the_suggestions_may_still_mention_it():
     """Post-generation chips follow a generation the user ran; out of scope."""
     actions = get_suggested_actions("ClassDiagram", "generation", generator_type="python")
-    assert actions[0]["label"] == "Generate another format"
+    assert actions[0] == {"label": "Generate SQL", "prompt": "generate sql"}
 
 
 # ----------------------------------------------------------------------

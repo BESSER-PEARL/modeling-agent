@@ -12,14 +12,10 @@ Enhanced with:
 import logging
 from typing import Any
 
-from llm.model_config import (
-    MODEL_GENERATION_LARGE,
-    MODEL_GENERATION_SMALL,
-    MODEL_REASONING,
-)
+from common.errors import ErrorCode
+from llm.model_config import MODEL_GENERATION_LARGE, MODEL_REASONING
 from prompts import state_machine as state_machine_prompts
-from protocol.actions import Action, inject_complete_system, inject_element
-from schemas import SingleStateSpec as SingleStateSchema
+from protocol.actions import inject_complete_system
 from schemas import StateMachineModificationResponse, SystemStateMachineSpec
 from utilities.model_context import detailed_model_summary
 
@@ -143,7 +139,6 @@ class StateMachineHandler(BaseDiagramHandler):
     """Handler for State Machine Diagram generation"""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that state machine. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that state. Please try again or rephrase your request."
     _LLM_FAILURE_CODE = "llm_failure"
 
     def get_diagram_type(self) -> str:
@@ -151,42 +146,6 @@ class StateMachineHandler(BaseDiagramHandler):
 
     def get_system_prompt(self) -> str:
         return state_machine_prompts.SYSTEM_PROMPT
-
-    def _prepare_single_element(
-        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
-    ) -> tuple[str, str]:
-        return self.get_system_prompt(), f"Create a state specification for: {user_request}"
-
-    def _build_single_element(
-        self,
-        user_request: str,
-        existing_model: dict[str, Any] | None = None,
-        *,
-        prepared=None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        """Generate a single state with structured outputs and deterministic positioning."""
-
-        system_prompt, user_prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_prompt,
-            SingleStateSchema,
-            system_prompt=system_prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        state_spec = parsed.model_dump()
-
-        # Remove any hallucinated position and apply deterministic layout
-        state_spec.pop("position", None)
-        self.apply_single_layout(state_spec, existing_model)
-
-        return inject_element(
-            state_spec,
-            "StateMachineDiagram",
-            self._build_single_state_message(state_spec),
-        )
 
     def _get_system_generation_prompt(self) -> str:
         """Return the enhanced system prompt for complete state machine generation."""
@@ -263,8 +222,9 @@ class StateMachineHandler(BaseDiagramHandler):
         - Drops transitions whose source/target names don't exist (they would
           otherwise materialize as phantom states during layout).
         - Adds a missing initial / final state and wires it into the flow.
-        - Connects orphan regular states (no incoming/outgoing transition) into
-          the happy path so every state is reachable.
+
+        A state with no transition is left as is: where it belongs is a guess,
+        so the reply names it instead.
         """
         states = spec.get("states", [])
         transitions = spec.get("transitions", [])
@@ -357,118 +317,13 @@ class StateMachineHandler(BaseDiagramHandler):
                 )
             logger.info("[StateMachine] Validation: added missing final state")
 
-        # Connect orphan regular states into the flow. An orphan has no
-        # incoming AND no outgoing transition, so it floats disconnected.
-        # Wire them into the happy path (initial -> orphan -> final) so the
-        # diagram stays connected.
-        sources = {t.get("source") for t in transitions}
-        targets = {t.get("target") for t in transitions}
-        initial_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "initial"),
-            None,
-        )
-        final_state = next(
-            (s.get("stateName") for s in states if s.get("stateType") == "final"),
-            None,
-        )
-        for s in states:
-            if s.get("stateType", "regular") != "regular":
-                continue
-            name = s.get("stateName", "")
-            if not name or name in sources or name in targets:
-                continue
-            if initial_state and initial_state != name:
-                transitions.append(
-                    {
-                        "source": initial_state,
-                        "target": name,
-                        "trigger": "",
-                        "guard": "",
-                        "effect": "",
-                    }
-                )
-                sources.add(initial_state)
-                targets.add(name)
-            if final_state and final_state != name:
-                transitions.append(
-                    {
-                        "source": name,
-                        "target": final_state,
-                        "trigger": "",
-                        "guard": "",
-                        "effect": "",
-                    }
-                )
-                sources.add(name)
-                targets.add(final_state)
-            logger.info(
-                "[StateMachine] Validation: connected orphan state %r into the flow",
-                name,
-            )
-
         spec["states"] = states
         spec["transitions"] = transitions
         return spec
 
-    def generate_fallback_element(self, request: str) -> dict[str, Any]:
-        """Generate a fallback state when AI generation fails"""
-        state_name = self.extract_name_from_request(request, "NewState")
-
-        fallback_spec = {
-            "stateName": state_name,
-            "stateType": "regular",
-            "entryAction": "",
-            "exitAction": "",
-            "doActivity": "",
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_single_layout(fallback_spec)
-
-        return inject_element(
-            fallback_spec,
-            "StateMachineDiagram",
-            f"I created a starter **{state_name}** state. Describe the state machine flow in more detail and I'll add transitions and guards!",
-        )
-
-    def generate_fallback_system(self) -> dict[str, Any]:
-        """Generate a fallback state machine"""
-        fallback_system = {
-            "systemName": "BasicStateMachine",
-            "states": [
-                {"stateName": "Initial", "stateType": "initial", "entryAction": "", "exitAction": "", "doActivity": ""},
-                {"stateName": "Active", "stateType": "regular", "entryAction": "", "exitAction": "", "doActivity": ""},
-                {"stateName": "Final", "stateType": "final", "entryAction": "", "exitAction": "", "doActivity": ""},
-            ],
-            "transitions": [
-                {"source": "Initial", "target": "Active", "trigger": "start", "guard": "", "effect": ""},
-                {"source": "Active", "target": "Final", "trigger": "end", "guard": "", "effect": ""},
-            ],
-        }
-
-        # Apply deterministic layout so the fallback doesn't render at 0,0
-        self.apply_system_layout(fallback_system)
-
-        return inject_complete_system(
-            fallback_system,
-            "StateMachineDiagram",
-            "I created a starter state machine with a basic state. Describe your workflow (e.g. *'Create an order processing flow with states: pending, confirmed, shipped, delivered'*) and I'll build a richer model!",
-        )
-
     # ------------------------------------------------------------------
     # Message Builders
     # ------------------------------------------------------------------
-
-    def _build_single_state_message(self, spec: dict[str, Any]) -> str:
-        """Build a descriptive message for a single state creation."""
-        name = spec.get("stateName", "State")
-        state_type = spec.get("stateType", "regular")
-        entry = spec.get("entryAction", "")
-        msg = f"Created a **{name}** state (type: {state_type})"
-        if entry:
-            msg += f" with entry action: *{entry}*"
-        msg += ". You can ask me to add transitions, guards, or more states!"
-        return msg
 
     def _build_system_message(self, spec: dict[str, Any]) -> str:
         """Build a descriptive message for a complete state machine."""
@@ -484,6 +339,19 @@ class StateMachineHandler(BaseDiagramHandler):
         if transitions:
             msg += f", connected by {len(transitions)} transition(s)"
         msg += ". Feel free to ask me to add or modify states and transitions!"
+        connected = {t.get("source") for t in transitions} | {t.get("target") for t in transitions}
+        orphans = [
+            st.get("stateName")
+            for st in states
+            if st.get("stateType", "regular") == "regular" and st.get("stateName") not in connected
+        ]
+        if orphans:
+            names = ", ".join(f"**{n}**" for n in orphans)
+            one = len(orphans) == 1
+            msg += (
+                f"\n\nNote: {names} {'isn' if one else 'aren'}'t connected to any transition yet. "
+                f"Tell me which state leads into {'it' if one else 'them'} and I'll wire {'it' if one else 'them'} up."
+            )
         return msg
 
     # ------------------------------------------------------------------
@@ -525,13 +393,9 @@ class StateMachineHandler(BaseDiagramHandler):
         )
 
     def generate_fallback_modification(self, request: str) -> dict[str, Any]:
-        return {
-            "action": Action.MODIFY_MODEL,
-            "modification": {
-                "action": "modify_state",
-                "target": {"stateName": "Unknown"},
-                "changes": {"name": "ModifiedState"},
-            },
-            "diagramType": self.get_diagram_type(),
-            "message": "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*.",
-        }
+        """The reply when ``_build_modification`` crashes. It applies nothing."""
+        return self._error_response(
+            "I couldn't apply that modification automatically. Could you rephrase it? For example: *'Add a transition from idle to active'* or *'Rename state X to Y'*.",
+            code=ErrorCode.GENERATION_ERROR.value,
+            retryable=False,
+        )

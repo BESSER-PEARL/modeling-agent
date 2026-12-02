@@ -73,28 +73,6 @@ def _sanitize_identifier(value: str, fallback: str) -> str:
     return cleaned
 
 
-# Diagram-type tokens used to detect "generate a <diagram>" requests that
-# should be treated as modeling (creation), not code generation.
-_DIAGRAM_TYPE_TOKENS = [
-    "class diagram",
-    "object diagram",
-    "state machine",
-    "state diagram",
-    "agent diagram",
-    "gui diagram",
-    "quantum circuit",
-    "quantum diagram",
-    "structural diagram",
-    "domain model",
-    "structural model",
-    "bpmn",
-    "business process",
-    "process diagram",
-    "component diagram",
-    "deployment diagram",
-]
-
-
 def _extract_project_name_from_context(request: AssistantRequest) -> str:
     snapshot = request.context.project_snapshot
     if isinstance(snapshot, dict) and isinstance(snapshot.get("name"), str):
@@ -135,10 +113,13 @@ def parse_inline_generator_config(
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
         if "containerization" not in config:
-            if "docker" in lower or "container" in lower:
-                config["containerization"] = True
-            elif "no docker" in lower or "without docker" in lower:
+            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+            if match_container:
+                config["containerization"] = match_container.group(1) in ("true", "yes")
+            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
                 config["containerization"] = False
+            elif "docker" in lower or "container" in lower:
+                config["containerization"] = True
 
     elif generator_type == "sql":
         dialect = _resolve_dialect(lower)
@@ -213,27 +194,8 @@ def _validate_config(generator_type: str, config: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _build_config_prompt(
-    generator_type: str,
-    missing_fields: list[str],
-    request: AssistantRequest | None = None,
-) -> str:
-    # Build suggested defaults from the project context
-    suggested_project = "my_project"
-    suggested_app = "core_app"
-    if request is not None:
-        suggested_project = _extract_project_name_from_context(request)
-        suggested_app = _extract_app_name_from_context(request)
-
-    if generator_type == "django":
-        return (
-            "To generate your **Django** project, I need a few details:\n\n"
-            f"- **Project name** — the top-level Django project (suggested: `{suggested_project}`)\n"
-            f"- **App name** — the Django app inside it (suggested: `{suggested_app}`)\n"
-            "- **Containerization** — include Docker setup? (`true` / `false`)\n\n"
-            f"You can provide them like: `project_name={suggested_project} app_name={suggested_app} containerization=true`\n\n"
-            "Or just say **use defaults** to accept the suggested values."
-        )
+def _build_config_prompt(generator_type: str, missing_fields: list[str]) -> str:
+    """The question for a generator's missing ``GENERATOR_REQUIRED_FIELDS``."""
     if generator_type == "sql":
         return f"Which **SQL dialect** should I target?\n\nOptions: {', '.join(f'`{d}`' for d in DIALECT_VALUES)}"
     if generator_type == "sqlalchemy":
@@ -243,10 +205,6 @@ def _build_config_prompt(
         )
     if generator_type == "jsonschema":
         return f"Which **JSON Schema mode** would you like?\n\nOptions: {', '.join(f'`{m}`' for m in MODE_VALUES)}"
-    if generator_type == "backend":
-        return "Which **backend framework** should I use?\n\nOptions: `fastapi`, `flask`, or `django`"
-    if generator_type == "smartdata":
-        return "Which **output format** for SmartData?\n\nOptions: `json` or `rdf`"
     if generator_type == "qiskit":
         return (
             "I need a couple of settings for the **Qiskit** generator:\n\n"

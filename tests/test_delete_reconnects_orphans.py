@@ -13,10 +13,10 @@ from prompts.class_diagram import CLASS_KEY_RULES_BLOCK
 from prompts.fragments import DELETE_CLASS_CASCADE_RULE
 
 
-def test_rule_still_requires_removing_connected_relationships():
-    """The original cascade guidance must survive."""
+def test_rule_asks_for_one_removal_per_class():
+    """The editor removes a deleted class's relationships itself."""
     rule = DELETE_CLASS_CASCADE_RULE
-    assert "remove_element for EVERY relationship connected to it" in rule
+    assert "ONE remove_element with target.className is enough" in rule
 
 
 def test_rule_forbids_deleting_neighbouring_classes():

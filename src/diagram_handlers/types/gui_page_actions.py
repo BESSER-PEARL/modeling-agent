@@ -11,7 +11,19 @@ from .gui_blocks import _method_buttons_row
 from .gui_forms_charts import _all_attributes, _is_required, _make_enum_select, _names_match, _resolve_class_binding
 from .gui_html_converter import lift_actions_from_text, lift_controls_from_labels, splice_widget
 from .gui_sections import _node_text
-from .gui_widgets_base import _clean_text, _ensure_page_wrapper, _human_label, _model_page_routes, _page_routes, _slug
+from .gui_widgets_base import (
+    _clean_text,
+    _ensure_page_wrapper,
+    _human_label,
+    _is_main,
+    _model_page_routes,
+    _navs,
+    _page_band,
+    _page_routes,
+    _page_shell,
+    _slug,
+    _walk_nodes,
+)
 
 # The log name of the module this code came from, so log lines stay as they were.
 logger = logging.getLogger("diagram_handlers.types.gui_nocode_diagram_handler")
@@ -389,6 +401,7 @@ def _wire_page_actions(
 
     # 1. Give each bound table a stable id so method buttons can target it.
     first_table: dict[str, tuple] = {}
+    new_tables: set = set()  # class ids whose table had no id: built in this pass
     page_slug = _slug(current["name"]) or "page"
     used_ids: set = set()
     for node, parent, _ in entries:
@@ -403,6 +416,8 @@ def _wire_page_actions(
         while table_id in used_ids:
             table_id, n = f"{base}-{n}", n + 1
         used_ids.add(table_id)
+        if class_id not in first_table and not attrs.get("id"):
+            new_tables.add(class_id)
         attrs["id"] = table_id
         first_table.setdefault(class_id, (table_id, node, parent))
     page_classes = [classes_by_id[cid] for cid in first_table]
@@ -498,9 +513,18 @@ def _wire_page_actions(
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
+    # The table records the methods it gave one, so a button the user removed
+    # stays removed and a method added to the class later gets one.
     for class_id, (table_id, node, parent) in first_table.items():
         cls = classes_by_id[class_id]
-        missing = [m for m in cls.get("methods", []) if (class_id, m["id"]) not in wired]
+        methods = cls.get("methods", [])
+        record = node["attributes"].get("data-method-buttons")
+        if record is None and class_id not in new_tables:
+            given = {m["id"] for m in methods}  # a table from before the record: left as it is
+        else:
+            given = set(str(record or "").split())
+        node["attributes"]["data-method-buttons"] = " ".join(m["id"] for m in methods)
+        missing = [m for m in methods if (class_id, m["id"]) not in wired and m["id"] not in given]
         row = _method_buttons_row({**cls, "methods": missing}, table_id=table_id) if missing else None
         if row:
             pos = next(i for i, item in enumerate(parent) if item is node)
@@ -577,7 +601,7 @@ def _wire_model_actions(
     for name, entry in read_only_pages.items():
         class_pages.setdefault(name, entry)
     if new_ids and len(new_ids) < len(page_index):
-        _add_new_pages_to_navs(wrappers, page_index, new_ids)
+        _add_new_pages_to_navs(wrappers, page_index, new_ids, model)
     for wrapper, entry in zip(wrappers, page_index):
         # Designs saved before these fixes still carry surplus widget markers
         # and links in text tags, and both survive the editor round-trip.
@@ -641,15 +665,6 @@ def _nav_entries(nav: dict[str, Any], routes: dict[str, Any]) -> list[tuple]:
     return found
 
 
-def _navs(node: Any) -> list[dict[str, Any]]:
-    """Outermost ``<nav>`` elements under *node*."""
-    if not isinstance(node, dict):
-        return []
-    if node.get("tagName") == "nav":
-        return [node]
-    return [n for child in node.get("components") or [] for n in _navs(child)]
-
-
 def _page_list_entries(nav: dict[str, Any], routes: dict[str, dict[str, str]]) -> list[tuple]:
     """The nav's page entries when it lists pages, else ``[]``.
 
@@ -682,57 +697,228 @@ def _swap_look(a: dict[str, Any], b: dict[str, Any]) -> None:
             del attrs["class"]
 
 
+def _list_pages(
+    nav: dict[str, Any],
+    routes: dict[str, Any],
+    current_route: str,
+    new_pages: list[dict[str, str]],
+    model: dict[str, Any] | None = None,
+) -> None:
+    """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
+    nav of the page at *current_route*, when it lists pages and lacks it. With
+    *model*, the nav is in the model and the entry gets its own ids."""
+    entries = _page_list_entries(nav, routes)
+    if not entries:
+        return
+    listed = {link["attributes"]["href"] for _, _, link in entries}
+    # Copy an entry for another page so the active look stays put.
+    item, parent, _ = next(
+        (e for e in reversed(entries) if e[2]["attributes"]["href"] != current_route),
+        entries[-1],
+    )
+    pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
+    for page in new_pages:
+        if page["route"] in listed:
+            continue
+        clone = copy.deepcopy(item)
+        _point_link(_single_link(clone), page)
+        if model is not None:
+            _fresh_ids(clone, model)
+        pos += 1
+        parent.insert(pos, clone)
+
+
 def _add_new_pages_to_navs(
     wrappers: list[dict[str, Any]],
     page_index: list[dict[str, str]],
     new_ids: set,
+    model: dict[str, Any],
 ) -> None:
     """List pages a modification added in every nav that lists pages, and give
-    a new page without a nav a copy of a sibling's navigation header."""
+    a new page without a nav or footer a copy of a sibling's."""
     routes = {p["route"]: p for p in page_index}
     new_pages = [p for p in page_index if p["id"] in new_ids]
     for wrapper, current in zip(wrappers, page_index):
         for nav in _navs(wrapper):
-            entries = _page_list_entries(nav, routes)
-            if not entries:
-                continue
-            listed = {link["attributes"]["href"] for _, _, link in entries}
-            # Copy an entry for another page so the active look stays put.
-            item, parent, _ = next(
-                (e for e in reversed(entries) if e[2]["attributes"]["href"] != current["route"]),
-                entries[-1],
-            )
-            pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
-            for page in new_pages:
-                if page["route"] in listed:
-                    continue
-                clone = copy.deepcopy(item)
-                _point_link(_single_link(clone), page)
-                pos += 1
-                parent.insert(pos, clone)
+            _list_pages(nav, routes, current["route"], new_pages, model)
 
-    sibling = next(
-        (
-            (node, entry)
-            for wrapper, entry in zip(wrappers, page_index)
-            if entry["id"] not in new_ids
-            for node in wrapper["components"]
-            if isinstance(node, dict)
-            and "assistant-nav-header" in str((node.get("attributes") or {}).get("class", "")).split()
-        ),
-        None,
-    )
-    if sibling is None:
-        return
-    header_src, sibling_page = sibling
-    for wrapper, entry in zip(wrappers, page_index):
-        if entry["id"] not in new_ids or _navs(wrapper):
+    for kind in ("nav", "footer"):
+        sibling = next(
+            (
+                (band[1], entry, _shell_holding(wrapper, band[1]))
+                for wrapper, entry in zip(wrappers, page_index)
+                if entry["id"] not in new_ids
+                for band in [_page_band(wrapper, kind)]
+                if band
+            ),
+            None,
+        )
+        if sibling is None:
             continue
-        header = copy.deepcopy(header_src)
-        links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(header, routes)}
-        if sibling_page["route"] in links and entry["route"] in links:
-            _swap_look(links[sibling_page["route"]], links[entry["route"]])
-        wrapper["components"].insert(0, header)
+        band_src, sibling_page, src_shell = sibling
+        for wrapper, entry in zip(wrappers, page_index):
+            if entry["id"] not in new_ids or _page_band(wrapper, kind) or (kind == "nav" and _navs(wrapper)):
+                continue
+            band = _band_copy(band_src, routes, sibling_page["route"], entry["route"])
+            _fresh_ids(band, model)
+            _place_band(model, wrapper, band, kind, src_shell)
+
+
+def _band_copy(src: dict[str, Any], routes: dict[str, Any], src_route: str, dst_route: str) -> dict[str, Any]:
+    """A copy of *src* for another page: the look of the entry of its own page
+    (the active one) moves to the entry of the page it goes to."""
+    twin = copy.deepcopy(src)
+    links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
+    if src_route in links and dst_route in links:
+        a, b = links[src_route], links[dst_route]
+        _swap_look(a, b)
+        # A look kept in ``#id`` style rules moves with the id.
+        if a["attributes"].get("id") and b["attributes"].get("id"):
+            a["attributes"]["id"], b["attributes"]["id"] = b["attributes"]["id"], a["attributes"]["id"]
+    return twin
+
+
+def _shell_holding(wrapper: dict[str, Any], comp: dict[str, Any]) -> dict[str, Any] | None:
+    """The app shell of the page when *comp* is one of its children, else None."""
+    shell = _page_shell(wrapper)
+    return shell if shell and any(kid is comp for kid in shell["components"]) else None
+
+
+def _place_band(
+    model: dict[str, Any],
+    wrapper: dict[str, Any],
+    band: dict[str, Any],
+    kind: str,
+    src_shell: dict[str, Any] | None,
+) -> None:
+    """Put the new *band* on a page: a nav at the top, a footer at the bottom.
+    A nav taken from the app shell *src_shell* of its page brings a copy of
+    that shell, with the page's content in its ``<main>``."""
+    shell = _page_shell(wrapper)
+    if kind == "footer":
+        wrapper["components"].append(band)
+    elif shell:
+        shell["components"].insert(0, band)
+    elif src_shell:
+
+        def bare(node: dict[str, Any]) -> dict[str, Any]:
+            return {k: copy.deepcopy(v) for k, v in node.items() if k != "components"}
+
+        kids = [k for k in src_shell["components"] if isinstance(k, dict)]
+        main = bare(next(k for k in kids if _is_main(k)))
+        frame = {**bare(src_shell), "components": [main]}
+        _fresh_ids(frame, model)
+        main["components"] = wrapper["components"]
+        nav_first = next(k for k in kids if k.get("tagName") == "nav" or _is_main(k)).get("tagName") == "nav"
+        frame["components"] = [band, main] if nav_first else [main, band]
+        wrapper["components"] = [frame]
+    else:
+        wrapper["components"].insert(0, band)
+
+
+def _reid(node: dict[str, Any], new_id) -> list[tuple[str, str]]:
+    """Rename each ``attributes.id`` under *node* to ``new_id(old)``, with the
+    references to it inside *node*. Returns ``(old, new)`` per component."""
+    nodes = list(_walk_nodes(node))
+    pairs: list[tuple[str, str]] = []
+    for item in nodes:
+        attrs = item.get("attributes")
+        if isinstance(attrs, dict) and isinstance(attrs.get("id"), str) and attrs["id"]:
+            pairs.append((attrs["id"], new_id(attrs["id"])))
+            attrs["id"] = pairs[-1][1]
+    renamed = dict(reversed(pairs))  # a reference follows the first component of an id
+    for item in nodes:
+        attrs = item.get("attributes")
+        for holder, key in ((attrs, "for"), (attrs, "data-instance-source"), (item, "instance-source")):
+            if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] in renamed:
+                holder[key] = renamed[holder[key]]
+    return pairs
+
+
+def _id_of_rule(rule: Any) -> str | None:
+    """The id a style rule selects alone, else None: ``selectors: ["#id"]``,
+    a selector object ``{"name": id, "type": 2}``, or ``selectorsAdd: "#id"``
+    (as _parse_llm_css writes it)."""
+    if not isinstance(rule, dict):
+        return None
+    selectors = rule.get("selectors") or []
+    if isinstance(selectors, list) and len(selectors) == 1:
+        sel = selectors[0]
+        if isinstance(sel, str) and sel.startswith("#"):
+            return sel[1:]
+        if isinstance(sel, dict) and sel.get("type") == 2 and isinstance(sel.get("name"), str):
+            return sel["name"]
+        return None
+    add = rule.get("selectorsAdd")
+    if not selectors and isinstance(add, str) and re.fullmatch(r"#[-\w]+", add.strip()):
+        return add.strip()[1:]
+    return None
+
+
+def _rule_for_id(rule: dict[str, Any], new: str) -> dict[str, Any]:
+    """A copy of the ``#id`` rule *rule* that selects the id *new*, in the same form."""
+    twin = copy.deepcopy(rule)
+    if twin.get("selectors"):
+        sel = twin["selectors"][0]
+        twin["selectors"] = [{**sel, "name": new} if isinstance(sel, dict) else f"#{new}"]
+    else:
+        twin["selectorsAdd"] = f"#{new}"
+    return twin
+
+
+def _model_ids(model: dict[str, Any]) -> set:
+    """Every ``attributes.id`` on the model's pages."""
+    return {
+        item["attributes"]["id"]
+        for page in model.get("pages") or []
+        if isinstance(page, dict)
+        for item in _walk_nodes(_ensure_page_wrapper(page))
+        if isinstance(item.get("attributes"), dict) and "id" in item["attributes"]
+    }
+
+
+def _fresh_ids(node: dict[str, Any], model: dict[str, Any]) -> None:
+    """Give each id in the copy *node* a new one, with a copy of its ``#id``
+    style rules: the editor keeps one component per id and drops the rest."""
+    used = _model_ids(model)
+
+    def new_id(old: str) -> str:
+        n = 2
+        while f"{old}-{n}" in used:
+            n += 1
+        used.add(f"{old}-{n}")
+        return f"{old}-{n}"
+
+    pairs = _reid(node, new_id)
+    styles: list[Any] = []
+    for rule in model.get("styles") or []:
+        styles.append(rule)
+        styles += [_rule_for_id(rule, new) for old, new in pairs if old == _id_of_rule(rule)]
+    model["styles"] = styles
+
+
+def _drop_id_rules(node: dict[str, Any], model: dict[str, Any]) -> None:
+    """Remove the ``#id`` style rules of the ids in *node*, a component that
+    left the model, unless a component still in the model carries that id."""
+    ids = {old for old, _new in _reid(copy.deepcopy(node), lambda old: old)} - _model_ids(model)
+    model["styles"] = [rule for rule in model.get("styles") or [] if _id_of_rule(rule) not in ids]
+
+
+def _without_ids(node: dict[str, Any], model: dict[str, Any]) -> tuple:
+    """*node* with each id replaced by its position, and the style of those
+    ids: equal for two copies of one component."""
+    twin = copy.deepcopy(node)
+    seen: list[str] = []
+    _reid(twin, lambda old: seen.append(old) or f"#{len(seen)}")
+    rules = [
+        [
+            {k: v for k, v in rule.items() if k not in ("selectors", "selectorsAdd")}
+            for rule in model.get("styles") or []
+            if _id_of_rule(rule) == old
+        ]
+        for old in seen
+    ]
+    return twin, rules
 
 
 def _drop_nav_entries(

@@ -1,8 +1,7 @@
 """Tests for ``memory.memory_session_key``.
 
-Conversation memory must be keyed on the v2 payload's stable ``sessionId``
-— the BAF session id changes on every WebSocket reconnect, which used to
-wipe all multi-turn context. Preference order under test:
+Conversation memory is keyed on the v2 payload's stable ``sessionId``,
+namespaced by the BAF session it arrives on. Preference order under test:
 
   1. ``request.session_id`` from an already-parsed AssistantRequest
   2. the ``sessionId`` parsed from the session's event payload
@@ -49,26 +48,6 @@ def _ensure_baf_stub_for_adapters():
         sys.modules["baf.core"] = baf_core
         sys.modules["baf.core.session"] = baf_session
 
-    if "baf.library.transition.events.base_events" not in sys.modules:
-        baf = sys.modules["baf"]
-        baf_library = types.ModuleType("baf.library")
-        baf_transition = types.ModuleType("baf.library.transition")
-        baf_events = types.ModuleType("baf.library.transition.events")
-        base_events = types.ModuleType("baf.library.transition.events.base_events")
-
-        class _StubReceiveJSONEvent:  # pragma: no cover - placeholder type only
-            pass
-
-        base_events.ReceiveJSONEvent = _StubReceiveJSONEvent
-        baf_events.base_events = base_events
-        baf_transition.events = baf_events
-        baf_library.transition = baf_transition
-        baf.library = baf_library
-        sys.modules["baf.library"] = baf_library
-        sys.modules["baf.library.transition"] = baf_transition
-        sys.modules["baf.library.transition.events"] = baf_events
-        sys.modules["baf.library.transition.events.base_events"] = base_events
-
 
 @pytest.fixture(autouse=True)
 def _clean_modules():
@@ -103,7 +82,7 @@ class _Request:
 def test_prefers_explicit_request_session_id():
     session = FakeSession()
     session.id = "baf-session-1"
-    assert memory_session_key(session, _Request("stable-abc")) == "stable-abc"
+    assert memory_session_key(session, _Request("stable-abc")) == "baf-session-1:stable-abc"
 
 
 def test_parses_payload_session_id_when_no_request_given():
@@ -129,3 +108,40 @@ def test_last_resort_is_object_identity():
     session = object.__new__(FakeSession)
     key = memory_session_key(session)
     assert key == str(id(session))
+
+
+def test_a_session_id_sent_on_another_users_socket_reaches_a_different_conversation():
+    """Anyone who learned a tab's sessionId could open their own socket, send it,
+    and read that user's conversation memory or replay their last reply."""
+    victim, attacker = FakeSession(), FakeSession()
+    victim.id, attacker.id = "victim-browser", "attacker-browser"
+    assert memory_session_key(victim, _Request("tab-uuid")) != memory_session_key(attacker, _Request("tab-uuid"))
+
+
+def test_a_reconnect_on_the_same_browser_keeps_the_conversation():
+    first, reconnected = FakeSession(), FakeSession()
+    first.id = reconnected.id = "browser-1"
+    assert memory_session_key(first, _Request("tab-uuid")) == memory_session_key(reconnected, _Request("tab-uuid"))
+
+
+def test_another_users_socket_cannot_replay_a_reply():
+    """The attacker's socket received the victim's last model on replay_last_response."""
+    from conversation import session_helpers as sh
+
+    def socket(baf_id):
+        session = _session_with_payload_session_id("tab-uuid")
+        session.id = baf_id
+        session.sent = []
+        session.reply = lambda raw: session.sent.append(json.loads(raw))
+        return session
+
+    victim, attacker = socket("victim-browser"), socket("attacker-browser")
+    sh._last_reply_buffer.clear()
+    try:
+        sh._buffer_terminal_reply(victim, {"action": "inject_complete_system", "message": "SECRET MODEL"})
+        assert sh.replay_last_reply(attacker) is False
+        assert attacker.sent == []
+        assert sh.replay_last_reply(victim) is True
+    finally:
+        sh._last_reply_buffer.clear()
+

@@ -42,7 +42,6 @@ class _FakeSession:
 
 
 class _PilotRequest:
-    is_v2 = True
     session_id = "session-abc"
     pilot_participant = "P3"
     message = "add a hotel booking system"
@@ -50,7 +49,6 @@ class _PilotRequest:
 
 
 class _RegularRequest:
-    is_v2 = True
     session_id = "session-abc"
     pilot_participant = None
     message = "add a hotel booking system"

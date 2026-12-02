@@ -92,7 +92,7 @@ def run_plan(monkeypatch):
         with patch.object(planning, "plan_assistant_operations", return_value=plan):
             planning.execute_planned_operations(
                 session, parse_assistant_request(session),
-                "complete_system", "create_complete_system_intent",
+                "complete_system",
             )
         return session, _frames(session, since)
 
@@ -107,6 +107,18 @@ def _answer(session, message, answer):
 
 def _op(dtype):
     return {"type": "model", "diagramType": dtype, "mode": "complete_system", "request": f"a {dtype}"}
+
+
+def test_a_parallel_plan_reports_its_steps_before_their_results(run_plan):
+    """Each 'Step k/N: Creating ...' line came after that diagram's result, so the
+    turn ended on a progress frame and the editor later said it was still working."""
+    session, frames = run_plan([_op("BPMN"), _op("QuantumCircuitDiagram")])
+    assert sorted(_built(frames)) == ["BPMN", "QuantumCircuitDiagram"]
+    assert frames[-1]["action"] != "progress"
+    steps = [i for i, f in enumerate(frames) if f["action"] == "progress" and f.get("step")]
+    results = [i for i, f in enumerate(frames) if f["action"] == "inject_complete_system"]
+    assert [frames[i]["step"] for i in steps] == [1, 2]
+    assert max(steps) < min(results)
 
 
 def test_two_replace_keep_questions_are_asked_one_after_the_other(run_plan):
@@ -173,6 +185,38 @@ def test_an_operation_waiting_on_a_question_that_never_opened_still_asks(run_pla
     assert pending_dialogs.current(session).kind == pending_dialogs.SYSTEM_CONFIRMATION
     assert len(_built(_answer(session, "replace", "replace"))) == 1
     assert pending_dialogs.current(session) is None
+
+
+def test_a_queued_class_diagram_keeps_the_users_own_request(run_plan, monkeypatch):
+    """A class diagram queued behind the state machine's replace/keep question
+    stored that step's prompt ('a StateMachineDiagram') as the user's spec."""
+    import threading
+    from common.session_keys import ORIGINAL_APP_REQUEST
+    from execution import model_operations
+
+    asked = threading.Event()
+    real_ask = model_operations._build_existing_model_confirmation
+    real_resolve = model_operations.resolve_target_model
+
+    def _ask(*args, **kwargs):
+        real_ask(*args, **kwargs)
+        asked.set()
+
+    def _resolve(request, dtype):
+        if dtype == "ClassDiagram":
+            asked.wait(timeout=5)  # the state machine claims the dialog first
+        return real_resolve(request, dtype)
+
+    monkeypatch.setattr(model_operations, "_build_existing_model_confirmation", _ask)
+    monkeypatch.setattr(model_operations, "resolve_target_model", _resolve)
+    session, _ = run_plan([_op("StateMachineDiagram"), _op("ClassDiagram")])
+    assert pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM)["diagram_type"] == "StateMachineDiagram"
+
+    built = []
+    for _ in range(2):
+        built += _built(_answer(session, "replace", "replace"))
+    assert sorted(built) == ["ClassDiagram", "StateMachineDiagram"]
+    assert session.get(ORIGINAL_APP_REQUEST) == "build it all"
 
 
 class _DeleteAllFactory:

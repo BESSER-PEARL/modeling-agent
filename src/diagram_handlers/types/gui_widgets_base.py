@@ -17,7 +17,7 @@ DEFAULT_GUI_VERSION = "0.21.13"
 # multi-page output. The shared free-text budget (LLM_MAX_TOKENS_LARGE = 8192)
 # truncates ambitious requests mid-stream — exactly the requests users care
 # about — collapsing the whole app to a one-line "Welcome" stub. Give this
-# path a much larger cap. Scoped here (passed explicitly to predict_two_pass)
+# path a much larger cap. Scoped here (this handler's _structured_max_tokens)
 # so no other handler's budget changes.
 GUI_COMPLETE_SYSTEM_MAX_TOKENS = 16384
 
@@ -100,6 +100,97 @@ def _main_container(children: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "components": children,
     }
+
+
+_FULL_WIDTH_CLASSES = {
+    "assistant-hero",
+    "assistant-footer",
+    "assistant-nav-header",
+    "ds-hero",
+    "ds-footer",
+    "ds-nav",
+}
+
+
+def _is_full_width(comp: dict[str, Any]) -> bool:
+    """Hero, nav and footer bands span the page; other sections sit in <main>."""
+    return bool(set(_classes_of(comp)) & _FULL_WIDTH_CLASSES) or comp.get("tagName") in ("nav", "footer")
+
+
+def _is_main(comp: Any) -> bool:
+    return isinstance(comp, dict) and (comp.get("tagName") == "main" or "assistant-main" in _classes_of(comp))
+
+
+def _is_footer(comp: Any) -> bool:
+    return isinstance(comp, dict) and (
+        comp.get("tagName") == "footer" or bool({"assistant-footer", "ds-footer"} & set(_classes_of(comp)))
+    )
+
+
+def _band_kind(comp: Any) -> str | None:
+    """``nav`` or ``footer`` for a page band, as the editor's Add Page reads it; else None."""
+    if not isinstance(comp, dict):
+        return None
+    tag = comp.get("tagName")
+    if (
+        tag == "nav"
+        or {"ds-nav", "assistant-nav-header"} & set(_classes_of(comp))
+        # A header with a heading is a hero that holds the menu, not the menu.
+        or (tag == "header" and _navs(comp) and not _section_has_heading(comp))
+    ):
+        return "nav"
+    return "footer" if _is_footer(comp) else None
+
+
+def _page_band(wrapper: dict[str, Any], kind: str) -> tuple[list[Any], dict[str, Any]] | None:
+    """``(parent_list, band)`` for the page's first nav or footer band, else None.
+
+    Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is
+    content. The menu inside a top-level hero <header> is the nav band, and
+    so is the nav beside <main> in a Basic CRUD app shell."""
+    top = wrapper.get("components")
+    if not isinstance(top, list):
+        return None
+    shell = _page_shell(wrapper)
+    band = next(
+        (
+            (parent, comp)
+            for parent in [top] + ([shell["components"]] if shell else [])
+            for comp in parent
+            if comp is not shell and _band_kind(comp) == kind
+        ),
+        None,
+    )
+    if band or kind != "nav":
+        return band
+    for comp in top:
+        if isinstance(comp, dict) and comp.get("tagName") == "header" and _navs(comp):
+            menu = _navs(comp)[0]
+            return next(
+                (node["components"], menu)
+                for node in _walk_nodes(comp)
+                if any(child is menu for child in node.get("components") or [])
+            )
+    return None
+
+
+def _new_page_wrapper(model: dict[str, Any]) -> dict[str, Any]:
+    """An empty page canvas with the style of the model's first page, so a new
+    page wears the app's theme."""
+    wrapper = _default_wrapper_component()
+    for page in model.get("pages") or []:
+        frames = page.get("frames") if isinstance(page, dict) else None
+        component = (
+            frames[0].get("component") if isinstance(frames, list) and frames and isinstance(frames[0], dict) else None
+        )
+        if isinstance(component, dict) and isinstance(component.get("style"), dict):
+            wrapper["style"] = copy.deepcopy(component["style"])
+            break
+    return wrapper
+
+
+# Characters of section markup the modify prompt may carry (about 10k tokens).
+_SECTION_SOURCE_BUDGET = 40_000
 
 
 _CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
@@ -304,12 +395,21 @@ def _resolve_color(value: Any) -> str | None:
     if not text:
         return None
     lowered = text.lower()
-    if lowered in _NAMED_COLORS:
-        return _NAMED_COLORS[lowered]
-    # Already a hex / rgb / hsl / named CSS value — pass through.
-    if re.match(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", lowered) or lowered.startswith(("rgb", "hsl")):
-        return text
-    return text
+    # A palette name resolves; hex, rgb, hsl and CSS color names pass through.
+    return _NAMED_COLORS.get(lowered, text)
+
+
+def _classes_of(node: dict[str, Any]) -> list[str]:
+    """A component's classes: ``attributes.class`` as the agent writes it, and
+    ``classes`` (names or ``{"name": ...}``) as the editor saves it."""
+    attrs = node.get("attributes")
+    cls = attrs.get("class") if isinstance(attrs, dict) else None
+    names = cls.split() if isinstance(cls, str) else []
+    for item in node.get("classes") or []:
+        name = item.get("name") if isinstance(item, dict) else item
+        if isinstance(name, str) and name not in names:
+            names.append(name)
+    return names
 
 
 def _iter_section_components(wrapper: dict[str, Any]):
@@ -322,54 +422,80 @@ def _iter_section_components(wrapper: dict[str, Any]):
     top = wrapper.get("components")
     if not isinstance(top, list):
         return
-    for comp in list(top):
-        if not isinstance(comp, dict):
-            continue
-        cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-        if cls == "assistant-main":
-            inner = comp.get("components")
-            if isinstance(inner, list):
-                for child in list(inner):
-                    if isinstance(child, dict):
-                        yield inner, inner.index(child), child
-        else:
-            yield top, top.index(comp), comp
+    shell = _page_shell(wrapper)
+
+    def _each(items: list[Any]):
+        for comp in list(items):
+            if not isinstance(comp, dict):
+                continue
+            if _is_main(comp) or comp is shell:
+                inner = comp.get("components")
+                if isinstance(inner, list):
+                    yield from _each(inner)
+            else:
+                yield items, items.index(comp), comp
+
+    yield from _each(top)
+
+
+def _page_shell(wrapper: dict[str, Any]) -> dict[str, Any] | None:
+    """The app shell of a Basic CRUD page: the top-level element that holds
+    the page's ``<nav>`` next to its ``<main>``; else None."""
+    for comp in wrapper.get("components") or []:
+        kids = comp.get("components") if isinstance(comp, dict) and not _is_main(comp) else None
+        if (
+            isinstance(kids, list)
+            and any(_is_main(k) for k in kids)
+            and any(isinstance(k, dict) and k.get("tagName") == "nav" for k in kids)
+        ):
+            return comp
+    return None
+
+
+def _heading_text(node: Any) -> str:
+    """Text of the first h1-h3 that *node* is or holds, else ``""``. A heading
+    typed in the editor keeps its text in text nodes, not in ``content``."""
+    if not isinstance(node, dict):
+        return ""
+    if node.get("tagName") in ("h1", "h2", "h3"):
+        return _node_text(node)
+    for child in node.get("components") or []:
+        text = _heading_text(child)
+        if text:
+            return text
+    return ""
 
 
 def _section_label(comp: dict[str, Any]) -> str:
-    """Human label for a section: its first heading text, else its type class."""
+    """Human label for a section: its first heading, else its widget title,
+    its type class, or the start of its text."""
+    attrs = comp.get("attributes") if isinstance(comp.get("attributes"), dict) else {}
+    return (
+        _heading_text(comp)
+        or _clean_text(attrs.get("chart-title") or attrs.get("metric-title"))
+        or _section_type(comp).replace("-", " ").strip()
+        or _node_text(comp)[:40].strip()
+        or "section"
+    )
 
-    def _first_heading(node: dict[str, Any]) -> str | None:
-        for child in node.get("components", []) if isinstance(node.get("components"), list) else []:
-            if not isinstance(child, dict):
-                continue
-            if child.get("tagName") in ("h1", "h2", "h3") and _clean_text(child.get("content")):
-                return _clean_text(child.get("content"))
-            nested = _first_heading(child)
-            if nested:
-                return nested
-        return None
 
-    heading = _first_heading(comp)
-    if heading:
-        return heading
-    cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-    return cls.replace("assistant-", "").replace("-", " ").strip() or "section"
+def _section_type(comp: dict[str, Any]) -> str:
+    return " ".join(_classes_of(comp)).replace("assistant-", "")
 
 
 def _set_section_heading(comp: dict[str, Any], new_title: str) -> bool:
     """Replace the first heading's text in a section. Returns True if changed."""
-    if not isinstance(comp.get("components"), list):
+    if not isinstance(comp, dict):
         return False
-    for child in comp["components"]:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in ("h1", "h2", "h3"):
-            child["content"] = new_title
-            return True
-        if _set_section_heading(child, new_title):
-            return True
-    return False
+    if comp.get("tagName") in ("h1", "h2", "h3"):
+        if comp.get("components"):
+            # Typed in the editor: the title is in text nodes.
+            comp.pop("content", None)
+            comp["components"] = [{"type": "textnode", "content": new_title}]
+        else:
+            comp["content"] = new_title
+        return True
+    return any(_set_section_heading(child, new_title) for child in comp.get("components") or [])
 
 
 def _match_section(comp: dict[str, Any], query: str) -> bool:
@@ -378,10 +504,13 @@ def _match_section(comp: dict[str, Any], query: str) -> bool:
     if not q:
         return False
     label = _section_label(comp).lower()
-    if q in label or label in q:
+    if q in label:
         return True
-    cls = comp.get("attributes", {}).get("class", "") if isinstance(comp.get("attributes"), dict) else ""
-    section_type = cls.replace("assistant-", "")
+    # A label taken from the classes is no name the query can contain:
+    # 'the FAQ section' must not match a heading-less 'section'.
+    if _section_has_heading(comp) and label in q:
+        return True
+    section_type = _section_type(comp)
     return bool(section_type) and q in section_type
 
 
@@ -583,3 +712,42 @@ def _page_routes(names: list[Any]) -> list[str]:
 
 def _slug(text: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
+
+
+def _navs(node: Any) -> list[dict[str, Any]]:
+    """Outermost ``<nav>`` elements under *node*."""
+    if not isinstance(node, dict):
+        return []
+    if node.get("tagName") == "nav":
+        return [node]
+    return [n for child in node.get("components") or [] for n in _navs(child)]
+
+
+def _walk_nodes(node: Any):
+    """*node* and every component under it."""
+    if isinstance(node, dict):
+        yield node
+        for child in node.get("components") or []:
+            yield from _walk_nodes(child)
+
+
+def _node_text(node: Any) -> str:
+    """All visible text under *node*, whitespace-collapsed."""
+    parts: list[str] = []
+
+    def _walk(n: Any) -> None:
+        if not isinstance(n, dict):
+            return
+        if isinstance(n.get("content"), str):
+            parts.append(n["content"])
+        for child in n.get("components") or []:
+            _walk(child)
+
+    _walk(node)
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+def _section_has_heading(node: dict[str, Any]) -> bool:
+    """True if *node* is or holds an h1/h2/h3 with text: the heading
+    ``_section_label`` reads and the edit-ops match on."""
+    return bool(_heading_text(node))

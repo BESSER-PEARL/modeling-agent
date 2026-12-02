@@ -333,18 +333,16 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
-def modification_prompt(outline: str, class_metadata: list[dict[str, Any]] | None, class_block: str) -> str:
+def modification_prompt(class_metadata: list[dict[str, Any]] | None, class_block: str) -> str:
     editable_rule = f"\n   - {TABLE_EDITABLE_RULE}" if class_metadata else ""
-    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for.
-
-CURRENT APP (pages with their sections, in order):
-{outline}
+    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one):
-- rename_page / add_page / remove_page
+- rename_page / add_page / remove_page — a new page gets the app's navigation bar and footer by itself
 - rename_section / recolor_section / recolor_page / reorder_section / remove_section
 - append_section — add a NEW section to a page (author it in "section")
-- edit_section — REWRITE an existing section's content in place: target it with "sectionTitle" (its heading as listed above) and author the full replacement in "section"
+- edit_section — change an existing section's content in place: target it with "sectionTitle" (its heading as listed above) and author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
+- copy_section — put an EXISTING section on other pages as it is: "pageName" is the page that has it, "sectionTitle" its heading as listed, "targetPages" the pages that get it (omit for every other page). The navigation bar / menu / header of a page is listed as "nav" and its footer as "footer": "add the menu to all pages" or "same header on every page" is ONE copy_section with "sectionTitle": "nav" from the page that has the menu
 
 For append_section / edit_section / add_page, author "section" in the app's design system:
   PREFERRED — rich themed HTML: {{"html": "<section class='ds-section'><h2 class='ds-heading'>Title</h2> ...concrete content... </section>"}}
@@ -356,7 +354,20 @@ Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-g
 {interactions_block(bool(class_metadata))}
 
 Rules:
-1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request.
-2. Use page names and section headings EXACTLY as listed above.
-3. edit_section replaces the WHOLE section: carry over what should stay, change what was asked.
-4. Keep an entity's field names identical to how they appear elsewhere in the app.{class_block}"""
+1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request, and never re-author with append_section a section, menu or footer that exists on another page: copy it.
+2. Use page names and section headings EXACTLY as listed in CURRENT APP.
+3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay.
+4. Keep an entity's field names identical to how they appear elsewhere in the app.
+5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.{class_block}"""
+
+
+def modification_request(history_block: str, outline: str, sources: str, request: str) -> str:
+    """The user message of a GUI edit: earlier turns, the app outline, the
+    markup of its sections, the request."""
+    return f"""{history_block}CURRENT APP (pages with their sections, in order):
+{outline}
+
+SECTION SOURCE (page / section, then its markup):
+{sources}
+
+User Request: {request}"""

@@ -3,8 +3,7 @@
 Covers:
 - DATA LOSS: a modify request must never delete/empty the diagram; a
   failed or empty modification must leave the model unchanged.
-- no hallucinated removals/adds; stray-word input must ask for
-  clarification rather than mutate the model.
+- no hallucinated removals/adds.
 - add_transition referencing a missing element must not be emitted.
 """
 
@@ -35,7 +34,7 @@ class _FakeLLM:
         self._i = 0
         self.name = "fake-model"
 
-    def predict(self, prompt):
+    def predict(self, prompt, **kwargs):
         r = self.responses[self._i % len(self.responses)]
         self._i += 1
         return r
@@ -63,32 +62,6 @@ def _agent_model_with(states=None, intents=None, rag=None):
 
 def _mods_json(modifications):
     return json.dumps({"modifications": modifications})
-
-
-# ---------------------------------------------------------------------------
-# _looks_like_actionable_request  (ambiguity guard)
-# ---------------------------------------------------------------------------
-
-class TestActionableHeuristic:
-    @pytest.mark.parametrize("text", ["ggg", "gggIntent", "dfdf", "", "   ", "xyz abc"])
-    def test_stray_words_not_actionable(self, text):
-        assert AgentDiagramHandler._looks_like_actionable_request(text) is False
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "add an intent called Greeting",
-            "remove the welcome state",
-            "rename greeting to start",
-            "add a transition from greeting to support",
-            "create a new answerState between questionState and endSessionState",
-        ],
-    )
-    def test_real_instructions_actionable(self, text):
-        assert AgentDiagramHandler._looks_like_actionable_request(text) is True
-
-    def test_none_not_actionable(self):
-        assert AgentDiagramHandler._looks_like_actionable_request(None) is False
 
 
 # ---------------------------------------------------------------------------
@@ -182,17 +155,6 @@ class TestValidateModifications:
 # ---------------------------------------------------------------------------
 
 class TestGenerateModificationSafety:
-    def test_ambiguous_input_returns_clarification_no_mutation(self):
-        # stray word must NOT mutate; returns assistant_message
-        h = _handler(_mods_json([
-            {"action": "add_intent", "target": {"intentName": "gggIntent"},
-             "changes": {"trainingPhrases": ["x"]}},
-        ]))
-        model = _agent_model_with(states=["welcome"])
-        result = h.generate_modification("ggg", model, raw_request="ggg")
-        assert result["action"] == "assistant_message"
-        assert "modification" not in result and "modifications" not in result
-
     def test_all_mods_invalid_returns_clarification_not_empty_modify(self):
         # nothing applicable -> must NOT emit a modify_model payload.
         h = _handler(_mods_json([
@@ -302,7 +264,7 @@ def test_modification_uses_shared_prompt_with_safety_rules():
     seen = []
 
     class _RecordingLLM(_FakeLLM):
-        def predict(self, prompt):
+        def predict(self, prompt, **kwargs):
             seen.append(prompt)
             return super().predict(prompt)
 
@@ -386,3 +348,48 @@ class TestRepairAddedTransitions:
     def test_the_initial_node_keeps_no_condition(self):
         (mod,) = self._kept(_transition_mod("initial", "ask"))
         assert "condition" not in mod["changes"]
+
+
+# ---------------------------------------------------------------------------
+# The classifier's verdict is final: no wording gate before the LLM
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["Supprime l'état Paiement", "Borra el estado Pago"])
+def test_short_edit_in_another_language_reaches_the_llm(text):
+    """A French or Spanish edit was refused before any LLM call because it
+    contained none of the English keywords the handler looked for."""
+    h = _handler(_mods_json([
+        {"action": "remove_element", "target": {"stateName": "Paiement"}, "changes": {}},
+    ]))
+    model = _agent_model_with(states=["welcome", "Paiement"])
+
+    result = h.generate_modification(text, model, raw_request=text)
+
+    assert result["action"] == "modify_model"
+
+
+@pytest.mark.parametrize("text", [
+    "Create a helpdesk chatbot that forwards the user to one of three agents: sales, billing or support",
+    "Create a bot for a call center with multiple agents on duty",
+])
+def test_bot_that_mentions_human_agents_is_built(text, monkeypatch):
+    """A support bot handing off to 'three agents' (human departments) got a
+    canned 'one agent per diagram' refusal instead of a diagram."""
+    from schemas import SystemAgentSpec
+
+    spec = SystemAgentSpec.model_validate({
+        "systemName": "HelpdeskBot",
+        "intents": [{"intentName": "Billing", "trainingPhrases": ["I have a billing question"]}],
+        "states": [
+            {"stateName": "greeting", "replies": [{"text": "Hi!"}]},
+            {"stateName": "billing", "replies": [{"text": "Forwarding you to billing."}]},
+        ],
+        "transitions": [
+            {"source": "greeting", "target": "billing", "condition": "when_intent_matched", "conditionValue": "Billing"},
+        ],
+    })
+    monkeypatch.setattr(AgentDiagramHandler, "predict_structured", lambda self, *a, **k: spec)
+
+    result = _handler().generate_complete_system(text, raw_request=text)
+
+    assert result["action"] == "inject_complete_system"

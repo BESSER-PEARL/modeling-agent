@@ -51,46 +51,15 @@ logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------
-# Message extraction helpers
-# ------------------------------------------------------------------
-
-
-def get_user_message(session: Session) -> str:
-    """Extract normalized message using protocol adapters."""
-    request = parse_assistant_request(session)
-    return request.message or ""
-
-
-def get_diagram_type(session: Session, default: str = "ClassDiagram") -> str:
-    """Extract normalized diagram type using protocol adapters."""
-    request = parse_assistant_request(session, default_diagram_type=default)
-    return request.diagram_type or default
-
-
-def get_current_model(session: Session) -> dict[str, Any] | None:
-    """Extract normalized current model from protocol adapters."""
-    request = parse_assistant_request(session)
-    return request.current_model
-
-
-# ------------------------------------------------------------------
 # Intent-matching condition functions for JSON events
 # ------------------------------------------------------------------
 
 
 def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
-    """Check if the predicted intent matches the target intent for JSON events.
+    """Check if the unified classifier's verdict is the target intent.
 
-    Priority:
-      1. Unified classifier's non-fallback verdict
-         (``UNIFIED_CLASSIFICATION`` in session) — our own LLM call,
-         authoritative when it reached a decision.
-      2. BAF's built-in ``session.event.predicted_intent`` — fallback
-         when the unified classifier wasn't called (e.g. tests, or
-         if the ensure-classification hook is ever disabled).
-
-    Skips intent matching when a pending confirmation or selection flow
-    is active — the user's reply (e.g. "replace", "auto") should stay
+    A ``fallback_intent`` verdict (or none) matches no intent. Skips intent
+    matching when a pending confirmation or selection flow is active — the user's reply (e.g. "replace", "auto") should stay
     in the current state so ``_common_preamble`` can handle it, instead
     of being misrouted by the intent classifier.
     """
@@ -111,35 +80,19 @@ def json_intent_matches(session: Session, params: dict[str, Any]) -> bool:
     if not target_intent_name:
         return False
 
-    # Priority 1: the unified classifier, if it ran for this message.
-    # See ``ensure_unified_classification`` in state_bodies.py.
+    # The verdict cached by ``_ensure_unified_classification`` in state_bodies.py.
     unified = session.get(UNIFIED_CLASSIFICATION)
     if unified is not None and unified.intent != "fallback_intent":
         return unified.intent == target_intent_name
-
-    # Priority 2: BAF's description-based classifier. Fallback only —
-    # runs when the unified classifier hook wasn't installed (tests,
-    # unusual state machines). BAF's answer is trusted as-is here.
-    if hasattr(session.event, "predicted_intent") and session.event.predicted_intent:
-        matched_intent = session.event.predicted_intent.intent
-        return matched_intent.name == target_intent_name
-
     return False
 
 
 def json_no_intent_matched(session: Session) -> bool:
-    """Check if no specific intent was matched (fallback).
+    """The last transition: a message no earlier transition took goes to the state's fallback.
 
-    Also returns True when a pending confirmation suppressed intent matching,
-    so the message stays in the current state for _common_preamble to handle.
+    That includes a message a pending flow kept from intent matching, which
+    ``_common_preamble`` then hands to the flow handler.
     """
-    if _pending_flow_context(session) is not None:
-        _uc_flow = session.get(UNIFIED_CLASSIFICATION)
-        if getattr(_uc_flow, "pending_flow_action", None) != "new_request":
-            return True
-    if hasattr(session.event, "predicted_intent") and session.event.predicted_intent:
-        matched_intent = session.event.predicted_intent.intent
-        return matched_intent.name == "fallback_intent"
     return True
 
 
@@ -333,14 +286,10 @@ def _emit_prompt_telemetry(session: Session, action: str) -> None:
 
 
 def reply_message(session: Session, message: str, *, telemetry_exempt: bool = False):
-    """Send assistant message, wrapped for v2 protocol clients."""
+    """Send an assistant message as an ``assistant_message`` envelope."""
     try:
-        request = parse_assistant_request(session)
         shown = translate_text(session, message)
-        if request.is_v2:
-            sent = _send_to_session(session, assistant_message(shown))
-        else:
-            session.reply(shown)
+        sent = _send_to_session(session, assistant_message(shown))
     except Exception as exc:
         logger.error(f"❌ [Reply] Failed to send message: {exc}", exc_info=True)
         return
@@ -348,12 +297,8 @@ def reply_message(session: Session, message: str, *, telemetry_exempt: bool = Fa
     # Record in conversation memory
     _record_assistant_response(session, message)
 
-    # Buffer for reconnect recovery — assistant_message is the v2 terminal reply.
-    try:
-        if request.is_v2:
-            _buffer_terminal_reply(session, sent)
-    except Exception:
-        pass
+    # Buffer for reconnect recovery — assistant_message is a terminal reply.
+    _buffer_terminal_reply(session, sent)
 
     # Telemetry: a plain message is an "assistant_message" reply.
     # ``telemetry_exempt`` marks the rare mid-turn notice (e.g. the long-
@@ -363,7 +308,7 @@ def reply_message(session: Session, message: str, *, telemetry_exempt: bool = Fa
 
 
 def reply_payload(session: Session, payload: dict[str, Any]):
-    """Send JSON payload response for both protocol versions."""
+    """Send a JSON payload response."""
     logger.info(
         f"📤 [Reply] Sending payload: action={payload.get('action')}, "
         f"diagramType={payload.get('diagramType')}, "

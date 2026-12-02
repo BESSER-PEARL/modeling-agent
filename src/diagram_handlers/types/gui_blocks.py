@@ -11,14 +11,12 @@ from typing import Any
 from .gui_design_system import _hex_to_rgba, theme_tokens
 from .gui_forms_charts import (
     _all_attributes,
-    _chart_component,
     _names_match,
     _pick_data_field,
     _resolve_class_binding,
-    _table_component,
     _value_attribute,
 )
-from .gui_widgets_base import _aggregation, _clean_text, _default_wrapper_component, _human_label, _page_routes
+from .gui_widgets_base import _aggregation, _clean_text, _human_label, _page_routes
 
 
 def _card_wrap(title: str, inner: dict[str, Any]) -> dict[str, Any]:
@@ -639,159 +637,6 @@ def _nav_header_component(
     }
 
 
-def _nav_sidebar_component(class_metadata: list[dict[str, Any]], active_index: int = 0) -> dict[str, Any]:
-    """Build a navigation sidebar with links to all class pages."""
-    nav_links: list[dict[str, Any]] = []
-    for idx, cls in enumerate(class_metadata):
-        page_name = cls["name"].lower().replace(" ", "-")
-        is_active = idx == active_index
-        nav_links.append(
-            {
-                "tagName": "a",
-                "content": cls["name"],
-                "attributes": {
-                    "href": f"/{page_name}",
-                    "data-navigate-to": page_name,
-                    "class": "nav-link" + (" active" if is_active else ""),
-                },
-                "style": {
-                    "display": "block",
-                    "padding": "10px 20px",
-                    "color": "#e2e8f0" if not is_active else "#ffffff",
-                    "text-decoration": "none",
-                    "font-weight": "600" if is_active else "400",
-                    "font-size": "0.9rem",
-                    "border-left": "3px solid " + ("#38bdf8" if is_active else "transparent"),
-                    "background-color": "rgba(255,255,255,0.1)" if is_active else "transparent",
-                    "transition": "all 0.2s",
-                },
-            }
-        )
-
-    return {
-        "tagName": "nav",
-        "attributes": {"class": "assistant-nav-sidebar"},
-        "style": {
-            "width": "250px",
-            "min-height": "100vh",
-            "background": "linear-gradient(180deg, #4b3c82 0%, #5a3d91 100%)",
-            "padding": "20px 0",
-            "flex-shrink": "0",
-        },
-        "components": [
-            {
-                "tagName": "div",
-                "style": {"padding": "0 20px 20px 20px", "border-bottom": "1px solid rgba(255,255,255,0.15)"},
-                "components": [
-                    {
-                        "tagName": "h2",
-                        "content": "BESSER",
-                        "style": {"color": "#ffffff", "font-size": "1.4rem", "margin": "0", "font-weight": "700"},
-                    },
-                ],
-            },
-            {
-                "tagName": "div",
-                "style": {"padding-top": "16px"},
-                "components": nav_links,
-            },
-        ],
-    }
-
-
 # ---------------------------------------------------------------------------
 # Full class page builder  (mirrors frontend autoGenerateGUIFromClassDiagram)
 # ---------------------------------------------------------------------------
-
-
-def _build_class_page(
-    cls: dict[str, Any],
-    class_metadata: list[dict[str, Any]],
-    page_counter: int,
-) -> dict[str, Any]:
-    """Build one GrapesJS page for a single class, matching the auto-generate layout.
-
-    Layout:
-    ┌───────────┬──────────────────────────────────────────────┐
-    │ Nav       │ Page Title                                   │
-    │ sidebar   │ Description                                  │
-    │           │ [Data Table – bound to class]                │
-    │           │ [Method buttons – for each method]           │
-    │           │ [Bar Chart – if numeric attrs]               │
-    └───────────┴──────────────────────────────────────────────┘
-    """
-    class_name = cls["name"]
-    page_name = class_name.lower().replace(" ", "-")
-    table_id = f"table-{page_name}-{page_counter}"
-
-    # -- Sidebar --
-    sidebar = _nav_sidebar_component(class_metadata, active_index=page_counter)
-
-    # -- Main content components --
-    main_children: list[dict[str, Any]] = [
-        # Page title
-        {
-            "tagName": "h1",
-            "content": class_name,
-            "style": {
-                "margin": "0 0 8px 0",
-                "font-size": "1.75rem",
-                "font-weight": "700",
-                "color": "#1e293b",
-            },
-        },
-        # Description
-        {
-            "tagName": "p",
-            "content": f"Manage {class_name} data",
-            "style": {"margin": "0 0 24px 0", "color": "#64748b", "font-size": "0.95rem"},
-        },
-    ]
-
-    # -- Data table bound to class --
-    table_spec: dict[str, Any] = {"className": class_name, "title": f"{class_name} List"}
-    table_comp = _table_component(table_spec, class_metadata)
-    # Inject a stable ID for button linkage
-    table_comp.setdefault("attributes", {})["id"] = table_id
-    main_children.append(table_comp)
-
-    # -- Method buttons --
-    buttons_row = _method_buttons_row(cls, table_id=table_id)
-    if buttons_row:
-        main_children.append(buttons_row)
-
-    # -- Charts (bar chart if numeric attrs exist) --
-    numeric_attrs = [a for a in cls.get("attributes", []) if a.get("isNumeric")]
-    if numeric_attrs:
-        chart_spec: dict[str, Any] = {"className": class_name, "title": f"{class_name} Overview"}
-        main_children.append(_chart_component("bar-chart", chart_spec, class_metadata))
-
-    # -- Main content area --
-    main_area: dict[str, Any] = {
-        "tagName": "main",
-        "style": {
-            "flex": "1",
-            "padding": "32px",
-            "background-color": "#f1f5f9",
-            "min-height": "100vh",
-            "overflow-y": "auto",
-        },
-        "components": main_children,
-    }
-
-    # -- Root layout (flex row) --
-    root: dict[str, Any] = {
-        "tagName": "div",
-        "attributes": {"class": "assistant-page-layout"},
-        "style": {"display": "flex", "min-height": "100vh"},
-        "components": [sidebar, main_area],
-    }
-
-    wrapper = _default_wrapper_component()
-    wrapper["components"] = [root]
-
-    return {
-        "name": class_name,
-        "route_path": f"/{page_name}",
-        "frames": [{"component": wrapper}],
-    }

@@ -13,9 +13,9 @@ Requirements
 
 - Python 3.11 (3.10 minimum)
 - An OpenAI API key
-- ``besser-agentic-framework[tensorflow] == 4.5.3`` — the version
+- ``besser-agentic-framework == 4.5.3`` — the version
   is pinned because ``patches/websocket_platform.py`` is vendored over it
-  (see `Vendored BAF patch`_). Only the ``tensorflow`` extra: what the agent
+  (see `Vendored BAF patch`_). No extras: what the agent
   uses from BAF's ``llms`` and ``extras`` sets (the OpenAI and Anthropic SDKs,
   LangChain, ChromaDB) is listed in ``requirements.txt`` with the same bounds,
   and the rest of those sets (transformers, spaCy, OpenCV, librosa,
@@ -221,7 +221,7 @@ installed by ``patches/websocket_platform.py`` as the server's
    $ curl -s http://localhost:8765/health
    {"status": "ok", "service": "modeling-agent", "protocolVersion": "2.3"}
 
-The socket only listens once BAF has finished training, so ``200`` means the
+The socket only listens once BAF has started, so ``200`` means the
 agent is ready for messages (``503`` with ``"status": "starting"`` is reserved
 for a server that answers before that). With an assistant engine configured
 the body adds ``"engine": "claude-code"`` / ``"codex"``; it never carries a model
@@ -230,29 +230,28 @@ name or a credential. When ``BESSER_LOCAL_TOKEN`` is set (the desktop app, see
 ``X-BESSER-Local-Token`` header too, else ``401``.
 
 The image's healthcheck (``src/app/healthcheck.py``) requests ``/health`` (with
-the token header when ``BESSER_LOCAL_TOKEN`` is set) and reads the agent's open
-file descriptors from ``/proc``:
+the token header when ``BESSER_LOCAL_TOKEN`` is set; the handshake answers it
+and opens no session) and reads the agent's open file descriptors from
+``/proc``:
 
 .. code-block:: dockerfile
 
-   HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
+   HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
        CMD python -m app.healthcheck || exit 1
 
-It reports ``unhealthy`` when the port refuses, when ``/health`` does not answer
-``200``, or when the agent (PID 1) holds
-more than 90% of its soft open-file limit. A port check alone is not enough:
-an agent out of descriptors still accepts TCP connections, but every WebSocket
-handshake hangs. To see the count by hand:
+It reports ``unhealthy`` when the server does not answer, when ``/health``
+does not answer ``200``, or when the agent (PID 1) holds more than 90% of its
+soft open-file limit. A TCP connect alone is not enough: the kernel completes
+it on a listening socket nobody serves, so a dead serve loop or an agent out of
+descriptors would still pass. To see the count by hand:
 ``docker exec besser-wme-modeling-agent sh -c 'ls /proc/1/fd | wc -l'``.
 
 .. warning::
 
-   The ``start-period`` must cover the **full** boot, not just process start.
-   Since 8.2.0 BAF trains no intent classifier (no state has an intent), so the
-   socket opens seconds after start; the first boot with an empty
-   ``uml_vector_store`` still embeds the UML specification before the agent
-   is ready. A shorter start-period marks a healthy container ``unhealthy``
-   during that boot, which makes a real failure easy to dismiss as the slow boot.
+   The socket opens a few seconds after container start: BAF trains no
+   classifier (no state has an intent) and the UML specification index builds
+   in the background. A container still not listening after the 60 s
+   ``start-period`` has a real fault, not a slow boot.
 
 - **WebSocket keep-alive:** handled by the BESSER framework.
 - **Logs:** the agent logs to stdout. Use Docker log drivers (the production

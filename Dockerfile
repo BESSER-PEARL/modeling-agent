@@ -59,13 +59,12 @@ EXPOSE 8765
 ENV PYTHONUNBUFFERED=1
 
 # Health check
-# start-period must cover the FULL boot, not just process start: BAF trains no
-# intent classifier since 8.2.0 (the socket opens in seconds), but the first boot
-# with an empty uml_vector_store embeds the UML specification first.
-# Unhealthy when the port refuses, GET /health does not answer 200, or the
-# agent holds over 90% of its open-file limit (src/app/healthcheck.py): an agent out of descriptors still accepts
-# TCP but hangs every WebSocket handshake.
-HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
+# The WebSocket opens a few seconds after start (BAF trains no classifier; the
+# UML index builds in the background), so 60 s covers boot.
+# Unhealthy when GET /health on the WebSocket port does not answer 200 or the
+# agent holds over 90% of its open-file limit (src/app/healthcheck.py): a dead
+# serve loop or an agent out of descriptors still accepts TCP.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD python -m app.healthcheck || exit 1
 
 # Write config.yaml from the environment (src/app/container_config.py), then

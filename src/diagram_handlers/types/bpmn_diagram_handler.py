@@ -567,37 +567,55 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         sits unconnected. Prefer reconnecting from that kind of under-connected
         gateway (and infer the opposite yes/no label when the gateway's existing
         branch has one) before falling back to the previous node in generation
-        order, so the graph is always fully reachable. Mutates `flows` in place.
+        order. Start events are never targets, end events never sources, and
+        a flow never crosses pools; a node with no such candidate stays
+        unconnected. Mutates `flows` in place.
         """
-        start_id = next((n.get("id") for n in nodes if n.get("type") == "startEvent"), None)
         targets = {f.get("target") for f in flows}
 
+        incoming_count: dict[str, int] = {}
         outgoing_count: dict[str, int] = {}
         outgoing_labels: dict[str, list[str]] = {}
         for f in flows:
             src = f.get("source")
+            incoming_count[f.get("target")] = incoming_count.get(f.get("target"), 0) + 1
             outgoing_count[src] = outgoing_count.get(src, 0) + 1
             outgoing_labels.setdefault(src, []).append((f.get("name") or "").strip().lower())
 
-        gateway_ids = [n.get("id") for n in nodes if n.get("type") == "gateway"]
-        under_connected_gateways = [gid for gid in gateway_ids if outgoing_count.get(gid, 0) < 2]
+        # Only a split (at most one incoming flow) is missing a branch; a join has one outgoing flow by design.
+        under_connected_gateways = [
+            n
+            for n in nodes
+            if n.get("type") == "gateway"
+            and incoming_count.get(n.get("id"), 0) <= 1
+            and outgoing_count.get(n.get("id"), 0) < 2
+        ]
 
         for index, node in enumerate(nodes):
             node_id = node.get("id")
-            if node_id is None or node_id == start_id or node_id in targets:
+            if node_id is None or node.get("type") == "startEvent" or node_id in targets:
                 continue
 
             source_id = None
             label = ""
-            if under_connected_gateways:
-                source_id = under_connected_gateways.pop(0)
+            gateway = next((g for g in under_connected_gateways if g.get("poolId") == node.get("poolId")), None)
+            previous = nodes[index - 1] if index > 0 else None
+            if gateway is not None:
+                under_connected_gateways.remove(gateway)
+                source_id = gateway.get("id")
                 existing_labels = outgoing_labels.get(source_id, [])
                 if existing_labels == ["yes"]:
                     label = "no"
                 elif existing_labels == ["no"]:
                     label = "yes"
-            elif index > 0:
-                source_id = nodes[index - 1].get("id")
+            elif (
+                previous is not None
+                and previous.get("type") != "endEvent"
+                and previous.get("poolId") == node.get("poolId")
+            ):
+                source_id = previous.get("id")
+            else:
+                logger.info(f"[BPMN] Validation: left orphaned node {node_id!r} unconnected (no safe source)")
 
             if source_id and source_id != node_id:
                 flows.append({"source": source_id, "target": node_id, "name": label})
@@ -909,74 +927,6 @@ class BPMNDiagramHandler(BaseDiagramHandler):
                     )
                 )
                 changes["reflectionReviewerLaneId"] = lane_id or new_lanes.get(reviewer.strip().lower())
-
-    # ------------------------------------------------------------------
-    # Single element + fallbacks (required by BaseDiagramHandler)
-    # ------------------------------------------------------------------
-
-    # v1 has no append-one-node BPMN path on the WME side: a single-element
-    # request becomes a one-task starter process (no LLM call).
-    def _prepare_single_element(
-        self,
-        user_request: str,
-        existing_model: dict[str, Any] | None = None,
-        **kwargs,
-    ) -> str:
-        return self.extract_name_from_request(user_request, "Task")
-
-    def _build_single_element(
-        self,
-        user_request: str,
-        existing_model: dict[str, Any] | None = None,
-        *,
-        prepared=None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        return self._starter_process(prepared)
-
-    def generate_fallback_element(self, request: str) -> dict[str, Any]:
-        return self._starter_process(self.extract_name_from_request(request, "Task"))
-
-    def _starter_process(self, name: str) -> dict[str, Any]:
-        return inject_complete_system(
-            {
-                "systemName": name,
-                "nodes": [
-                    {"id": "start", "name": "Start", "type": "startEvent"},
-                    {"id": "task1", "name": name, "type": "task", "taskType": "default"},
-                    {"id": "end", "name": "End", "type": "endEvent"},
-                ],
-                "flows": [
-                    {"source": "start", "target": "task1", "name": ""},
-                    {"source": "task1", "target": "end", "name": ""},
-                ],
-            },
-            self.get_diagram_type(),
-            f"I created a starter process with a **{name}** task. Describe the full flow and I'll build it out!",
-        )
-
-    def generate_fallback_system(self) -> dict[str, Any]:
-        fallback = {
-            "systemName": "BasicProcess",
-            "nodes": [
-                {"id": "start", "name": "Start", "type": "startEvent"},
-                {"id": "task1", "name": "Do Work", "type": "task", "taskType": "default"},
-                {"id": "end", "name": "End", "type": "endEvent"},
-            ],
-            "flows": [
-                {"source": "start", "target": "task1", "name": ""},
-                {"source": "task1", "target": "end", "name": ""},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter process. Describe your workflow "
-                "(e.g. *'an order process: receive order, check stock, then ship "
-                "or back-order'*) and I'll build a richer model!"
-            ),
-        )
 
     # ------------------------------------------------------------------
     # Message builder

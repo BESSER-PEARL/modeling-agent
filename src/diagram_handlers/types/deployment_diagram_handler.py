@@ -12,7 +12,6 @@ import logging
 from typing import Any
 
 from prompts import deployment_diagram as deployment_prompts
-from protocol.actions import inject_complete_system
 from schemas import DeploymentModificationResponse, SystemDeploymentSpec
 
 from ..core.architecture_handler import ArchitectureDiagramHandler
@@ -44,54 +43,6 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
 
     def _reasoning_prompt(self, request: str) -> str:
         return deployment_prompts.reasoning_prompt(request)
-
-    # ------------------------------------------------------------------
-    # Single element + fallbacks
-    # ------------------------------------------------------------------
-
-    _STARTER_DEFAULT_NAME = "Server"
-
-    def _starter_element(self, name: str) -> dict[str, Any]:
-        return inject_complete_system(
-            {
-                "systemName": name,
-                "nodes": [{"id": "node1", "name": name, "stereotype": "node"}],
-                "artifacts": [],
-                "deployComponents": [],
-                "dependencies": [],
-            },
-            self.get_diagram_type(),
-            f"Created a starter **{name}** node. Describe the full deployment topology and I'll build it out!",
-        )
-
-    def generate_fallback_system(self) -> dict[str, Any]:
-        fallback = {
-            "systemName": "BasicDeployment",
-            "nodes": [
-                {"id": "web_server", "name": "Web Server", "stereotype": "server"},
-                {"id": "db_server", "name": "Database Server", "stereotype": "server"},
-            ],
-            "artifacts": [
-                {"id": "webapp_artifact", "name": "WebApp", "owner": "web_server"},
-                {"id": "db_artifact", "name": "PostgresDB", "owner": "db_server"},
-            ],
-            "deployComponents": [
-                {"id": "web_comp", "name": "WebApp", "stereotype": "solution", "manifestedBy": "webapp_artifact"},
-                {"id": "db_comp", "name": "PostgresDB", "stereotype": "db", "manifestedBy": "db_artifact"},
-            ],
-            "dependencies": [
-                {"source": "webapp_artifact", "target": "db_artifact", "name": "JDBC"},
-            ],
-        }
-        return inject_complete_system(
-            fallback,
-            self.get_diagram_type(),
-            (
-                "I created a starter deployment diagram. Describe your infrastructure "
-                "(e.g. *'a three-tier deployment with load balancer, app servers, and database cluster'*) "
-                "and I'll build a richer model!"
-            ),
-        )
 
     def _build_system_message(self, spec: dict[str, Any]) -> str:
         name = spec.get("systemName") or "deployment"

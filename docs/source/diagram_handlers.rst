@@ -58,15 +58,10 @@ Abstract Methods (must override)
      - Return the diagram type string (e.g., ``"ClassDiagram"``)
    * - ``get_system_prompt() -> str``
      - Return the LLM system prompt for this handler
-   * - ``_build_single_element(request, model, *, prepared, **kw) -> dict``
-     - LLM call, repair, layout and reply envelope for one element
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
-     - The same for a complete diagram
-   * - ``generate_fallback_element(request) -> dict``
-     - Starter element when single-element generation crashes; must not call
-       ``generate_single_element``
-   * - ``generate_fallback_system() -> dict``
-     - Starter diagram when complete-system generation crashes
+     - LLM call, repair, layout and reply envelope for a complete diagram
+   * - ``_build_modification(request, model, *, prepared, **kw) -> dict``
+     - LLM call, validation and ``modify_model`` envelope for an edit
 
 Template Methods
 ~~~~~~~~~~~~~~~~
@@ -79,9 +74,8 @@ handler only writes the part that differs. An exception raised by
 ``_prepare_*`` is not caught: it propagates to ``model_operations``, whose
 error reply answers it. ``_prepare_*`` returns what ``_build_*`` needs, which
 every later hook receives as ``prepared``, or a ``ReplyNow(reply)`` to answer
-without an LLM call (the agent multi-agent guard, the class
-duplicate-association-end repair, the GUI deterministic edit). Every hook takes
-the entry point's arguments.
+without an LLM call (the class duplicate-association-end repair). Every hook
+takes the entry point's arguments.
 
 .. list-table::
    :header-rows: 1
@@ -94,12 +88,7 @@ the entry point's arguments.
      - ``_prepare_system``, ``_build_system``
      - LLM failure: ``_system_failure_reply`` (``_SYSTEM_FAILURE_MESSAGE``,
        ``_LLM_FAILURE_CODE``); other exception: ``_system_crash_reply``
-       (``generate_fallback_system()``)
-   * - ``generate_single_element(request, model, **kw)``
-     - ``_prepare_single_element``, ``_build_single_element``
-     - LLM failure: ``_single_failure_reply`` (``_SINGLE_FAILURE_MESSAGE``,
-       ``_LLM_FAILURE_CODE``); other exception: ``_single_crash_reply``
-       (``generate_fallback_element(request)``)
+       (``_SYSTEM_CRASH_MESSAGE``, ``generation_error``; nothing is applied)
    * - ``generate_modification(request, model, **kw)``
      - ``_prepare_modification``, ``_build_modification``
      - LLM failure: ``_modification_failure_reply`` (``_MODIFY_FAILURE_MESSAGE``,
@@ -145,14 +134,6 @@ Shared Concrete Methods
      - Two-pass generation: free-text reasoning, then a structured pass.
        Skips the reasoning pass for raw requests shorter than
        ``_TWO_PASS_MIN_LENGTH`` (250 chars).
-   * - ``predict_two_pass()``
-     - Older free-text two-pass variant (reasoning then JSON)
-   * - ``self_correct()`` / ``parse_validate_or_correct()``
-     - Re-prompt the model with the validation error and re-parse
-   * - ``repair_json_response()`` / ``parse_and_validate_with_repair()``
-     - Last-resort JSON repair via LLM
-   * - ``apply_single_layout()``
-     - Layout positioning for single elements
    * - ``apply_system_layout()``
      - Layout positioning for complete systems
    * - ``_error_response()``
@@ -186,8 +167,8 @@ Features
 - **Two-Pass Generation:** Pass 1 produces free-text reasoning; Pass 2 produces
   structured JSON.
 - **Validation Loop:** LLM self-critique to catch structural issues.
-- **Impact Analysis:** For modifications, analyzes which elements are affected.
-- **Incremental Fallback:** If full generation fails, generates class-by-class.
+- **Incremental Fallback:** If the model's answer for the full diagram is unusable, generates
+  class-by-class. A crash, a provider outage or a rejected request (4xx) applies nothing.
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.
@@ -198,6 +179,12 @@ Features
   tell which attribute of **Class** to …" when the name is not a name. Classes,
   abstract classes, interfaces and enumerations all count as existing, and the
   rest of the reply describes only the operations that remain.
+- **OCL Constraints:** The model summary lists every OCL constraint, one per
+  ``context`` block (a box may hold several), under its label: the block's own
+  name, else ``Class::op pre`` / ``Class inv`` (``ocl_constraint_blocks``). A
+  ``remove_element`` with ``target.constraintName`` removes that block only, never
+  its class; the editor deletes the box once it is empty. A label not in the model
+  is dropped with "I couldn't find an OCL constraint named **x** to remove."
 - **Existing Classes:** A class given by its element id in ``className`` /
   ``sourceClass`` / ``targetClass`` is replaced by its name (the editor finds
   classes by name). An ``add_class`` of a class the diagram already has (the
@@ -302,8 +289,8 @@ Features
 
 - **State Pattern Injection:** 8 behavioral patterns (order processing,
   authentication, task management, etc.)
-- **Specialized Validation:** Checks for initial state, final state, and orphan
-  states (no incoming or outgoing transitions).
+- **Specialized Validation:** Checks for initial state and final state; orphan
+  states (no incoming or outgoing transitions) are named in the reply, not wired.
 - **Fallback:** Generates a minimal 3-state machine (initial -> active -> final).
 
 State Patterns
@@ -688,12 +675,14 @@ Features
   manual test.
 - **Deterministic post-generation repair** (``_validate_and_refine``): pure
   Python fixes for structural invariants the LLM violates despite the system
-  prompt — ``_connect_orphaned_nodes`` reattaches nodes with no incoming
-  flow, ``_normalize_pool_refs`` and ``_place_nodes_in_pools`` fix
-  pool/lane membership (every node of a pooled process gets a pool, and a
-  lane when its pool has lanes; ``_place_added_nodes`` gives added nodes a
-  lane), ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a
-  message flow inside one pool, ``_unique_id`` de-duplicates ids.
+  prompt — ``_connect_orphaned_nodes`` reattaches a node with no incoming
+  flow from a split gateway or the previous node in its pool (never into a
+  start event or out of an end event), ``_normalize_pool_refs`` and
+  ``_place_nodes_in_pools`` fix pool/lane membership (every node of a pooled
+  process gets a pool, and a lane when its pool has lanes;
+  ``_place_added_nodes`` gives added nodes a lane),
+  ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a message
+  flow inside one pool, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
   modification naming a node that does not exist is rejected rather than
   applied to an arbitrary substitute. When only some modifications of a batch
@@ -773,13 +762,29 @@ ComponentDiagramHandler
 
 Generates UML **component diagrams**: ``Subsystem`` containers, ``Component``
 elements and ``ComponentDependency`` edges. Stereotypes follow the editor's
-agentic vocabulary (``agentic-tokens.ts``): agent categories ``solution`` /
-``supervision``, capabilities ``skill`` / ``tool`` / ``llm`` / ``db`` /
-``rag``, and dependency kinds ``delegates`` / ``supervises`` / ``revises`` /
-``collaborates`` / ``has`` / ``uses`` / ``granted`` / ``implements``.
+agentic vocabulary (``agentic-tokens.ts``, ``component-tokens.ts``): agent
+categories ``solution`` / ``supervision``, capabilities ``skill`` / ``tool`` /
+``llm`` / ``db`` / ``rag``, and dependency kinds ``knows`` (agent to skill),
+``uses`` (agent to llm, db, rag or tool), ``supervises`` (supervision to
+solution agent), ``submits`` (solution to supervision agent) and
+``collaborates`` (two distinct agents of the same role, one per pair, with an
+optional ``collaborationDirection`` of ``directed`` or ``reciprocal``). Any
+other dependency has no stereotype.
 Modification actions: ``add_component``, ``add_subsystem``,
 ``add_dependency``, ``modify_element``, ``remove_element``,
 ``remove_dependency``. Positions are computed by the editor's converter.
+
+The editor refuses a typed dependency whose roles do not fit, and BESSER
+refuses to export one, so the handler fits every generated or added
+dependency to these rules and lists each change in the reply: a retired kind
+(``has``, ``revises``, ``delegates``) becomes ``knows`` / ``submits`` /
+``supervises`` only where the endpoints fit, otherwise (and for ``granted`` /
+``implements``) a plain dependency; ``knows`` and ``uses`` follow the target;
+a reversed ``supervises`` / ``submits`` is turned around; a second
+collaboration between the same two agents is merged into the first, and a
+collaboration of an agent with itself is dropped. The schema still parses the
+retired kinds (it offers only the five) so a model answering in JSON mode with
+one does not lose the whole diagram.
 
 DeploymentDiagramHandler
 ------------------------
@@ -864,9 +869,6 @@ Parameters
    * - ``V_GAP``
      - 80px
      - Vertical gap between elements
-   * - ``REL_EXTRA_GAP``
-     - 60px
-     - Additional gap between classes joined by a relationship
    * - ``MARGIN``
      - 40px
      - Minimum clearance from any occupied rectangle
@@ -878,9 +880,9 @@ Class diagrams get a dedicated layered layout rather than a plain grid:
 ``layout_class_system()`` runs a Sugiyama pipeline (build graph → remove
 cycles → assign layers → minimize crossings → assign coordinates) so
 inheritance and association structure is legible. Per-type entry points
-exist for each handler — ``layout_class_single`` / ``_system``,
-``layout_object_*``, ``layout_state_*``, ``layout_agent_*``,
-``layout_user_*`` — dispatched by the public ``apply_layout()``.
+exist for each handler — ``layout_class_system``, ``layout_object_system``,
+``layout_state_system``, ``layout_agent_system``, ``layout_user_system`` —
+dispatched by the public ``apply_layout()``.
 
 DiagramHandlerFactory
 ---------------------
@@ -924,9 +926,6 @@ never drift from the handler that owns it.
        def get_supported_types(self) -> list[str]:
            """Return all registered diagram type strings."""
 
-       def is_supported(self, diagram_type: str) -> bool:
-           """Check if a diagram type has a registered handler."""
-
 Adding a New Diagram Type
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -935,17 +934,16 @@ one produces a stale-list bug that manual testing tends not to catch, because
 testing from inside the new diagram's own tab never exercises routing or
 discoverability.
 
-1. **Schemas** — add ``src/schemas/<type>.py`` (single-element spec,
-   complete-system spec, modification actions) and export them from
+1. **Schemas** — add ``src/schemas/<type>.py`` (complete-system spec,
+   modification actions) and export them from
    ``src/schemas/__init__.py``.
 2. **Handler** — add ``src/diagram_handlers/types/<type>_diagram_handler.py``
-   extending ``BaseDiagramHandler`` and implementing the 6 abstract methods:
-   ``get_diagram_type``, ``get_system_prompt``, ``_build_single_element``,
-   ``_build_system``, ``generate_fallback_element`` and
-   ``generate_fallback_system``, with the ``_prepare_*`` hooks for the work
-   before the LLM call. Implement ``_build_modification`` and
-   ``generate_fallback_modification`` for edits, and set the failure texts
-   (``_SYSTEM_FAILURE_MESSAGE`` …, see `Template Methods`_). Build replies with
+   extending ``BaseDiagramHandler`` and implementing the 4 abstract methods:
+   ``get_diagram_type``, ``get_system_prompt``, ``_build_system`` and
+   ``_build_modification``, with the ``_prepare_*`` hooks for the work
+   before the LLM call. Implement ``generate_fallback_modification`` for
+   edits, and set the failure texts (``_SYSTEM_FAILURE_MESSAGE`` …, see
+   `Template Methods`_). Build replies with
    ``protocol.actions``, never action string literals. Its prompt text goes in
    ``src/prompts/<type>.py``, not in the handler.
 3. **Factory** — add the class to ``HANDLER_CLASSES`` in
@@ -955,12 +953,14 @@ discoverability.
    ``PROTOCOL_VERSION``.
 5. **Metadata** — add display metadata in
    ``src/diagram_handlers/registry/metadata.py``.
-6. **Classifier** — add the token to ``_TARGET_DIAGRAM_TYPES`` in
-   ``src/routing/unified_classifier.py`` and teach ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``) the type's
-   vocabulary, so a request naming it routes to the right intent.
-7. **Orchestrator** — add ``KEYWORD_TARGETS`` entries, an
-   ``_IMPLICIT_PATTERNS`` regex, and append the type to ``FALLBACK_PRIORITY``
-   in ``src/orchestrator/workspace_orchestrator.py``.
+6. **Classifier**: add the token to ``_TARGET_DIAGRAM_TYPES`` and
+   ``_RELEVANT_DIAGRAM_TYPES`` in ``src/routing/unified_classifier.py`` and
+   teach section 3 of ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``) the
+   type's vocabulary. The classifier is the only code that picks a diagram
+   from the user's words. Add rows for it to ``tests/routing_eval/cases/``.
+7. **Orchestrator**: append the type to ``FALLBACK_PRIORITY`` in
+   ``src/orchestrator/workspace_orchestrator.py`` and give it a label in
+   ``_DIAGRAM_LABELS`` in ``src/orchestrator/request_planner.py``.
 8. **Capability copy** — supported types are enumerated in more than one
    place (the quick-response capability text in ``src/app/state_bodies.py``,
    the global fallback prompt in ``src/prompts/fallback.py``). Grep for an existing type's name to find them all.

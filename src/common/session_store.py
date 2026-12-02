@@ -6,10 +6,11 @@ here; the session reaper runs every registered expiry through
 ``sessions.expire()``.
 
 The stores key on the conversation key (``memory.memory_session_key``: the
-payload ``sessionId``, else the BAF session id), which outlives a BAF session,
-so a BAF session close drops nothing from them. BAF's own session state (its
-session variables, including every key in ``common.session_keys``) belongs to
-BAF and is freed by ``Agent.close_session``; it is not registered here.
+payload ``sessionId`` under the BAF session id, else the BAF session id alone),
+which outlives a BAF session, so a BAF session close drops nothing from them.
+BAF's own session state (its session variables, including every key in
+``common.session_keys``) belongs to BAF and is freed by
+``Agent.close_session``; it is not registered here.
 """
 
 from __future__ import annotations

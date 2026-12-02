@@ -6,10 +6,6 @@ from collections import defaultdict
 from typing import Any
 
 from .geometry import (
-    CANVAS_MAX_X,
-    CANVAS_MAX_Y,
-    CANVAS_MIN_X,
-    CANVAS_MIN_Y,
     STATE_MIN_HEIGHT,
     STATE_WIDTH,
     Rect,
@@ -17,7 +13,6 @@ from .geometry import (
     _deduplicate_layout_names,
     _dynamic_canvas_bounds,
     _find_free_position,
-    _snap,
     estimate_state_size,
     extract_occupied_rects,
 )
@@ -27,20 +22,6 @@ from .sugiyama import (
     _sugiyama_minimize_crossings,
     _sugiyama_remove_cycles,
 )
-
-
-def layout_state_single(
-    spec: dict[str, Any],
-    existing_model: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Assign position to a single state element."""
-    width, height = estimate_state_size(spec)
-    occupied = extract_occupied_rects(existing_model, "StateMachineDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
 
 
 def layout_state_system(

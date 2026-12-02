@@ -1,4 +1,4 @@
-"""The Docker health check fails when the agent nears its open-file limit."""
+"""The Docker health check fails when the server does not answer or the agent nears its open-file limit."""
 from app import healthcheck
 
 
@@ -34,21 +34,19 @@ def test_reads_the_soft_limit_from_proc(tmp_path, monkeypatch):
     assert healthcheck.soft_fd_limit() == 1024
 
 
-def test_main_reports_a_closed_port(monkeypatch, capsys):
-    monkeypatch.setattr(healthcheck, "port_accepts", lambda *a, **k: False)
+def test_main_reports_a_server_that_does_not_answer(monkeypatch, capsys):
+    monkeypatch.setattr(healthcheck, "health_status", lambda *a, **k: None)
     assert healthcheck.main() == 1
-    assert "does not accept" in capsys.readouterr().out
+    assert "does not answer" in capsys.readouterr().out
 
 
 def test_main_needs_health_to_answer_200(monkeypatch, capsys):
-    monkeypatch.setattr(healthcheck, "port_accepts", lambda *a, **k: True)
     monkeypatch.setattr(healthcheck, "health_status", lambda *a, **k: 401)
     assert healthcheck.main() == 1
     assert "GET /health answered 401" in capsys.readouterr().out
 
 
 def test_main_is_healthy_when_health_answers_and_descriptors_are_left(monkeypatch):
-    monkeypatch.setattr(healthcheck, "port_accepts", lambda *a, **k: True)
     monkeypatch.setattr(healthcheck, "health_status", lambda *a, **k: 200)
     monkeypatch.setattr(healthcheck, "open_fd_count", lambda *a, **k: 10)
     monkeypatch.setattr(healthcheck, "soft_fd_limit", lambda *a, **k: 1024)
@@ -78,3 +76,70 @@ def test_health_status_sends_the_local_token(monkeypatch):
     finally:
         server.server_close()
     assert seen["token"] == "s3cret"
+
+
+def _fd_ok(monkeypatch):
+    monkeypatch.setattr(healthcheck, "open_fd_count", lambda *a, **k: 10)
+    monkeypatch.setattr(healthcheck, "soft_fd_limit", lambda *a, **k: 1024)
+
+
+def test_a_serving_websocket_server_is_healthy_and_gets_no_connection(monkeypatch, capsys):
+    """The probe gets an HTTP answer from the server's handshake, which runs no
+    connection handler, so the agent opens no BAF session for it."""
+    import threading
+
+    from websockets.sync.server import serve
+
+    from app.handshake import make_process_request
+
+    handled = []
+    server = serve(handled.append, "localhost", 0, process_request=make_process_request(lambda: True))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(healthcheck, "PORT", server.socket.getsockname()[1])
+        _fd_ok(monkeypatch)
+        assert healthcheck.main() == 0
+    finally:
+        server.shutdown()
+    assert handled == []
+    assert capsys.readouterr().out.startswith("healthy")
+
+
+def test_a_port_that_accepts_but_is_not_served_is_unhealthy(monkeypatch, capsys):
+    """A dead serve loop leaves the listening socket open: the kernel still
+    completes TCP connects, but no handshake is ever answered."""
+    import socket
+
+    listener = socket.socket()
+    listener.bind(("localhost", 0))
+    listener.listen(8)
+    try:
+        monkeypatch.setattr(healthcheck, "PORT", listener.getsockname()[1])
+        monkeypatch.setattr(healthcheck, "PROBE_TIMEOUT", 0.5)
+        _fd_ok(monkeypatch)
+        assert healthcheck.main() == 1
+    finally:
+        listener.close()
+    assert "does not answer" in capsys.readouterr().out
+
+
+def test_the_probe_writes_no_connection_failed_line(caplog):
+    """Every probe (every 30 s) logged 'connection failed (426 Upgrade Required)',
+    burying real handshake failures in the agent log."""
+    import logging
+    import threading
+
+    from websockets.sync.server import serve
+
+    server = serve(lambda conn: None, "localhost", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server_logger = logging.getLogger("websockets.server")
+    healthcheck.quiet_probe_log()
+    try:
+        with caplog.at_level(logging.INFO, logger="websockets.server"):
+            assert healthcheck.server_answers(server.socket.getsockname()[1], 5.0)
+            server.shutdown()
+    finally:
+        for log_filter in list(server_logger.filters):
+            server_logger.removeFilter(log_filter)
+    assert not [r for r in caplog.records if "connection failed" in r.getMessage()]

@@ -26,7 +26,6 @@ from codegen.generation_handler import (
 )
 from codegen.smart_generation_handler import GenerationClassification
 from protocol.types import AssistantRequest, WorkspaceContext
-from orchestrator.request_builders import build_generation_request
 
 from tests.conftest import FakeSession
 
@@ -131,24 +130,6 @@ class TestSnapshotBridgeHelper:
         # editor-model style
         assert _elements_from_result({"model": {"elements": {"a": {}}}}) == {"a": {}}
 
-    def test_bridged_snapshot_flows_into_generation_request(self):
-        """The bridge mutates the shared snapshot, so build_generation_request
-        (which copies the snapshot by reference) carries it to the generate step."""
-        ctx = _ctx({"name": "P", "diagrams": {}})
-        _record_created_model_in_snapshot(ctx, "ClassDiagram", _CLASS_CREATE_PAYLOAD)
-        assert _missing_generator_prerequisites(ctx, "web_app") == [
-            "GUINoCodeDiagram",
-        ]
-        _record_created_model_in_snapshot(
-            ctx, "GUINoCodeDiagram", _GUI_CREATE_PAYLOAD,
-        )
-        base = AssistantRequest(
-            message="generate web_app", diagram_type="ClassDiagram",
-            current_model=None, context=ctx,
-        )
-        gen_req = build_generation_request(base, generator_type="web_app")
-        assert _missing_generator_prerequisites(gen_req.context, "web_app") == []
-
 
 # ---------------------------------------------------------------------------
 # handle_generation_request end-to-end (classifier stubbed like the existing
@@ -201,3 +182,77 @@ class TestGenerateAfterInTurnCreate:
         result = handle_generation_request(FakeSession(), request)
         assert result["action"] == "assistant_message"
         assert "looks empty" in result["message"].lower()
+
+
+# ---------------------------------------------------------------------------
+# Screens designed in the same turn bind to the classes the editor will have
+# ---------------------------------------------------------------------------
+
+_LIBRARY_SPEC_REPLY = {
+    "action": "inject_complete_system",
+    "message": "Built the library model.",
+    "systemSpec": {
+        "classes": [
+            {"className": "Book", "attributes": [{"name": "title", "type": "str"},
+                                                 {"name": "pages", "type": "int"}],
+             "methods": [{"name": "borrow", "returnType": "bool", "parameters": []}]},
+            {"className": "Member", "attributes": [{"name": "email", "type": "str"}]},
+        ],
+        "relationships": [{"type": "Association", "source": "Book",
+                           "target": "Member", "name": "borrowedBy"}],
+    },
+}
+
+
+def test_listed_screens_bind_to_the_ids_and_fields_the_editor_keeps(monkeypatch):
+    """'A library app with a books page and a members page' designed its screens
+    in the same turn against stand-in ids ('created-0-Book') with no attributes,
+    so tables and forms bound to no class on the canvas."""
+    import json
+    from unittest.mock import patch
+
+    from conversation import agent_context as ctx
+    from execution import planning
+    from execution.model_operations import SCREENS_LISTED_OP_KEY
+
+    seen = {}
+
+    class _Handler:
+        def __init__(self, dtype):
+            self.dtype = dtype
+
+        def generate_complete_system(self, prompt, **kw):
+            if self.dtype == "ClassDiagram":
+                return json.loads(json.dumps(_LIBRARY_SPEC_REPLY))
+            seen["class_metadata"] = kw.get("class_metadata")
+            return {"action": "inject_complete_system", "message": "Screens.",
+                    "model": {"pages": [{"id": "home", "name": "Home", "frames": []}]}}
+
+    class _Factory:
+        def get_handler(self, dtype):
+            return _Handler(dtype)
+
+    monkeypatch.setattr(ctx, "diagram_factory", _Factory())
+    session = FakeSession()
+    request = AssistantRequest(message="A library app with a books page and a members page",
+                               context=_ctx({"id": "p1", "diagrams": {}}))
+    plan = [
+        {"type": "model", "diagramType": "ClassDiagram", "mode": "complete_system", "request": "library"},
+        {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "complete_system",
+         "request": "books and members pages", SCREENS_LISTED_OP_KEY: True},
+    ]
+    with patch.object(planning, "plan_assistant_operations", return_value=plan):
+        planning.execute_planned_operations(session, request, "complete_system", None)
+
+    sent = next(json.loads(r)["systemSpec"] for r in session.replies
+                if json.loads(r).get("diagramType") == "ClassDiagram"
+                and json.loads(r).get("action") == "inject_complete_system")
+    metadata = {c["name"]: c for c in seen["class_metadata"]}
+    for spec_class in sent["classes"]:
+        bound = metadata[spec_class["className"]]
+        assert bound["id"] == spec_class["id"]
+        assert [(a["id"], a["name"]) for a in bound["attributes"]] == [
+            (a["id"], a["name"]) for a in spec_class["attributes"]]
+    assert [m["id"] for m in metadata["Book"]["methods"]] == [sent["classes"][0]["methods"][0]["id"]]
+    assert metadata["Book"]["associationEnds"][0]["relationshipId"] == sent["relationships"][0]["id"]
+    assert metadata["Book"]["associationEnds"][0]["targetClassId"] == sent["classes"][1]["id"]

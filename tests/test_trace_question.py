@@ -15,9 +15,8 @@ from app import state_bodies
 from common.session_keys import UNIFIED_CLASSIFICATION
 from conversation import session_helpers
 from conversation.session_helpers import StreamedReply
-from conversation.reply_copy import TRACE_NOT_AVAILABLE, show_trace_label
+from conversation.reply_copy import TRACE_NOT_AVAILABLE, TRACE_NOTHING_RECORDED
 from prompts import traceability as trace_prompts
-from prompts.classifier import SYSTEM_PROMPT as CLASSIFIER_PROMPT
 from protocol.actions import Action, show_trace
 from protocol.adapters import parse_assistant_request
 from routing import guards
@@ -29,9 +28,12 @@ INTENT = "traceability_question_intent"
 MODEL = {"elements": {"c1": {"id": "c1", "type": "Class", "name": "Book", "attributes": []}}, "relationships": {}}
 
 
-def _session(message="which code was generated from Book?", digest=DIGEST, turn_id=None) -> FakeSession:
+def _session(message="which code was generated from Book?", digest=DIGEST, turn_id=None,
+             recording=None) -> FakeSession:
     context = {"activeDiagramType": "ClassDiagram",
                "projectSnapshot": {"name": "Library", "diagrams": {"ClassDiagram": [{"model": MODEL}]}}}
+    if recording is not None:
+        context["traceabilityEnabled"] = recording
     if digest is not None:
         context["traceDigest"] = digest
     payload = {"action": "user_message", "protocolVersion": "2.0", "message": message, "context": context,
@@ -100,10 +102,36 @@ def test_a_huge_project_summary_is_cut(streamed, monkeypatch):
     assert "x" * 6_001 not in streamed[0]["prompt"]
 
 
+def test_a_cut_summary_ends_on_a_whole_line_and_says_it_was_cut(streamed, monkeypatch):
+    """A summary cut mid-line with no marker made a class past the cut look
+    deleted, so a coverage answer said its requirement was no longer realized."""
+    lines = [f"- Class{i}: attr_a, attr_b, attr_c" for i in range(400)]
+    monkeypatch.setattr(state_bodies, "_build_full_project_summary", lambda r: "\n".join(lines))
+    state_bodies.trace_question_body(_session())
+    summary = streamed[0]["prompt"].split("CURRENT PROJECT SUMMARY")[1]
+    shown = [line for line in summary.splitlines() if line.startswith("- Class")]
+    assert shown and all(line in lines for line in shown)
+    assert trace_prompts.SUMMARY_CUT_NOTE in summary
+
+
+def test_a_summary_under_the_cap_has_no_cut_note(streamed):
+    state_bodies.trace_question_body(_session())
+    assert trace_prompts.SUMMARY_CUT_NOTE not in streamed[0]["prompt"]
+
+
 # --- No record: a fixed reply, no LLM ----------------------------------------
 
-def test_no_digest_says_how_to_turn_recording_on_without_an_llm_call(streamed):
-    session = _session(digest=None)  # "which code was generated from Book?": explicit
+@pytest.mark.parametrize("message", [
+    "which code was generated from Book?",
+    "chi ha aggiunto l'attributo isbn?",
+    "quando è stato rinominato Member?",
+])
+def test_no_digest_says_how_to_turn_recording_on_without_an_llm_call(streamed, monkeypatch, message):
+    """An Italian "who added isbn?" with recording off went to the describe-model
+    answer, which cannot know who added it: an English word list re-read a
+    traceability verdict, and the user was never told recording is off."""
+    monkeypatch.setattr(state_bodies, "stream_llm_response", lambda *a, **k: streamed.append(a))
+    session = _session(message, digest=None)
     session.set(UNIFIED_CLASSIFICATION, _verdict("lineage"))
     state_bodies.trace_question_body(session)
     assert streamed == []
@@ -121,30 +149,16 @@ def test_the_fixed_reply_does_not_claim_recording_is_off():
     assert "either trace recording is off" in text
 
 
-@pytest.mark.parametrize("message", [
-    "why does Book have an Author association?",
-    "why does the Loan class exist?",
-    "summarize my model",
-])
-def test_a_model_question_without_a_record_gets_a_real_answer(monkeypatch, message):
-    # The classifier sent a rationale question here although no record came:
-    # the describe-model answer runs, never the fixed "turn recording on" reply.
-    calls = []
-
-    def stream(session, llm, prompt, system_prompt="", model=None):
-        calls.append(prompt)
-        return "Book has an Author association because each book is written by authors."
-
-    monkeypatch.setattr(state_bodies, "_common_preamble", lambda s: parse_assistant_request(s))
-    monkeypatch.setattr(state_bodies, "stream_llm_response", stream)
-    session = _session(message, digest=None)
-    session.set(UNIFIED_CLASSIFICATION, _verdict("lineage"))
+def test_recording_on_without_a_record_does_not_say_to_turn_it_on(streamed):
+    """The editor leaves the record out while recording is on and nothing is
+    recorded yet, and says recording is on in ``traceabilityEnabled``."""
+    session = _session(digest=None, recording=True)
     state_bodies.trace_question_body(session)
-    assert len(calls) == 1
-    assert "<trace_record>" not in calls[0] and "Book" in calls[0]   # the describe-model prompt
-    assert session.get(state_bodies.LAST_MATCHED_INTENT) == "describe_model_intent"
-    assert all(json.loads(r).get("message") != TRACE_NOT_AVAILABLE for r in session.replies)
-    assert all(json.loads(r)["action"] != Action.SHOW_TRACE for r in session.replies)
+    assert streamed == []
+    message = _frames(session)[0]["message"]
+    assert message == TRACE_NOTHING_RECORDED
+    assert "turn recording on" not in message.lower()
+    assert "recording is on" in message.lower()
 
 
 def test_a_malformed_digest_counts_as_none(streamed):
@@ -158,7 +172,7 @@ def test_a_parsed_request_without_a_record_hits_the_guard():
     # Table rows: tests/test_routing_guards.py::test_trace_question_guard.
     assert guards.trace_question_guard(parse_assistant_request(_session(digest="nonsense"))) == "no_trace"
     assert guards.trace_question_guard(
-        parse_assistant_request(_session("why does Book exist?", digest=None))) == "describe_model"
+        parse_assistant_request(_session("why does Book exist?", digest=None))) == "no_trace"
     assert guards.trace_question_guard(parse_assistant_request(_session())) is None
 
 
@@ -181,13 +195,16 @@ def test_show_trace_follows_the_answer_with_the_digest_artifact(streamed):
     }]
 
 
-@pytest.mark.parametrize("view", ["coverage", "timeline"])
-def test_the_view_is_the_classifiers(streamed, view):
+@pytest.mark.parametrize("view,label", [
+    ("coverage", "Open the requirement coverage"),
+    ("timeline", "Open the project timeline"),
+])
+def test_the_view_is_the_classifiers(streamed, view, label):
     session = _session("which requirements are not covered?", digest={**DIGEST, "focus": []})
     session.set(UNIFIED_CLASSIFICATION, _verdict(view))
     state_bodies.trace_question_body(session)
     frame = _frames(session)[0]
-    assert frame == {"action": "show_trace", "view": view, "message": show_trace_label(view)}
+    assert frame == {"action": "show_trace", "view": view, "message": label}
     assert "artifactId" not in frame
 
 
@@ -376,8 +393,10 @@ def test_the_body_sends_the_translated_label(streamed, spanish):
     assert _frames(session)[-1]["message"] == "Abrir el linaje de Book"
 
 
-def test_a_long_name_is_cut_in_the_label():
-    assert len(show_trace_label("lineage", "B" * 500)) < 100
+def test_a_long_name_is_cut_in_the_label(streamed):
+    session = _session()
+    session_helpers.reply_show_trace(session, "lineage", "B" * 500, "a-book")
+    assert _frames(session)[0]["message"] == "Open the lineage of " + "B" * 60
 
 
 # --- Routing ----------------------------------------------------------------------
@@ -394,36 +413,14 @@ class _Provider:
 def test_the_classifier_schema_accepts_the_intent_and_its_view():
     for view in ("lineage", "coverage", "timeline", None):
         assert _verdict(view).trace_view == view
-    with pytest.raises(Exception):
-        UnifiedClassification(intent=INTENT, trace_view="graph", reason="r")
+    # A view outside the three is read as no view, never passed on.
+    assert UnifiedClassification(intent=INTENT, trace_view="graph", reason="r").trace_view is None
 
 
 def test_a_trace_verdict_survives_post_validation():
     request = parse_assistant_request(_session())
     result = classify_message(request, _Provider(_verdict("lineage")))
     assert result.intent == INTENT and result.trace_view == "lineage"
-
-
-def test_the_rulebook_routes_history_questions_and_breaks_the_ties():
-    rule = CLASSIFIER_PROMPT.split("traceability_question_intent:")[1].split("fallback_intent:")[0]
-    for words in ("which code was generated from class", "who created or changed", "OUT OF DATE",
-                  "requirements the model covers or does NOT cover", "summarize the", "trace_view",
-                  "stays describe_model_intent", "stays generation_intent", "modeling_help_intent"):
-        assert words in rule, words
-
-
-def test_the_rulebook_keeps_rationale_questions_on_describe_model_without_a_record():
-    rule = " ".join(CLASSIFIER_PROMPT.split("traceability_question_intent:")[1]
-                    .split("fallback_intent:")[0].split())
-    assert "Classify the same whether or not" not in rule
-    assert "EXPLICIT trace questions are this intent whether or not WORKSPACE CONTEXT lists" in rule
-    rationale = rule.split("DESIGN-RATIONALE")[1].split("Set trace_view")[0]
-    assert "'why does the Loan class exist?'" in rationale
-    assert "ONLY when WORKSPACE CONTEXT lists a traceability record" in rationale
-    assert "without one they stay describe_model_intent" in rationale
-    # The explicit examples never include a rationale question.
-    explicit = rule.split("DESIGN-RATIONALE")[0]
-    assert "why does" not in explicit
 
 
 def test_the_classifier_is_told_when_the_record_was_sent():
@@ -467,11 +464,8 @@ def test_the_state_is_wired_like_the_others():
 
     names = ["greetings", "create_complete_system", "modify_model", "modeling_help", "describe_model",
              "uml_rag", "generation", "decline", "out_of_scope", "meta_question", "trace_question"]
-    intent_names = ["hello", "decline", "out_of_scope", "meta_question", "create_complete_system", "modify_model",
-                    "modeling_help", "describe_model", "uml_spec", "generation", "traceability_question"]
     states = {n: _State(n) for n in names}
-    intents = {n: type("I", (), {"name": f"{n}_intent"})() for n in intent_names}
-    state_bodies.register_all(agent=_Agent(), states=states, intents=intents)
+    state_bodies.register_all(agent=_Agent(), states=states)
     assert states["trace_question"].body is state_bodies.trace_question_body
     assert states["trace_question"].transitions == states["describe_model"].transitions > 0
 

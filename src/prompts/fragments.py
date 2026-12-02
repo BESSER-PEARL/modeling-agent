@@ -63,12 +63,8 @@ RENAME_CASCADES_RULE = (
 )
 
 DELETE_CLASS_CASCADE_RULE = (
-    "DELETE a class: include a remove_element for the class AND a separate "
-    "remove_element for EVERY relationship connected to it. If you mention "
-    "the removal in your message but skip the remove_element entries, the "
-    'class WILL NOT be removed. Example: deleting "Address" with 2 '
-    "relationships → 3 remove_element entries (1 for the class + 2 for the "
-    "relationships).\n"
+    "DELETE a class: ONE remove_element with target.className is enough; "
+    "the relationships connected to it are removed with it.\n"
     "Delete ONLY the class the user named. Never remove a neighbouring class "
     "just because it was connected to it.\n"
     "RECONNECT WHAT THE DELETION ORPHANS: if the deleted class was the only "

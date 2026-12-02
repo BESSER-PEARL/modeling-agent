@@ -24,8 +24,6 @@ from typing import Any
 
 from common.agent_config import TRACE_DIGEST_PROMPT_MAX_CHARS
 
-# The tag the prompt wraps the record in (prompts.traceability).
-RECORD_TAG = "trace_record"
 _SPACE_RE = re.compile(r"\s+")
 # What a "<" or ">" in a value becomes.
 _ANGLE_BRACKETS = str.maketrans({"<": "‹", ">": "›"})
@@ -40,9 +38,6 @@ OUT_OF_DATE_MEANING = {
     "TARGET_CHANGED": "the target was edited after the link was made",
     "UPSTREAM_CHANGED": "something the source was derived from changed",
 }
-
-# Room kept for the "not shown" line of a section the budget cuts.
-_OMITTED_NOTE_RESERVE = 100
 
 
 def _visible(text: str) -> str:
@@ -94,6 +89,7 @@ def _header(digest: dict[str, Any]) -> str:
             ("artifacts", "artifacts"),
             ("links", "trace links"),
             ("outOfDateLinks", "out-of-date links"),
+            ("requirements", "requirements"),
         )
         if key in counts
     ]
@@ -225,11 +221,11 @@ _CUT_ORDER = ("recentOperations", "generations", "requirements", "outOfDate")
 _FOCUS_LISTS = ("derived", "derivedFrom", "history")
 
 
-def _title(key: str, total: int) -> str:
+def _title(key: str, shown: int, total: int) -> str:
     return {
         "focus": _FOCUS_TITLE,
         "outOfDate": "OUT-OF-DATE TRACE LINKS (source -> target)",
-        "requirements": f"REQUIREMENTS ({total} listed)",
+        "requirements": f"REQUIREMENTS ({total if shown == total else f'{shown} of {total}'} listed)",
         "generations": "CODE GENERATIONS",
         "recentOperations": "RECENT OPERATIONS (newest first)",
     }[key]
@@ -282,6 +278,9 @@ def render_trace_digest(digest: dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     """
     header = _header(digest)[:max_chars]
     totals = {key: len(digest.get(key) or []) for key, _ in _SECTIONS}
+    # The editor sends at most 40 requirements and trims more to fit; its count
+    # makes the rows it left out "not shown" too.
+    totals["requirements"] = max(totals["requirements"], (digest.get("counts") or {}).get("requirements", 0))
     rendered = {
         key: [render(item) for item in digest.get(key) or []] for key, render in _SECTIONS if render is not None
     }
@@ -293,7 +292,7 @@ def render_trace_digest(digest: dict[str, Any], max_chars: int = TRACE_DIGEST_PR
             if not totals[key]:
                 continue
             entries = [entry.text for entry in focus] if key == "focus" else rendered[key]
-            parts.append("\n" + _block(_title(key, totals[key]), entries, totals[key] - len(entries)))
+            parts.append("\n" + _block(_title(key, len(entries), totals[key]), entries, totals[key] - len(entries)))
         return "\n".join(parts)
 
     out = text()
@@ -309,26 +308,13 @@ def render_trace_digest(digest: dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     return out[:max_chars]
 
 
-def _mentions(message: str, name: str) -> bool:
-    """True when *name* appears in *message* as a whole name (case-insensitive)."""
-    pattern = r"(?<![\w.])" + re.escape(name) + r"(?!\w)"
-    return re.search(pattern, message, re.IGNORECASE) is not None
-
-
-def pick_focus_artifact(digest: dict[str, Any] | None, message: str) -> dict[str, Any] | None:
+def pick_focus_artifact(digest: dict[str, Any] | None) -> dict[str, Any] | None:
     """The one focus artifact the question is about, else None.
 
-    The editor puts in ``focus`` the artifacts whose name appears in the
-    message, so a single entry is the answer. With several, the one entry the
-    message names wins, a member over its owner ("Book.isbn" over "Book");
-    two or more named entries (or two with the same name) are no answer.
-    Only ever an entry of the digest, so an artifact id never comes from the
-    model.
+    The editor puts in ``focus`` the artifacts the message names (a member
+    over its owner, a live artifact over a deleted one of the same name), so
+    several entries mean several named artifacts: no single answer. Only ever
+    an entry of the digest, so an artifact id never comes from the model.
     """
     focus = (digest or {}).get("focus") or []
-    if len(focus) == 1:
-        return focus[0]
-    named = [item for item in focus if _mentions(message or "", item["name"])]
-    # "Book" named only as part of "Book.isbn" is not a second artifact.
-    named = [item for item in named if not any(other["name"].startswith(item["name"] + ".") for other in named)]
-    return named[0] if len(named) == 1 else None
+    return focus[0] if len(focus) == 1 else None

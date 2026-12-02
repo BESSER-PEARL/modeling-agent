@@ -25,11 +25,9 @@ from typing import Any
 
 from .agent_layout import (
     agent_intents_on_canvas,
-    layout_agent_single,
     layout_agent_system,
 )
 from .class_layout import (
-    layout_class_single,
     layout_class_system,
 )
 from .geometry import (
@@ -61,12 +59,10 @@ from .geometry import (
     OBJECT_HEADER_HEIGHT,
     OBJECT_MIN_HEIGHT,
     OBJECT_WIDTH,
-    REL_EXTRA_GAP,
     STATE_ACTION_ROW,
     STATE_MIN_HEIGHT,
     STATE_WIDTH,
     V_GAP,
-    LayoutItem,
     Rect,
     _collides,
     _compute_edge_directions,
@@ -74,7 +70,6 @@ from .geometry import (
     _dynamic_canvas_bounds,
     _estimate_text_width,
     _find_free_position,
-    _nearest_free_grid_cell,
     _snap,
     estimate_agent_element_size,
     estimate_class_size,
@@ -83,13 +78,10 @@ from .geometry import (
     extract_occupied_rects,
 )
 from .object_layout import (
-    layout_object_single,
     layout_object_system,
-    layout_user_single,
     layout_user_system,
 )
 from .state_layout import (
-    layout_state_single,
     layout_state_system,
 )
 from .sugiyama import (
@@ -105,55 +97,24 @@ from .sugiyama import (
 # ---------------------------------------------------------------------------
 
 
+_SYSTEM_LAYOUTS = {
+    "ClassDiagram": layout_class_system,
+    "ObjectDiagram": layout_object_system,
+    "StateMachineDiagram": layout_state_system,
+    "AgentDiagram": layout_agent_system,
+    "UserDiagram": layout_user_system,
+}
+
+
 def apply_layout(
     spec: dict[str, Any],
     diagram_type: str,
-    mode: str = "single",
     existing_model: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """High-level dispatcher: pick the right layout function.
+    """Fill in the ``position`` fields of a complete-system *spec* (mutated and returned).
 
-    Parameters
-    ----------
-    spec : dict
-        The LLM-generated element or system specification (will be mutated).
-    diagram_type : str
-        One of ``ClassDiagram``, ``ObjectDiagram``, ``StateMachineDiagram``,
-        ``AgentDiagram``.
-    mode : str
-        ``"single"`` for one element or ``"system"`` for a complete diagram.
-    existing_model : dict, optional
-        The current model JSON from the editor (used for collision avoidance).
-
-    Returns
-    -------
-    dict
-        The same *spec* with ``position`` fields filled in.
+    *existing_model* is the editor's current model, used for collision
+    avoidance. A type with no layout here is returned unchanged.
     """
-    if diagram_type == "ClassDiagram":
-        if mode == "system":
-            return layout_class_system(spec, existing_model)
-        return layout_class_single(spec, existing_model)
-
-    if diagram_type == "ObjectDiagram":
-        if mode == "system":
-            return layout_object_system(spec, existing_model)
-        return layout_object_single(spec, existing_model)
-
-    if diagram_type == "StateMachineDiagram":
-        if mode == "system":
-            return layout_state_system(spec, existing_model)
-        return layout_state_single(spec, existing_model)
-
-    if diagram_type == "AgentDiagram":
-        if mode == "system":
-            return layout_agent_system(spec, existing_model)
-        return layout_agent_single(spec, existing_model)
-
-    if diagram_type == "UserDiagram":
-        if mode == "system":
-            return layout_user_system(spec, existing_model)
-        return layout_user_single(spec, existing_model)
-
-    # Fallback: try single-class layout
-    return layout_class_single(spec, existing_model)
+    layout = _SYSTEM_LAYOUTS.get(diagram_type)
+    return layout(spec, existing_model) if layout else spec

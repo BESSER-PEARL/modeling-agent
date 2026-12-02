@@ -43,7 +43,7 @@ class TestSameBatchPreview:
         _patch_llm(monkeypatch, ComponentDiagramHandler, ComponentModificationResponse, [
             {"action": "add_component", "target": {"elementName": "Writer"}, "changes": {"stereotype": "solution"}},
             {"action": "add_dependency", "target": {},
-             "changes": {"source": "Planner", "target": "Writer", "dependencyStereotype": "delegates"}},
+             "changes": {"source": "Planner", "target": "Writer", "dependencyStereotype": "collaborates"}},
             {"action": "add_dependency", "target": {},
              "changes": {"source": "Planner", "target": "Ghost", "dependencyStereotype": "uses"}},
         ])
@@ -56,7 +56,7 @@ class TestSameBatchPreview:
             {"action": "modify_element", "target": {"elementName": "Planner"}, "changes": {"name": "Orchestrator"}},
             {"action": "add_component", "target": {"elementName": "Memory"}, "changes": {"stereotype": "db"}},
             {"action": "add_dependency", "target": {},
-             "changes": {"source": "Orchestrator", "target": "Memory", "dependencyStereotype": "has"}},
+             "changes": {"source": "Orchestrator", "target": "Memory", "dependencyStereotype": "uses"}},
         ])
         result = ComponentDiagramHandler(None).generate_modification("rename", current_model=COMPONENT_MODEL)
         assert len(result["modifications"]) == 3

@@ -3,7 +3,8 @@ Version 8.2.0
 
 This minor release goes with BESSER v8.11.0. Every new context field and
 reply key is optional: an editor that does not send or read them gets the
-behavior of v8.1.5, except for "save to github" (see Upgrade notes).
+behavior of v8.1.5, except for "save to github", OCL constraint removal and
+the Component profile (see Upgrade notes).
 
 Features
 --------
@@ -16,11 +17,13 @@ Features
   replies carry the model, provider and token counts of the turn's LLM calls
   (``llmUsage``), so the trace records which model the assistant used
   (`#78 <https://github.com/BESSER-PEARL/modeling-agent/pull/78>`_).
-* **Requirements of a long request.** For a long class-diagram request, the
-  agent first lists the requirements it states and then reports which classes
-  realize each one. It does this only when the editor says the project records
-  traces (``context.traceabilityEnabled``); otherwise no extra LLM call is made
-  (`#78 <https://github.com/BESSER-PEARL/modeling-agent/pull/78>`_).
+* **Requirements of a request.** For a class-diagram request in the user's
+  own words, long or short, the agent first lists the requirements it states
+  and then reports which classes realize each one. It does this only when the
+  editor says the project records traces (``context.traceabilityEnabled``);
+  otherwise no extra LLM call is made
+  (`#78 <https://github.com/BESSER-PEARL/modeling-agent/pull/78>`_,
+  `#97 <https://github.com/BESSER-PEARL/modeling-agent/pull/97>`_).
 * **Richer agents from a conversation or a file.** Agent diagrams built from a
   request or an uploaded file (such as a quiz) now use Markdown replies and
   option buttons where they fit, with an optional label shown with the buttons
@@ -48,6 +51,44 @@ Features
   "finished with N unresolved blockers", "N checks could not be confirmed".
   The outcome kept for the next turn uses the same wording
   (`#91 <https://github.com/BESSER-PEARL/modeling-agent/pull/91>`_).
+* **Several diagrams and a generator in one message.** The classifier names
+  every diagram a message asks for ("a class diagram and a state machine for
+  orders") and the generator to run afterwards ("design a library system and
+  generate django"). The agent builds the class diagram first and adds the
+  diagrams a requested one needs that the project lacks; the generator is
+  offered once the model is built
+  (`#103 <https://github.com/BESSER-PEARL/modeling-agent/pull/103>`_).
+* **The Component profile of BESSER v8.11.0.** Component diagrams use the five
+  typed dependencies ``knows``, ``uses``, ``supervises``, ``submits`` and
+  ``collaborates`` (with ``collaborationDirection`` ``directed`` or
+  ``reciprocal``); any other dependency is untyped. The agent checks the
+  model's output and corrects it: a retired kind becomes its successor where
+  the endpoints fit (``has`` to ``knows``, ``revises`` to ``submits``,
+  ``delegates`` to ``supervises``) and a plain dependency otherwise, a
+  ``supervises`` or ``submits`` drawn the wrong way between a supervision and
+  a solution agent is turned round, a second collaboration on the same pair
+  is merged and a collaboration with itself is dropped. The reply lists every
+  correction
+  (`#106 <https://github.com/BESSER-PEARL/modeling-agent/pull/106>`_).
+* **Copy a section, menu or footer to other pages.** "Add the menu to all
+  pages" or "same footer on every page" copies the existing navigation bar,
+  footer or section from one page to the pages named, or to every other page.
+  A menu goes to the top of the page, a footer to the bottom and any other
+  section into the page's main column, with its styling. A page's own menu,
+  footer or section of the same heading is replaced, and the reply names the
+  pages where that happened, so nothing is doubled and asking again changes
+  nothing. A copied menu highlights the page it lands on, and a page named
+  that does not exist is named in the reply. A page the agent adds gets the
+  app's menu and footer from another page
+  (`#105 <https://github.com/BESSER-PEARL/modeling-agent/pull/105>`_).
+* **What each assistant turn cost.** The ``llmUsage`` of a terminal reply
+  also carries ``cachedTokens`` (the part of the input tokens read from a
+  prompt cache) and ``costUsd`` (the turn's estimated cost, at the model
+  catalog's rate for the route, else the vendor list price). When more than
+  one model served the turn, ``models`` gives each model's own totals.
+  ``costUsd`` is left out when any call of the turn ran on a model with no
+  price, so a partial sum is never reported as the turn's total
+  (`#110 <https://github.com/BESSER-PEARL/modeling-agent/pull/110>`_).
 
 Changes
 -------
@@ -65,13 +106,50 @@ Changes
   ``states_requirements``), the run trigger carries ``remember_newest: false``
   so the editor does not record it as part of the project's request
   (`#93 <https://github.com/BESSER-PEARL/modeling-agent/pull/93>`_).
-* **Text guards follow the classifier on ordinary requests.** A page edit after
-  a run stays a change of the generated app, in any language; a built-in
-  generator the message names by any of its keywords (JSON Schema, SQL
-  Alchemy) is kept; the vagueness guard counts non-Latin letters as words. A
-  click that is an exact answer to the open question gets that dialog's
-  verdict without a classifier call
-  (`#93 <https://github.com/BESSER-PEARL/modeling-agent/pull/93>`_).
+* **The classifier's verdict is final.** The checks that re-read the user's
+  wording after the classifier are removed: the guards after the classifier
+  call, the planner's shortcuts and its second LLM call, the keyword tables
+  that picked a diagram, the create checks for an empty or vague request, and
+  the agent diagram's word checks. A request is routed the same way in any
+  language and wording, and code after the call only completes a verdict from
+  facts (the workspace, protocol fields, the open question). A message with no
+  verdict is answered, never modelled, and the canned quick replies answer
+  only such a message. The classifier's instructions are less than half their
+  earlier length. A request for an empty diagram ("a class diagram with
+  absolutely no classes") is one the classifier asks about: the agent asks
+  what to build instead of drawing a placeholder class, while a request that
+  only limits what to draw ("a bakery, no methods, only attributes") is
+  built. See :doc:`../intent_recognition`
+  (`#103 <https://github.com/BESSER-PEARL/modeling-agent/pull/103>`_,
+  `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_,
+  `#109 <https://github.com/BESSER-PEARL/modeling-agent/pull/109>`_).
+* **A routing scoreboard.** ``tests/routing_eval`` scores labelled messages
+  against the real classifier, and without an LLM call checks the code that
+  runs after it. On ``gpt-6-luna``, 90.2% of 1,067 messages were routed
+  correctly before the change above and 99.6% after
+  (`#103 <https://github.com/BESSER-PEARL/modeling-agent/pull/103>`_).
+* **A button click answers its own question.** A click on a button of the
+  open question (the screen choice, replace / keep / new tab, the
+  destructive-edit Confirm and Cancel, the Spec-Driven card) is decided by
+  that question without a classifier call. Typed text is still classified. At
+  the screen choice and the replace / keep question, a typed reply the
+  classifier reads as neither an answer nor a new request asks the question
+  again with its buttons
+  (`#93 <https://github.com/BESSER-PEARL/modeling-agent/pull/93>`_,
+  `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **GUI edits start from what the section shows.** A GUI edit now sends the
+  model the current markup of the app's sections with the request (at most
+  40,000 characters; a menu or footer repeated unchanged on several pages is
+  sent once), and the model is asked to start a section edit from that
+  markup and change only what was asked. Live tables, charts and wired buttons appear as markers: a
+  marker kept in the rewrite puts the same element back, one left out removes
+  it. Before, the model rewrote a section it had not seen, so rewording a line
+  could lose the table or buttons next to it
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **GUI layout.** Two or more metric cards in a row are laid out side by side
+  in one row instead of one full-width section each, and sections in a page's
+  centred column sit closer together
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
 * **Edit runs.** The banner and the reply after a run that edited an existing
   app speak of updating the app (``metadata.mode``)
   (`#91 <https://github.com/BESSER-PEARL/modeling-agent/pull/91>`_).
@@ -79,6 +157,46 @@ Changes
   and the "simple design" prompt exception are removed: BESSER's GUI converter
   now reads radio groups and select options itself
   (`#91 <https://github.com/BESSER-PEARL/modeling-agent/pull/91>`_).
+* **Edits that remove most of a model.** The edit is applied only on the
+  Confirm button or a bare yes of at most two words ("yes", "ok", "oui",
+  "ja"). A cancel cancels, and a reply the classifier reads as a new request
+  closes the question with the model unchanged and is handled as that
+  request. Any other reply gets the question again with the two buttons. A
+  longer yes is asked again, never applied. After the question has been
+  asked again, a reply that is not a yes cancels with the model unchanged
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **The Spec-Driven card.** At the model-mismatch card only its own
+  **Generate anyway** starts the run on the current model; a typed "yes" or
+  "ok" gets a one-line question naming the three choices. A new request
+  closes an open card, and a cancelled, declined or expired card gives back
+  the request it replaced, so the next run does not build the cancelled one
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Files sent with a message.** The typed message reaches every converter as
+  the user's instructions, and the diagram type asked for is the one built
+  when the converter can build it. Several files: a later file of a type
+  already built in the turn is merged into it, and files left after a
+  replace / keep question are named. Method code is dropped from a class
+  diagram converted from a file, and a scanned PDF page renders at most
+  2400 px on its long side
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Replies on a user's key stream.** OpenAI, Mistral, Nebius and gateway keys
+  stream help, describe and modeling answers instead of sending them in one
+  piece at the end; Anthropic keys still answer in one piece
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Operations.** The Docker health check reports unhealthy when the
+  WebSocket server does not answer an HTTP request, or when the agent holds
+  more than 90% of its open-file limit. A closed session closes its event
+  loop, so the agent no longer runs out of file descriptors after days of
+  uptime. An LLM request times out after 300 s; on the server key a read
+  timeout is not retried, and a user's key retries once.
+  Inbound frames are capped at 96 MiB when ``max_size`` is unset, and the
+  server keeps accepting connections after an ``accept()`` error. The image no
+  longer contains TensorFlow, boots in seconds, and leaves out ``.env`` files
+  (`#95 <https://github.com/BESSER-PEARL/modeling-agent/pull/95>`_,
+  `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Architecture page.** :doc:`../architecture` opens with a diagram of the
+  agent, from an editor message to the reply
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
 
 Fixes
 -----
@@ -116,6 +234,119 @@ Fixes
   ``needs_clarification`` or ``provider`` failed validation, and the message
   went to the fallback; it now reads as the field's default
   (`#94 <https://github.com/BESSER-PEARL/modeling-agent/pull/94>`_).
+* **Removing an OCL constraint.** "Remove book_has_title constraint" deleted
+  the Book class. The model now sees the diagram's constraints and names the
+  one to remove (``target.constraintName``); the reply says "Removed OCL
+  constraint **book_has_title** from **Book**.", and a name that is not in the
+  model is reported as not found
+  (`#101 <https://github.com/BESSER-PEARL/modeling-agent/pull/101>`_).
+* **An attribute edit that changes nothing.** "Update frequency to number" on
+  an attribute already stored as ``float`` replied that it was updated. The
+  edit is now dropped and the reply says the attribute is already ``float``,
+  so nothing changed
+  (`#96 <https://github.com/BESSER-PEARL/modeling-agent/pull/96>`_).
+* **Class diagrams that fail.** A crash or a rejected request (such as a
+  wrong model id on a user's key) applies nothing; it used to produce
+  unconnected classes holding only a ``name`` attribute. A diagram cut off at
+  the token limit gets one reply on every provider: it is too large to build
+  in one go, and the current one is unchanged
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Class edits.** A relationship rename asked with a class rename in the same
+  message is applied. When a new association has to be drawn the other way to
+  avoid a duplicate end, it drops the user's label and the reply says so
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **GUI edits.** Every GUI edit, including a rename or recolour, goes through
+  the model, so a rename or recolour is no longer misread from its wording.
+  An outage during a GUI edit asks to try again instead of asking to rephrase.
+  Generated HTML keeps only image ``data:`` URIs and drops ``javascript:`` and
+  ``vbscript:`` URLs
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Quantum circuits.** A gate added to a circuit lands after its last column
+  instead of overwriting the gate in the first column
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Voice.** With ``BESSER_AGENT_STT_LANGUAGE`` set, every voice message
+  failed to transcribe. The setting is removed and Whisper detects the
+  language. A spoken message joins the tab's conversation: it sees the
+  earlier turns, so "add an email to it" resolves "it", its reply is kept
+  in that conversation's memory instead of one shared by every project, and a
+  replay no longer re-sends the previous typed reply
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **A question asked in another project.** A message from another editor
+  conversation (a project switch or a new chat) closes every open question
+  and its quick actions. A "yes" typed in one project could confirm a
+  destructive edit or a replace asked in another and apply that project's
+  stored change to the current canvas
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **GitHub addresses in a message.** A github.com address imports that
+  repository only when the classifier reads the message as continuing from
+  it. "push my code to github.com/alice/shop" or "build a rails app like
+  github.com/x/y" loaded that repository into the editor and dropped any
+  prepared run
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Spec-Driven outcomes.** A finished run is credited to the project it was
+  started in: "what did we generate?" in another project no longer answers
+  with that run, and another project no longer looks as if it has the app.
+  A run whose code leaves rules the user asked for unenforced is no longer
+  reported as a success; the reply says how many are not enforced
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Code generation requests.** A code request that names no generator gets
+  the generator menu instead of a guess from its wording. "django without
+  docker" (or "no docker", ``containerization=false``) turns containerization
+  off. A generator whose diagram is missing is reported before its settings
+  are asked for, with an example that builds that diagram
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Error replies.** A provider outage says the service is unavailable and
+  asks to try again instead of to rephrase, a timeout asks for smaller steps,
+  a prompt over the model's context window asks for a shorter request, and a
+  cut-off answer says it was cut off
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **File conversion.** A conversion cut off at the token limit says the
+  diagram is too large for one answer and asks for a smaller part. A file
+  that was only partly read (the first 30,000 characters, the first 20 pages
+  of a PDF, or 3 pages of a scan) says so. PlantUML, XMI and Turtle files
+  saved as cp1252 or UTF-16 convert, and a PlantUML file that declares no
+  class, state or object gets its diagram type from the model
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Page sections.** A section edit looks on the page it names and takes the
+  exact heading first, and "move up" or "move down" moves one step. An
+  appended section goes into the page's main column instead of below the
+  footer, and a new page uses the app's theme. Screens designed in the same
+  turn as a new class diagram bind to its classes and show their fields
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Page menus.** A navigation bar added to a page with no menu goes to the
+  top of the page instead of under the content. A hero header that holds the
+  menu, or a breadcrumb in the content, is no longer taken for the page's
+  menu. Adding a page under a name already in use, or renaming a page to one,
+  no longer makes two pages of one name of which only the first could be
+  edited: the reply says so, and a section given with the new page is added to
+  the existing one
+  (`#105 <https://github.com/BESSER-PEARL/modeling-agent/pull/105>`_).
+* **Basic CRUD pages.** The agent read each of the editor's Basic CRUD pages
+  as one block, so an edit could only reach the whole page, an added section
+  landed below it and a page the agent added came out blank. An edit now
+  reaches the page's headings and parts, a page the agent adds gets the
+  sidebar menu, and the menu can be copied to a page made in the editor
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **GUI colours.** A custom primary or accent colour now also reaches the
+  buttons, the hero band and the shadow, which kept the preset's colours (a
+  teal app on the startup preset had violet-to-pink buttons); a preset hero
+  not drawn in its brand colours keeps its own look. Recolouring a section
+  whose background is set in its own style rule (the Basic CRUD sidebar) now
+  shows, where the reply used to report a change that did not appear
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **Method buttons.** A method button removed from a table is no longer added
+  back by the next edit, and a method added to the class after the GUI was
+  built gets its button
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **BPMN and state machines.** Repairing an unconnected node no longer adds
+  invalid flows (into a start event, out of an end event, across pools). An
+  unconnected state is left unconnected and named in the reply, instead of
+  being wired between the initial and final states
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Agent diagrams.** A request for several agents builds one agent instead
+  of a canned refusal, and an edit worded without an English keyword ("Supprime
+  l'état Paiement") reaches the model instead of being refused
+  (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
 
 Protocol
 --------
@@ -126,6 +357,18 @@ New in :doc:`../websocket_protocol`: the terminal action
 ``mode``, ``unresolvedBlockerCount``, ``notConfirmedCount``, ``unverified``
 and ``unverifiedReason``. A ``generator_result`` without the new keys gets the
 earlier reply.
+
+Also new: ``target.constraintName`` on a class-diagram ``remove_element``,
+which removes one OCL constraint and never its class; on a Component diagram
+dependency, a ``stereotype`` of ``knows``, ``uses``, ``supervises``,
+``submits``, ``collaborates`` or null, and ``collaborationDirection``; and the
+``errorCode`` values ``output_truncated`` and ``input_too_long``; and on a
+terminal reply, ``llmUsage`` with the turn's ``model``, ``provider``,
+``inputTokens``, ``outputTokens``, ``cachedTokens``, ``costUsd`` and, when
+several models served the turn, ``models``. Inbound, the
+agent ignores ``user_file``, ``agent_reply_str`` and ``user_gui_event``, which
+the editor does not send, and ``user_set_variable`` sets only the user-key
+variables, ``_voice_context`` and the heartbeat.
 
 Upgrade notes
 -------------
@@ -138,3 +381,38 @@ then this agent. The agent no longer rewrites radio groups into dropdowns and
 relies on that converter to read them. An editor without #301 does not know
 ``trigger_github_save``: "save to github" then shows the raw action as a chat
 bubble.
+
+Deploy the editor with `#313
+<https://github.com/BESSER-PEARL/BESSER-Web-Modeling-Editor/pull/313>`_ before
+this agent: an older editor reads only the ``className`` of a constraint
+removal and deletes the class. Deploy this agent, the editor with `#315
+<https://github.com/BESSER-PEARL/BESSER-Web-Modeling-Editor/pull/315>`_ and the
+BESSER backend with `BESSER #850
+<https://github.com/BESSER-PEARL/BESSER/pull/850>`_ together: the agent writes
+only the five Component dependency kinds, which an editor or backend without
+those changes does not know, and an older agent writes kinds they retired.
+
+Behaviour a user or operator notices:
+
+* A GUI rename or recolour costs one call on the small generation model; it
+  used to be applied from the wording without one.
+* Every GUI edit sends the markup of the app's sections with the request (at
+  most 40,000 characters, about 10,000 tokens), so it reads more input tokens
+  than before.
+* An edit that removes most of a model applies only on its Confirm button or a
+  bare yes.
+* At the model-mismatch card a typed "yes" no longer starts a run, and typed
+  text the classifier reads as a new request closes the card and is handled as
+  that request.
+* A question typed while the screen choice or the replace / keep question is
+  open ("what is AI design?") is not answered; the question is asked again.
+* A request for a multi-agent system builds one agent.
+* The agent log no longer contains the voice context (the project snapshot);
+  a session variable is logged with its key and the value's size.
+* ``config_example.yaml`` and the container config no longer have the
+  ``nlp`` keys ``region``, ``timezone``, ``pre_processing`` and
+  ``intent_threshold`` or the ``websocket.streamlit`` block; the agent never
+  read them.
+* The image no longer contains TensorFlow. The WebSocket opens a few seconds
+  after start and the health check's start period is 60 s instead of 300 s.
+  ``BESSER_AGENT_STT_LANGUAGE`` is no longer read.

@@ -2,7 +2,7 @@
 import pytest
 from unittest.mock import MagicMock, patch
 
-from llm.provider import LLMProvider, _json_params
+from llm.provider import LLMProvider
 from llm.model_config import MODEL_CLASSIFIER
 
 
@@ -50,14 +50,14 @@ class TestConstructor:
 
 
 # ---------------------------------------------------------------------------
-# 2. complete() without a model – BAF's predict on the server key
+# 2. complete() on an instance without a client – its predict method
 # ---------------------------------------------------------------------------
 
 class TestPredict:
-    """complete() without a model delegates to the underlying LLM's predict method."""
+    """complete() on an instance without a client delegates to its predict method."""
 
     def test_returns_llm_response(self):
-        mock_llm = _make_mock_llm()
+        mock_llm = _make_mock_llm(has_client=False)
         mock_llm.predict.return_value = "hello"
         provider = LLMProvider(mock_llm)
 
@@ -65,18 +65,8 @@ class TestPredict:
         assert result == "hello"
         mock_llm.predict.assert_called_once_with("test")
 
-    def test_json_mode_passes_the_json_parameters(self):
-        mock_llm = _make_mock_llm()
-        mock_llm.predict.return_value = "ok"
-        provider = LLMProvider(mock_llm)
-
-        provider.complete("prompt", json_mode=True)
-        mock_llm.predict.assert_called_once_with(
-            "prompt", parameters=_json_params(MODEL_CLASSIFIER),
-        )
-
     def test_records_token_usage(self):
-        mock_llm = _make_mock_llm()
+        mock_llm = _make_mock_llm(has_client=False)
         mock_llm.predict.return_value = "short"
         provider = LLMProvider(mock_llm)
 
@@ -87,14 +77,14 @@ class TestPredict:
 
 
 # ---------------------------------------------------------------------------
-# 3. complete() without a model – error handling
+# 3. complete() on an instance without a client – error handling
 # ---------------------------------------------------------------------------
 
 class TestPredictErrors:
     """Exceptions from the underlying LLM propagate through complete()."""
 
     def test_exception_propagates(self):
-        mock_llm = _make_mock_llm()
+        mock_llm = _make_mock_llm(has_client=False)
         mock_llm.predict.side_effect = RuntimeError("API is down")
         provider = LLMProvider(mock_llm)
 
@@ -102,7 +92,7 @@ class TestPredictErrors:
             provider.complete("test")
 
     def test_connection_error_propagates(self):
-        mock_llm = _make_mock_llm()
+        mock_llm = _make_mock_llm(has_client=False)
         mock_llm.predict.side_effect = ConnectionError("timeout")
         provider = LLMProvider(mock_llm)
 

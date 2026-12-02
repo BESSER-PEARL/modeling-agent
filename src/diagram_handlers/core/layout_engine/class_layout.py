@@ -6,17 +6,12 @@ from collections import defaultdict
 from typing import Any
 
 from .geometry import (
-    CANVAS_MAX_X,
-    CANVAS_MAX_Y,
-    CANVAS_MIN_X,
-    CANVAS_MIN_Y,
     CLASS_MIN_HEIGHT,
     CLASS_WIDTH,
     Rect,
     _compute_edge_directions,
     _dynamic_canvas_bounds,
     _find_free_position,
-    _snap,
     estimate_class_size,
     extract_occupied_rects,
 )
@@ -31,23 +26,6 @@ from .sugiyama import (
 # ---------------------------------------------------------------------------
 # Public layout functions
 # ---------------------------------------------------------------------------
-
-
-def layout_class_single(
-    spec: dict[str, Any],
-    existing_model: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Assign a ``position`` to a single class element spec.
-
-    Returns the spec (mutated in place) with ``position: {x, y}``.
-    """
-    width, height = estimate_class_size(spec)
-    occupied = extract_occupied_rects(existing_model, "ClassDiagram")
-    center_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    center_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2 - height // 2)
-    x, y = _find_free_position(width, height, occupied, preferred_x=center_x, preferred_y=center_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
 
 
 def layout_class_system(

@@ -68,7 +68,7 @@ response and sends it to the frontend.
 Which model answers depends on the call site, not on one global setting:
 routing and repair run on the cheap classifier tier, complete-system
 generation on the large tier (the GUI tier for a GUI, the classifier tier for
-BPMN and User Profile), single-element and modification calls on the small
+BPMN and User Profile), modification calls on the small
 tier, and file conversion from an image or PDF on the vision tier. Every
 tier is env-overridable — see :doc:`configuration`.
 
@@ -127,11 +127,12 @@ Step 5–6: State machine and orchestrator
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The BESSER Agent Framework routes to the matching state
-(``create_complete_system_state``). The orchestrator
-(``orchestrator/request_planner.py``) decides:
+(``create_complete_system_state``). The request planner
+(``orchestrator/request_planner.py``) turns the verdict into one model
+operation, reading nothing new from the message:
 
-- Target diagram type: ``ClassDiagram``
-- Mode: ``complete_system``
+- Target diagram type: ``ClassDiagram`` (the verdict's ``target_diagram_type``)
+- Mode: ``complete_system`` (the create state's mode)
 - Request text: ``"create a shoe store"``
 
 Step 7–9: Handler calls the LLM

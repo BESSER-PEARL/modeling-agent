@@ -54,7 +54,8 @@ flowchart LR
 - **Code generation hand-off.** Requests for a stack BESSER supports go to its
   deterministic generators; anything else goes to the LLM-authored **Spec-Driven Agent**.
 - **Bring your own key.** Generation and conversation can run on the user's own OpenAI,
-  Anthropic or OpenAI-compatible key, held only by that user's socket.
+  Anthropic, Mistral or Nebius key, a catalog gateway's key, or an OpenAI-compatible
+  endpoint when the deployment allows one, held only by that user's socket.
 - **Files in, diagrams out.** PlantUML, knowledge graphs, XMI, PDFs, images and plain text
   are converted into diagram specifications.
 - **UML questions answered from the source.** Retrieval over the OMG UML 2.5.1
@@ -104,7 +105,7 @@ token is `BPMN` (not `BPMNDiagram`) and the user-profile token is `UserDiagram`.
 
 ## Code generation
 
-Deterministic BESSER generators (`GENERATOR_KEYWORDS` in `src/routing/generation_signals.py`):
+Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routing/unified_classifier.py`):
 `django`, `backend`, `web_app`, `sql`, `sqlalchemy`, `python`, `java`, `pydantic`,
 `jsonschema`, `smartdata`, `agent`, `qiskit`, `rest_api`, `rdf`, plus the `export` and
 `deploy` actions.
@@ -145,7 +146,7 @@ docker run -p 8765:8765 -e OPENAI_API_KEY=sk-... modeling-agent
 ```
 
 The image's entrypoint writes `config.yaml` from the environment (redacting the API key in
-its debug output). The healthcheck allows a 300 s `start-period` for the slow boot.
+its debug output). The healthcheck allows a 60 s `start-period`; the socket opens a few seconds after start.
 
 ## Configuration
 
@@ -159,7 +160,6 @@ environment overrides are below; the full list is in
 | `BESSER_BACKEND_URL` | BESSER backend base URL (diagram validation and telemetry) |
 | `BESSER_LOCAL_TOKEN` | Desktop app only: per-launch token the WebSocket handshake (`?token=`) and `GET /health` require, and that backend calls send as `X-BESSER-Local-Token` |
 | `BESSER_AGENT_ALLOW_CUSTOM_BASE_URL` | Whether a BYOK request may supply its own API base URL (required for PIA, Ollama and other OpenAI-compatible endpoints) |
-| `BESSER_AGENT_STT_LANGUAGE` | Pin speech-to-text to a language instead of auto-detect |
 | `BESSER_AGENT_COST_LOG_INTERVAL` | Seconds between INFO log lines with the token and cost totals (default 600, `0` disables) |
 | `LOG_PROMPTS` | Log full LLM prompts (local debugging only) |
 
@@ -193,8 +193,8 @@ mode the payload is usually serialized inside the top-level `message` field:
 It is normalized into an internal `AssistantRequest` (`src/protocol/types.py`). Terminal
 responses are `inject_complete_system`, `inject_element`, `modify_model`,
 `assistant_message`, `trigger_generator`, `trigger_smart_generator`, `trigger_export`,
-`trigger_deploy`, `trigger_github_save`, `trigger_github_import`, `auto_generate_gui`, `create_diagram_tab` and
-`agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
+`trigger_deploy`, `trigger_github_save`, `trigger_github_import`, `auto_generate_gui`, `create_diagram_tab`,
+`show_trace` and `agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
 non-terminal. Full payload shapes:
 [WebSocket protocol](https://modeling-agent.readthedocs.io/en/latest/websocket_protocol.html).
 
@@ -227,7 +227,7 @@ modeling-agent/
     ingestion/                     # File attachments: detection, conversion, the attachment step
     execution/                     # Operation execution engine (planning, model ops)
     codegen/                       # Generator requests, Spec-Driven Agent trigger
-    orchestrator/                  # Multi-operation planning + diagram-type resolution
+    orchestrator/                  # The routing verdict as ordered operations
     conversation/                  # Reply/streaming helpers, reply language, suggestions, telemetry
     routing/                       # ONE classification call per message (routing brain) + signals
     memory/                        # Conversation memory + rolling summary

@@ -96,7 +96,7 @@ class TestClassificationFallback:
         return a safe classification (menu fallback), never crash."""
         import codegen.generation_handler as gen_mod
         from codegen.generation_handler import _get_classification_from_cache_or_classify
-        monkeypatch.setattr(gen_mod, "_get_llm_provider", None, raising=False)
+        monkeypatch.setattr(gen_mod, "_get_llm_provider", lambda: None)
         session = FakeSession()
         result = _get_classification_from_cache_or_classify(
             session, _make_request("generate django"))
@@ -272,7 +272,7 @@ class TestHandleGenerationRequest:
         request = _make_request("generate a class diagram for a library")
         result = handle_generation_request(session, request)
         assert result is None
-        assert called.get("matched_intent") == "create_complete_system_intent"
+        assert called.get("default_mode") == "complete_system"
 
     def test_other_route_returns_helpful_message(self, monkeypatch):
         self._patch_provider(monkeypatch, GenerationClassification(

@@ -15,7 +15,6 @@ from .agent_diagram import (
     AgentModificationTarget,
     AgentReplyFields,
     AgentReplySpec,
-    AgentSingleElementSpec,
     AgentStateSpec,
     AgentTransitionSpec,
     ReplyType,
@@ -74,11 +73,8 @@ from .gui_diagram import (
     GUIBindSpec,
     GUIModificationBatchSpec,
     GUIModificationSpec,
-    GUIPageSpec,
     GUISectionSpec,
     GUIThemeSpec,
-    SingleGUIElementSpec,
-    SystemGUISpec,
 )
 from .object_diagram import (
     ObjectAttributeSpec,
@@ -93,7 +89,6 @@ from .object_diagram import (
 from .quantum_circuit import (
     QuantumModificationSpec,
     QuantumOperationSpec,
-    SingleQuantumGateSpec,
     SystemQuantumCircuitSpec,
 )
 from .requirements import (
@@ -103,7 +98,6 @@ from .requirements import (
     RequirementsExtractionSpec,
 )
 from .state_machine import (
-    SingleStateSpec,
     StateMachineModification,
     StateMachineModificationChanges,
     StateMachineModificationResponse,
@@ -139,7 +133,6 @@ __all__ = [
     # State Machine
     "StateSpec",
     "TransitionSpec",
-    "SingleStateSpec",
     "SystemStateMachineSpec",
     "StateMachineModificationTarget",
     "StateMachineModificationChanges",
@@ -162,7 +155,6 @@ __all__ = [
     "AgentReplySpec",
     "AgentStateSpec",
     "AgentIntentSpec",
-    "AgentSingleElementSpec",
     "AgentTransitionSpec",
     "SystemAgentSpec",
     "AgentModificationTarget",
@@ -172,18 +164,14 @@ __all__ = [
     # GUI Diagram
     "GUISectionSpec",
     "GUIBindSpec",
-    "SingleGUIElementSpec",
-    "GUIPageSpec",
     "AuthoredGUISectionSpec",
     "AuthoredGUIPageSpec",
     "AuthoredSystemGUISpec",
     "GUIThemeSpec",
     "GUIModificationBatchSpec",
-    "SystemGUISpec",
     "GUIModificationSpec",
     # Quantum Circuit
     "QuantumOperationSpec",
-    "SingleQuantumGateSpec",
     "SystemQuantumCircuitSpec",
     "QuantumModificationSpec",
     # BPMN

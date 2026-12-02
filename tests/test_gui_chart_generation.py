@@ -186,6 +186,60 @@ class TestFormatClassMetadataForPrompt:
         assert format_class_metadata_for_prompt([]) == ""
 
 
+_ABSTRACT_BASE_MODEL = {
+    "elements": {
+        "p": {"id": "p", "name": "Person", "type": "AbstractClass", "owner": None},
+        "p-email": {"id": "p-email", "name": "email", "type": "ClassAttribute",
+                    "owner": "p", "attributeType": "str"},
+        "e": {"id": "e", "name": "Employee", "type": "Class", "owner": None},
+        "e-salary": {"id": "e-salary", "name": "salary", "type": "ClassAttribute",
+                     "owner": "e", "attributeType": "float"},
+    },
+    "relationships": {
+        "inh": {"id": "inh", "type": "ClassInheritance",
+                "source": {"element": "e"}, "target": {"element": "p"}},
+    },
+}
+
+
+class TestAbstractBaseClass:
+    """Employee extends abstract Person(email) was listed as 'Employee: salary
+    (float)': the base, its email and 'extends Person' were all lost, so the
+    generated screens could not show or edit the inherited fields."""
+
+    def test_abstract_base_is_collected_and_inheritance_resolves(self):
+        by_name = {c["name"]: c for c in extract_class_metadata(_ABSTRACT_BASE_MODEL)}
+        assert by_name["Person"]["isAbstract"] is True
+        assert [a["name"] for a in by_name["Person"]["attributes"]] == ["email"]
+        assert by_name["Employee"]["inheritsFrom"] == ["Person"]
+        assert by_name["Employee"]["isAbstract"] is False
+
+    def test_prompt_marks_the_base_and_lists_inherited_attributes(self):
+        text = format_class_metadata_for_prompt(extract_class_metadata(_ABSTRACT_BASE_MODEL))
+        assert '- Abstract class "Person"' in text
+        employee = next(line for line in text.splitlines() if '"Employee"' in line)
+        assert "extends Person" in employee
+        assert "salary (float)" in employee and "email (str)" in employee
+
+    def test_interface_realization_is_not_a_related_class(self):
+        """Collecting Interface made Invoice's realization of Payable read as an
+        association ('Relationships → Payable') and listed Payable as a class
+        for screens, which the editor's own class list leaves out."""
+        model = {
+            "elements": {
+                "i": {"id": "i", "name": "Payable", "type": "Interface", "owner": None},
+                "c": {"id": "c", "name": "Invoice", "type": "Class", "owner": None},
+            },
+            "relationships": {
+                "r": {"id": "r", "type": "ClassRealization",
+                      "source": {"element": "c"}, "target": {"element": "i"}},
+            },
+        }
+        metadata = extract_class_metadata(model)
+        assert [c["name"] for c in metadata] == ["Invoice"]
+        assert metadata[0]["associationEnds"] == []
+
+
 # ---------------------------------------------------------------------------
 # _resolve_class_binding
 # ---------------------------------------------------------------------------

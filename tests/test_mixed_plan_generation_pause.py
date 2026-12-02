@@ -15,6 +15,8 @@ test_webapp_generation_gate.py.
 """
 
 import types
+
+import pytest
 from unittest.mock import MagicMock, patch
 
 import execution.planning as planning
@@ -100,7 +102,6 @@ def _arm_paused_generation(session, generator_type="pydantic", config=None):
 # ---------------------------------------------------------------------------
 
 def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
-    gen = MagicMock(return_value={"action": "trigger_generator"})
     prompt = MagicMock()
     session = FakeSession()
     if model_op_raises:
@@ -112,13 +113,12 @@ def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", gen), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent",
+            session, MagicMock(), "complete_system",
         )
-    return gen, prompt, session
+    return prompt, session
 
 
 class TestMixedPlanPause:
@@ -129,8 +129,7 @@ class TestMixedPlanPause:
              "mode": "complete_system", "request": "design a hospital system"},
             {"type": "generation", "generatorType": "pydantic", "config": {}},
         ]
-        gen, prompt, session = _run_plan(plan)
-        assert not gen.called, "generation must wait for the user's answer"
+        prompt, session = _run_plan(plan)
         assert not prompt.called
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "pydantic"
         stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
@@ -145,18 +144,25 @@ class TestMixedPlanPause:
             {"type": "generation", "generatorType": "sql",
              "config": {"dialect": "postgresql"}},
         ]
-        gen, _prompt, session = _run_plan(plan)
-        assert not gen.called
+        _prompt, session = _run_plan(plan)
         stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
         assert stash.get("dialect") == "postgresql"
         assert stash.get(PLAN_GENERATION_CONFIRM_FLAG) is True
 
-    def test_generation_only_plan_dispatches_immediately(self):
-        """Direct generation (no modeling step) keeps its current behavior."""
-        plan = [{"type": "generation", "generatorType": "pydantic", "config": {}}]
-        gen, _prompt, session = _run_plan(plan)
-        assert gen.called
-        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+    def test_screens_plus_django_pauses_django_not_a_web_app(self):
+        """'A library app with a books page ... and generate a Django backend'
+        was answered with the web-app prompt; the Django request was dropped."""
+        plan = [
+            {"type": "model", "diagramType": "ClassDiagram",
+             "mode": "complete_system", "request": "design a library"},
+            {"type": "model", "diagramType": "GUINoCodeDiagram",
+             "mode": "complete_system", "request": "books and members pages"},
+            {"type": "generation", "generatorType": "django", "config": {}},
+        ]
+        prompt, session = _run_plan(plan)
+        assert not prompt.called, "no web-app prompt for a Django request"
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+        assert pending_dialogs.get(session, pending_dialogs.PENDING_WEBAPP_GENERATE) is None
 
     def test_model_op_failure_clears_paused_generation(self):
         """A broken build must never leave a generator armed to fire later."""
@@ -165,10 +171,183 @@ class TestMixedPlanPause:
              "mode": "complete_system", "request": "design a hospital system"},
             {"type": "generation", "generatorType": "pydantic", "config": {}},
         ]
-        gen, _prompt, session = _run_plan(plan, model_op_raises=True)
-        assert not gen.called
+        _prompt, session = _run_plan(plan, model_op_raises=True)
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
         assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+
+
+_LLM_FAILURE = {"action": "assistant_message", "errorCode": "llm_failure",
+                "message": "I couldn't build it, please rephrase."}
+
+
+def _install_handlers(results, monkeypatch):
+    """Handlers whose reply per diagram type is *results*' (default: a built
+    diagram); returns the list of types whose handler was called."""
+    from conversation import agent_context as ctx
+
+    called = []
+
+    class _Handler:
+        def __init__(self, dtype):
+            self.dtype = dtype
+
+        def generate_complete_system(self, prompt, **kw):
+            called.append(self.dtype)
+            return dict(results.get(self.dtype) or {
+                "action": "inject_complete_system", "message": f"Built {self.dtype}.",
+                "systemSpec": {"classes": [{"className": "Book"}]}})
+
+    class _Factory:
+        def get_handler(self, dtype):
+            return _Handler(dtype)
+
+    monkeypatch.setattr(ctx, "diagram_factory", _Factory())
+    return called
+
+
+def _empty_project_request():
+    return AssistantRequest(message="design a library", context=WorkspaceContext(
+        project_snapshot={"id": "p1", "diagrams": {}}))
+
+
+def _run_real_plan(plan, results, monkeypatch):
+    """The plan through the real model-operation code."""
+    called = _install_handlers(results, monkeypatch)
+    session = FakeSession()
+    request = _empty_project_request()
+    with patch.object(planning, "plan_assistant_operations", return_value=plan):
+        planning.execute_planned_operations(
+            session, request, "complete_system",
+        )
+    return session, called
+
+
+def _model_op(dtype):
+    return {"type": "model", "diagramType": dtype, "mode": "complete_system",
+            "request": f"a {dtype}"}
+
+
+class TestFailedModelStep:
+    def test_a_failed_build_disarms_the_paused_generator(self, monkeypatch):
+        """'design a library system and generate django': the class diagram
+        failed with 'please rephrase', yet Django stayed armed for the next 'ok'."""
+        session, _ = _run_real_plan(
+            [_model_op("ClassDiagram"),
+             {"type": "generation", "generatorType": "django", "config": {}}],
+            {"ClassDiagram": _LLM_FAILURE}, monkeypatch,
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+        assert pending_dialogs.current(session) is None
+
+    def test_a_failed_class_step_ends_a_web_app_plan(self, monkeypatch):
+        """The class step of a web app failed and the 'generate the web app?'
+        flag stayed set; no screens are designed on a model that failed."""
+        session, called = _run_real_plan(
+            [_model_op("ClassDiagram"), _model_op("GUINoCodeDiagram"),
+             {"type": "generation", "generatorType": "web_app", "config": {}}],
+            {"ClassDiagram": _LLM_FAILURE}, monkeypatch,
+        )
+        assert pending_dialogs.get(session, pending_dialogs.PENDING_WEBAPP_GENERATE) is None
+        assert called == ["ClassDiagram"]
+
+    def test_a_failed_step_does_not_drop_the_steps_after_it(self, monkeypatch):
+        """'classes, sample objects and a loan state machine': the object step
+        failed and the state machine was silently never built."""
+        _, called = _run_real_plan(
+            [_model_op("ClassDiagram"), _model_op("ObjectDiagram"),
+             _model_op("StateMachineDiagram")],
+            {"ObjectDiagram": _LLM_FAILURE}, monkeypatch,
+        )
+        assert "StateMachineDiagram" in called
+
+    def test_a_failed_resumed_step_does_not_drop_the_steps_after_it(self, monkeypatch):
+        """After a replace/keep answer, a failing queued step ended the queue as
+        if it had asked a question: the steps behind it were never built."""
+        from app import confirmation
+
+        called = _install_handlers({"StateMachineDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession()
+        pending_dialogs.put(session, pending_dialogs.PENDING_WEBAPP_GENERATE, True)
+        prompt = MagicMock()
+        with patch.object(confirmation, "emit_webapp_generate_prompt", prompt):
+            confirmation._resume_remaining_ops(
+                session, [_model_op("StateMachineDiagram"), _model_op("AgentDiagram")],
+                _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
+            )
+        assert called == ["StateMachineDiagram", "AgentDiagram"]
+        assert not prompt.called, "a plan with a failed step is not announced as built"
+
+    def test_a_failed_resumed_step_disarms_the_paused_generator(self, monkeypatch):
+        """'design X with screens and generate a web app', answered 'replace':
+        the queued screens failed, yet the web app stayed armed for the next 'ok'."""
+        from app import confirmation
+
+        _install_handlers({"GUINoCodeDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "web_app")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        confirmation._resume_remaining_ops(
+            session, [_model_op("GUINoCodeDiagram")],
+            _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) is None
+
+    def test_a_failed_resumed_step_the_generator_does_not_need_keeps_it_armed(self, monkeypatch):
+        from app import confirmation
+
+        _install_handlers({"StateMachineDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "django")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        confirmation._resume_remaining_ops(
+            session, [_model_op("StateMachineDiagram")],
+            _empty_project_request(), "ClassDiagram", "complete_system", "design a library", {},
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+
+    def test_a_failed_step_the_generator_does_not_need_keeps_it_armed(self, monkeypatch):
+        """'an order system with its lifecycle state machine and a Django backend':
+        the class reply asked 'continue with generating your Django app?', the state
+        machine failed, and the answer 'ok' then found no open question."""
+        session, _ = _run_real_plan(
+            [_model_op("ClassDiagram"), _model_op("StateMachineDiagram"),
+             {"type": "generation", "generatorType": "django", "config": {"dialect": "sqlite"}}],
+            {"StateMachineDiagram": _LLM_FAILURE}, monkeypatch,
+        )
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)["dialect"] == "sqlite"
+
+    @pytest.mark.parametrize("answer", ["replace", "keep", "new_tab"])
+    def test_a_failed_build_after_replace_or_keep_skips_its_dependents(self, monkeypatch, answer):
+        """'design a library with screens and generate django', answered 'replace':
+        the class rebuild failed, yet the screens were designed on it and Django
+        stayed armed for the next 'ok'."""
+        from app import confirmation
+        from routing.unified_classifier import UnifiedClassification
+
+        called = _install_handlers({"ClassDiagram": _LLM_FAILURE}, monkeypatch)
+        session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": answer,
+                               "context": {"activeDiagramType": "ClassDiagram",
+                                           "projectSnapshot": {"id": "p1", "diagrams": {}}}})
+        session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+            intent="create_complete_system_intent", pending_flow_action="answer",
+            pending_flow_answer=answer, reason="test"))
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "django")
+        pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, {PLAN_GENERATION_CONFIRM_FLAG: True})
+        pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+            "message": "design a library", "diagram_type": "ClassDiagram",
+            "operation": _model_op("ClassDiagram"), "default_mode": "complete_system",
+            "can_add_tab": True,
+            "remaining_operations": [_model_op("GUINoCodeDiagram"), _model_op("StateMachineDiagram")],
+        })
+
+        assert confirmation.handle_pending_system_confirmation(session) is True
+
+        assert called == ["ClassDiagram", "StateMachineDiagram"]
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+        assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) is None
 
 
 # ---------------------------------------------------------------------------
@@ -400,3 +579,46 @@ class TestRealRoutingFunnel:
         assert reply["action"] == "assistant_message"
         assert "won't run code generation" in reply["message"]
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
+    def test_a_new_request_elsewhere_abandons_the_pause(self):
+        """After 'design X and generate pydantic', the user edited the model
+        (routed to modify) and a later bare 'ok' downloaded the generated code."""
+        from app import state_bodies
+        from app.confirmation import resume_pending
+        from tests.conftest import _FakeEvent, make_v2_payload
+
+        session = self._funnel_session("add a Review class with a rating")
+        _cache_verdict(session, "modify_model_intent", flow_action="new_request")
+        assert resume_pending(session) is False
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
+        session.event = _FakeEvent(make_v2_payload("ok"))
+        _cache_verdict(session, "decline_intent", flow_action="answer")
+        state_bodies.decline_body(session)
+        assert all('"trigger_generator"' not in reply for reply in session.replies)
+
+
+@pytest.mark.parametrize("answer", ["replace", "new_tab"])
+def test_a_crash_while_applying_the_answer_keeps_the_question_open(monkeypatch, answer):
+    """The new-tab answer said 'please try again' but closed the question, so
+    typing 'new tab' again was taken as a new request."""
+    from app import confirmation
+    from routing.unified_classifier import UnifiedClassification
+
+    def boom(**kwargs):
+        raise RuntimeError("editor state")
+
+    monkeypatch.setattr(confirmation, "execute_model_operation", boom)
+    session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": answer,
+                           "context": {"activeDiagramType": "ClassDiagram"}})
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", pending_flow_action="answer",
+        pending_flow_answer=answer, reason="test"))
+    pending = {"message": "design a library", "diagram_type": "ClassDiagram",
+               "operation": _model_op("ClassDiagram"), "default_mode": "complete_system", "can_add_tab": True}
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, pending)
+
+    assert confirmation.handle_pending_system_confirmation(session) is True
+
+    assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) == pending
+    assert "**new tab**" in session.replies[-1]

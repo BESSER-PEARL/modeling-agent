@@ -135,6 +135,22 @@ def test_cache_reads_and_writes_use_the_catalog_rates(use_catalog):
         byok.reset_current(token)
 
 
+def test_a_gateway_turn_reports_the_catalog_id_and_rate(use_catalog):
+    """The editor's llmUsage on a gateway: the catalog's model id and its rate there."""
+    from llm import tracking
+    use_catalog(CATALOG)
+    token = _byok("pia", model="gpt-6-luna")
+    try:
+        tracking.begin_turn("evt")
+        TokenTracker().record(prompt_tokens=2_000_000, completion_tokens=0, model="gpt-6-luna",
+                              cached_prompt_tokens=1_000_000)
+        usage = tracking.current_turn().snapshot()
+    finally:
+        byok.reset_current(token)
+    assert usage["model"] == "gpt-6-luna" and usage["cachedTokens"] == 1_000_000
+    assert usage["costUsd"] == pytest.approx(0.33)
+
+
 @pytest.mark.parametrize("bad", [
     "{not json",
     {"providers": {"pia": {"label": "P", "base_url": "gateway", "models": []}}},

@@ -25,7 +25,9 @@ for _name in ("protocol", "protocol.types"):
 
 # codegen.generation_handler imports ``baf.core.session`` at module
 # level; stub it so the test runs without the BAF stack installed.
-if "baf" not in sys.modules:
+try:
+    import baf.core.session  # noqa: F401
+except ImportError:
     baf = types.ModuleType("baf")
     baf_core = types.ModuleType("baf.core")
     baf_session = types.ModuleType("baf.core.session")
@@ -102,13 +104,24 @@ def test_smart_success_hides_cost_and_generator(monkeypatch):
     assert recorded and "smart-generation outcome" in recorded[0]
 
 
-def test_smart_cost_cap_suggests_retry():
+def test_smart_cost_cap_says_how_to_retry():
     result = _handle_frontend_event(
         _smart_event(False, {"errorCode": "COST_CAP", "costUsd": 2.01}),
         None,
     )
     assert "cost cap" in result["message"].lower()
-    assert result.get("suggestedActions") == ["Retry with refined instructions"]
+    assert "retry with a larger budget" in result["message"]
+
+
+@pytest.mark.parametrize("metadata", [
+    {"errorCode": "COST_CAP"}, {"errorCode": "CANCELLED"}, {"errorCode": "BOOM"}, {},
+])
+def test_a_failed_run_sends_no_chip_the_editor_cannot_render(metadata):
+    """The editor renders only {label, prompt} or {label, action} chips; bare
+    strings were dropped before the user saw them."""
+    result = _handle_frontend_event(_smart_event(False, metadata), None)
+    for chip in result.get("suggestedActions") or []:
+        assert isinstance(chip, dict) and chip.get("label"), chip
 
 
 @pytest.mark.parametrize("metadata,expected,unexpected", [
@@ -393,3 +406,34 @@ def test_memory_failure_never_breaks_the_reply(monkeypatch):
     # it is set OUTSIDE the memory try/except precisely for this.
     from common.session_keys import LAST_SMART_GEN_AT
     assert session.get(LAST_SMART_GEN_AT) is not None
+
+
+@pytest.mark.parametrize("metadata, expected", [
+    ({"verification": {"verified": 5, "shippedUnenforced": 2}},
+     "Spec-Driven Agent generation finished, but 2 rules you asked for are not enforced "
+     "in the delivered code (the run card lists them)."),
+    ({"mode": "modify", "verification": {"verified": 5, "shippedUnenforced": 1}},
+     "Spec-Driven Agent finished updating your application, but 1 rule you asked for is not "
+     "enforced in the delivered code (the run card lists them)."),
+])
+def test_rules_shipped_unenforced_are_not_a_success(metadata, expected):
+    """A run whose delivered code leaves rules the user asked for unenforced was
+    reported, and remembered for 'what did we generate?', as finished successfully."""
+    session = _FakeSession()
+    metadata = {"incomplete": False, "blockerCount": 0, **metadata}
+    result = _handle_frontend_event(_smart_event(True, metadata), session)
+
+    from common.session_keys import LAST_SMART_GEN_SUMMARY
+    assert result["message"] == expected
+    assert session.get(LAST_SMART_GEN_SUMMARY) == expected
+
+
+def test_unenforced_rules_are_stated_next_to_real_blockers():
+    """The rule count was dropped from a run that also had a real blocker."""
+    metadata = {"incomplete": False, "blockerCount": 1, "unresolvedBlockerCount": 1,
+                "verification": {"shippedUnenforced": 2}}
+    result = _handle_frontend_event(_smart_event(True, metadata), None)
+    assert result["message"] == (
+        "The Spec-Driven Agent finished with 1 unresolved blocker. 2 rules you asked for are "
+        "not enforced in the delivered code (the run card lists them)."
+    )

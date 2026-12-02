@@ -15,18 +15,15 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from baf.core.agent import Agent
     from baf.nlp.llm.llm_openai_api import LLMOpenAI
     from baf.nlp.rag.rag import RAG
 
     from diagram_handlers.registry.factory import DiagramHandlerFactory
 
 # Populated by modeling_agent.py during agent bootstrap.
-agent: Agent | None = None
 gpt: LLMOpenAI | None = None
 gpt_text: LLMOpenAI | None = None
 gpt_predict_json: Callable[[str], str] | None = None
 uml_rag: RAG | None = None
 diagram_factory: DiagramHandlerFactory | None = None
 openai_api_key: str | None = None
-stt = None  # OpenAISpeech2Text | None

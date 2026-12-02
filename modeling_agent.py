@@ -5,7 +5,7 @@
 #   1. Creates the BESSER Agent and WebSocket platform
 #   2. Initialises LLMs / RAG / DiagramHandlerFactory via ``agent_setup``
 #   3. Populates the shared ``agent_context`` module
-#   4. Declares states & intents
+#   4. Declares states
 #   5. Wires state bodies and transitions via ``state_bodies.register_all``
 #   6. Runs the agent
 
@@ -25,7 +25,7 @@ from baf.exceptions.logger import logger
 
 baf_patch.verify()
 
-from app import desktop_key, session_loops
+from app import desktop_key, healthcheck, session_loops
 from app.agent_setup import (
     init_diagram_factory,
     init_llm,
@@ -37,7 +37,6 @@ from common.agent_config import GRACE_PERIOD_SECONDS
 from common.session_store import sessions
 from conversation import agent_context as ctx
 from llm.model_catalog import load_model_catalog
-from routing.intents import GENERATION_INTENT_NAME
 
 # ── Logging ──────────────────────────────────────────────────────────────
 logger.setLevel(logging.INFO)
@@ -47,6 +46,7 @@ if not logging.root.handlers:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 else:
     logging.root.setLevel(logging.INFO)
+healthcheck.quiet_probe_log()
 
 # ── Disable Chroma telemetry ─────────────────────────────────────────────
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
@@ -68,21 +68,21 @@ websocket_platform = agent.use_websocket_platform(use_ui=False)
 # A broken BESSER_MODEL_CATALOG stops startup here, not on a user's first call.
 load_model_catalog()
 gpt, gpt_text, gpt_predict_json = init_llm(agent)
-stt = init_stt(agent)
+init_stt(agent)
 uml_rag = init_rag(agent)
 diagram_factory = init_diagram_factory(gpt)
 
 # ── Populate shared context ──────────────────────────────────────────────
-ctx.agent = agent
 ctx.gpt = gpt
 ctx.gpt_text = gpt_text
 ctx.gpt_predict_json = gpt_predict_json
 ctx.uml_rag = uml_rag
 ctx.diagram_factory = diagram_factory
 ctx.openai_api_key = agent.get_property(nlp.OPENAI_API_KEY)
-ctx.stt = stt
 
 # ── States ───────────────────────────────────────────────────────────────
+# No state has a BAF intent: the unified classifier's verdict routes every message
+# (``json_intent_matches``), so BAF trains no classifier at startup.
 greetings_state = agent.new_state("greetings_state", initial=True)
 create_complete_system_state = agent.new_state("create_complete_system_state")
 modify_model_state = agent.new_state("modify_model_state")
@@ -95,158 +95,6 @@ out_of_scope_state = agent.new_state("out_of_scope_state")
 meta_question_state = agent.new_state("meta_question_state")
 trace_question_state = agent.new_state("trace_question_state")
 
-# ── Intents ──────────────────────────────────────────────────────────────
-#
-# Intent descriptions were historically 30-50 lines of keyword essays
-# that BAF's built-in classifier used as prompt context. Since
-# ``unified_classifier.py`` took over primary routing, those keyword
-# blobs are no longer driving any behavior — the real rules live in
-# ``prompts.classifier.SYSTEM_PROMPT``. The one-liners below exist
-# only document each intent for readers. Keep them SHORT.
-#
-# No state has an intent: BAF's own intent classifier is not used, so nothing
-# is trained at startup. Every message, typed or spoken, is routed by the
-# unified classifier through ``json_intent_matches`` (see state_bodies).
-hello_intent = agent.new_intent(
-    name="hello_intent",
-    description="User greets the assistant or makes small-talk.",
-    training_sentences=[
-        "hello",
-        "hi there",
-        "hey, how are you",
-        "good morning",
-        "hello assistant",
-        "hi, are you there",
-    ],
-)
-decline_intent = agent.new_intent(
-    name="decline_intent",
-    description="User declines / opts out / says they want nothing right now.",
-    training_sentences=[
-        "nothing",
-        "no thanks",
-        "never mind",
-        "nah I'm good",
-        "not right now",
-        "that's all for now",
-        "I think that's it",
-    ],
-)
-out_of_scope_intent = agent.new_intent(
-    name="out_of_scope_intent",
-    description="User asks the assistant to produce something outside software "
-    "modeling / code generation — an actual image or picture, creative writing, "
-    "a joke, general chit-chat.",
-    training_sentences=[
-        "generate a picture of a cat",
-        "draw me an image of a sunset",
-        "write me a poem about the sea",
-        "tell me a joke",
-        "compose a song about summer",
-        "make me a logo of a dragon",
-        "write a short story about robots",
-    ],
-)
-meta_question_intent = agent.new_intent(
-    name="meta_question_intent",
-    description="User asks about the assistant itself — what it can do or why to use it over a general chatbot.",
-    training_sentences=[
-        "what can you do",
-        "do you also generate websites",
-        "do you support django",
-        "why should I use you instead of chatgpt",
-        "what makes you different from claude",
-        "why besser",
-    ],
-)
-create_complete_system_intent = agent.new_intent(
-    name="create_complete_system_intent",
-    description="User wants to create a NEW diagram or complete system from scratch.",
-    training_sentences=[
-        "create a library management system",
-        "design a class diagram for an online shop",
-        "create a state machine for order processing",
-        "build a complete hotel booking system",
-        "make a new agent diagram for a pizza chatbot",
-        "model a quantum circuit for grover's search",
-        "model a business process as a BPMN diagram",
-        "create a component diagram for a rag agent swarm",
-        "create a deployment diagram for the agent services",
-    ],
-)
-modify_model_intent = agent.new_intent(
-    name="modify_model_intent",
-    description="User wants to add/remove/change elements in an existing diagram.",
-    training_sentences=[
-        "add an email attribute to the user class",
-        "rename order to purchase",
-        "remove the price attribute from product",
-        "add a transition from idle to active",
-        "change the multiplicity between customer and order",
-        "delete the payment class",
-        "add a task to the order fulfillment process",
-    ],
-)
-modeling_help_intent = agent.new_intent(
-    name="modeling_help_intent",
-    description="User asks a conceptual question about modeling (not about their own diagram).",
-    training_sentences=[
-        "what is an association class",
-        "how do I model inheritance",
-        "explain the difference between composition and aggregation",
-        "when should I use a state machine",
-        "help me with uml modeling",
-        "what does multiplicity mean",
-    ],
-)
-describe_model_intent = agent.new_intent(
-    name="describe_model_intent",
-    description="User asks a question about the current diagram on their canvas.",
-    training_sentences=[
-        "describe my diagram",
-        "what classes do I have",
-        "explain my current model",
-        "how many attributes does the user class have",
-        "what does my circuit do",
-        "summarize the diagrams in my project",
-    ],
-)
-uml_spec_intent = agent.new_intent(
-    name="uml_spec_intent",
-    description="User asks about the formal UML specification document (rare).",
-    training_sentences=[
-        "what does the uml specification say about associations",
-        "how does the uml spec define stereotypes",
-        "according to the uml standard what is a classifier",
-        "uml specification rules for state machines",
-        "cite the uml spec section on multiplicity",
-    ],
-)
-generation_intent = agent.new_intent(
-    name=GENERATION_INTENT_NAME,
-    description="User wants SOURCE CODE in any stack, or to export/deploy.",
-    training_sentences=[
-        "generate django",
-        "generate python code from my model",
-        "generate sql for my diagram",
-        "give me pydantic classes",
-        "export my project as json",
-        "deploy the app to render",
-    ],
-)
-traceability_question_intent = agent.new_intent(
-    name="traceability_question_intent",
-    description="User asks about the project's history or provenance (trace record).",
-    training_sentences=[
-        "which code was generated from class book",
-        "why does this class exist",
-        "which requirement does this class realize",
-        "what is out of date since the last generation",
-        "who created this attribute and when",
-        "which requirements are not covered by the model",
-        "summarize the history of this project",
-    ],
-)
 # ── Wire state bodies & transitions ─────────────────────────────────────
 register_all(
     agent=agent,
@@ -262,19 +110,6 @@ register_all(
         "out_of_scope": out_of_scope_state,
         "meta_question": meta_question_state,
         "trace_question": trace_question_state,
-    },
-    intents={
-        "hello": hello_intent,
-        "decline": decline_intent,
-        "out_of_scope": out_of_scope_intent,
-        "meta_question": meta_question_intent,
-        "create_complete_system": create_complete_system_intent,
-        "modify_model": modify_model_intent,
-        "modeling_help": modeling_help_intent,
-        "describe_model": describe_model_intent,
-        "uml_spec": uml_spec_intent,
-        "generation": generation_intent,
-        "traceability_question": traceability_question_intent,
     },
 )
 
@@ -342,6 +177,7 @@ def _start_cleanup_timer():
                 for sid in list(_disconnected_since):
                     if sid not in agent._sessions:
                         _disconnected_since.pop(sid, None)
+                websocket_platform.discard_orphan_outboxes(agent._sessions)
 
             except Exception as exc:
                 logger.warning(f"[Reaper] Session cleanup error: {exc}")

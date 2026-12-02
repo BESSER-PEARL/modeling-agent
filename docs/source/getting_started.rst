@@ -45,9 +45,9 @@ Start and verify
 
    python modeling_agent.py
 
-Wait for startup to finish. The framework prepares its local classifiers
-before opening the socket; this can take several minutes. The default socket
-address is ``ws://localhost:8765``.
+The socket opens a few seconds after start; the UML specification index
+builds in the background. The default socket address is
+``ws://localhost:8765``.
 
 From another terminal, check that the port opens:
 

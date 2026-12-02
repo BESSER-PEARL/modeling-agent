@@ -8,10 +8,6 @@ from typing import Any
 from .geometry import (
     AGENT_NODE_MIN_HEIGHT,
     AGENT_STATE_WIDTH,
-    CANVAS_MAX_X,
-    CANVAS_MAX_Y,
-    CANVAS_MIN_X,
-    CANVAS_MIN_Y,
     INITIAL_NODE_SIZE,
     Rect,
     _compute_edge_directions,
@@ -45,31 +41,6 @@ def agent_intents_on_canvas(existing_model: dict[str, Any] | None) -> bool:
     if not isinstance(elements, dict):
         return False
     return any(isinstance(e, dict) and e.get("type") == "AgentIntent" for e in elements.values())
-
-
-def layout_agent_single(
-    spec: dict[str, Any],
-    existing_model: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Assign position to a single agent diagram element."""
-    elem_type = spec.get("type", "state")
-    if elem_type == "intent" and not agent_intents_on_canvas(existing_model):
-        # New format: intents are components without canvas bounds.
-        spec.pop("position", None)
-        return spec
-    width, height = estimate_agent_element_size(spec)
-    occupied = extract_occupied_rects(existing_model, "AgentDiagram")
-    # Intents go to the upper half, states to the lower half
-    if elem_type == "intent":
-        pref_y = _snap(CANVAS_MIN_Y + 60)
-    elif elem_type == "initial":
-        pref_y = _snap(CANVAS_MIN_Y + 40)
-    else:
-        pref_y = _snap((CANVAS_MIN_Y + CANVAS_MAX_Y) // 2)
-    pref_x = _snap((CANVAS_MIN_X + CANVAS_MAX_X) // 2 - width // 2)
-    x, y = _find_free_position(width, height, occupied, preferred_x=pref_x, preferred_y=pref_y)
-    spec["position"] = {"x": x, "y": y}
-    return spec
 
 
 def layout_agent_system(

@@ -16,7 +16,7 @@ from codegen.smart_generation_handler import (
     build_trigger_smart_generator_payload,
 )
 from prompts.classifier import SYSTEM_PROMPT
-from prompts.spec_driven import with_later_request
+from prompts.spec_driven import VERBATIM_MARKER, with_later_request
 from routing.unified_classifier import UnifiedClassification
 from common import pending_dialogs
 
@@ -76,7 +76,13 @@ def test_no_original_request_leaves_the_payload_unchanged():
     assert _payload(original_request="   ")["instructions"] == SUMMARY
 
 
-def test_a_spec_already_inside_the_summary_is_not_duplicated():
+def _after_verbatim_marker(instructions: str) -> str:
+    """What the harness reads as the user's request (requirements_ledger.original_request)."""
+    assert VERBATIM_MARKER in instructions
+    return instructions.split(VERBATIM_MARKER, 1)[1]
+
+
+def test_a_spec_already_inside_the_summary_is_still_the_authority():
     payload = build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart", refined_instructions=f"{SUMMARY}\n\n{SPEC}",
@@ -84,7 +90,35 @@ def test_a_spec_already_inside_the_summary_is_not_duplicated():
         ),
         original_request=SPEC,
     )
+    after = _after_verbatim_marker(payload["instructions"])
+    assert after.strip().endswith(SPEC)
+    assert SUMMARY not in after
+
+
+def test_a_short_request_repeated_in_the_summary_keeps_the_verbatim_marker():
+    """'a todo app with tags' sat inside the summary, so the run got the bare
+    summary and counted its invented authentication as a stated requirement."""
+    summary = (
+        "Build a todo app with tags. Use Next.js and PostgreSQL, include user "
+        "authentication and a responsive design."
+    )
+    payload = build_trigger_smart_generator_payload(
+        GenerationClassification(route="smart", refined_instructions=summary, provider="openai", reason="t"),
+        original_request="a todo app with tags",
+    )
+    after = _after_verbatim_marker(payload["instructions"])
+    assert after.strip().endswith("a todo app with tags")
+    assert "authentication" not in after
+    assert "may be inaccurate" in payload["instructions"]
+
+
+def test_a_summary_equal_to_the_request_is_sent_once_as_the_request():
+    payload = build_trigger_smart_generator_payload(
+        GenerationClassification(route="smart", refined_instructions=SPEC, provider="openai", reason="t"),
+        original_request=SPEC,
+    )
     assert payload["instructions"].count("awaiting payment") == 1
+    assert _after_verbatim_marker(payload["instructions"]).strip() == SPEC
 
 
 def test_payload_shape_is_untouched():
@@ -293,10 +327,12 @@ def test_same_project_create_gui_confirm_keeps_raw_spec_and_followups(monkeypatc
 # ----------------------------------------------------------------------
 
 
-def _refined_instructions_description() -> str:
-    # The classifier's schema is the one the model reads; GenerationClassification
-    # is only built in code (generation_handler.py) and never sent to a model.
-    return UnifiedClassification.model_fields["refined_instructions"].description
+def _refined_instructions_rule() -> str:
+    # The classifier's rulebook says how to write the brief (the schema field
+    # only points at it); GenerationClassification is only built in code
+    # (generation_handler.py) and never sent to a model.
+    [rule] = [line for line in SYSTEM_PROMPT.splitlines() if line.startswith("refined_instructions")]
+    return rule
 
 
 class _DictSession:
@@ -392,27 +428,26 @@ def test_the_routing_rulebook_does_not_use_auth_as_an_example():
     assert "Add user authentication" not in SYSTEM_PROMPT
 
 
-def test_field_description_no_longer_uses_auth_as_an_example():
-    desc = _refined_instructions_description()
-    assert "Devise auth" not in desc
+def test_the_brief_rule_does_not_use_auth_as_an_example():
+    rule = _refined_instructions_rule()
+    assert "Devise auth" not in rule
     # JWT may only appear inside the prohibition, never as a sample to copy.
-    assert "(JWT, Docker, migrations, tests)" not in desc
+    assert "(JWT, Docker, migrations, tests)" not in rule
 
 
-def test_field_description_forbids_inventing_the_usual_web_app_extras():
-    low = _refined_instructions_description().lower()
+def test_the_brief_rule_forbids_inventing_the_usual_web_app_extras():
+    low = _refined_instructions_rule().lower()
     assert "invent nothing" in low
-    for banned in ("authentication", "login", "roles", "jwt",
-                   "responsive design", "styling", "navigation"):
+    for banned in ("authentication", "roles", "styling", "navigation"):
         assert banned in low, f"{banned!r} is not named as something to not invent"
 
 
-def test_field_description_asks_to_preserve_concrete_nouns():
+def test_the_brief_rule_asks_to_preserve_concrete_nouns():
     """The other half of the failure: 4,622 characters became 197."""
-    low = _refined_instructions_description().lower()
-    assert "status values" in low
-    assert "named operations" in low
-    assert "stated rules" in low
+    low = _refined_instructions_rule().lower()
+    assert "concrete nouns" in low
+    assert "statuses" in low
+    assert "rules" in low
 
 
 def test_the_summary_is_labelled_as_notes_that_cannot_add_anything():
@@ -529,20 +564,26 @@ _CONTENT_REQUESTS = [
 ]
 
 
+def _keeps_the_earlier_request(message):
+    """Whether a run for *message* after an earlier request leaves that request
+    the remembered one (a content-free follow-up states nothing to remember)."""
+    from codegen import generation_handler as generation
+    from utilities.original_request import original_request_for_project, remember_original_request
+
+    session = _follow_up_session(message)
+    remember_original_request(session, _ORDER_SPEC, "proj-1")
+    generation._request_for_run(session, message)
+    return original_request_for_project(session, "proj-1") == _ORDER_SPEC
+
+
 @pytest.mark.parametrize("message", _FOLLOW_UPS)
 def test_content_free_follow_up_is_recognised(message):
-    from codegen import generation_dialogs
-    from codegen import generation_handler as generation
-
-    assert generation._is_content_free_follow_up(message)
+    assert _keeps_the_earlier_request(message)
 
 
 @pytest.mark.parametrize("message", _CONTENT_REQUESTS)
 def test_request_with_content_is_not_a_content_free_follow_up(message):
-    from codegen import generation_dialogs
-    from codegen import generation_handler as generation
-
-    assert not generation._is_content_free_follow_up(message)
+    assert not _keeps_the_earlier_request(message)
 
 
 def test_the_bare_generate_matcher_is_unchanged():
@@ -936,3 +977,34 @@ def test_a_part_scoped_redo_keeps_its_scope(message):
     original = generation._original_for_smart_generation(session, message)
     assert original.startswith(_ORDER_SPEC)
     assert original.endswith(message)
+
+
+def test_a_rejected_follow_up_leaves_no_request_for_a_new_chat_to_restore(monkeypatch):
+    """A follow-up rejected as too long stashed the project's request with no
+    card to clear it; a later new chat put that stale request back."""
+    from app import confirmation
+    from codegen import generation_handler as generation
+    from common.agent_config import MAX_USER_MESSAGE_CHARS
+    from common.pending_dialogs import PENDING_SMART_GEN_REPLACED_REQUEST
+    from common.session_keys import ORIGINAL_APP_REQUEST
+    from protocol.message_limits import UserMessageTooLong
+    from protocol.types import AssistantRequest
+    from tests.conftest import FakeSession
+    from utilities.original_request import remember_original_request
+
+    monkeypatch.setattr(generation, "_active_project_id", lambda s: "p1")
+
+    # The Spec-Driven dialogs moved to generation_dialogs (re-exported by the handler).
+
+    monkeypatch.setattr("codegen.generation_dialogs._active_project_id", lambda s: "p1")
+    session = FakeSession()
+    pending_dialogs.follow_conversation(session, "chat-1")
+    remember_original_request(session, "x" * (MAX_USER_MESSAGE_CHARS - 10), "p1")
+    with pytest.raises(UserMessageTooLong):
+        generation._request_for_run(session, "Also add a Payment class with an amount.")
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST) is None
+
+    newer = "A small hotel booking app with rooms and guests."
+    remember_original_request(session, newer, "p1")
+    confirmation.follow_conversation(session, AssistantRequest(message="hi", session_id="chat-2"))
+    assert session.get(ORIGINAL_APP_REQUEST) == newer

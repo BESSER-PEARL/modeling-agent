@@ -24,7 +24,6 @@ from protocol.actions import Action, model_reply
 from schemas import (
     AuthoredSystemGUISpec,
     GUIModificationBatchSpec,
-    SingleGUIElementSpec,
 )
 from utilities.class_metadata import format_class_metadata_for_prompt
 
@@ -38,7 +37,6 @@ from .gui_blocks import (
     _UNUSABLE_FILTER_MESSAGE,
     _action_button_component,
     _bind_filter,
-    _build_class_page,
     _card_wrap,
     _filter_expression,
     _filter_value,
@@ -48,7 +46,6 @@ from .gui_blocks import (
     _metric_binding,
     _metric_card_component,
     _nav_header_component,
-    _nav_sidebar_component,
     _stat_placeholder,
     _stats_grid_component,
 )
@@ -92,6 +89,7 @@ from .gui_forms_charts import (
     _value_attribute,
 )
 from .gui_html_converter import (
+    components_to_html,
     html_to_components,
     lift_actions_from_text,
     lift_controls_from_labels,
@@ -104,38 +102,46 @@ from .gui_page_actions import (
     _FORM_CONTROL_TAGS,
     _NON_FIELD_INPUT_TYPES,
     _add_new_pages_to_navs,
+    _band_copy,
     _bind_form,
     _build_page_index,
     _class_host_pages,
     _contains_phrase,
     _control_attribute,
     _crud_intent,
+    _drop_id_rules,
     _drop_nav_entries,
     _find_method,
     _find_page,
     _form_controls,
+    _fresh_ids,
+    _id_of_rule,
     _is_link,
+    _list_pages,
     _make_crud_button,
     _make_method_button,
     _make_navigate_button,
     _method_from_label,
+    _model_ids,
     _nav_entries,
-    _navs,
     _page_from_label,
     _page_list_entries,
+    _place_band,
     _point_link,
+    _reid,
     _retarget_links,
     _route_table,
+    _rule_for_id,
+    _shell_holding,
     _single_link,
     _swap_look,
     _wire_model_actions,
     _wire_page_actions,
+    _without_ids,
     _words,
 )
 from .gui_salvage import (
     _collect_data_uri_assets,
-    _extract_balanced_objects,
-    _salvage_truncated_system,
 )
 from .gui_sections import (
     _BIND_CHART_KINDS,
@@ -148,12 +154,11 @@ from .gui_sections import (
     _ensure_section_class,
     _first_heading_text,
     _is_chrome_section,
+    _kpi_rows,
     _legacy_section_component,
-    _node_text,
     _normalize_html_section,
     _prepend_heading,
     _remove_heading,
-    _section_has_heading,
     _two_column_component,
     _widget_fallback_title,
 )
@@ -162,14 +167,18 @@ from .gui_widgets_base import (
     _CHART_COLORS,
     _CSS_BLOCK_RE,
     _CSS_TOP_LEVEL_RE,
+    _FULL_WIDTH_CLASSES,
     _MAX_LLM_CSS_RULES,
     _NAMED_COLORS,
     _PIE_COLORS,
     _SAFE_SELECTOR_RE,
+    _SECTION_SOURCE_BUDGET,
     _STORED_ROUTE_RE,
     DEFAULT_GUI_VERSION,
     GUI_COMPLETE_SYSTEM_MAX_TOKENS,
     _aggregation,
+    _band_kind,
+    _classes_of,
     _clean_text,
     _coerce_numeric,
     _content_component,
@@ -177,21 +186,33 @@ from .gui_widgets_base import (
     _default_wrapper_component,
     _ensure_page_wrapper,
     _feature_list_component,
+    _heading_text,
     _hero_component,
     _human_label,
+    _is_footer,
+    _is_full_width,
+    _is_main,
     _iter_section_components,
     _main_container,
     _match_section,
     _model_page_routes,
+    _navs,
+    _new_page_wrapper,
+    _node_text,
     _normalize_gui_model,
+    _page_band,
     _page_route,
     _page_routes,
+    _page_shell,
     _parse_llm_css,
     _resolve_color,
     _sanitize_page_name,
+    _section_has_heading,
     _section_label,
+    _section_type,
     _set_section_heading,
     _slug,
+    _walk_nodes,
 )
 
 logger = logging.getLogger(__name__)
@@ -201,7 +222,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     """Handler for GUI no-code diagram generation."""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that GUI. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that GUI element. Please try again or rephrase your request."
 
     def get_diagram_type(self) -> str:
         return "GUINoCodeDiagram"
@@ -245,7 +265,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 )
             )
 
-        page_components.extend(_build_section_component(section, class_metadata) for section in sections)
+        page_components.extend(
+            _kpi_rows([(section, _build_section_component(section, class_metadata)) for section in sections])
+        )
         _wire_page_actions(page_components, page_entry, page_index, class_pages or {}, class_metadata)
 
         # Separate full-width components (hero, footer, nav) from card sections.
@@ -255,22 +277,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # may carry several classes, so match on any token.
         final_components: list[dict[str, Any]] = []
         main_children: list[dict[str, Any]] = []
-        _FULL_WIDTH_CLASSES = {
-            "assistant-hero",
-            "assistant-footer",
-            "assistant-nav-header",
-            "ds-hero",
-            "ds-footer",
-            "ds-nav",
-        }
-
-        def _is_full_width(comp: dict[str, Any]) -> bool:
-            attrs = comp.get("attributes")
-            cls = attrs.get("class", "") if isinstance(attrs, dict) else ""
-            classes = set(cls.split()) if isinstance(cls, str) else set()
-            tag = comp.get("tagName", "")
-            return bool(classes & _FULL_WIDTH_CLASSES) or tag in ("nav", "footer")
-
         for comp in page_components:
             if _is_full_width(comp):
                 # Flush accumulated main children first
@@ -314,16 +320,26 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             target_page = {
                 "name": _sanitize_page_name(page_name, fallback="Page"),
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', page_name.lower()).strip('-') or 'page'}",
-                "frames": [{"component": _default_wrapper_component()}],
+                "frames": [{"component": _new_page_wrapper(model)}],
             }
             pages.append(target_page)
 
         wrapper = _ensure_page_wrapper(target_page)
-        components = wrapper.get("components")
-        if not isinstance(components, list):
-            components = []
-            wrapper["components"] = components
-        components.append(section_component)
+        components = wrapper["components"]
+        # A second nav (breadcrumbs, tabs) does not go above the page's menu.
+        if _band_kind(section_component) == "nav" and _page_band(wrapper, "nav") is None:
+            components.insert(0, section_component)
+            return model
+        shell = _page_shell(_ensure_page_wrapper(target_page))
+        mains = [c for c in (shell["components"] if shell else components) if _is_main(c)]
+        if mains and (shell or not _is_full_width(section_component)):
+            mains[-1].setdefault("components", []).append(section_component)
+            return model
+        if not _is_full_width(section_component):
+            section_component = _main_container([section_component])
+        # Before a trailing footer, not below it.
+        at = len(components) - 1 if components and _is_footer(components[-1]) else len(components)
+        components.insert(at, section_component)
         return model
 
     # ------------------------------------------------------------------
@@ -350,49 +366,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             )
         msg += " Want me to add more screens or change the layout?"
         return msg
-
-    def _prepare_single_element(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> str:
-        class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
-        class_info = ""
-        if class_metadata:
-            class_info = format_class_metadata_for_prompt(class_metadata)
-        return self.get_system_prompt(class_info=class_info)
-
-    def _build_single_element(
-        self,
-        user_request: str,
-        existing_model: dict[str, Any] | None = None,
-        *,
-        prepared=None,
-        **kwargs,
-    ) -> dict[str, Any]:
-        class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
-        prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            f"User Request: {user_request}",
-            SingleGUIElementSpec,
-            system_prompt=prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        spec = parsed.model_dump()
-
-        page_name = _sanitize_page_name(spec.get("pageName"), fallback="Home")
-        section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else {}
-        if _has_unusable_filter(section_spec.get("bind"), class_metadata):
-            return self._error_response(_UNUSABLE_FILTER_MESSAGE)
-        section_component = _build_section_component(section_spec, class_metadata)
-
-        model = _default_gui_model()
-        model = self._append_section(model, page_name, section_component)
-        self._wire_model_safely(model, class_metadata)
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            f"Added a new UI section to the **{page_name}** page.",
-        )
 
     def _structured_max_tokens(self, response_schema) -> int:
         # Multi-page authored GUIs (and batches carrying authored HTML) need
@@ -469,7 +442,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             images=images,
         )
         spec = parsed.model_dump()
-        # Schema enforcement replaces the old clean/parse/salvage chain.
         # Drop any section carrying neither authored html nor a binding, and
         # a metric whose filter the class model cannot evaluate.
         left_out: list[str] = []
@@ -580,7 +552,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         )
 
     def _prepare_modification(self, user_request: str, current_model: dict[str, Any] | None = None, **kwargs) -> Any:
-        """``(model, page_names, raw_request, prompt)``, or the deterministic edit as ``ReplyNow``.
+        """``(model, page_names, user_prompt, system_prompt)``.
 
         ``model`` is edited in place, so every reply after the LLM call
         carries the model as far as the edit got.
@@ -599,28 +571,15 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if isinstance(page, dict) and _clean_text(page.get("name"))
         ]
 
-        # Prefer the user's raw message for deterministic parsing — the modeling
-        # prompt passed in ``user_request`` is enriched with workspace context.
         raw_request = _clean_text(kwargs.get("raw_request")) or user_request
-
-        # ── 1. Deterministic fast-path ──────────────────────────────────────
-        # Simple, unambiguous edits (rename / recolor / reorder) are applied
-        # directly without an LLM round-trip. This is fast AND robust: it can
-        # never fail the way a structured-output call can, and never destroys
-        # the existing model.
-        try:
-            fast = self._try_deterministic_modify(model, raw_request, page_names)
-            if fast is not None:
-                applied_model, message = fast
-                self._wire_model_safely(applied_model, class_metadata)
-                return ReplyNow(model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), applied_model, message))
-        except Exception:
-            logger.warning("[GUINoCode] deterministic modify fast-path failed", exc_info=True)
-
-        # ── 2. LLM-structured path ──────────────────────────────────────────
-        outline = self._page_outline(model)
-        prompt = gui_prompts.modification_prompt(outline, class_metadata, class_block)
-        return model, page_names, raw_request, prompt
+        user_prompt = gui_prompts.modification_request(
+            kwargs.get("conversation_context") or "",
+            self._page_outline(model),
+            self._section_sources(model, class_metadata),
+            raw_request,
+        )
+        prompt = gui_prompts.modification_prompt(class_metadata, class_block)
+        return model, page_names, user_prompt, prompt
 
     def _build_modification(
         self,
@@ -631,8 +590,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         **kwargs,
     ) -> dict[str, Any]:
         class_metadata: list[dict[str, Any]] | None = kwargs.get("class_metadata")
-        model, _, raw_request, prompt = prepared
-        user_prompt = f"User Request: {raw_request}"
+        model, _, user_prompt, prompt = prepared
         # Modification → SMALL generation tier (latency-sensitive); the
         # batch schema rides the LARGE token budget for authored HTML.
         parsed = self.predict_structured(
@@ -669,23 +627,19 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     def _modification_failure_reply(
         self, exc, user_request, current_model, *, prepared=None, **kwargs
     ) -> dict[str, Any]:
-        model, page_names = prepared[0], prepared[1]
+        model = prepared[0]
         if isinstance(exc, ModelRefusal):
             logger.warning("[GUINoCode] generate_modification declined: %s", exc)
             return model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, exc.user_message())
-        # SAFETY: never destroy the existing GUI on failure. Return the
-        # original model unchanged with a clarification asking the user to
-        # be specific, rather than an empty/error payload.
+        # SAFETY: never destroy the existing GUI on failure. The model gave no
+        # usable answer (an outage, a malformed reply), so other wording would not help.
         return model_reply(
             Action.MODIFY_MODEL,
             self.get_diagram_type(),
             model,
             (
-                "I couldn't apply that change automatically, and I've left your GUI "
-                "unchanged. Could you be more specific? For example: *'rename the "
-                f"{(page_names[0] if page_names else 'Home')} page to Overview'*, "
-                "*'change the hero section color to red'*, or *'move the Recent edits "
-                "card to the top'*."
+                "I couldn't get an answer from the AI model, so I've left your GUI "
+                "unchanged. Please try again in a moment."
             ),
         )
 
@@ -715,165 +669,60 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
 
-    def _try_deterministic_modify(
-        self,
-        model: dict[str, Any],
-        request: str,
-        page_names: list[str],
-    ) -> tuple | None:
-        """Apply common edits parsed directly from the request, no LLM needed.
-
-        Returns ``(model, message)`` when a rule fired, else ``None`` so the
-        caller falls through to the LLM path. Never deletes content.
-        """
-        text = _clean_text(request)
-        if not text:
-            return None
-        # Trailing punctuation ("...to red?") would otherwise fall outside the
-        # color/name char classes and break the end-anchored patterns.
-        text = text.rstrip("?.! ").strip()
-        low = text.lower()
-
-        # --- Rename a page: "rename X to Y" / "rename page X to Y" ---
-        # Capture everything between "rename [page]" and "to" as the source so
-        # multi-word names ("Page Management") survive, then resolve the source
-        # against existing page names (most robust) before falling back to a
-        # section rename.
-        m = re.search(
-            r"rename\s+(?:the\s+)?(?:page\s+)?['\"]?(.+?)['\"]?\s+to\s+['\"]?(.+?)['\"]?$",
-            text,
-            re.IGNORECASE,
-        )
-        if m:
-            raw_old = _clean_text(m.group(1))
-            new_name = _sanitize_page_name(m.group(2))
-            # Prefer the existing page name that the source text matches, so a
-            # leading word ("page") swallowed by the regex doesn't break it.
-            matched_page = None
-            _old = raw_old.lower()
-            # Exact match across ALL pages first, so "Management" can't hijack
-            # "User Management" just because it's earlier in the list.
-            for page in model.get("pages", []):
-                if isinstance(page, dict) and _clean_text(page.get("name")).lower() == _old:
-                    matched_page = page
-                    break
-            if matched_page is None:
-                # Fall back to a suffix match only when it is UNAMBIGUOUS.
-                suffix_matches = [
-                    page
-                    for page in model.get("pages", [])
-                    if isinstance(page, dict)
-                    and _clean_text(page.get("name"))
-                    and _clean_text(page.get("name")).lower().endswith(_old)
-                ]
-                if len(suffix_matches) == 1:
-                    matched_page = suffix_matches[0]
-            if matched_page is not None:
-                old_name = _clean_text(matched_page.get("name"))
-                before = _route_table(model)
-                matched_page["name"] = new_name
-                matched_page["route_path"] = f"/{re.sub(r'[^a-z0-9-]+', '-', new_name.lower()).strip('-') or 'page'}"
-                _retarget_links(model, before, matched_page, old_name)
-                return model, f"Renamed the **{old_name}** page to **{new_name}**."
-            # Otherwise it may be a section rename — try that.
-            if self._rename_section(model, raw_old, new_name):
-                return model, f"Renamed the **{raw_old}** section to **{new_name}**."
-
-        # --- Recolor: "change [the] [<target>] color to <color>" ---
-        # Require the word "colo(u)r" to be present so we don't misread an
-        # open-ended request ("make the dashboard fancier") as a recolor.
-        m = None
-        color_word = None
-        if re.search(r"\bcolou?r\b", low):
-            m = re.search(
-                r"(?:change|set|make|turn|paint)\b.*?\bcolou?r\b.*?\bto\b\s+([a-z#0-9(),.\s]+)$",
-                low,
-            )
-            if not m:
-                # "make the hero red" / "make it blue" — only when the trailing
-                # word is an actual named color.
-                m = re.search(r"\bmake\b\s+(?:it|the\s+.+?)\s+([a-z]+)$", low)
-                if m and m.group(1) not in _NAMED_COLORS:
-                    m = None
-        else:
-            # "make the hero red" without the word "color": accept only if the
-            # final token is a recognised color name.
-            trailing = re.search(r"\b(?:make|turn|paint)\b\s+(?:it|the\s+.+?)\s+([a-z]+)$", low)
-            if trailing and trailing.group(1) in _NAMED_COLORS:
-                m = trailing
-        if m:
-            color_word = m.group(1).strip()
-            color = _resolve_color(color_word)
-            if color and (color_word in _NAMED_COLORS or color.startswith(("#", "rgb", "hsl"))):
-                # Did the user name a specific section?
-                section_ref = self._extract_section_reference(low)
-                if section_ref:
-                    changed = self._recolor_section(model, page_names, section_ref, color)
-                    if changed:
-                        return model, f"Changed the **{section_ref}** section color to **{color_word}**."
-                # Otherwise recolor the page(s).
-                self._recolor_page(model, page_names, color)
-                return model, f"Changed the GUI color to **{color_word}**."
-
-        # --- Reorder / align: "move <section> to the top/bottom" ---
-        m = re.search(
-            r"(?:move|put|place|align)\s+(?:the\s+)?['\"]?(.+?)['\"]?\s+(?:card|section)?\s*(?:to|at|on)\s+(?:the\s+)?(top|bottom|first|last|start|end)\b",
-            low,
-        )
-        if m:
-            section_ref = _clean_text(m.group(1))
-            pos_raw = m.group(2)
-            position = "top" if pos_raw in ("top", "first", "start") else "bottom"
-            moved = self._reorder_section(model, page_names, section_ref, position)
-            if moved:
-                return model, f"Moved the **{section_ref}** section to the **{position}** of the page."
-
-        return None
-
     @staticmethod
-    def _extract_section_reference(low_text: str) -> str | None:
-        """Pull a section name/type out of a recolor request, if present."""
-        m = re.search(
-            r"\b(hero|footer|header|table|form|content|dashboard|feature[s]?|nav(?:igation)?|sidebar|"
-            r"card|stats?|chart|banner)\b",
-            low_text,
-        )
-        return m.group(1) if m else None
-
-    def _rename_section(self, model: dict[str, Any], query: str, new_title: str) -> bool:
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for _parent, _idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    if _set_section_heading(comp, new_title):
-                        return True
-        return False
-
-    def _recolor_section(
-        self,
+    def _find_sections(
         model: dict[str, Any],
-        page_names: list[str],
+        page_name: str,
         query: str,
-        color: str,
-    ) -> bool:
-        changed = False
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for _parent, _idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    style = comp.get("style")
-                    if not isinstance(style, dict):
-                        style = {}
-                        comp["style"] = style
-                    # Heroes use a gradient background; override with a solid color.
-                    style.pop("background", None)
-                    style["background-color"] = color
-                    changed = True
-        return changed
+        every: bool = False,
+    ) -> list[tuple[list[Any], dict[str, Any]]]:
+        """``(parent_list, section)`` for the sections *query* names on the page
+        *page_name* (on every page when none has that name).
+
+        An exact heading wins; otherwise a contained match, taken only when it
+        is the one match unless *every* asks for all of them.
+        """
+        pages = [p for p in model.get("pages", []) if isinstance(p, dict)]
+        named = [p for p in pages if _clean_text(p.get("name")).lower() == page_name.lower()]
+        candidates = [
+            (parent, comp)
+            for page in (named or pages)
+            for parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page))
+        ]
+        q = _clean_text(query).lower()
+        # 'nav' / 'footer' name the page band, as the outline lists it.
+        exact = (
+            [band for page in (named or pages) for band in [_page_band(_ensure_page_wrapper(page), q)] if band]
+            if q in ("nav", "footer")
+            else []
+        ) or [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
+        if exact:
+            return exact
+        loose = [(parent, comp) for parent, comp in candidates if _match_section(comp, query)]
+        return loose if every or len(loose) == 1 else []
+
+    def _rename_section(self, model: dict[str, Any], page_name: str, query: str, new_title: str) -> bool:
+        return any(
+            _set_section_heading(comp, new_title) for _parent, comp in self._find_sections(model, page_name, query)[:1]
+        )
+
+    def _recolor_section(self, model: dict[str, Any], page_name: str, query: str, color: str) -> bool:
+        matches = self._find_sections(model, page_name, query, every=True)
+        for _parent, comp in matches:
+            style = comp.get("style")
+            if not isinstance(style, dict):
+                style = {}
+                comp["style"] = style
+            # Heroes use a gradient background; override with a solid color.
+            style.pop("background", None)
+            style["background-color"] = color
+            # A background set in the element's own ``#id`` rule would still show.
+            comp_id = (comp.get("attributes") or {}).get("id")
+            for rule in model.get("styles") or []:
+                if comp_id and _id_of_rule(rule) == comp_id and isinstance(rule.get("style"), dict):
+                    rule["style"].pop("background", None)
+                    rule["style"].pop("background-image", None)
+        return bool(matches)
 
     def _recolor_page(self, model: dict[str, Any], page_names: list[str], color: str) -> None:
         """Set the page background color on every page wrapper."""
@@ -887,27 +736,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 wrapper["style"] = style
             style["background-color"] = color
 
-    def _reorder_section(
-        self,
-        model: dict[str, Any],
-        page_names: list[str],
-        query: str,
-        position: str,
-    ) -> bool:
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for parent, idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    # Remove from current spot and re-insert at top/bottom of
-                    # the same parent list.
-                    parent.pop(idx)
-                    if position == "top":
-                        parent.insert(0, comp)
-                    else:
-                        parent.append(comp)
-                    return True
+    def _reorder_section(self, model: dict[str, Any], page_name: str, query: str, position: str) -> bool:
+        """Move a section within its parent list: to the top or bottom, or one step up or down."""
+        for parent, comp in self._find_sections(model, page_name, query)[:1]:
+            idx = next(i for i, c in enumerate(parent) if c is comp)
+            parent.pop(idx)
+            target = {"top": 0, "up": max(idx - 1, 0), "down": idx + 1}.get(position, len(parent))
+            parent.insert(target, comp)
+            return True
         return False
 
     def _page_outline(self, model: dict[str, Any]) -> str:
@@ -924,12 +760,48 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             labels: list[str] = []
             try:
                 wrapper = _ensure_page_wrapper(page)
+                bands = {id(band[1]) for kind in ("nav", "footer") for band in [_page_band(wrapper, kind)] if band}
                 for _parent, _idx, comp in _iter_section_components(wrapper):
-                    labels.append(_section_label(comp))
+                    labels.append(_band_kind(comp) if id(comp) in bands else _section_label(comp))
             except Exception:
                 pass
             lines.append(f"- {name}: " + (" | ".join(labels) if labels else "(empty)"))
         return "\n".join(lines) if lines else "- Home: (empty)"
+
+    def _section_sources(
+        self,
+        model: dict[str, Any],
+        class_metadata: list[dict[str, Any]] | None = None,
+    ) -> str:
+        """The markup of each section, for the modify prompt: what an
+        edit_section starts from. A nav or footer already shown on another
+        page is named, not repeated. Over the budget, the last pages are left out."""
+        blocks: list[str] = []
+        shown: dict[str, str] = {}
+        used = 0
+        class_names = {c["id"]: c["name"] for c in class_metadata or []}
+        for page in model.get("pages", []):
+            if not isinstance(page, dict):
+                continue
+            name = _clean_text(page.get("name")) or "Page"
+            page_blocks: list[str] = []
+            try:
+                for _parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page)):
+                    where = f"{name} / {_band_kind(comp) or _section_label(comp)}"
+                    markup = components_to_html(comp, [], class_names)
+                    if _band_kind(comp):
+                        first = shown.setdefault(markup, where)
+                        if first != where:
+                            markup = f"(the same markup as {first})"
+                    page_blocks.append(f"## {where}\n{markup}")
+            except Exception:
+                continue
+            for block in page_blocks:
+                used += len(block)
+                if used > _SECTION_SOURCE_BUDGET:
+                    return "\n\n".join(blocks + ["(the source of the remaining sections is not shown)"])
+                blocks.append(block)
+        return "\n\n".join(blocks)
 
     def _apply_modification_spec(
         self,
@@ -948,9 +820,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         authored = spec.get("section") if isinstance(spec.get("section"), dict) else {}
         if _has_unusable_filter(authored.get("bind"), class_metadata):
             return model, _UNUSABLE_FILTER_MESSAGE
+        taken = {_clean_text(page.get("name")).lower() for page in model.get("pages", []) if isinstance(page, dict)}
 
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
+            # Two pages of one name: every later edit would reach only the first.
+            if new_page_name.lower() != page_name.lower() and new_page_name.lower() in taken:
+                return model, (f"There is already a page named **{new_page_name}**. Your GUI is unchanged.")
             renamed = False
             for page in model.get("pages", []):
                 if isinstance(page, dict) and _clean_text(page.get("name")).lower() == page_name.lower():
@@ -968,13 +844,20 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         if operation == "add_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
+            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
+            if new_page_name.lower() in taken:
+                if not section_spec:
+                    return model, (f"There is already a page named **{new_page_name}**. Your GUI is unchanged.")
+                model = self._append_section(
+                    model, new_page_name, _build_section_component(section_spec, class_metadata)
+                )
+                return model, (f"There is already a page named **{new_page_name}**, so I added the new section to it.")
             new_page = {
                 "name": new_page_name,
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}",
-                "frames": [{"component": _default_wrapper_component()}],
+                "frames": [{"component": _new_page_wrapper(model)}],
             }
             model.setdefault("pages", []).append(new_page)
-            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if section_spec:
                 model = self._append_section(
                     model, new_page_name, _build_section_component(section_spec, class_metadata)
@@ -998,10 +881,18 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "it's the only page). Your GUI is unchanged."
             )
 
+        if operation == "copy_section":
+            return model, self._copy_section(
+                model,
+                page_name,
+                _clean_text(spec.get("sectionTitle")),
+                spec.get("targetPages"),
+            )
+
         if operation == "rename_section":
             query = _clean_text(spec.get("sectionTitle"))
             new_title = _clean_text(spec.get("newSectionTitle"))
-            if query and new_title and self._rename_section(model, query, new_title):
+            if query and new_title and self._rename_section(model, page_name, query, new_title):
                 return model, f"Renamed the **{query}** section to **{new_title}**."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to rename. Your GUI is unchanged."
@@ -1010,7 +901,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "recolor_section":
             query = _clean_text(spec.get("sectionTitle"))
             color = _resolve_color(spec.get("color"))
-            if query and color and self._recolor_section(model, page_names, query, color):
+            if query and color and self._recolor_section(model, page_name, query, color):
                 return model, f"Changed the **{query}** section color."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to recolor. Your GUI is unchanged."
@@ -1026,32 +917,30 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "reorder_section":
             query = _clean_text(spec.get("sectionTitle"))
             position = _clean_text(spec.get("position"), fallback="top")
-            position = "top" if position in ("top", "up", "first", "start") else "bottom"
-            if query and self._reorder_section(model, page_names, query, position):
-                return model, f"Moved the **{query}** section to the **{position}** of the page."
+            if query and self._reorder_section(model, page_name, query, position):
+                where = f"to the **{position}** of the page" if position in ("top", "bottom") else f"**{position}**"
+                return model, f"Moved the **{query}** section {where}."
             return model, (f"I couldn't find a section matching **{query or 'that'}** to move. Your GUI is unchanged.")
 
         if operation == "edit_section":
             query = _clean_text(spec.get("sectionTitle"))
             section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if query and section_spec:
-                for page in model.get("pages", []):
-                    if not isinstance(page, dict):
-                        continue
-                    wrapper = _ensure_page_wrapper(page)
-                    for parent, idx, comp in _iter_section_components(wrapper):
-                        if _match_section(comp, query):
-                            bind = section_spec.get("bind")
-                            # A rewrite that does not say keeps a read-only table read-only
-                            if isinstance(bind, dict) and bind.get("editable") is None and _has_read_only_table(comp):
-                                section_spec = {**section_spec, "bind": {**bind, "editable": False}}
-                            parent[idx] = _build_section_component(section_spec, class_metadata)
-                            return model, f"Updated the **{query}** section."
+                for parent, comp in self._find_sections(model, page_name, query)[:1]:
+                    bind = section_spec.get("bind")
+                    # A rewrite that does not say keeps a read-only table read-only
+                    if isinstance(bind, dict) and bind.get("editable") is None and _has_read_only_table(comp):
+                        section_spec = {**section_spec, "bind": {**bind, "editable": False}}
+                    idx = next(i for i, c in enumerate(parent) if c is comp)
+                    kept: list[dict[str, Any]] = []
+                    components_to_html(comp, kept)
+                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
+                    return model, f"Updated the **{query}** section."
             return model, (f"I couldn't find a section matching **{query or 'that'}** to edit. Your GUI is unchanged.")
 
         if operation == "remove_section":
             query = _clean_text(spec.get("sectionTitle"))
-            removed = self._remove_section(model, query)
+            removed = self._remove_section(model, page_name, query)
             if removed:
                 return model, f"Removed the **{query}** section."
             return model, (
@@ -1064,43 +953,120 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         model = self._append_section(model, page_name, section_component)
         return model, f"Added a new section to the **{page_name}** page."
 
-    def _remove_section(self, model: dict[str, Any], query: str) -> bool:
+    def _copy_section(
+        self,
+        model: dict[str, Any],
+        page_name: str,
+        query: str,
+        target_names: Any,
+    ) -> str:
+        """Copy the section *query* names from the page *page_name* (from any
+        page when it is not there) to the pages *target_names*, or to every
+        other page. A nav goes to the top and a footer to the bottom; a page's
+        own nav, footer or section of the same heading is replaced, not doubled."""
+        found = self._find_sections(model, page_name, query) or self._find_sections(model, "", query)
+        if not query or not found:
+            return f"I couldn't find a section matching **{query or 'that'}** to copy. Your GUI is unchanged."
+        src = found[0][1]
+        table = _route_table(model)
+        src_page, src_route = next(
+            (page, route)
+            for page, route in table
+            if any(node is src for node in _walk_nodes(_ensure_page_wrapper(page)))
+        )
+        asked = [
+            _clean_text(name) for name in (target_names if isinstance(target_names, list) else []) if _clean_text(name)
+        ]
+        wanted = [name.lower() for name in asked]
+        page_names = {_clean_text(page.get("name")).lower() for page, _route in table}
+        missing = [name for name in asked if name.lower() not in page_names]
+        note = f" There is no page named {', '.join(f'**{name}**' for name in missing)}." if missing else ""
+        targets = [
+            (page, route)
+            for page, route in table
+            if page is not src_page and (not wanted or _clean_text(page.get("name")).lower() in wanted)
+        ]
+        kind = _band_kind(src)
+        label = _section_label(src).lower() if _section_has_heading(src) else None
+        what = {"nav": "navigation bar", "footer": "footer"}.get(kind) or f"**{query}** section"
+        source_name = _clean_text(src_page.get("name"))
+        if not targets:
+            if missing:
+                return f"There is no page named {', '.join(f'**{name}**' for name in missing)}. Your GUI is unchanged."
+            return f"I couldn't find another page to copy the {what} to. Your GUI is unchanged."
+        # A full-width section above the source's <main> (a hero) goes above the target's.
+        src_top = _ensure_page_wrapper(src_page)["components"]
+        at = next((i for i, c in enumerate(src_top) if c is src), None)
+        above_main = at is not None and any(_is_main(c) for c in src_top[at + 1 :])
+
+        routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
+        copied: list[str] = []
+        replaced: list[str] = []
+        for page, route in targets:
+            wrapper = _ensure_page_wrapper(page)
+            # A page the nav does not list (one of this batch, or one it left
+            # out) gets an entry, so the active look has one to move to.
+            seed = copy.deepcopy(src)
+            for nav in _navs(seed):
+                _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+            twin = _band_copy(seed, routes, src_route, route)
+            old = (
+                _page_band(wrapper, kind)
+                if kind
+                else next(
+                    (
+                        (parent, comp)
+                        for parent, _i, comp in _iter_section_components(wrapper)
+                        if label and _section_has_heading(comp) and _section_label(comp).lower() == label
+                    ),
+                    None,
+                )
+            )
+            if old and _without_ids(old[1], model) == _without_ids(twin, model):
+                continue
+            if (
+                not kind
+                and not label
+                and any(
+                    _without_ids(comp, model) == _without_ids(twin, model)
+                    for _p, _i, comp in _iter_section_components(wrapper)
+                )
+            ):
+                # No heading to find it by: an equal section is this one.
+                continue
+            _fresh_ids(twin, model)
+            if old:
+                parent, gone = old
+                parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
+                _drop_id_rules(gone, model)
+                replaced.append(_clean_text(page.get("name")))
+            elif kind:
+                _place_band(model, wrapper, twin, kind, _shell_holding(_ensure_page_wrapper(src_page), src))
+            else:
+                top = wrapper["components"]
+                main_at = next((i for i, c in enumerate(top) if _is_main(c)), None)
+                if above_main and main_at is not None:
+                    top.insert(main_at, twin)
+                else:
+                    self._append_section(model, _clean_text(page.get("name")), twin)
+            copied.append(_clean_text(page.get("name")))
+        if not copied:
+            return (
+                f"The {what} of **{source_name}** is already on "
+                f"{'those pages' if wanted else 'every other page'}. Your GUI is unchanged.{note}"
+            )
+        return (
+            f"Copied the {what} from **{source_name}** to "
+            + ", ".join(f"**{name}**" for name in copied)
+            + "."
+            + (f" It replaced the one already on {', '.join(f'**{name}**' for name in replaced)}." if replaced else "")
+            + note
+        )
+
+    def _remove_section(self, model: dict[str, Any], page_name: str, query: str) -> bool:
         if not query:
             return False
-        for page in model.get("pages", []):
-            if not isinstance(page, dict):
-                continue
-            wrapper = _ensure_page_wrapper(page)
-            for parent, idx, comp in _iter_section_components(wrapper):
-                if _match_section(comp, query):
-                    parent.pop(idx)
-                    return True
+        for parent, comp in self._find_sections(model, page_name, query)[:1]:
+            parent.pop(next(i for i, c in enumerate(parent) if c is comp))
+            return True
         return False
-
-    def generate_fallback_element(self, request: str) -> dict[str, Any]:
-        model = _default_gui_model()
-        model = self._append_section(
-            model,
-            "Home",
-            _content_component("New Section", "Describe your content and I will refine it."),
-        )
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            "I created a basic GUI section as a starting point. Describe what you'd like (e.g. *'Create a dashboard for shoes with a bar chart and a table'*) and I'll build it!",
-        )
-
-    def generate_fallback_system(self) -> dict[str, Any]:
-        model = _default_gui_model()
-        model = self._append_section(
-            model,
-            "Home",
-            _hero_component("Welcome", "Start building your interface here.", "Get Started"),
-        )
-        return model_reply(
-            Action.INJECT_COMPLETE_SYSTEM,
-            self.get_diagram_type(),
-            model,
-            "I created a basic GUI with a welcome page. Describe your app's pages and features for a richer result!",
-        )

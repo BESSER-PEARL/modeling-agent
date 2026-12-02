@@ -9,18 +9,27 @@ from typing import Any
 
 from baf.core.session import Session
 
+from codegen.generator_config import _clear_pending_state
+from codegen.smart_generation_handler import build_trigger_smart_generator_payload
 from common import pending_dialogs
 from common.pending_dialogs import (
     MISMATCH_REGEN_PENDING,
     PENDING_SMART_GEN_INSTRUCTIONS,
     PENDING_SMART_GEN_MODE,
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
-    PENDING_SMART_GEN_PRIOR_ORIGINAL,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_REMEMBER_NEWEST,
+    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_SMART_GEN_TIMESTAMP,
 )
-from common.session_keys import LAST_SMART_GEN_AT, SMART_GEN_ARMED_PROJECT_ID, UNIFIED_CLASSIFICATION
+from common.session_keys import (
+    LAST_SMART_GEN_AT,
+    ORIGINAL_APP_REQUEST,
+    ORIGINAL_APP_REQUEST_PROJECT_ID,
+    RUNNING_SMART_GEN_PROJECT_ID,
+    SMART_GEN_ARMED_PROJECT_ID,
+    UNIFIED_CLASSIFICATION,
+)
 from llm import byok_config
 from llm.byok import PROVIDER_NAMES
 from prompts import spec_driven as spec_prompts
@@ -39,8 +48,6 @@ from utilities.original_request import (
     current_target,
     original_request_for_project,
     remember_original_request,
-    restore_original_request,
-    snapshot_original_request,
 )
 
 # The log name of the module this code came from, so log lines stay as they were.
@@ -109,8 +116,8 @@ def _stash_smart_gen(
     from a confirmation built on top of this stash, so this is the single
     choke point where the project behind a future run is observable — the
     completion callback (``_handle_smart_generator_result``) arrives as a
-    context-free ``frontend_event`` and promotes this id once the run
-    succeeds.
+    context-free ``frontend_event``; the confirm that emits the run records
+    this id for it.
     """
     pending_dialogs.put(session, PENDING_SMART_GEN_INSTRUCTIONS, instructions)
     pending_dialogs.put(session, PENDING_SMART_GEN_PROVIDER, provider)
@@ -168,10 +175,6 @@ def _normalized_message(message: str) -> str:
     return _norm_prompt(re.sub(r"[,.!?]+", " ", message or ""))
 
 
-def _is_content_free_follow_up(message: str) -> bool:
-    return bool(_CONTENT_FREE_FOLLOW_UP_RE.fullmatch(_normalized_message(message)))
-
-
 def _original_for_smart_generation(session, user_message, *, replace=False):
     """The user's own request for the run, or None for a content-free
     follow-up with no earlier request to re-run (see :func:`_request_for_run`)."""
@@ -206,9 +209,13 @@ def _request_for_run(session, user_message, *, replace=False) -> tuple[str | Non
         message = spec_prompts.with_later_request(previous, message)
         if states_nothing_new:
             return message, True
-    if not pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS):
-        pending_dialogs.put(session, PENDING_SMART_GEN_PRIOR_ORIGINAL, snapshot_original_request(session))
+    replaced = {
+        "request": session.get(ORIGINAL_APP_REQUEST),
+        "project": session.get(ORIGINAL_APP_REQUEST_PROJECT_ID),
+    }
     remember_original_request(session, message, project_id)
+    # Only once remembered: a too-long request opens no card to clear the slot.
+    pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, replaced)
     return message, False
 
 
@@ -303,6 +310,38 @@ def _smart_gen_confirmation_decision(message: str) -> str | None:
     if normalized in _SMART_GEN_CANCEL_PHRASES:
         return "cancel"
     return None
+
+
+# At the three-choice mismatch card only its own "Generate anyway" confirms.
+# Normalized spellings of the mismatch quick-action label a user might TYPE
+# instead of clicking. Matched only while a mismatch rebuild is stashed.
+_MISMATCH_LABEL_ALIASES = {
+    "update model + generate",
+    "update model and generate",
+    "update the model + generate",
+    "update the model and generate",
+    "update model plus generate",
+    "update model generate",
+}
+
+
+_MISMATCH_CONFIRM_PHRASES = {"generate anyway", "generate anyway with my current model"}
+
+
+_MISMATCH_WHICH_ONE = (
+    "Which one should I do: **Update model + generate**, **Generate anyway** with your current model, or **Cancel**?"
+)
+
+
+def _pending_smart_gen_decision(session: Session, message: str) -> str | None:
+    """The answer to the open Spec-Driven card: ``confirm``, ``cancel``, None, or
+    ``ask`` for a bare yes at the mismatch card, which offers three choices."""
+    decision = _smart_gen_confirmation_decision(message)
+    if decision == "confirm" and pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
+        normalized = " ".join(re.sub(r"[,.!?]+", " ", (message or "").strip().lower()).split())
+        if normalized not in _MISMATCH_CONFIRM_PHRASES:
+            return "ask"
+    return decision
 
 
 def _plan_pause_exact_decision(message: str) -> str | None:
@@ -505,8 +544,10 @@ def _build_smart_gen_confirmation(
             return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
         original = ""
     if reason_prefix:
-        # A resume: the request that armed it decided the mode.
+        # A resume: the request that armed it decided the mode. The user went on
+        # with that request (the model was rebuilt for it), so a cancel keeps it.
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+        pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
     else:
         starting_over = _starting_over_on_linked_repo(session)
         mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
@@ -650,11 +691,6 @@ _HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.I
 _MAX_SHOWN_MODEL_CHARS = 80
 
 
-# A model value that is not shown: markup, a URL, or what looks like a key.
-_HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.IGNORECASE)
-_MAX_SHOWN_MODEL_CHARS = 80
-
-
 def _shown_model(model: str | None) -> str:
     """`` (`model`)`` for a model id, empty for anything else."""
     if not model or len(model) > _MAX_SHOWN_MODEL_CHARS or _HIDDEN_MODEL_RE.search(model):
@@ -790,29 +826,112 @@ def _build_mismatch_confirmation(
     }
 
 
-def _clear_pending_smart_gen(session: Session, *, run_fired: bool = False) -> None:
+def _clear_pending_smart_gen(session: Session) -> None:
     """Clear stashed smart-gen instructions and the mismatch-regen marker.
 
     Called after the user resolves a mismatch confirmation (via Generate
     Anyway, Cancel, or after a chained mismatch-regen run completes)
     so a stale stash doesn't leak into a future unrelated request.
-
-    Unless the run fired, the remembered original request reverts to its
-    pre-arm value, so a later bare "yes, continue" cannot rebuild the
-    abandoned request (e.g. an injected "push and deploy").
+    A run the user did not go ahead with goes through
+    :func:`_drop_pending_smart_gen`, which also puts back the request it replaced.
     """
-    prior = pending_dialogs.get(session, PENDING_SMART_GEN_PRIOR_ORIGINAL)
-    if isinstance(prior, dict) and not run_fired:
-        restore_original_request(session, prior)
-
     pending_dialogs.clear(
         session,
-        PENDING_SMART_GEN_PRIOR_ORIGINAL,
         PENDING_SMART_GEN_INSTRUCTIONS,
         PENDING_SMART_GEN_PROVIDER,
         PENDING_SMART_GEN_TIMESTAMP,
         PENDING_SMART_GEN_ORIGINAL_REQUEST,
         PENDING_SMART_GEN_MODE,
         PENDING_SMART_GEN_REMEMBER_NEWEST,
+        PENDING_SMART_GEN_REPLACED_REQUEST,
         MISMATCH_REGEN_PENDING,
+    )
+
+
+def _drop_pending_smart_gen(session: Session) -> None:
+    """Clear a run the user did not go ahead with (cancelled, declined, expired,
+    or armed in another project) and put back the request its card replaced."""
+    replaced = pending_dialogs.get(session, PENDING_SMART_GEN_REPLACED_REQUEST)
+    if isinstance(replaced, dict):
+        remember_original_request(session, replaced.get("request") or "", replaced.get("project"))
+    _clear_pending_smart_gen(session)
+
+
+def _abandons_prepared_run(session: Session, message: str | None) -> bool:
+    """True when the verdict calls the message a new request, other than an
+    off-topic interjection or the mismatch card's "Update model + generate"
+    (its rebuild prompt or typed label), which keep the prepared run."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    if (
+        getattr(verdict, "pending_flow_action", None) != "new_request"
+        or getattr(verdict, "intent", None) == "out_of_scope_intent"
+    ):
+        return False
+    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
+    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
+        return True
+    normalized = _norm_prompt(message)
+    return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
+
+
+def _answer_pending_smart_gen(session: Session, message: str | None) -> Any:
+    """Answer the open Spec-Driven card: a reply text, the run's trigger payload,
+    or None when the message is neither a yes nor a no to it."""
+    decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
+    if decision == "ask":
+        return _MISMATCH_WHICH_ONE
+
+    if decision is None:
+        # The classifier may cancel on the user's behalf ("rather not") but
+        # NEVER confirm: a run spends the user's API key, so confirmation comes
+        # from the exact-phrase list (or the button) only.
+        _uc = session.get(UNIFIED_CLASSIFICATION)
+        if (
+            getattr(_uc, "pending_flow_action", None) == "answer"
+            and getattr(_uc, "pending_flow_answer", None) == "cancel"
+        ):
+            decision = "cancel"
+
+    if decision == "cancel":
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "Cancelled. Your model is unchanged."
+
+    if decision != "confirm":
+        return None
+
+    # The only place a trigger_smart_generator payload is built: every other
+    # path stashes the run and asks first.
+    from codegen.smart_generation_handler import GenerationClassification
+
+    stashed_instructions = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) or ""
+    stashed_provider = pending_dialogs.get(session, PENDING_SMART_GEN_PROVIDER) or "anthropic"
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    stashed_original = pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) or ""
+    stashed_mode = pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
+    stashed_remember_newest = pending_dialogs.get(session, PENDING_SMART_GEN_REMEMBER_NEWEST) is not False
+    if _pending_smart_gen_project_changed(session):
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "The open project changed. Please prepare generation for this project again."
+    if not _smart_gen_stash_is_fresh(stashed_ts):
+        # A stash older than the TTL may belong to a dialog the user no longer means.
+        _drop_pending_smart_gen(session)
+        _clear_pending_state(session)
+        return "That generation request expired — please ask again and I'll prepare a fresh run."
+    _clear_pending_smart_gen(session)
+    if not stashed_instructions.strip():
+        return None
+    session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
+    return build_trigger_smart_generator_payload(
+        GenerationClassification(
+            route="smart",
+            refined_instructions=stashed_instructions,
+            provider=stashed_provider,
+            reason="user confirmed the run",
+        ),
+        original_request=stashed_original,
+        mode=stashed_mode,
+        previous_result_gone=_run_starts_from_the_model(session),
+        remember_newest=stashed_remember_newest,
     )
