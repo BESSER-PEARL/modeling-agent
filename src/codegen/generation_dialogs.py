@@ -870,7 +870,7 @@ def _abandons_prepared_run(session: Session, message: str | None) -> bool:
     rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
     if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
         return True
-    normalized = _norm_prompt(message)
+    normalized = _norm_prompt(message or "")
     return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
 
 

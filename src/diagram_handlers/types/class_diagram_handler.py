@@ -3057,7 +3057,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             and isinstance(m.get("changes"), dict)
             and isinstance(m["changes"].get("name"), str)
         }
-        constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
+        constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model or {}))
 
         kept: list[Any] = []
         notes: list[str] = []

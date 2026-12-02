@@ -160,7 +160,7 @@ class ComponentDiagramHandler(ArchitectureDiagramHandler):
     def _build_modification(
         self,
         user_request: str,
-        current_model: dict[str, Any] = None,
+        current_model: dict[str, Any] | None = None,
         *,
         prepared=None,
         **kwargs,

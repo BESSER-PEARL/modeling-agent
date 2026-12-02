@@ -230,7 +230,7 @@ def _with_read_notes(result: dict[str, Any], notes: list[str]) -> dict[str, Any]
 def convert_file_to_diagram_spec(
     file_content_b64: str,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     llm_vision_predict: Callable | None = None,
     target_diagram_type: str | None = None,
     user_message: str = "",
@@ -316,7 +316,7 @@ def convert_file_to_diagram_spec(
 def _convert_plantuml(
     content: str,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     requested_type: str | None,
     user_message: str,
 ) -> dict[str, Any]:
@@ -334,7 +334,7 @@ def _convert_plantuml(
 def _convert_knowledge_graph(
     content: str,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     requested_type: str | None,
     user_message: str,
 ) -> dict[str, Any]:
@@ -355,7 +355,7 @@ def _convert_knowledge_graph(
 def _convert_generic_text(
     content: str,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     requested_type: str | None,
     user_message: str,
 ) -> dict[str, Any]:
@@ -372,7 +372,7 @@ def _convert_generic_text(
 def _convert_xmi(
     content: str,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     requested_type: str | None,
     user_message: str,
 ) -> dict[str, Any]:
@@ -411,7 +411,7 @@ def _page_png(doc, index: int) -> bytes:
 def _convert_pdf(
     pdf_bytes: bytes,
     filename: str,
-    llm_predict: callable,
+    llm_predict: Callable,
     llm_vision_predict: Callable | None,
     requested_type: str | None,
     user_message: str,
@@ -631,7 +631,7 @@ def _run_llm_conversion(
     filename: str,
     source_label: str,
     expected_type: str | None,
-    llm_predict: callable,
+    llm_predict: Callable,
 ) -> dict[str, Any]:
     """Run LLM conversion for text-based files."""
     try:
