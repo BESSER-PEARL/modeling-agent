@@ -16,7 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
+    components_to_html,
     html_to_components,
+    restore_kept,
     lift_actions_from_text,
     lift_controls_from_labels,
     splice_widget,
@@ -168,11 +170,17 @@ def _page_band(wrapper: Dict[str, Any], kind: str) -> Optional[Tuple[List[Any], 
     """``(parent_list, band)`` for the page's first nav or footer band, else None.
 
     Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is
-    content. The menu inside a top-level hero <header> is the nav band."""
+    content. The menu inside a top-level hero <header> is the nav band, and
+    so is the nav beside <main> in a Basic CRUD app shell."""
     top = wrapper.get("components")
     if not isinstance(top, list):
         return None
-    band = next(((top, comp) for comp in top if _band_kind(comp) == kind), None)
+    shell = _page_shell(wrapper)
+    band = next(
+        ((parent, comp) for parent in [top] + ([shell["components"]] if shell else [])
+         for comp in parent if comp is not shell and _band_kind(comp) == kind),
+        None,
+    )
     if band or kind != "nav":
         return band
     for comp in top:
@@ -197,6 +205,9 @@ def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
             break
     return wrapper
 
+
+# Characters of section markup the modify prompt may carry (about 10k tokens).
+_SECTION_SOURCE_BUDGET = 40_000
 
 _CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 # One top-level block: a single-level @media block, or a plain rule.
@@ -414,36 +425,61 @@ def _iter_section_components(wrapper: Dict[str, Any]):
     top = wrapper.get("components")
     if not isinstance(top, list):
         return
-    for comp in list(top):
-        if not isinstance(comp, dict):
-            continue
-        if _is_main(comp):
-            inner = comp.get("components")
-            if isinstance(inner, list):
-                for child in list(inner):
-                    if isinstance(child, dict):
-                        yield inner, inner.index(child), child
-        else:
-            yield top, top.index(comp), comp
+    shell = _page_shell(wrapper)
+
+    def _each(items: List[Any]):
+        for comp in list(items):
+            if not isinstance(comp, dict):
+                continue
+            if _is_main(comp) or comp is shell:
+                inner = comp.get("components")
+                if isinstance(inner, list):
+                    yield from _each(inner)
+            else:
+                yield items, items.index(comp), comp
+
+    yield from _each(top)
+
+
+def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The app shell of a Basic CRUD page: the top-level element that holds
+    the page's ``<nav>`` next to its ``<main>``; else None."""
+    for comp in wrapper.get("components") or []:
+        kids = comp.get("components") if isinstance(comp, dict) and not _is_main(comp) else None
+        if (
+            isinstance(kids, list)
+            and any(_is_main(k) for k in kids)
+            and any(isinstance(k, dict) and k.get("tagName") == "nav" for k in kids)
+        ):
+            return comp
+    return None
+
+
+def _heading_text(node: Any) -> str:
+    """Text of the first h1-h3 that *node* is or holds, else ``""``. A heading
+    typed in the editor keeps its text in text nodes, not in ``content``."""
+    if not isinstance(node, dict):
+        return ""
+    if node.get("tagName") in ("h1", "h2", "h3"):
+        return _node_text(node)
+    for child in node.get("components") or []:
+        text = _heading_text(child)
+        if text:
+            return text
+    return ""
 
 
 def _section_label(comp: Dict[str, Any]) -> str:
-    """Human label for a section: its first heading text, else its type class."""
-    def _first_heading(node: Dict[str, Any]) -> Optional[str]:
-        for child in node.get("components", []) if isinstance(node.get("components"), list) else []:
-            if not isinstance(child, dict):
-                continue
-            if child.get("tagName") in ("h1", "h2", "h3") and _clean_text(child.get("content")):
-                return _clean_text(child.get("content"))
-            nested = _first_heading(child)
-            if nested:
-                return nested
-        return None
-
-    heading = _first_heading(comp)
-    if heading:
-        return heading
-    return _section_type(comp).replace("-", " ").strip() or "section"
+    """Human label for a section: its first heading, else its widget title,
+    its type class, or the start of its text."""
+    attrs = comp.get("attributes") if isinstance(comp.get("attributes"), dict) else {}
+    return (
+        _heading_text(comp)
+        or _clean_text(attrs.get("chart-title") or attrs.get("metric-title"))
+        or _section_type(comp).replace("-", " ").strip()
+        or _node_text(comp)[:40].strip()
+        or "section"
+    )
 
 
 def _section_type(comp: Dict[str, Any]) -> str:
@@ -452,17 +488,17 @@ def _section_type(comp: Dict[str, Any]) -> str:
 
 def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
     """Replace the first heading's text in a section. Returns True if changed."""
-    if not isinstance(comp.get("components"), list):
+    if not isinstance(comp, dict):
         return False
-    for child in comp["components"]:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in ("h1", "h2", "h3"):
-            child["content"] = new_title
-            return True
-        if _set_section_heading(child, new_title):
-            return True
-    return False
+    if comp.get("tagName") in ("h1", "h2", "h3"):
+        if comp.get("components"):
+            # Typed in the editor: the title is in text nodes.
+            comp.pop("content", None)
+            comp["components"] = [{"type": "textnode", "content": new_title}]
+        else:
+            comp["content"] = new_title
+        return True
+    return any(_set_section_heading(child, new_title) for child in comp.get("components") or [])
 
 
 def _match_section(comp: Dict[str, Any], query: str) -> bool:
@@ -2280,24 +2316,9 @@ _BIND_CHART_KINDS = {
 
 
 def _section_has_heading(node: Dict[str, Any]) -> bool:
-    """True if *node* contains an h1/h2/h3 with text (recursively).
-
-    Mirrors ``_section_label``'s heading probe so an injected heading is
-    findable by the modification edit-ops (_match_section / _set_section_heading).
-    """
-    if not isinstance(node, dict):
-        return False
-    comps = node.get("components")
-    if not isinstance(comps, list):
-        return False
-    for child in comps:
-        if not isinstance(child, dict):
-            continue
-        if child.get("tagName") in _HEADING_TAGS and _clean_text(child.get("content")):
-            return True
-        if _section_has_heading(child):
-            return True
-    return False
+    """True if *node* is or holds an h1/h2/h3 with text: the heading
+    ``_section_label`` reads and the edit-ops match on."""
+    return bool(_heading_text(node))
 
 
 def _ensure_section_class(node: Dict[str, Any], fallback: str = "ds-section") -> None:
@@ -2344,20 +2365,27 @@ def _normalize_html_section(
     nodes: List[Dict[str, Any]],
     title: str = "Section",
     class_hint: str = "ds-section",
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Collapse a converted-HTML node list into ONE stable section node.
 
     Guarantees exactly one top-level node with a class + a leading heading so
     downstream edit-ops (which treat one section == one node) keep matching.
     Returns ``None`` when there is nothing renderable (caller then falls back).
+    *kept* is set when edit_section rebuilds a section from its own source:
+    that markup is taken as written, with no heading or class added.
     """
     real = [n for n in nodes if isinstance(n, dict)]
     if not real:
         return None
+    if len(real) == 1 and real[0] in (kept or []):
+        return real[0]  # a lone widget restored from its keep marker (a copy) is the section
     if len(real) == 1 and _clean_text(real[0].get("tagName")):
         section = real[0]
     else:
         section = {"tagName": "section", "attributes": {"class": class_hint}, "components": real}
+    if kept is not None:
+        return section
     _ensure_section_class(section, class_hint)
     # Only inject a heading when we have a REAL title. Prepending a generic
     # "Section" (the old fallback) leaked ugly placeholder headings onto every
@@ -2524,10 +2552,11 @@ def _build_bound_section(
     section_spec: Dict[str, Any],
     bind: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]],
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Splice a typed widget into optional LLM chrome, or card-wrap it."""
     chrome = section_spec.get("html")
-    nodes = html_to_components(chrome) if _clean_text(chrome) else []
+    nodes = restore_kept(html_to_components(chrome), kept or []) if _clean_text(chrome) else []
     widget_node = _build_bind_widget(
         bind, {**section_spec, "_chromeHeading": _first_heading_text(nodes)}, class_metadata
     )
@@ -2553,7 +2582,7 @@ def _build_bound_section(
             nodes = list(nodes) + [
                 {"tagName": "div", "attributes": {"class": "ds-card"}, "components": [widget_node]}
             ]
-        section = _normalize_html_section(nodes, title=title)
+        section = _normalize_html_section(nodes, title=title, kept=kept)
         if section is not None:
             return section
 
@@ -2561,11 +2590,54 @@ def _build_bound_section(
     return _ds_card_section(title, widget_node, heading=not widget_title)
 
 
+def _kpi_rows(built: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """The section nodes of a page, with each run of two or more metric-card
+    sections laid side by side in one grid section: a section holds one
+    widget, so a KPI row arrives as one full-width section per figure."""
+    out: List[Dict[str, Any]] = []
+    run: List[Dict[str, Any]] = []
+
+    def flush() -> None:
+        if len(run) < 2:
+            out.extend(run)
+        else:
+            items = []
+            for node in run:
+                classes = [c for c in _classes_of(node) if c != "ds-section"]
+                attrs = {k: v for k, v in (node.get("attributes") or {}).items() if k != "class"}
+                if classes:
+                    attrs["class"] = " ".join(classes)
+                items.append({**node, "tagName": "div", "attributes": attrs})
+            out.append({
+                "tagName": "section", "attributes": {"class": "ds-section"},
+                "components": [{
+                    "tagName": "div",
+                    "attributes": {"class": "ds-grid-2" if len(run) == 2 else "ds-grid-3"},
+                    "components": items,
+                }],
+            })
+        run.clear()
+
+    for spec, node in built:
+        bind = spec.get("bind") if isinstance(spec, dict) else None
+        if isinstance(bind, dict) and _clean_text(bind.get("kind")).lower() == "metric_card":
+            run.append(node)
+            continue
+        flush()
+        out.append(node)
+    flush()
+    return out
+
+
 def _build_section_component(
     section_spec: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]] = None,
+    kept: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Turn one section spec into ONE GrapesJS section node.
+
+    *kept* holds the live widgets of the section an edit replaces: each goes
+    back at its ``<!--WIDGET:keep-N-->`` marker.
 
     Branches: ``bind`` -> typed widget in LLM chrome; ``html`` -> authored
     themed markup; else -> legacy typed builder. Each branch is guarded so any
@@ -2581,7 +2653,7 @@ def _build_section_component(
     # -- (1) DATA section: structured binding (+ optional LLM chrome) --------
     if isinstance(bind, dict) and _clean_text(bind.get("kind")):
         try:
-            return _build_bound_section(section_spec, bind, class_metadata)
+            return _build_bound_section(section_spec, bind, class_metadata, kept)
         except Exception:
             logger.warning(
                 "[GUINoCode] bind section failed; falling back to typed builder",
@@ -2601,9 +2673,9 @@ def _build_section_component(
     # -- (2) HTML section: LLM-authored themed markup -----------------------
     if _clean_text(html):
         try:
-            nodes, _ = splice_widget(html_to_components(html))  # no widget to place
+            nodes, _ = splice_widget(restore_kept(html_to_components(html), kept or []))
             section = _normalize_html_section(
-                nodes, title=_clean_text(section_spec.get("title"), fallback="Section")
+                nodes, title=_clean_text(section_spec.get("title"), fallback="Section"), kept=kept,
             )
             if section is not None:
                 return section
@@ -3055,6 +3127,7 @@ def _wire_page_actions(
 
     # 1. Give each bound table a stable id so method buttons can target it.
     first_table: Dict[str, tuple] = {}
+    new_tables: set = set()  # class ids whose table had no id: built in this pass
     page_slug = _slug(current["name"]) or "page"
     used_ids: set = set()
     for node, parent, _ in entries:
@@ -3069,6 +3142,8 @@ def _wire_page_actions(
         while table_id in used_ids:
             table_id, n = f"{base}-{n}", n + 1
         used_ids.add(table_id)
+        if class_id not in first_table and not attrs.get("id"):
+            new_tables.add(class_id)
         attrs["id"] = table_id
         first_table.setdefault(class_id, (table_id, node, parent))
     page_classes = [classes_by_id[cid] for cid in first_table]
@@ -3164,9 +3239,18 @@ def _wire_page_actions(
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
+    # The table records the methods it gave one, so a button the user removed
+    # stays removed and a method added to the class later gets one.
     for class_id, (table_id, node, parent) in first_table.items():
         cls = classes_by_id[class_id]
-        missing = [m for m in cls.get("methods", []) if (class_id, m["id"]) not in wired]
+        methods = cls.get("methods", [])
+        record = node["attributes"].get("data-method-buttons")
+        if record is None and class_id not in new_tables:
+            given = {m["id"] for m in methods}  # a table from before the record: left as it is
+        else:
+            given = set(str(record or "").split())
+        node["attributes"]["data-method-buttons"] = " ".join(m["id"] for m in methods)
+        missing = [m for m in methods if (class_id, m["id"]) not in wired and m["id"] not in given]
         row = _method_buttons_row({**cls, "methods": missing}, table_id=table_id) if missing else None
         if row:
             pos = next(i for i, item in enumerate(parent) if item is node)
@@ -3356,9 +3440,11 @@ def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
 
 def _list_pages(
     nav: Dict[str, Any], routes: Dict[str, Any], current_route: str, new_pages: List[Dict[str, str]],
+    model: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
-    nav of the page at *current_route*, when it lists pages and lacks it."""
+    nav of the page at *current_route*, when it lists pages and lacks it. With
+    *model*, the nav is in the model and the entry gets its own ids."""
     entries = _page_list_entries(nav, routes)
     if not entries:
         return
@@ -3374,6 +3460,8 @@ def _list_pages(
             continue
         clone = copy.deepcopy(item)
         _point_link(_single_link(clone), page)
+        if model is not None:
+            _fresh_ids(clone, model)
         pos += 1
         parent.insert(pos, clone)
 
@@ -3390,12 +3478,13 @@ def _add_new_pages_to_navs(
     new_pages = [p for p in page_index if p["id"] in new_ids]
     for wrapper, current in zip(wrappers, page_index):
         for nav in _navs(wrapper):
-            _list_pages(nav, routes, current["route"], new_pages)
+            _list_pages(nav, routes, current["route"], new_pages, model)
 
     for kind in ("nav", "footer"):
         sibling = next(
             (
-                (band[1], entry) for wrapper, entry in zip(wrappers, page_index)
+                (band[1], entry, _shell_holding(wrapper, band[1]))
+                for wrapper, entry in zip(wrappers, page_index)
                 if entry["id"] not in new_ids
                 for band in [_page_band(wrapper, kind)] if band
             ),
@@ -3403,7 +3492,7 @@ def _add_new_pages_to_navs(
         )
         if sibling is None:
             continue
-        band_src, sibling_page = sibling
+        band_src, sibling_page, src_shell = sibling
         for wrapper, entry in zip(wrappers, page_index):
             if (
                 entry["id"] not in new_ids or _page_band(wrapper, kind)
@@ -3412,7 +3501,7 @@ def _add_new_pages_to_navs(
                 continue
             band = _band_copy(band_src, routes, sibling_page["route"], entry["route"])
             _fresh_ids(band, model)
-            wrapper["components"].insert(0 if kind == "nav" else len(wrapper["components"]), band)
+            _place_band(model, wrapper, band, kind, src_shell)
 
 
 def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_route: str) -> Dict[str, Any]:
@@ -3421,8 +3510,46 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
     twin = copy.deepcopy(src)
     links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
     if src_route in links and dst_route in links:
-        _swap_look(links[src_route], links[dst_route])
+        a, b = links[src_route], links[dst_route]
+        _swap_look(a, b)
+        # A look kept in ``#id`` style rules moves with the id.
+        if a["attributes"].get("id") and b["attributes"].get("id"):
+            a["attributes"]["id"], b["attributes"]["id"] = b["attributes"]["id"], a["attributes"]["id"]
     return twin
+
+
+def _shell_holding(wrapper: Dict[str, Any], comp: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The app shell of the page when *comp* is one of its children, else None."""
+    shell = _page_shell(wrapper)
+    return shell if shell and any(kid is comp for kid in shell["components"]) else None
+
+
+def _place_band(
+    model: Dict[str, Any], wrapper: Dict[str, Any], band: Dict[str, Any], kind: str,
+    src_shell: Optional[Dict[str, Any]],
+) -> None:
+    """Put the new *band* on a page: a nav at the top, a footer at the bottom.
+    A nav taken from the app shell *src_shell* of its page brings a copy of
+    that shell, with the page's content in its ``<main>``."""
+    shell = _page_shell(wrapper)
+    if kind == "footer":
+        wrapper["components"].append(band)
+    elif shell:
+        shell["components"].insert(0, band)
+    elif src_shell:
+        def bare(node: Dict[str, Any]) -> Dict[str, Any]:
+            return {k: copy.deepcopy(v) for k, v in node.items() if k != "components"}
+
+        kids = [k for k in src_shell["components"] if isinstance(k, dict)]
+        main = bare(next(k for k in kids if _is_main(k)))
+        frame = {**bare(src_shell), "components": [main]}
+        _fresh_ids(frame, model)
+        main["components"] = wrapper["components"]
+        nav_first = next(k for k in kids if k.get("tagName") == "nav" or _is_main(k)).get("tagName") == "nav"
+        frame["components"] = [band, main] if nav_first else [main, band]
+        wrapper["components"] = [frame]
+    else:
+        wrapper["components"].insert(0, band)
 
 
 def _walk_nodes(node: Any):
@@ -3433,22 +3560,23 @@ def _walk_nodes(node: Any):
             yield from _walk_nodes(child)
 
 
-def _reid(node: Dict[str, Any], new_id) -> Dict[str, str]:
+def _reid(node: Dict[str, Any], new_id) -> List[Tuple[str, str]]:
     """Rename each ``attributes.id`` under *node* to ``new_id(old)``, with the
-    references to it inside *node*. Returns old -> new."""
+    references to it inside *node*. Returns ``(old, new)`` per component."""
     nodes = list(_walk_nodes(node))
-    renamed: Dict[str, str] = {}
+    pairs: List[Tuple[str, str]] = []
     for item in nodes:
         attrs = item.get("attributes")
         if isinstance(attrs, dict) and isinstance(attrs.get("id"), str) and attrs["id"]:
-            old = attrs["id"]
-            attrs["id"] = renamed[old] = new_id(old)
+            pairs.append((attrs["id"], new_id(attrs["id"])))
+            attrs["id"] = pairs[-1][1]
+    renamed = dict(reversed(pairs))  # a reference follows the first component of an id
     for item in nodes:
         attrs = item.get("attributes")
         for holder, key in ((attrs, "for"), (attrs, "data-instance-source"), (item, "instance-source")):
             if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] in renamed:
                 holder[key] = renamed[holder[key]]
-    return renamed
+    return pairs
 
 
 def _id_of_rule(rule: Any) -> Optional[str]:
@@ -3504,19 +3632,21 @@ def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
         used.add(f"{old}-{n}")
         return f"{old}-{n}"
 
-    renamed = _reid(node, new_id)
+    pairs = _reid(node, new_id)
     styles: List[Any] = []
     for rule in model.get("styles") or []:
         styles.append(rule)
-        if _id_of_rule(rule) in renamed:
-            styles.append(_rule_for_id(rule, renamed[_id_of_rule(rule)]))
+        styles += [
+            _rule_for_id(rule, new)
+            for old, new in pairs if old == _id_of_rule(rule)
+        ]
     model["styles"] = styles
 
 
 def _drop_id_rules(node: Dict[str, Any], model: Dict[str, Any]) -> None:
     """Remove the ``#id`` style rules of the ids in *node*, a component that
     left the model, unless a component still in the model carries that id."""
-    ids = set(_reid(copy.deepcopy(node), lambda old: old)) - _model_ids(model)
+    ids = {old for old, _new in _reid(copy.deepcopy(node), lambda old: old)} - _model_ids(model)
     model["styles"] = [rule for rule in model.get("styles") or [] if _id_of_rule(rule) not in ids]
 
 
@@ -3661,10 +3791,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 )
             )
 
-        page_components.extend(
-            _build_section_component(section, class_metadata)
+        page_components.extend(_kpi_rows([
+            (section, _build_section_component(section, class_metadata))
             for section in sections
-        )
+        ]))
         _wire_page_actions(
             page_components, page_entry, page_index, class_pages or {}, class_metadata
         )
@@ -3727,8 +3857,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if _band_kind(section_component) == "nav" and _page_band(wrapper, "nav") is None:
             components.insert(0, section_component)
             return model
-        mains = [c for c in components if _is_main(c)]
-        if mains and not _is_full_width(section_component):
+        shell = _page_shell(_ensure_page_wrapper(target_page))
+        mains = [c for c in (shell["components"] if shell else components) if _is_main(c)]
+        if mains and (shell or not _is_full_width(section_component)):
             mains[-1].setdefault("components", []).append(section_component)
             return model
         if not _is_full_width(section_component):
@@ -3978,7 +4109,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         raw_request = _clean_text(kwargs.get("raw_request")) or user_request
         user_prompt = gui_prompts.modification_request(
-            kwargs.get("conversation_context") or "", self._page_outline(model), raw_request,
+            kwargs.get("conversation_context") or "", self._page_outline(model),
+            self._section_sources(model, class_metadata), raw_request,
         )
         prompt = gui_prompts.modification_prompt(class_metadata, class_block)
         return model, page_names, user_prompt, prompt
@@ -4105,6 +4237,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # Heroes use a gradient background; override with a solid color.
             style.pop("background", None)
             style["background-color"] = color
+            # A background set in the element's own ``#id`` rule would still show.
+            comp_id = (comp.get("attributes") or {}).get("id")
+            for rule in model.get("styles") or []:
+                if comp_id and _id_of_rule(rule) == comp_id and isinstance(rule.get("style"), dict):
+                    rule["style"].pop("background", None)
+                    rule["style"].pop("background-image", None)
         return bool(matches)
 
     def _recolor_page(self, model: Dict[str, Any], page_names: List[str], color: str) -> None:
@@ -4150,6 +4288,39 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 pass
             lines.append(f"- {name}: " + (" | ".join(labels) if labels else "(empty)"))
         return "\n".join(lines) if lines else "- Home: (empty)"
+
+    def _section_sources(
+        self, model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """The markup of each section, for the modify prompt: what an
+        edit_section starts from. A nav or footer already shown on another
+        page is named, not repeated. Over the budget, the last pages are left out."""
+        blocks: List[str] = []
+        shown: Dict[str, str] = {}
+        used = 0
+        class_names = {c["id"]: c["name"] for c in class_metadata or []}
+        for page in model.get("pages", []):
+            if not isinstance(page, dict):
+                continue
+            name = _clean_text(page.get("name")) or "Page"
+            page_blocks: List[str] = []
+            try:
+                for _parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page)):
+                    where = f"{name} / {_band_kind(comp) or _section_label(comp)}"
+                    markup = components_to_html(comp, [], class_names)
+                    if _band_kind(comp):
+                        first = shown.setdefault(markup, where)
+                        if first != where:
+                            markup = f"(the same markup as {first})"
+                    page_blocks.append(f"## {where}\n{markup}")
+            except Exception:
+                continue
+            for block in page_blocks:
+                used += len(block)
+                if used > _SECTION_SOURCE_BUDGET:
+                    return "\n\n".join(blocks + ["(the source of the remaining sections is not shown)"])
+                blocks.append(block)
+        return "\n\n".join(blocks)
 
     def _apply_modification_spec(
         self,
@@ -4296,7 +4467,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                             and _has_read_only_table(comp)):
                         section_spec = {**section_spec, "bind": {**bind, "editable": False}}
                     idx = next(i for i, c in enumerate(parent) if c is comp)
-                    parent[idx] = _build_section_component(section_spec, class_metadata)
+                    kept: List[Dict[str, Any]] = []
+                    components_to_html(comp, kept)
+                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
                     return model, f"Updated the **{query}** section."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to edit. "
@@ -4393,10 +4566,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
                 _drop_id_rules(gone, model)
                 replaced.append(_clean_text(page.get("name")))
-            elif kind == "nav":
-                wrapper["components"].insert(0, twin)
-            elif kind == "footer":
-                wrapper["components"].append(twin)
+            elif kind:
+                _place_band(model, wrapper, twin, kind, _shell_holding(_ensure_page_wrapper(src_page), src))
             else:
                 top = wrapper["components"]
                 main_at = next((i for i, c in enumerate(top) if _is_main(c)), None)
