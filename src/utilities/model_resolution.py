@@ -9,7 +9,6 @@ workspace-context builder.
 from typing import Any, Dict, Optional
 
 from protocol.types import AssistantRequest, WorkspaceContext
-from utilities.model_context import is_diagram_nontrivial
 
 
 def resolve_target_model(
@@ -133,18 +132,15 @@ def resolve_class_diagram(request: AssistantRequest) -> Optional[Dict[str, Any]]
 
 
 def resolve_agent_diagram_refs(request: AssistantRequest) -> Dict[str, str]:
-    """Map each non-empty AgentDiagram id in the project snapshot to its tab title.
+    """Map each AgentDiagram id in the project snapshot to its tab title.
 
     A BPMN lane/task ``agentDiagramRef`` is a project diagram id in the editor
     (``DiagramTabs`` matches it against the tab's id), so these ids are the
-    only values the agent may emit for it. Empty diagrams (such as the default
-    one every project starts with) are left out: there is no agent to link to.
+    only values the agent may emit for it.
     """
     refs: Dict[str, str] = {}
     for diagram in request.context.get_all_diagrams_of_type("AgentDiagram"):
         diagram_id = diagram.get("id")
-        if not is_diagram_nontrivial(diagram.get("model"), "AgentDiagram"):
-            continue
         if isinstance(diagram_id, str) and diagram_id.strip():
             title = diagram.get("title")
             refs[diagram_id] = title if isinstance(title, str) else ""
