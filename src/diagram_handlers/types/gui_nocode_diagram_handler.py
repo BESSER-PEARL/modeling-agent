@@ -4359,13 +4359,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         replaced: List[str] = []
         for page, route in targets:
             wrapper = _ensure_page_wrapper(page)
-            seed = src
-            if not page.get("id"):
-                # A page of this batch is not listed yet: list it, so the
-                # active look has an entry to move to.
-                seed = copy.deepcopy(src)
-                for nav in _navs(seed):
-                    _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+            # A page the nav does not list (one of this batch, or one it left
+            # out) gets an entry, so the active look has one to move to.
+            seed = copy.deepcopy(src)
+            for nav in _navs(seed):
+                _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
             twin = _band_copy(seed, routes, src_route, route)
             old = _page_band(wrapper, kind) if kind else next(
                 ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)

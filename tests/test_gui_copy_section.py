@@ -457,3 +457,14 @@ def test_a_section_without_a_heading_is_not_doubled(handler, model):
         model, message = _apply(handler, model, pageName="Home", sectionTitle="ds table", targetPages=["About"])
     assert _labels(model, "About") == ["About us", "ds section ds table"]
     assert "unchanged" in message.lower()
+
+
+def test_nav_copied_to_a_page_it_does_not_list_highlights_that_page(handler, model):
+    """An existing 'Blog' page the menu does not list kept Home highlighted."""
+    model["pages"].append(_page("Blog", _main(_section("Posts"))))
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Blog"])
+    blog = _styles_by_href(_top(model, "Blog")[0])
+    assert blog == {"/home": IDLE, "/about": IDLE, "/contact": IDLE, "/blog": ACTIVE}
+    once = copy.deepcopy(model)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Blog"])
+    assert model == once
