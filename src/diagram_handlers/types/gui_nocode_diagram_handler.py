@@ -2327,8 +2327,7 @@ def _ensure_section_class(node: Dict[str, Any], fallback: str = "ds-section") ->
     if not isinstance(attrs, dict):
         attrs = {}
         node["attributes"] = attrs
-    # An element with an id is found and styled by it.
-    if not _clean_text(attrs.get("class")) and not _clean_text(attrs.get("id")):
+    if not _clean_text(attrs.get("class")):
         attrs["class"] = fallback
 
 

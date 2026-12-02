@@ -145,3 +145,11 @@ def test_a_marker_only_metric_section_keeps_its_section_wrapper():
     assert section.get("tagName") == "section"
     assert "ds-section" in section["attributes"]["class"]
 
+
+def test_a_generated_section_with_an_id_still_gets_the_section_class():
+    """Generation, no edit: a section the model gave an id but no class lost
+    the ds-section class (and its padding)."""
+    section = handler_module._build_section_component(
+        {"html": "<section id='pricing'><h2>Pricing</h2><p>x</p></section>"}, META,
+    )
+    assert section["attributes"] == {"id": "pricing", "class": "ds-section"}
