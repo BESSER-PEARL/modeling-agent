@@ -193,6 +193,29 @@ class TestGenerateModificationIntegration:
         assert "Applied 2 changes" not in message
         assert "isbn" not in message.split("\n\n")[0]
 
+    def test_a_refactoring_keeps_its_own_reply_when_another_op_is_dropped(self, handler):
+        """develop keeps the refactoring's reply; a rebuild called the enumeration a class."""
+        model = {
+            "elements": {
+                "c-book": {"id": "c-book", "name": "Book", "type": "Class", "owner": None},
+                "a-title": {"id": "a-title", "name": "title", "type": "ClassAttribute",
+                            "owner": "c-book"},
+            },
+            "relationships": {},
+        }
+        result = _modify(handler, [
+            {"action": "add_enum", "target": {"className": "Genre"},
+             "changes": {"className": "Genre", "attributes": [{"name": "Fiction"}, {"name": "Poetry"}]}},
+            {"action": "modify_attribute", "target": {"className": "Book", "attributeName": "isbn"},
+             "changes": {"isOptional": True}},
+        ], model)
+
+        assert _remaining_actions(result) == ["add_class"]
+        assert result["message"] == (
+            "Created enumeration **Genre** with values: `Fiction`, `Poetry`.\n\n"
+            "I couldn't find a **isbn** field to update."
+        )
+
 
 def _library_with_abstract_publication():
     return {

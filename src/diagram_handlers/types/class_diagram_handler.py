@@ -8,7 +8,6 @@ import re
 from typing import Dict, Any, FrozenSet, List, Optional, Sequence, Tuple
 
 from ..core.base_handler import (
-    SKIPPED_PARTS_NOTE,
     BaseDiagramHandler,
     ModelRefusal,
     ReplyNow,
@@ -2956,12 +2955,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec["modification"] = kept[0]
         elif kept:
             spec["modifications"] = kept
-        if kept:
-            # The message was built from the pre-drop list; describe only what remains.
-            previous = spec.get("message") or ""
-            marker = SKIPPED_PARTS_NOTE
-            skip_note = previous[previous.find(marker):] if marker in previous else ""
-            spec["message"] = self._default_modification_message(spec, elements=elements) + skip_note
         return notes
 
     # The editor's TYPE_ALIASES (typeNormalization.ts): the type it stores for a requested one.
