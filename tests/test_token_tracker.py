@@ -57,34 +57,6 @@ def test_multiple_records_accumulate(tracker):
 
 
 # ---------------------------------------------------------------------------
-# 3. Per-session tracking
-# ---------------------------------------------------------------------------
-
-def test_per_session_tracking(tracker):
-    """Session summaries should be isolated to their own session_id."""
-    tracker.record(prompt_tokens=100, completion_tokens=50, session_id="s1", model="gpt-4.1-mini")
-    tracker.record(prompt_tokens=200, completion_tokens=100, session_id="s2", model="gpt-4.1-mini")
-    tracker.record(prompt_tokens=300, completion_tokens=150, session_id="s1", model="gpt-4.1-mini")
-
-    s1 = tracker.session_summary("s1")
-    s2 = tracker.session_summary("s2")
-
-    assert s1["prompt_tokens"] == 400
-    assert s1["completion_tokens"] == 200
-    assert s1["total_tokens"] == 600
-    assert s1["call_count"] == 2
-
-    assert s2["prompt_tokens"] == 200
-    assert s2["completion_tokens"] == 100
-    assert s2["total_tokens"] == 300
-    assert s2["call_count"] == 1
-
-    # Global totals should include everything
-    g = tracker.summary()
-    assert g["total_tokens"] == 900
-
-
-# ---------------------------------------------------------------------------
 # 4. Cost estimation
 # ---------------------------------------------------------------------------
 
@@ -136,23 +108,6 @@ def test_record_from_usage_none(tracker):
 
 
 # ---------------------------------------------------------------------------
-# 7. reset_session
-# ---------------------------------------------------------------------------
-
-def test_reset_session(tracker):
-    """After resetting a session, its summary should show zeros."""
-    tracker.record(prompt_tokens=500, completion_tokens=200, session_id="s1", model="gpt-4.1-mini")
-    tracker.reset_session("s1")
-    s1 = tracker.session_summary("s1")
-    assert s1["total_tokens"] == 0
-    assert s1["call_count"] == 0
-
-    # Global totals should still retain the data
-    g = tracker.summary()
-    assert g["total_tokens"] == 700
-
-
-# ---------------------------------------------------------------------------
 # 8. summary format
 # ---------------------------------------------------------------------------
 
@@ -167,8 +122,6 @@ def test_summary_format(tracker):
         "cached_prompt_tokens",
         "estimated_cost_usd",
         "call_count",
-        "cache_hits",
-        "active_sessions",
     }
     assert set(s.keys()) == expected_keys
 

@@ -24,10 +24,6 @@ agent:
 
 nlp:
   language: en
-  region: US
-  timezone: Europe/Madrid
-  pre_processing: True
-  intent_threshold: 0.55
   openai:
     api_key: ${openai_api_key}
 
@@ -41,9 +37,6 @@ platforms:
       - "http://localhost:8080"
       - "http://localhost:5173"
       - "http://localhost:3000"
-    streamlit:
-      host: localhost
-      port: 5000
 """)
 
 _API_KEY_RE = re.compile(r"(api_key:).*")

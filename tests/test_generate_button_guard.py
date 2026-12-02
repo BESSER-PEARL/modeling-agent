@@ -105,3 +105,27 @@ def test_non_generation_intent_is_left_alone():
     modify = UnifiedClassification(intent="modify_model_intent", reason="answer")
     result = get_or_classify(_agent_built_session(), _request(), _Provider(modify))
     assert result.intent == "modify_model_intent"
+
+
+class _Recording(_Provider):
+    def parse(self, *, messages, schema, temperature, max_tokens):
+        self.user_block = messages[-1]["content"]
+        return self.decision
+
+
+def test_the_classifier_is_told_the_agent_built_the_model():
+    """Live on prod 2026-11-30 (modeling-agent PR #102): after an agent build,
+    "i ll trust you bro, can you generate the app`" got the generator menu.
+    The classifier now reads the session's record of that build, so the
+    request in the user's own words needs no wording rule."""
+    provider = _Recording(_MENU)
+    get_or_classify(_agent_built_session(), _request("can you generate the app"), provider)
+    assert "MODEL BUILT FROM" in provider.user_block
+    assert "library management system" in provider.user_block
+
+
+def test_a_model_the_user_drew_or_another_project_carries_no_build_line():
+    for session, project in ((FakeSession(), _PROJECT), (_agent_built_session(), "proj-other")):
+        provider = _Recording(_MENU)
+        get_or_classify(session, _request("can you generate the app", project_id=project), provider)
+        assert "MODEL BUILT FROM" not in provider.user_block

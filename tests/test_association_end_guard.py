@@ -552,3 +552,70 @@ class TestAddRelationshipEndGuard:
         _handler()._ensure_unique_ends_for_added_relationships(spec, model)
         assert "modifications" not in spec
         assert spec["modification"] == mod
+
+    def test_reply_names_the_ends_the_guard_renamed(self):
+        """Linking Doctor to Department 'as head' renamed the existing
+        works_in end to 'department_1' with nothing in the reply about it."""
+        from schemas import ClassModificationResponse
+
+        model = copy.deepcopy(_LINKED_MODEL)
+        model["relationships"]["rel-1"]["name"] = "works_in"
+        handler = _handler()
+        handler.predict_structured = lambda *a, **k: ClassModificationResponse.model_validate({
+            "modifications": [{
+                "action": "add_relationship",
+                "target": {"sourceClass": "Doctor", "targetClass": "Department"},
+                "changes": {"relationshipType": "Association", "name": "head",
+                            "sourceMultiplicity": "0..1", "targetMultiplicity": "1"},
+            }],
+        })
+        request = "link Doctor to Department as head"
+        reply = handler.generate_modification(request, model, raw_request=request)
+
+        repair = next(m for m in reply["modifications"] if m["action"] == "modify_relationship")
+        assert repair["changes"]["roleName"] == "department_1"
+        assert "'department'" in reply["message"]
+        assert "'department_1'" in reply["message"]
+
+    def test_reply_names_the_label_the_guard_gave_the_new_link(self):
+        """The guard named the new link 'doctor_1' while the reply only said
+        a relationship was added."""
+        spec = {
+            "action": "modify_model",
+            "modification": _add_mod("Doctor", "Department"),
+            "message": "Added relationship to Doctor → Department.",
+        }
+        _handler()._ensure_unique_ends_for_added_relationships(
+            spec, copy.deepcopy(_LINKED_MODEL),
+        )
+        assert spec["message"].startswith("Added relationship to Doctor → Department.")
+        assert "'doctor_1'" in spec["message"]
+        assert "'department_1'" in spec["message"]
+
+
+def test_a_reoriented_link_does_not_move_its_name_to_the_other_end():
+    """Customer -> Order named 'returns' (customer.returns : Order) was flipped
+    to Order -> Customer with the name kept, so the editor created
+    order.returns : Customer, and the reply still said Customer -> Order."""
+    model = {
+        "elements": {
+            "c": {"id": "c", "type": "Class", "name": "Customer"},
+            "o": {"id": "o", "type": "Class", "name": "Order"},
+        },
+        "relationships": {
+            "r": {"id": "r", "type": "ClassBidirectional", "name": "places",
+                  "source": {"element": "c", "role": "customer", "multiplicity": "1"},
+                  "target": {"element": "o", "role": "orders", "multiplicity": "*"}},
+        },
+    }
+    spec = {
+        "action": "modify_model",
+        "modification": _add_mod("Customer", "Order", name="returns"),
+        "message": "Added relationship to **Customer → Order**.",
+    }
+    _handler()._ensure_unique_ends_for_added_relationships(spec, model)
+
+    add = spec["modification"]
+    assert (add["target"]["sourceClass"], add["target"]["targetClass"]) == ("Order", "Customer")
+    assert add["changes"].get("name") != "returns"
+    assert "'returns'" in spec["message"]

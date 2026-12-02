@@ -29,9 +29,10 @@ Enable debug logging for more:
 Step 2: Check which classifier answered
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A ``fallback_intent`` verdict with a reason like "LLM provider unavailable" or
-"LLM returned no result" means the unified call failed and BAF's local
-``SimpleIntentClassifier`` decided instead — expect lower accuracy.
+A ``fallback_intent`` verdict whose reason starts with ``[classifier-error]``
+("LLM provider unavailable", "LLM returned no result") means the unified call
+failed. The message went to the state's fallback; in the create and modify
+states a fallback verdict is answered, never modelled.
 
 Step 3: Check the pending-flow gate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -50,48 +51,37 @@ classifier verdict) or **Priority 2** (``route_to_generation``)? Priority 2
 fires only for ``frontend_event`` payloads and pending generator / smart-gen
 flows — it runs no LLM call and no text heuristics.
 
-.. note::
+Step 5: Check the guards
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-   The old keyword pre-filters and cross-validation safety nets
-   (``_is_modeling_request()``, ``_is_diagram_creation_request()``, the
-   ``json_intent_matches`` keyword override) **no longer exist**. Routing
-   rules now live in ``prompts.classifier.SYSTEM_PROMPT``, which is the
-   single place to change routing behavior.
+In a create or modify state, ``guards.modeling_guard(message, intent_name)``
+may answer instead of modelling (injection text, a bare undo). These guards choose the reply;
+they never move the message to another intent.
 
-Step 5: Check the deterministic guards
+Step 6: Check the diagrams and the plan
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Two decisions override the LLM verdict and cannot be changed by prompting:
+The ``[classify]`` log line shows ``target=``, the verdict's
+``target_diagram_type``. The planner builds its steps from it, from
+``also_diagram_types`` and from ``then_generate``, and logs the result at
+debug level (``Plan: [...]``). If the verdict is right and the plan is wrong,
+the bug is in ``src/orchestrator/request_planner.py``; if the verdict is
+wrong, fix the prompt. With no target, ``default_diagram_type()`` picks
+``ClassDiagram`` for a create and the open diagram for a modify.
 
-.. code-block:: python
-
-   from routing.unified_classifier import _names_unsupported_stack
-   from routing.generation_signals import detect_generator_type
-
-   msg = "your test message here"
-   print(f"Generator keyword:  {detect_generator_type(msg)}")
-   print(f"Unsupported stack:  {_names_unsupported_stack(msg)}")
-
-``_names_unsupported_stack()`` forces the smart generation route; the
-GitHub-continue regexes in ``routing.generation_signals`` force an import.
-
-Step 6: Check Keyword Detection
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Does ``detect_generator_type()`` return the expected value? Remember:
-
-- Word-boundary matching applies to ``"sql"`` and ``"backend"``
-- Fuzzy regex patterns (``_FUZZY_PATTERNS``) are checked after exact keywords
-- Dict ordering in ``GENERATOR_KEYWORDS`` matters (longer keywords first)
-
-Step 7: Check Diagram Type Resolution
+Step 7: Reproduce it on the scoreboard
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Does ``determine_target_diagram_type()`` return the expected diagram type?
+Add the message as a row in ``tests/routing_eval/cases/`` with the workspace
+it was sent from, then run it alone:
 
-1. Check ``_collect_explicit_targets(msg)`` for keyword matches
-2. Check ``_rank_implicit_targets(msg)`` for discriminating pattern matches
-3. Check the context fallback (active diagram type from ``WorkspaceContext``)
+.. code-block:: bash
+
+   PYTHONPATH=src python tests/routing_eval/run.py --only <row-id> --repeats 5
+
+A row that fails only some repeats is classifier drift: tighten the rule in
+``SYSTEM_PROMPT``. A row that fails with ``--oracle`` is a bug in the code
+after the classifier.
 
 
 Debugging Request Routing
@@ -102,10 +92,12 @@ Request Not Reaching the Right Handler
 
 1. Check transition priority:
 
-   - **Priority 1**: LLM intent match (``json_intent_matches``)
-   - **Priority 2**: Keyword-based generation route (``route_to_generation``)
-   - **Priority 3**: Text-event intent match (backward compatibility)
-   - **Priority 4**: Fallback (``json_no_intent_matched``)
+   - **Priority 0**: ``_ensure_unified_classification`` (primes the
+     cached verdict, never transitions)
+   - **Priority 1**: the verdict's intent (``json_intent_matches``)
+   - **Priority 2**: ``route_to_generation`` (``frontend_event`` payloads and
+     pending generator flows only; no LLM call, no text heuristics)
+   - **Priority 3**: Fallback (``json_no_intent_matched``)
 
 2. Check whether a dialog is pending — an open dialog **suppresses** intent
    matching unless the classifier said ``new_request``:
@@ -126,12 +118,7 @@ Common Pitfalls
    ``"generate django"`` = code generation, but ``"generate a class diagram"`` =
    diagram creation. Always test both when changing generation-related code.
 
-2. **Substring matching**
-
-   ``"sql"`` matches inside ``"sqlalchemy"``. Use ``_BOUNDARY_KEYWORDS`` for
-   short keywords that might be substrings of other keywords.
-
-3. **A pending flow can suppress intent matching**
+2. **A pending flow can suppress intent matching**
 
    When the assistant is awaiting an answer, ``json_intent_matches()`` returns
    ``False`` for ALL intents *unless* the classifier labelled the message
@@ -139,28 +126,23 @@ Common Pitfalls
    state for ``_common_preamble`` to handle, while an unrelated instruction
    still routes normally.
 
-4. **Frontend context can be stale**
+3. **Frontend context can be stale**
 
    After injecting a diagram, the next message from the frontend may carry the
    pre-injection model snapshot. The agent resolves the model from
    ``projectSnapshot`` (``activeModel`` is ignored), but the snapshot itself
    can still lag an injection.
 
-5. **Dict ordering in GENERATOR_KEYWORDS matters**
+4. **Routing rules live in one place**
 
-   Keywords are checked in insertion order. ``"sqlalchemy"`` must come before
-   ``"sql"`` to avoid the shorter keyword matching first.
+   The classifier's verdict is final. A routing change belongs in
+   ``prompts.classifier.SYSTEM_PROMPT``, with rows in
+   ``tests/routing_eval/cases/`` and a scoreboard run. A deterministic rule
+   may read facts (workspace content, protocol fields, the open dialog), never
+   the user's wording, and it goes in ``src/routing/guards.py``.
 
-6. **Routing rules live in one place now**
+5. **No layer rescues a misclassification**
 
-   There is no keyword pre-filter layer to add a special case to. Routing
-   behavior changes belong in ``prompts.classifier.SYSTEM_PROMPT``, or — for
-   decisions the LLM is unreliable at — in an explicit deterministic guard:
-   inside the classifier (``_names_unsupported_stack()``) or, for every other
-   text rule, in ``src/routing/guards.py``.
-
-7. **Misclassification between non-generation intents**
-
-   There is no override layer rescuing, say, ``modify_model_intent`` from
-   being read as ``create_complete_system_intent``. Such misclassifications
-   rely entirely on the classifier rulebook, so fix them there.
+   Nothing after the classifier turns, say, a ``create_complete_system_intent``
+   back into ``modify_model_intent``, or picks a different diagram from the
+   wording. Fix the rule in the prompt.

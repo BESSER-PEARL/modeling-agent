@@ -148,34 +148,11 @@ def test_page_pass_is_a_no_op_on_a_wired_model():
 
 def test_renamed_page_keeps_its_incoming_links():
     before = _generate()
-    handler = _handler()
-    res = handler.generate_modification(
-        "rename Tasks to Task Board", copy.deepcopy(before),
-        raw_request="rename Tasks to Task Board", class_metadata=TASK_METADATA,
-    )
-    after = res["model"]
+    after = _modify(before, [{"operation": "rename_page", "pageName": "Tasks", "newPageName": "Task Board"}],
+                    "rename Tasks to Task Board")
     assert _page(after, "Task Board")["id"] == _page(before, "Tasks")["id"]
     link = _by_text(_nodes(after, "Overview"), "Open tasks")
     assert link["attributes"]["href"] == "/task-board"
-
-
-def test_single_element_is_wired():
-    from schemas.gui_diagram import SingleGUIElementSpec
-
-    handler = _handler()
-    handler.predict_structured = lambda *a, **k: SingleGUIElementSpec(
-        pageName="Tasks",
-        section={
-            "bind": {"kind": "table", "className": "Task", "title": "Open tasks"},
-            "html": "<section class='ds-section'><h2>Open tasks</h2><a href='#'>Home</a>"
-                    "<div class='ds-card'><!--WIDGET:table--></div></section>",
-        },
-    )
-    res = handler.generate_single_element("add a task table", class_metadata=TASK_METADATA)
-    nodes = _nodes(res["model"], "Tasks")
-    assert _by_text(nodes, "Home")["attributes"]["href"] == "/home"
-    for method_id in ("m-complete", "m-archive"):
-        assert len(_method_buttons(nodes, method_id)) == 1
 
 
 def test_modification_drops_a_stray_widget_marker():
@@ -396,15 +373,9 @@ def test_renaming_a_page_with_a_numbered_route_retargets_only_its_links():
     # moved the links of 'Q&A' ('/q-a') and left its own nav entry behind.
     model = _same_route_model()
     assert _nav_entries_of(model, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Q-A")]
-    by_spec = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
-                      "rename the second help page")
-    handler = _handler()
-    handler.predict_structured = None  # the request needs no LLM call
-    by_rule = handler.generate_modification(
-        "rename Q-A to Done", copy.deepcopy(model), raw_request="rename Q-A to Done", class_metadata=None,
-    )["model"]
-    for after in (by_spec, by_rule):
-        assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
+    after = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
+                    "rename the second help page")
+    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
 
 
 def test_removing_a_page_with_a_numbered_route_leaves_every_nav():
@@ -471,3 +442,26 @@ def test_nav_of_task_links_is_not_treated_as_a_page_list():
     guest = next(n for n in _nodes(after, "Overview") if n.get("tagName") == "nav"
                  and n["attributes"].get("class") == "guest-nav")
     assert [l["attributes"]["href"] for l in _links_in(guest)] == ["/tasks", "/projects"]
+
+
+def test_method_row_buttons_read_as_labels_not_method_names():
+    from diagram_handlers.types.gui_nocode_diagram_handler import _method_buttons_row
+
+    cls = {"id": "c-order", "name": "Order", "methods": [
+        {"id": "m-ship", "name": "markShipped", "isInstanceMethod": True, "params": []},
+        {"id": "m-check", "name": "validate", "isInstanceMethod": True, "params": []},
+    ]}
+    row = _method_buttons_row(cls, table_id="table-order")
+    labels = [(b["content"], b["button-label"], b["attributes"]["data-button-label"]) for b in row["components"]]
+    assert labels == [("Mark shipped",) * 3, ("Validate",) * 3]
+    # The method itself is still referenced by id.
+    assert [b["method"] for b in row["components"]] == ["m-ship", "m-check"]
+
+
+def test_authored_method_button_without_text_is_labelled_in_words():
+    from diagram_handlers.types.gui_nocode_diagram_handler import _make_method_button
+
+    node = {"tagName": "button"}
+    method = {"id": "m-ship", "name": "markShipped", "isInstanceMethod": True}
+    _make_method_button(node, {"id": "c-order"}, method, "table-order")
+    assert node["button-label"] == node["attributes"]["data-button-label"] == "Mark shipped"

@@ -1,6 +1,4 @@
-# BAF plus TensorFlow: its Simple intent classifier routes voice turns and is
-# the routing net when the LLM classifier is unavailable (agent_setup.py).
-besser-agentic-framework[tensorflow] == 4.5.3
+besser-agentic-framework == 4.5.3
 # What the agent uses from BAF's `llms` and `extras` sets, with the bounds BAF
 # 4.5.3 gives them. The rest of those sets (transformers, spaCy, OpenCV,
 # librosa, scikit-learn, Replicate, ...) is never imported.

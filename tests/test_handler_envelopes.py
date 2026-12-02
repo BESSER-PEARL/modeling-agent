@@ -4,9 +4,9 @@ The frozen outputs in ``fixtures/handler_envelopes.json`` were captured from
 the handlers before the generation skeleton moved into
 ``BaseDiagramHandler`` (template methods) and the wire actions into
 ``protocol.actions``. Each case drives a public entry point
-(``generate_complete_system`` / ``generate_single_element`` /
-``generate_modification``) through the success path, an LLM failure, a model
-refusal and a crash inside the handler, and compares ``json.dumps`` of the
+(``generate_complete_system`` / ``generate_modification``) through the
+success path, an LLM failure, a model refusal and a crash inside the
+handler, and compares ``json.dumps`` of the
 envelope: same keys, same key order, same values.
 
 Regenerate (only for a deliberate wire change):
@@ -47,11 +47,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
         ],
         "ocl": ["context Book inv positivePrice: self.price > 0"],
     },
-    "SingleClassSpec": {
-        "className": "Book",
-        "attributes": [{"name": "title", "type": "str"}, {"name": "pages", "type": "int"}],
-        "methods": [{"name": "borrow", "returnType": "bool"}],
-    },
     "SystemObjectSpec": {
         "systemName": "LibraryObjects",
         "objects": [
@@ -59,10 +54,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
             {"objectName": "author1", "className": "Author", "attributes": [{"name": "name", "value": "Herbert"}]},
         ],
         "links": [{"source": "author1", "target": "book1"}],
-    },
-    "SingleObjectSpec": {
-        "objectName": "book1: Book", "className": "Book",
-        "attributes": [{"name": "title", "value": "Dune"}],
     },
     "ObjectModificationResponse": {
         "modifications": [
@@ -82,7 +73,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
             {"source": "Shipped", "target": "Ghost", "trigger": "vanish"},
         ],
     },
-    "SingleStateSpec": {"stateName": "Paid", "stateType": "regular", "entryAction": "charge"},
     "StateMachineModificationResponse": {
         "modifications": [
             {"action": "add_state", "target": {"stateName": "Cancelled"}, "changes": {"name": "Cancelled"}},
@@ -100,7 +90,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
         ],
         "llms": [{"name": "gpt", "provider": "openai"}],
     },
-    "AgentSingleElementSpec": {"type": "state", "stateName": "farewell", "replies": [{"text": "Bye!"}]},
     "SystemBPMNSpec": {
         "systemName": "OrderProcess",
         "nodes": [
@@ -127,7 +116,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
             {"gate": "CNOT", "column": 1, "controlRow": 0, "targetRow": 1},
         ],
     },
-    "SingleQuantumGateSpec": {"operation": {"gate": "CNOT", "column": 0, "controlRow": 0, "targetRow": 1}},
     "QuantumModificationSpec": {"mode": "append", "operations": [{"gate": "X", "row": 1, "column": 2}]},
     "AuthoredSystemGUISpec": {
         "projectName": "Shop", "domain": "startup",
@@ -140,7 +128,6 @@ CANNED: Dict[str, Dict[str, Any]] = {
             {"name": "About", "sections": [{"html": "<section><p>About us</p></section>"}, {}]},
         ],
     },
-    "SingleGUIElementSpec": {"pageName": "Home", "section": {"type": "content", "title": "News", "body": "Latest"}},
     "SystemComponentSpec": {
         "systemName": "Shop",
         "subsystems": [{"id": "be", "name": "Backend", "stereotype": "subsystem"}],
@@ -292,8 +279,8 @@ class FakeProvider:
     def supports_structured_outputs(self) -> bool:
         return True
 
-    def structured_model(self, model=None) -> str:
-        return model or self.model_name
+    def model_for(self, model=None):
+        return "openai", model or self.model_name
 
     def parse(self, messages, schema, **kwargs):
         if self.mode == "llm_error":
@@ -324,34 +311,25 @@ _SPECS: List[tuple] = [
     # Through the class-diagram guards (CANNED_FOR_REQUEST).
     ("class.system_guards", "ClassDiagram", "generate_complete_system",
      "Create a shop with orders, the people who place them and the labels on them", {}, ("ok",)),
-    ("class.single", "ClassDiagram", "generate_single_element", "Create a Book class", {}, _ALL),
     ("object.system", "ObjectDiagram", "generate_complete_system", "Create two library objects", {}, _ALL),
     ("object.system_ref", "ObjectDiagram", "generate_complete_system", "Create two library objects",
      {"reference_diagram": _CLASS_MODEL}, ("ok",)),
-    ("object.single", "ObjectDiagram", "generate_single_element", "Create a book object",
-     {"reference_diagram": _CLASS_MODEL}, _ALL),
     ("object.modify", "ObjectDiagram", "generate_modification", "add another book", {}, _ALL),
     ("state.system", "StateMachineDiagram", "generate_complete_system", "Create an order state machine", {}, _ALL),
     ("state.system_long", "StateMachineDiagram", "generate_complete_system",
      "Create an order state machine." + _LONG, {}, ("ok",)),
-    ("state.single", "StateMachineDiagram", "generate_single_element", "Add a Paid state", {}, _ALL),
     ("state.modify", "StateMachineDiagram", "generate_modification", "add a Cancelled state",
      {"current_model": _STATE_MODEL}, _ALL),
     ("agent.system", "AgentDiagram", "generate_complete_system", "Create a pizza ordering bot", {}, _ALL),
     ("agent.system_multi", "AgentDiagram", "generate_complete_system", "Create a multi-agent system", {}, ("ok",)),
-    ("agent.single", "AgentDiagram", "generate_single_element", "Add a farewell state", {}, _ALL),
     ("bpmn.system", "BPMN", "generate_complete_system", "Model an order process", {}, _ALL),
     ("bpmn.system_agentic", "BPMN", "generate_complete_system", "Model an agentic order process with AI agent lanes",
      {}, ("ok", "llm_error", "crash")),
-    ("bpmn.single", "BPMN", "generate_single_element", "Add a Review task", {}, ("ok",)),
     ("user.system", "UserDiagram", "generate_complete_system", "A teenager learner profile", {}, _ALL),
     ("quantum.system", "QuantumCircuitDiagram", "generate_complete_system", "Create a Bell state", {}, _ALL),
-    ("quantum.single", "QuantumCircuitDiagram", "generate_single_element", "Add a CNOT", {}, _ALL),
     ("quantum.modify", "QuantumCircuitDiagram", "generate_modification", "add an X on qubit 1", {}, _ALL),
     ("gui.system", "GUINoCodeDiagram", "generate_complete_system", "Build a shop dashboard", {}, _ALL),
-    ("gui.single", "GUINoCodeDiagram", "generate_single_element", "Add a news section", {}, _ALL),
     ("component.system", "ComponentDiagram", "generate_complete_system", "A shop architecture", {}, _ALL),
-    ("component.single", "ComponentDiagram", "generate_single_element", "Add a Billing component", {}, ("ok",)),
     ("component.modify", "ComponentDiagram", "generate_modification", "add a cache, rename Ghost",
      {"current_model": _COMPONENT_MODEL}, _ALL),
     ("class.modify", "ClassDiagram", "generate_modification", "add isbn to Book, rename Author",
@@ -424,53 +402,36 @@ class _UnreachableProvider(FakeProvider):
 _H = "diagram_handlers.types."
 _PRE_LLM_CRASHES: List[tuple] = [
     ("class.system", "ClassDiagram", "generate_complete_system", "Create a library", {}, "_get_system_generation_prompt"),
-    ("class.single", "ClassDiagram", "generate_single_element", "Create a Book class", {}, "get_system_prompt"),
-    ("class.modify", "ClassDiagram", "generate_modification", "add isbn to Book",
-     {"current_model": _CLASS_MODEL}, "_build_impact_context"),
     ("class.modify_dup_check", "ClassDiagram", "generate_modification", "add isbn to Book",
      {"current_model": _CLASS_MODEL}, "_detect_duplicate_end_errors"),
     ("object.system", "ObjectDiagram", "generate_complete_system", "Create two library objects",
      {"reference_diagram": _CLASS_MODEL}, "_extract_reference_catalog"),
-    ("object.single", "ObjectDiagram", "generate_single_element", "Create a book object", {}, "get_system_prompt"),
     ("object.modify", "ObjectDiagram", "generate_modification", "add another book",
      {"reference_diagram": _CLASS_MODEL}, "_format_reference_classes"),
     ("state.system", "StateMachineDiagram", "generate_complete_system", "Create an order state machine", {},
      "_get_system_generation_prompt"),
-    ("state.single", "StateMachineDiagram", "generate_single_element", "Add a Paid state", {}, "get_system_prompt"),
     ("state.modify", "StateMachineDiagram", "generate_modification", "add a Cancelled state",
      {"current_model": _STATE_MODEL}, _H + "state_machine_handler:detailed_model_summary"),
-    ("agent.system", "AgentDiagram", "generate_complete_system", "Create a pizza ordering bot",
-     {"raw_request": 5}, None),
-    ("agent.single", "AgentDiagram", "generate_single_element", "Add a farewell state", {}, "get_system_prompt"),
     ("agent.modify", "AgentDiagram", "generate_modification", "add a farewell state after greeting",
-     {"current_model": _AGENT_MODEL}, "_looks_like_actionable_request"),
+     {"current_model": _AGENT_MODEL}, _H + "agent_diagram_handler:detailed_model_summary"),
     ("bpmn.system", "BPMN", "generate_complete_system", "Model an order process", {}, "get_system_prompt"),
     ("bpmn.system_agentic", "BPMN", "generate_complete_system", "Model an agentic order process with AI agent lanes",
      {}, _H + "bpmn_diagram_handler:format_agent_diagram_refs"),
-    ("bpmn.single", "BPMN", "generate_single_element", "Add a Review task", {}, "extract_name_from_request"),
     ("bpmn.modify", "BPMN", "generate_modification", "add a Pack task after Check Stock",
      {"current_model": _BPMN_MODEL}, "_is_agentic_bpmn_request"),
     ("user.system", "UserDiagram", "generate_complete_system", "A teenager learner profile", {},
      "_system_prompt_for_system"),
-    ("user.single", "UserDiagram", "generate_single_element", "A teenager learner profile", {},
-     "_system_prompt_for_system"),
     ("user.modify", "UserDiagram", "generate_modification", "make the age at least 18", {}, "_model_class_index"),
     ("quantum.system", "QuantumCircuitDiagram", "generate_complete_system", "Create a Bell state", {},
      "_select_algorithm_templates"),
-    ("quantum.single", "QuantumCircuitDiagram", "generate_single_element", "Add a CNOT", {}, "get_system_prompt"),
     ("quantum.modify", "QuantumCircuitDiagram", "generate_modification", "add an X on qubit 1", {},
      _H + "quantum_circuit_diagram_handler:_normalize_quantum_model"),
     ("gui.system", "GUINoCodeDiagram", "generate_complete_system", "Build a shop dashboard", {},
      _H + "gui_nocode_diagram_handler:pick_domain"),
-    ("gui.single", "GUINoCodeDiagram", "generate_single_element", "Add a news section", {}, "get_system_prompt"),
     ("gui.modify", "GUINoCodeDiagram", "generate_modification", "add a contact page", {},
      _H + "gui_nocode_diagram_handler:_normalize_gui_model"),
-    ("component.single", "ComponentDiagram", "generate_single_element", "Add a Billing component", {},
-     "extract_name_from_request"),
     ("component.modify", "ComponentDiagram", "generate_modification", "add a cache",
      {"current_model": _COMPONENT_MODEL}, "diagram_handlers.core.architecture_handler:detailed_model_summary"),
-    ("deployment.single", "DeploymentDiagram", "generate_single_element", "Add a web server", {},
-     "extract_name_from_request"),
     ("deployment.modify", "DeploymentDiagram", "generate_modification", "add a cache host",
      {"current_model": _DEPLOYMENT_MODEL}, "diagram_handlers.core.architecture_handler:detailed_model_summary"),
 ]
@@ -486,41 +447,13 @@ def _crash(*args, **kwargs):
 def test_pre_llm_crash_propagates(case_id, dtype, entry, request_text, kwargs, patch, monkeypatch):
     handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
     monkeypatch.setattr(BaseDiagramHandler, "llm_provider", property(lambda self: _UnreachableProvider()))
-    if patch and ":" in patch:
+    if ":" in patch:
         module, name = patch.split(":")
         monkeypatch.setattr(importlib.import_module(module), name, _crash)
-    elif patch:
+    else:
         monkeypatch.setattr(handler, patch, _crash)
-    with pytest.raises(_PreLLMCrash if patch else TypeError):
+    with pytest.raises(_PreLLMCrash):
         getattr(handler, entry)(request_text, **kwargs)
-
-
-# The starter-element handlers' fallback must not re-enter
-# generate_single_element (whose crash reply it is): a crash raised once,
-# not a RecursionError after hundreds of logged tracebacks.
-@pytest.mark.parametrize("dtype", ["BPMN", "ComponentDiagram", "DeploymentDiagram"])
-def test_single_element_crash_is_raised_once(dtype, monkeypatch):
-    handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
-    calls: List[str] = []
-
-    def crash(request, default):
-        calls.append(request)
-        raise _PreLLMCrash("no name")
-
-    monkeypatch.setattr(handler, "extract_name_from_request", crash)
-    with pytest.raises(_PreLLMCrash):
-        handler.generate_single_element("Add a Review step")
-    with pytest.raises(_PreLLMCrash):
-        handler.generate_fallback_element("Add a Review step")
-    assert calls == ["Add a Review step", "Add a Review step"]
-
-
-@pytest.mark.parametrize("dtype", ["BPMN", "ComponentDiagram", "DeploymentDiagram"])
-def test_fallback_element_is_the_starter_without_the_entry_point(dtype, monkeypatch):
-    handler = DiagramHandlerFactory(llm=None).get_handler(dtype)
-    expected = handler.generate_single_element("Add a Review step")
-    monkeypatch.setattr(handler, "generate_single_element", _crash)
-    assert handler.generate_fallback_element("Add a Review step") == expected
 
 
 # Handlers are singletons shared by every session: per-request results must

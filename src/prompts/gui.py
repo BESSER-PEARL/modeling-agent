@@ -25,6 +25,15 @@ TABLE_COLUMNS_RULE = (
 )
 
 
+# Whether a bound table offers add / edit / delete; shared by the design and
+# the modification prompt.
+TABLE_EDITABLE_RULE = (
+    "A bound table gets add/edit/delete controls only with \"editable\": true (a screen "
+    "for managing those records); \"editable\": false where it only shows records or "
+    "the user says that entity is not managed there."
+)
+
+
 def interactions_block(has_classes: bool) -> str:
     """How authored markup states link, navigation and method intent."""
     method_rule = (
@@ -39,6 +48,8 @@ def interactions_block(has_classes: bool) -> str:
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
         "the exact attribute name, with a <label>. Search, login and contact forms get "
         "no data-class.\n"
+        "- A bound table already sorts and filters in its header: no search box, filter "
+        "input or sort control for it (an input outside a create form does nothing).\n"
         if has_classes else ""
     )
     return (
@@ -172,6 +183,7 @@ Each section is EXACTLY ONE of these two shapes:
     "labelField": "chart: category attribute", "valueField": "chart/metric: numeric attribute",
     "aggregation": "chart/metric: count|sum|avg|min|max",
     "filter": {{"field": "metric: attribute", "operator": "==|!=|>|>=|<|<=", "value": "fixed value"}},
+    "editable": "table/dashboard: true|false",
     "columns": ["Column", "headers"],
     "rows": [{{"cells": ["cell A1", "cell A2"]}}, {{"cells": ["cell B1", "cell B2"]}}],
     "series": ["series names"],
@@ -183,6 +195,7 @@ Each section is EXACTLY ONE of these two shapes:
    - The "html" chrome is OPTIONAL — omit it and the widget is card-wrapped automatically — but authoring chrome around it gives a far nicer result.
    - Whatever widget you place, populate it or it renders empty: a table needs "columns" + "rows" ("cells" aligned 1:1 to "columns"); a chart needs "sampleData" (name + numeric value; pie adds a "color" hex). {TABLE_COLUMNS_RULE}
    - Give every widget a specific "title" (never 'Data Table' / 'Bar Chart'). With a class diagram, set a chart's "labelField" (category attribute) and its "aggregation": the chart groups records by labelField and shows per label the "count" of records (no valueField needed) or the "sum"/"avg"/"min"/"max" of "valueField" (numeric attribute) — e.g. count of books by genre, sum of amount by month; omit "aggregation" only to plot valueField of each record, labelled by a unique field. A metric_card shows the "count" of records (no valueField), or the "sum"/"avg"/"min"/"max" of its "valueField" — set its "aggregation" to match its title (e.g. 'Members' = count, 'Average fine' = avg of fine). A metric over only SOME records ('Active members', 'Open orders', 'Paid invoices') MUST carry a "filter": one attribute of its class compared with a fixed value — an enumeration literal, true/false, a number or an ISO date (status == active, paid == true, amount > 0); without it the card shows the figure for ALL records. When the condition cannot be written that way (it depends on today's date, on another class or on a calculation), leave that card out.
+   - {TABLE_EDITABLE_RULE}
    - Pick the widget that fits the content: a table suits tabular records (orders, bookings, transactions, inventory); a card grid (below) usually reads better for listings of people / products / profiles / features. Use your judgment.
 
 Utility classes, pre-styled for the {domain} theme (OPTIONAL helpers — reach for them for speed and widget chrome, not as your design ceiling):
@@ -317,29 +330,41 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
-def modification_prompt(outline: str, class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
-    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for.
-
-CURRENT APP (pages with their sections, in order):
-{outline}
+def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
+    editable_rule = f"\n   - {TABLE_EDITABLE_RULE}" if class_metadata else ""
+    return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one):
-- rename_page / add_page / remove_page
+- rename_page / add_page / remove_page — a new page gets the app's navigation bar and footer by itself
 - rename_section / recolor_section / recolor_page / reorder_section / remove_section
 - append_section — add a NEW section to a page (author it in "section")
-- edit_section — REWRITE an existing section's content in place: target it with "sectionTitle" (its heading as listed above) and author the full replacement in "section"
+- edit_section — change an existing section's content in place: target it with "sectionTitle" (its heading as listed above) and author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
+- copy_section — put an EXISTING section on other pages as it is: "pageName" is the page that has it, "sectionTitle" its heading as listed, "targetPages" the pages that get it (omit for every other page). The navigation bar / menu / header of a page is listed as "nav" and its footer as "footer": "add the menu to all pages" or "same header on every page" is ONE copy_section with "sectionTitle": "nav" from the page that has the menu
 
 For append_section / edit_section / add_page, author "section" in the app's design system:
   PREFERRED — rich themed HTML: {{"html": "<section class='ds-section'><h2 class='ds-heading'>Title</h2> ...concrete content... </section>"}}
    - Root element carries a stable class; use ONLY .ds-* classes + semantic tags (h1-h6, p, span, a, ul, li, button, svg, plain tables). No scripts/styles/external URLs. Real copy, never placeholders.
   DATA — a live bound widget: {{"bind": {{"kind": "table|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard", "className": "Entity from the class diagram", "columns": [...], "rows": [{{"cells": [...]}}], "sampleData": [{{"name": "...", "value": 42}}]}}, "html": "<section class='ds-section'><h3 class='ds-heading'>Title</h3><div class='ds-card'><!--WIDGET:kind--></div></section>"}}
-   - Populate the widget (columns+rows for tables, sampleData for charts) or it renders empty. {TABLE_COLUMNS_RULE}
+   - Populate the widget (columns+rows for tables, sampleData for charts) or it renders empty. {TABLE_COLUMNS_RULE}{editable_rule}
 Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer.
 
 {interactions_block(bool(class_metadata))}
 
 Rules:
-1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request.
-2. Use page names and section headings EXACTLY as listed above.
-3. edit_section replaces the WHOLE section: carry over what should stay, change what was asked.
-4. Keep an entity's field names identical to how they appear elsewhere in the app.{class_block}"""
+1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request, and never re-author with append_section a section, menu or footer that exists on another page: copy it.
+2. Use page names and section headings EXACTLY as listed in CURRENT APP.
+3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay.
+4. Keep an entity's field names identical to how they appear elsewhere in the app.
+5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.{class_block}"""
+
+
+def modification_request(history_block: str, outline: str, sources: str, request: str) -> str:
+    """The user message of a GUI edit: earlier turns, the app outline, the
+    markup of its sections, the request."""
+    return f"""{history_block}CURRENT APP (pages with their sections, in order):
+{outline}
+
+SECTION SOURCE (page / section, then its markup):
+{sources}
+
+User Request: {request}"""

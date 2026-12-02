@@ -8,12 +8,6 @@ Centralizes magic string keys to prevent typos and enable IDE navigation.
 # write it only through common.pending_dialogs.
 PENDING_DIALOGS = "_pending_dialogs"
 
-# Diagram tracking
-LAST_EXECUTED_DIAGRAM_TYPE = "_last_executed_diagram_type"
-
-# Intent tracking
-LAST_MATCHED_INTENT = "last_matched_intent"
-
 # Greeting state
 HAS_GREETED = "has_greeted"
 
@@ -33,13 +27,17 @@ LAST_SMART_GEN_AT = "_last_smart_gen_at"
 # routing.generation_signals.recent_smart_gen_for_project).
 LAST_SMART_GEN_PROJECT_ID = "_last_smart_gen_project_id"
 # Project id observed when a Spec-Driven Agent run was ARMED (stash created).
-# Promoted to LAST_SMART_GEN_PROJECT_ID when the run reports success. Arm time
+# Copied to RUNNING_SMART_GEN_PROJECT_ID when the run is emitted. Arm time
 # is the only place the project is knowable: the completion callback arrives as
 # a ``frontend_event``, which carries no workspace context at all (see
 # AssistantClient.sendFrontendEvent). Deliberately NOT a pending-dialog
 # slot, so _clear_pending_smart_gen (which runs just before the run fires)
 # doesn't wipe the attribution.
 SMART_GEN_ARMED_PROJECT_ID = "_smart_gen_armed_project_id"
+# The armed project of the run last emitted (trigger_smart_generator). This,
+# not the armed id, is promoted on success: a card shown in another project
+# while the run is going re-arms SMART_GEN_ARMED_PROJECT_ID.
+RUNNING_SMART_GEN_PROJECT_ID = "_running_smart_gen_project_id"
 # Human-readable one-paragraph summary of the last completed smart run
 # (outcome + file summary). Lets a follow-up QUESTION about the finished
 # run ("what we generated?") be ANSWERED instead of re-arming a brand-new
@@ -57,9 +55,6 @@ PARSED_REQUEST_EVENT_ID = "_parsed_request_event_id"
 # already emitted for, so one user message never produces two events even
 # when several replies flow out (see session_helpers._emit_prompt_telemetry).
 TELEMETRY_EMITTED_EVENT_ID = "_telemetry_emitted_event_id"
-
-# Session history
-SESSION_ACTION_HISTORY = "_session_action_history"
 
 # Unified classifier per-message cache (see ``unified_classifier.py``).
 # Stores a ``UnifiedClassification`` instance and the event id it was

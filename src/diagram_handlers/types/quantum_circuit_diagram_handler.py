@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..core.base_handler import BaseDiagramHandler
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import quantum_circuit as quantum_prompts
-from schemas import SingleQuantumGateSpec, SystemQuantumCircuitSpec, QuantumModificationSpec
+from schemas import SystemQuantumCircuitSpec, QuantumModificationSpec
 from utilities.model_context import detailed_model_summary
 from protocol.actions import Action, model_reply
 
@@ -348,7 +348,6 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
     """Handler for Quantum circuit diagram generation."""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that quantum circuit. Please try again or rephrase your request."
-    _SINGLE_FAILURE_MESSAGE = "I couldn't generate that quantum gate. Please try again or rephrase your request."
     _MODIFY_FAILURE_MESSAGE = "I couldn't process that circuit modification. Please try again or rephrase your request."
 
     def get_diagram_type(self) -> str:
@@ -385,13 +384,17 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
                 normalized_col = col[:qubit_count] + ([1] * max(0, qubit_count - len(col)))
                 cols.append(normalized_col)
 
-        next_free_column = len(cols)
+        # Appended operations always land after the existing columns: explicit
+        # columns keep their spacing, counted from the first one the model gave.
+        explicit = [c for c in (_operation_to_placements(op)[0] for op in operations) if c is not None and c >= 0]
+        offset = len(cols) - min(explicit) if append and explicit else 0
+        next_free_column = max([len(cols)] + [c + offset + 1 for c in explicit])
         gate_metadata: Dict[str, Any] = normalized.get("gateMetadata", {}) if append else {}
 
         measured_rows: set[int] = set()
         for op in operations:
             column, placements, metadata = _operation_to_placements(op)
-            target_column = next_free_column if column is None or column < 0 else column
+            target_column = next_free_column if column is None or column < 0 else column + offset
             _ensure_column(cols, target_column, qubit_count)
             column_values = cols[target_column]
             for row, symbol in placements:
@@ -413,41 +416,6 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         normalized["classicalBitCount"] = max(existing_cbits, len(measured_rows))
         normalized["gateMetadata"] = gate_metadata
         return normalized
-
-    def _prepare_single_element(self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs) -> str:
-        return self.get_system_prompt()
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        prompt = prepared
-
-        # Single element → SMALL generation tier (latency-sensitive).
-        parsed = self.predict_structured(
-            user_request, SingleQuantumGateSpec, system_prompt=prompt,
-            model=MODEL_GENERATION_SMALL,
-        )
-        spec = parsed.model_dump()
-
-        operation = spec.get("operation")
-        model = self._apply_operations(_default_quantum_model(), [operation], append=False)
-
-        gate_name = _normalize_gate_name(operation.get("gate", "H"))
-        row = operation.get("row", 0)
-        gate_desc = gate_name
-        if gate_name in {"CNOT", "CZ", "CY"}:
-            ctrl = operation.get("controlRow", 0)
-            tgt = operation.get("targetRow", 1)
-            gate_desc = f"{gate_name} (control=q{ctrl}, target=q{tgt})"
-        else:
-            gate_desc = f"{gate_name} on q{row}"
-
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            f"Added **{gate_desc}** to the circuit. Ask me to add more gates or build a complete algorithm!",
-        )
 
     _ALGORITHM_KEYWORDS = {
         "bell": ["bell state", "bell pair", "entangle two", "entangled pair"],
@@ -582,35 +550,4 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             self.get_diagram_type(),
             prepared[0],
             "I couldn't parse the requested modification, so the current circuit is unchanged. Try rephrasing, e.g. *'Add an X gate to qubit 1'*.",
-        )
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        model = self._apply_operations(
-            _default_quantum_model(qubit_count=2),
-            [{"column": 0, "row": 0, "gate": "H"}],
-            append=False,
-        )
-        return model_reply(
-            Action.INJECT_ELEMENT,
-            self.get_diagram_type(),
-            model,
-            "I created a basic Hadamard gate as a starting point. Describe your circuit (e.g. *'Create a Bell state circuit'* or *'Apply H to qubit 0 then CNOT on qubits 0,1'*) for a more complex result!",
-        )
-
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        model = self._apply_operations(
-            _default_quantum_model(qubit_count=2),
-            [
-                {"column": 0, "row": 0, "gate": "H"},
-                {"column": 1, "gate": "CNOT", "controlRow": 0, "targetRow": 1},
-                {"column": 2, "row": 0, "gate": "MEASURE"},
-                {"column": 2, "row": 1, "gate": "MEASURE"},
-            ],
-            append=False,
-        )
-        return model_reply(
-            Action.INJECT_COMPLETE_SYSTEM,
-            self.get_diagram_type(),
-            model,
-            "I created a basic Bell-state circuit as a starting point. Describe your quantum algorithm in more detail for a custom circuit!",
         )

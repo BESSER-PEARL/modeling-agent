@@ -209,7 +209,7 @@ circuit from scratch. Key algorithm patterns:
 Rules:
 1. Use mode=append to add new operations after the existing circuit.
 2. Use mode=replace to rebuild the circuit entirely.
-3. When appending, omit "column" to auto-place after existing gates.
+3. When appending, leave "column" null to auto-place after existing gates.
 4. When replacing, specify explicit column indexes starting from 0.
 5. For controlled gates use controlRow + targetRow; for single gates use row.
 6. For FUNCTION/ORACLE/UNITARY gates, set "label" and optionally "height".

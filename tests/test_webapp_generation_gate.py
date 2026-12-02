@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import execution.model_operations as modeling
 import execution.planning as planning
 from common import pending_dialogs
 from common.pending_dialogs import PENDING_GUI_CHOICE, PENDING_WEBAPP_GENERATE
@@ -37,10 +38,8 @@ class _FakeSession:
 def _run(plan):
     """Drive execute_planned_operations with a fixed plan (GUI op does not halt).
 
-    Returns (handle_generation_request_mock, emit_webapp_generate_prompt_mock,
-    session).
+    Returns (emit_webapp_generate_prompt_mock, session).
     """
-    gen = MagicMock(return_value={"action": "trigger_generator"})
     prompt = MagicMock()
     session = _FakeSession()
     with patch.object(planning, "plan_assistant_operations", return_value=plan), \
@@ -48,13 +47,12 @@ def _run(plan):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", gen), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent"
+            session, MagicMock(), "complete_system"
         )
-    return gen, prompt, session
+    return prompt, session
 
 
 def test_webapp_plan_strips_generation_and_shows_prompt():
@@ -63,10 +61,8 @@ def test_webapp_plan_strips_generation_and_shows_prompt():
          "mode": "complete_system", "request": "create a GUI"},
         {"type": "generation", "generatorType": "web_app", "config": {}},
     ]
-    gen, prompt, session = _run(plan)
-    # web_app generation was stripped — it must NEVER auto-run
-    assert not gen.called
-    # and the user is shown the "generate the web app?" prompt
+    prompt, session = _run(plan)
+    # web_app generation was stripped: the user is asked "generate the web app?"
     assert prompt.called
     # the web-app pause keeps its own mechanism — no generic stash armed
     from common.pending_dialogs import PENDING_GENERATOR_TYPE
@@ -87,25 +83,11 @@ def test_explicit_non_gui_mixed_plan_pauses_generation():
          "mode": "complete_system", "request": "create classes"},
         {"type": "generation", "generatorType": "django", "config": {}},
     ]
-    gen, prompt, session = _run(plan)
-    assert not gen.called      # django generation must NOT auto-run
-    assert not prompt.called   # and the web-app prompt stays web-app-only
+    prompt, session = _run(plan)
+    assert not prompt.called   # the web-app prompt stays web-app-only
     assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"
     stash = pending_dialogs.get(session, PENDING_GENERATOR_CONFIG)
     assert isinstance(stash, dict) and stash.get(PLAN_GENERATION_CONFIRM_FLAG) is True
-
-
-def test_direct_generation_only_plan_still_runs():
-    # A DIRECT generation request (no modeling step in the plan) keeps its
-    # current behavior: the generator runs immediately, nothing is stashed.
-    from common.pending_dialogs import PENDING_GENERATOR_TYPE
-    plan = [
-        {"type": "generation", "generatorType": "django", "config": {}},
-    ]
-    gen, prompt, session = _run(plan)
-    assert gen.called
-    assert not prompt.called
-    assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
 
 # ---------------------------------------------------------------------------
@@ -204,11 +186,10 @@ def _run_plan(plan, execute, session=None):
          patch.object(planning, "reply_payload"), \
          patch.object(planning, "reply_message"), \
          patch.object(planning, "emit_webapp_generate_prompt", prompt), \
-         patch.object(planning, "handle_generation_request", MagicMock()), \
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system", "create_complete_system_intent"
+            session, MagicMock(), "complete_system"
         )
     return prompt, session
 
@@ -258,6 +239,7 @@ def _answer_gui_choice(session, answer, execute, verdict=None):
     payloads, messages = [], []
     with patch.object(confirmation, "parse_assistant_request", return_value=req), \
          patch.object(confirmation, "reply_payload", side_effect=lambda _s, p: payloads.append(p)), \
+         patch.object(modeling, "reply_payload", side_effect=lambda _s, p: payloads.append(p)), \
          patch.object(confirmation, "reply_message", side_effect=lambda _s, m: messages.append(m)), \
          patch.object(confirmation, "replace", lambda obj, **kw: obj), \
          patch.object(confirmation, "execute_model_operation", execute), \
@@ -372,14 +354,13 @@ def test_a_choice_button_is_an_answer_whatever_the_classifier_says(label):
     assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
 
 
-@pytest.mark.parametrize("verdict", [None, _new_request_verdict()])
 @pytest.mark.parametrize("answer", ["try again", "Retry", "again", "Try again."])
-def test_retry_words_after_a_failed_ai_design_run_it_again(answer, verdict):
+def test_retry_words_after_a_failed_ai_design_run_it_again_without_a_verdict(answer):
     session = _open_webapp_gui_choice()
     _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, emit, payloads, _ = _answer_gui_choice(session, answer, execute, verdict=verdict)
+    handled, emit, payloads, _ = _answer_gui_choice(session, answer, execute)
     assert handled
     assert execute.called and execute.call_args.kwargs.get("_skip_gui_choice") is True
     assert all(p.get("action") != "auto_generate_gui" for p in payloads)
@@ -400,7 +381,6 @@ def _choice_made(handled, execute, payloads, messages):
     return "other"
 
 
-@pytest.mark.parametrize("verdict", [_new_request_verdict(), None])
 @pytest.mark.parametrize("after_failed_ai_design", [False, True])
 @pytest.mark.parametrize("message, expected", [
     ("Experimental AI design please", "llm"),
@@ -417,28 +397,81 @@ def _choice_made(handled, execute, payloads, messages):
     ("cancel", "cancel"),
     ("never mind", "cancel"),
 ])
-def test_a_short_answer_is_an_answer_whatever_the_classifier_says(
-    message, expected, after_failed_ai_design, verdict,
-):
+def test_a_short_answer_is_an_answer_without_a_verdict(message, expected, after_failed_ai_design):
     session = _open_webapp_gui_choice()
     if after_failed_ai_design:
         _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute)
     assert _choice_made(handled, execute, payloads, messages) == expected
     assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
 
 
-@pytest.mark.parametrize("verdict", [_new_request_verdict(), None])
 @pytest.mark.parametrize("message", ["try again please", "retry the AI design"])
-def test_a_short_retry_after_a_failed_ai_design_runs_it_again(message, verdict):
+def test_a_short_retry_after_a_failed_ai_design_runs_it_again_without_a_verdict(message):
     session = _open_webapp_gui_choice()
     _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
 
     execute = MagicMock(return_value="GUINoCodeDiagram")
-    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute)
     assert _choice_made(handled, execute, payloads, messages) == "llm"
+
+
+def test_the_classifier_is_told_that_try_again_means_the_ai_design_after_a_failure():
+    """With a verdict the retry keywords no longer decide, so the question the
+    classifier is shown must say what 'try again' means after a failed AI design."""
+    from routing.unified_classifier import _pending_flow_context
+
+    session = _open_webapp_gui_choice()
+    assert "try again" not in _pending_flow_context(session)["question"]
+    _answer_gui_choice(session, "Experimental AI design", MagicMock(return_value=None))
+    assert "'try again' = 'llm'" in _pending_flow_context(session)["question"]
+
+
+def _answer_verdict(answer, intent="create_complete_system_intent"):
+    return SimpleNamespace(pending_flow_action="answer", pending_flow_answer=answer, intent=intent)
+
+
+@pytest.mark.parametrize("message, verdict", [
+    ("default currency euro", _new_request_verdict()),
+    ("2 more pages please", _new_request_verdict()),
+    ("crud", _new_request_verdict()),
+])
+def test_a_new_request_verdict_leaves_the_question_whatever_the_keywords(message, verdict):
+    """'default currency euro' (a new edit by the verdict) built Basic CRUD pages
+    and dropped the edit; '2 more pages please' ran the AI screen build."""
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, _emit, payloads, messages = _answer_gui_choice(session, message, execute, verdict=verdict)
+    assert _choice_made(handled, execute, payloads, messages) is None
+    assert pending_dialogs.get(session, PENDING_GUI_CHOICE) is None
+
+
+@pytest.mark.parametrize("verdict", [
+    _answer_verdict("other_answer"),
+    _answer_verdict("replace"),
+    SimpleNamespace(pending_flow_action=None, pending_flow_answer=None, intent="modeling_help_intent"),
+])
+def test_an_unusable_verdict_asks_the_screen_question_again(verdict):
+    """'what is ai design' (verdict other_answer) ran the AI screen build."""
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, emit, payloads, messages = _answer_gui_choice(session, "what is ai design", execute, verdict=verdict)
+    assert handled
+    assert not execute.called and not emit.called and messages == []
+    assert _choice_labels(payloads) == [["Basic CRUD pages", "Experimental AI design"]]
+    assert pending_dialogs.get(session, PENDING_GUI_CHOICE)
+    assert pending_dialogs.get(session, PENDING_WEBAPP_GENERATE)
+
+
+@pytest.mark.parametrize("answer, expected", [("auto", "auto"), ("llm", "llm"), ("cancel", "cancel")])
+def test_the_verdict_answer_decides_the_screen_question(answer, expected):
+    session = _open_webapp_gui_choice()
+    execute = MagicMock(return_value="GUINoCodeDiagram")
+    handled, _emit, payloads, messages = _answer_gui_choice(
+        session, "whatever the user typed", execute, verdict=_answer_verdict(answer))
+    assert _choice_made(handled, execute, payloads, messages) == expected
 
 
 def test_retry_words_mean_nothing_before_a_failed_ai_design():

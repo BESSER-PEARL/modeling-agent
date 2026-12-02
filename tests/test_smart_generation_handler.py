@@ -96,7 +96,7 @@ class TestClassificationFallback:
         return a safe classification (menu fallback), never crash."""
         import codegen.generation_handler as gen_mod
         from codegen.generation_handler import _get_classification_from_cache_or_classify
-        monkeypatch.setattr(gen_mod, "_get_llm_provider", None, raising=False)
+        monkeypatch.setattr(gen_mod, "_get_llm_provider", lambda: None)
         session = FakeSession()
         result = _get_classification_from_cache_or_classify(
             session, _make_request("generate django"))
@@ -131,6 +131,22 @@ class TestBuildPayload:
         assert payload["provider"] == "anthropic"
         assert payload["instructions"].startswith("Build a FastAPI")
         assert "message" in payload
+
+    @pytest.mark.parametrize("mode, previous_result_gone", [
+        (None, False),        # first run, or a follow-up the editor runs as an edit
+        (None, True),         # the previous result is gone: rebuilt from the model
+        ("generate", False),  # the user discards the app a linked repo holds
+    ])
+    def test_run_banner_never_claims_a_run_mode(self, mode, previous_result_gone):
+        """Without ``mode`` the editor picks edit or rebuild after this payload
+        is built, so the banner must be true of either."""
+        cls = GenerationClassification(
+            route="smart", refined_instructions="Fix the save button.", reason="…",
+        )
+        payload = build_trigger_smart_generator_payload(
+            cls, mode=mode, previous_result_gone=previous_result_gone,
+        )
+        assert payload["message"] == "Starting the Spec-Driven Agent…"
 
     @pytest.mark.parametrize("provider", ["anthropic", "openai"])
     def test_payload_leaves_the_model_to_the_backend(self, provider):
@@ -256,7 +272,7 @@ class TestHandleGenerationRequest:
         request = _make_request("generate a class diagram for a library")
         result = handle_generation_request(session, request)
         assert result is None
-        assert called.get("matched_intent") == "create_complete_system_intent"
+        assert called.get("default_mode") == "complete_system"
 
     def test_other_route_returns_helpful_message(self, monkeypatch):
         self._patch_provider(monkeypatch, GenerationClassification(

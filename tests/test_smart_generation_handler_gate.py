@@ -21,8 +21,11 @@ from common import pending_dialogs
 
 
 def _ensure_baf_stub():
-    if "baf.core.session" in sys.modules:
+    try:
+        import baf.core.session  # noqa: F401  # the real BAF wins; the stub stands in without it
         return
+    except ImportError:
+        pass
     baf = sys.modules.get("baf") or types.ModuleType("baf")
     baf_core = types.ModuleType("baf.core")
     baf_session = types.ModuleType("baf.core.session")
@@ -303,3 +306,207 @@ def test_stash_freshness_helper():
     assert gen_mod._smart_gen_stash_is_fresh(None) is False
     assert gen_mod._smart_gen_stash_is_fresh("yesterday") is False
     assert gen_mod._smart_gen_stash_is_fresh(True) is False
+
+
+# ---------------------------------------------------------------------
+# A prepared run the user walked away from
+# ---------------------------------------------------------------------
+
+
+def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
+    """A new message with its verdict, then the preamble's resume_pending."""
+    from app.confirmation import resume_pending
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    from tests.conftest import _FakeEvent, make_v2_payload
+
+    session.event = _FakeEvent(make_v2_payload(message))
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent=intent, pending_flow_action=flow_action, pending_flow_answer=flow_answer, reason="t",
+    ))
+    return resume_pending(session)
+
+
+def _armed_session(rebuild_prompt=None):
+    gen_mod = _gen_handler()
+    from common.pending_dialogs import MISMATCH_REGEN_PENDING
+
+    session = FakeSession()
+    gen_mod._stash_smart_gen(session, "Build a Rails API for the Library.", "anthropic",
+                             original_request="build me a rails app")
+    if rebuild_prompt:
+        pending_dialogs.put(session, MISMATCH_REGEN_PENDING, rebuild_prompt)
+    return session
+
+
+def _fired(session):
+    return any('"trigger_smart_generator"' in reply for reply in session.replies)
+
+
+def test_a_new_request_abandons_the_prepared_run():
+    """The user ignored the Continue card, edited the model, and a later bare
+    'ok' started a Spec-Driven run on their key with the old instructions."""
+    session = _armed_session()
+
+    assert _turn(session, "add a Payment class with amount", "modify_model_intent",
+                 flow_action="new_request") is False
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+    _turn(session, "ok", "generation_intent", flow_action="answer", flow_answer="confirm")
+    assert not _fired(session)
+
+
+@pytest.mark.parametrize("message", ["create a class diagram for a recipe app", "Update model + generate"])
+def test_the_mismatch_rebuild_keeps_the_prepared_run(message):
+    """'Update model + generate' rebuilds the model first; the run it prepared
+    must survive that create so it is offered right after."""
+    session = _armed_session(rebuild_prompt="create a class diagram for a recipe app")
+
+    assert _turn(session, message, "create_complete_system_intent", flow_action="new_request") is False
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_an_off_topic_interjection_keeps_the_prepared_run():
+    session = _armed_session()
+
+    _turn(session, "draw me a cat", "out_of_scope_intent", flow_action="new_request")
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_an_expired_run_stops_being_the_open_question(monkeypatch):
+    """Past its 30 minutes the run can no longer start, but the classifier was
+    still shown 'run the Spec-Driven generator?' on every later message."""
+    gen_mod = _gen_handler()
+    from common.pending_dialogs import PENDING_SMART_GEN_TIMESTAMP
+
+    session = _armed_session()
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    monkeypatch.setattr(gen_mod.time, "time", lambda: stashed_ts + gen_mod._SMART_GEN_STASH_TTL_SECONDS + 1)
+
+    assert _turn(session, "what does the Book class hold?", "describe_model_intent",
+                 flow_action="answer", flow_answer="other_answer") is False
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+# ---------------------------------------------------------------------
+# A cancelled request is not remembered
+# ---------------------------------------------------------------------
+
+_HOTEL = "A hotel booking app where guests reserve rooms."
+
+
+def _project_session(monkeypatch):
+    gen_mod = _gen_handler()
+    from utilities.original_request import remember_original_request
+
+    _patch_provider(monkeypatch, _smart_classification())
+    monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+    session = FakeSession()
+    remember_original_request(session, _HOTEL, "proj-1")
+    return gen_mod, session
+
+
+def test_a_cancelled_follow_up_is_not_remembered(monkeypatch):
+    """'also add a spa module' was remembered when the card was shown, so after
+    'cancel' the next run still built the spa as a stated requirement."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod.handle_generation_request(session, _make_request("also add a spa booking module with therapists"))
+    gen_mod.handle_generation_request(session, _make_request("cancel"))
+
+    assert original_request_for_project(session, "proj-1") == _HOTEL
+
+
+def test_a_cancelled_mismatch_card_keeps_the_original_request(monkeypatch):
+    """Cancelling the domain-mismatch card left the rejected request as the
+    project's original one, and the hotel spec was gone."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    gen_mod.handle_generation_request(session, _make_request("cancel the generation"))
+
+    assert original_request_for_project(session, "proj-1") == _HOTEL
+
+
+def test_the_mismatch_rebuild_keeps_the_new_request(monkeypatch):
+    """After 'Update model + generate' rebuilt the model, the new domain is the
+    project's request even if the run itself is then cancelled."""
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    gen_mod._build_smart_gen_confirmation(
+        session, "Build a pet grooming app.", "anthropic", reason_prefix="Model rebuilt and ready.",
+    )
+    gen_mod.handle_generation_request(session, _make_request("cancel"))
+
+    assert original_request_for_project(session, "proj-1") == "build me a pet grooming salon app in rails"
+
+
+def test_a_confirmed_follow_up_is_remembered(monkeypatch):
+    from utilities.original_request import original_request_for_project
+
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod.handle_generation_request(session, _make_request("also add a spa booking module with therapists"))
+    result = gen_mod.handle_generation_request(session, _make_request("continue with the generation"))
+
+    assert result["action"] == "trigger_smart_generator"
+    assert "spa booking module" in original_request_for_project(session, "proj-1")
+
+
+# ---------------------------------------------------------------------
+# The three-choice mismatch card takes only its own answers
+# ---------------------------------------------------------------------
+
+def _mismatch_card(monkeypatch):
+    gen_mod, session = _project_session(monkeypatch)
+    gen_mod._build_mismatch_confirmation(
+        session, _smart_classification(), "a pet grooming salon",
+        user_message="build me a pet grooming salon app in rails",
+    )
+    return gen_mod, session
+
+
+@pytest.mark.parametrize("answer", ["ok", "yes", "continue", "go ahead"])
+def test_a_bare_yes_at_the_mismatch_card_starts_nothing(monkeypatch, answer):
+    """At 'Your class diagram doesn't match ... Pick one', a typed 'ok' (meant as
+    'update the model') started 'Generate anyway' on the old model."""
+    from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
+
+    gen_mod, session = _mismatch_card(monkeypatch)
+    result = gen_mod.handle_generation_request(session, _make_request(answer))
+
+    assert result["action"] == "assistant_message"
+    assert "Generate anyway" in result["message"]
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+
+
+def test_a_bare_yes_at_the_mismatch_card_is_asked_back_before_routing(monkeypatch):
+    """The same 'ok' through the preamble (resume_pending) fired the run too."""
+    import json
+
+    from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
+
+    _, session = _mismatch_card(monkeypatch)
+    assert _turn(session, "ok", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+
+    replies = " ".join(json.dumps(r) if not isinstance(r, str) else r for r in session._replies)
+    assert "trigger_smart_generator" not in replies
+    assert "Generate anyway" in replies
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+
+
+@pytest.mark.parametrize("answer", ["generate anyway", "generate anyway with my current model"])
+def test_the_cards_own_generate_anyway_still_starts_the_run(monkeypatch, answer):
+    gen_mod, session = _mismatch_card(monkeypatch)
+    result = gen_mod.handle_generation_request(session, _make_request(answer))
+
+    assert result["action"] == "trigger_smart_generator"

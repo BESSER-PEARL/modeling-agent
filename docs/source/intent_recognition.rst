@@ -19,6 +19,13 @@ sub-routing field any downstream state body needs (generation route,
 generator type, target diagram type, model disposition, pending-flow
 answer, …), so no second prompt is ever needed to refine the verdict.
 
+**The verdict is final.** Code after the classifier may complete a verdict
+from facts: what the workspace holds, protocol fields, the open dialog,
+session records. It never re-reads the user's wording to send the message to
+another intent or another diagram. A routing mistake is fixed in the rulebook
+(``SYSTEM_PROMPT``) and measured with the routing scoreboard (see
+`Changing Routing`_).
+
 .. code-block:: text
 
    User message
@@ -39,8 +46,9 @@ answer, …), so no second prompt is ever needed to refine the verdict.
                   │
                   ▼
    ┌──────────────────────────────────────────────┐
-   │  Stage 3: Post-validation & pending-flow gate│  ← zero latency
-   │  _post_validate(), ActiveFlow suppression    │
+   │  Stage 3: Completion & pending-flow gate     │  ← zero latency
+   │  _post_validate() (shape only),              │
+   │  _generate_button_guard(), pending gate      │
    └──────────────┬───────────────────────────────┘
                   │
                   ▼
@@ -106,17 +114,58 @@ status line, so the reply does not repeat them.
 Stage 2: The Unified Classifier
 --------------------------------
 
-``classify_message(request, llm_provider, history, recent_smart_gen, pending_flow)``
-makes one structured-output call on the **classifier tier**
-(``MODEL_CLASSIFIER``, see :doc:`configuration`) at ``temperature=0.0``, with
-``UnifiedClassification`` as the Pydantic response schema. It **never
-raises** — on any failure it returns a safe ``fallback_intent``
-classification and the agent degrades to its own fallback body.
+``classify_message(request, llm_provider, history, recent_smart_gen,
+pending_flow, remembered_target, conversation_language)`` makes one
+structured-output call on the **classifier tier** (``MODEL_CLASSIFIER``, see
+:doc:`configuration`) at ``temperature=0.0``, with ``UnifiedClassification``
+as the Pydantic response schema. It **never raises**: on any failure it
+returns a ``fallback_intent`` verdict tagged ``[classifier-error]``, and the
+message goes to the state's fallback.
 
-The user block passed to the classifier carries the workspace context, the
-recent conversation history (so referents like "the same", "it", "do that
-for all" resolve), whether a smart generation just ran for this project, and
-any pending question the assistant is currently awaiting an answer to.
+The user block passed to the classifier carries:
+
+- ``WORKSPACE CONTEXT``: the open diagram, then one line per diagram type
+  with its element count and up to eight names, or "not present". GUI
+  diagrams count pages with components (``GUI page(s)``), not the editor's
+  empty default page. Then every class name (up to 30), and a
+  ``traceability record`` line when the editor sent one.
+- ``RECENT CONVERSATION``, so referents like "the same", "it", "do that for
+  all" resolve.
+- ``RECENT SMART GENERATION`` when a Spec-Driven run finished in this
+  project, or the linked repository holds the generated app.
+- ``REMEMBERED TARGET``, the platform the user stated earlier for this
+  project, and ``CONVERSATION LANGUAGE`` for messages too short to tell.
+- ``MODEL BUILT FROM``, the user's request the assistant built this
+  project's model from (the session's record of it). With it, "can you
+  generate the app" asks for that described app and takes the smart route;
+  for a model the user drew, the line is absent.
+- ``PENDING QUESTION``, the open dialog the assistant is waiting on, with
+  its ``VALID ANSWERS``.
+
+The rulebook
+~~~~~~~~~~~~
+
+``SYSTEM_PROMPT`` in ``src/prompts/classifier.py`` is the only place routing
+rules live. It has six short sections, and each schema field's
+``description=`` in ``unified_classifier.py`` is one line that points at
+one of them:
+
+1. **intent**: what the user wants, with the tie-breaks between close
+   intents (diagram or code, edit or advice, one page or the whole GUI).
+2. **generation_intent**: the route (``deterministic`` / ``smart``), the
+   three fixed actions (``export``, ``deploy``, ``github``), the smart-gen
+   follow-up, ``refined_instructions`` and ``domain_mismatch``.
+3. **Which diagrams**: ``target_diagram_type``, ``also_diagram_types``,
+   ``then_generate`` and ``model_disposition``.
+4. **What kind of software**: ``target_kind``, ``target_description``,
+   ``architecture`` and the remembered target.
+5. **PENDING QUESTION**: ``pending_flow_action`` / ``pending_flow_answer``.
+6. **Small fields**: ``needs_clarification``, ``reply_language``,
+   ``screens_listed``, ``reason``.
+
+The prompt asks the model to judge what a message means, not which words it
+contains: a domain word ("a travel agent", "a cinema's screens") is not a
+request for that diagram or generator.
 
 Per-message caching
 ~~~~~~~~~~~~~~~~~~~
@@ -132,12 +181,12 @@ transition condition that always returns ``False`` — it is a pure
 side-effect hook, so it runs before any ``json_intent_matches`` condition
 without ever causing a transition itself.
 
-The 11 intents
+The 12 intents
 ~~~~~~~~~~~~~~
 
-``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` mirrors the
-``new_intent`` declarations in ``modeling_agent.py``. Adding a state there
-means mirroring it here.
+``_INTENT_NAMES`` in ``src/routing/unified_classifier.py`` lists them, and
+``register_all()`` in ``src/app/state_bodies.py`` maps each one to its state.
+A new intent goes in both.
 
 .. list-table::
    :header-rows: 1
@@ -178,14 +227,24 @@ means mirroring it here.
    * - ``meta_question_intent``
      - ``meta_question_state``
      - A question about the assistant itself — what it can do, why use it
+   * - ``traceability_question_intent``
+     - ``trace_question_state``
+     - A question about the project's history or provenance, answered from
+       the editor's trace record (``context.traceDigest``): which code came
+       from an element, which requirement it realizes, who changed what and
+       when, what is out of date, requirement coverage, a history summary;
+       design-rationale questions ("why does the Loan class exist?") only
+       when WORKSPACE CONTEXT lists the record, else they stay
+       ``describe_model_intent``. What the model *is* stays
+       ``describe_model_intent``; the outcome of the last generation run
+       ("what did you generate?") and re-running it stay
+       ``generation_intent``. Never plans a generation
    * - ``fallback_intent``
      - (state's own fallback)
      - Nothing fits; BAF's fallback body runs
 
-**Intent declarations:** ``modeling_agent.py``.
-**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT`` — the
-one-line ``description=`` strings on each ``new_intent`` are summaries for
-the local fallback classifier, not the rules the router actually follows.
+**Intent → state map:** ``register_all()`` in ``src/app/state_bodies.py``.
+**Authoritative rulebook:** ``prompts.classifier.SYSTEM_PROMPT``.
 
 Sub-routing fields
 ~~~~~~~~~~~~~~~~~~
@@ -200,8 +259,11 @@ LLM call:
    * - Field
      - Purpose
    * - ``generation_route``
-     - ``smart`` / ``deterministic`` / ``modeling`` / ``other`` — which
-       generation path to take (or that this is a misrouted modeling request)
+     - ``generation_intent`` only: ``deterministic`` (a built-in generator or
+       action), ``smart`` (the Spec-Driven Agent) or ``other`` (a
+       continue-from-GitHub import, a ``frontend_event`` callback). The
+       generation handler's dispatch route adds ``modeling`` for a create or
+       modify verdict that reaches it (``guards.generation_route()``)
    * - ``generator_type``
      - Which BESSER built-in to run when ``generation_route="deterministic"``
    * - ``refined_instructions``
@@ -214,15 +276,35 @@ LLM call:
      - Guards a smart run whose request describes a different domain than the
        existing class diagram
    * - ``target_diagram_type``
-     - Which diagram a create / modify / describe request is about. The
-       ``_TARGET_DIAGRAM_TYPES`` literal currently lists 7 of the 8 supported
-       tokens — ``UserDiagram`` is **missing**, so the classifier can never
-       name a User Profile target and those requests fall through to the
-       orchestrator's keyword cascade (which does resolve them). Adding the
-       token here is the outstanding follow-up.
+     - Which diagram a create / modify / describe / help request is about.
+       Always set for ``create_complete_system_intent`` (``ClassDiagram`` for
+       a new system or app). ``None`` on a modify keeps the open diagram.
+       ``_TARGET_DIAGRAM_TYPES`` lists every supported token
+   * - ``also_diagram_types``
+     - Further diagrams the same message asks for, in order: "a class
+       diagram and a state machine for orders". A new web app, or a new app
+       that asks for screens, is ``ClassDiagram`` plus ``[GUINoCodeDiagram]``
+   * - ``then_generate``
+     - Create / modify only: the built-in generator the same message asks to
+       run once the model is built ("design a library and generate
+       django"). The plan pauses before it for the user's go-ahead
+   * - ``screens_listed``
+     - True when the message names or counts the screens to build
    * - ``model_disposition``
      - ``extend_existing`` / ``replace_existing`` / ``new_tab`` /
        ``reuse_for_generation`` / ``new_from_scratch``
+   * - ``start_over``
+     - ``generation_intent`` only: the user asks to rebuild the generated app
+       from scratch. The run is sent with ``mode: "generate"`` after a
+       confirmation that says changes made in earlier runs are dropped
+   * - ``states_requirements``
+     - ``generation_intent`` only: false when the message only asks to run,
+       continue, retry or fix earlier work. It is sent to the run as the
+       newest message but not kept in the project's request
+   * - ``about_last_run``
+     - True when the message only asks what the last generation run produced
+       ("what did you generate?"). The generation handler answers it from the
+       run's outcome or the linked repository's recap instead of arming a run
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -240,32 +322,38 @@ LLM call:
      - A software architecture the user asked for (MVC, MVVM, …)
    * - ``reply_language``
      - ISO 639-1 code of the language the message is written in
+   * - ``trace_view``
+     - ``traceability_question_intent`` only: the Traceability page view the
+       question is about (``lineage`` / ``coverage`` / ``timeline``), sent
+       as the ``show_trace`` button's ``view``. The user block carries a
+       ``traceability record: sent (...)`` workspace line when the request
+       has a digest
    * - ``reason``
      - One short sentence, used in logs and surfaced as a hint
 
-Deterministic guards inside the classifier
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Rules around the call
+~~~~~~~~~~~~~~~~~~~~~
 
-A few decisions are too unreliable to leave to the LLM and are settled by
-regex before or after the call:
+Three rules work next to the classifier. None of them overrules it on the
+user's free wording: two match the exact prompt of a button the agent
+offered, and one reads a repository reference out of a message the
+classifier already sent to generation.
 
-- ``_names_unsupported_stack()`` — a message naming a language or framework
-  BESSER has no deterministic generator for (rust, kotlin, rails, next.js,
-  C++, C#, …) is forced onto the ``smart`` route. The LLM mapped
-  "c classes" → ``java`` and "c++ classes" → ``python`` often enough that
-  this had to become deterministic.
-- ``_generate_button_guard()`` — "generate the application" (typed by the
-  user, or the prompt of the "Generate application" button offered when the
-  user's own request asked to generate) goes to the ``smart`` route when the agent built this project's
-  class diagram from the user's request (``original_request_for_project``).
-  gpt-6-luna sent it to the generator menu in 4 of 12 live runs, and a
-  rulebook rule limited to "right after a build" also changed the
-  hand-drawn and empty-workspace readings of the same words. Without that
-  project-scoped build record, the classifier's verdict stands.
-- ``_GITHUB_URL_RE`` + ``_GITHUB_CONTINUE_VERB_RE``
-  (``src/routing/generation_signals.py``) — "continue from
-  github.com/owner/repo" must always produce a ``trigger_github_import``
-  action, so it is matched deterministically rather than inferred.
+- A click on a quick action whose prompt answers the open question by its
+  exact words (the run confirmation's "continue with the generation", a
+  screen-choice label, the replace / keep / new-tab and confirm / cancel
+  buttons of an existing-model question) is decided by that dialog (``dialog_answer_verdict``
+  in ``src/app/confirmation.py``): no classifier call.
+- ``_generate_button_guard()``: the exact prompt of the post-build "Generate
+  application" button ("generate the application") goes to the ``smart``
+  route when the agent built this project's class diagram from the user's
+  request (``original_request_for_project``). Without that project-scoped
+  build record, the classifier's verdict stands.
+- Continue from GitHub: the classifier routes "continue from
+  github.com/owner/repo" to ``generation_intent`` (route ``other``). The
+  generation handler then reads owner, repo and branch with
+  ``_extract_github_reference()`` (``src/routing/generation_signals.py``)
+  and emits ``trigger_github_import`` before any sub-route dispatch.
 
 
 Target and reply language
@@ -298,12 +386,24 @@ changes a link is discarded; on failure the English text is sent and
 translation pauses briefly.
 
 
-Stage 3: Post-Validation and the Pending-Flow Gate
----------------------------------------------------
+Stage 3: Completion and the Pending-Flow Gate
+---------------------------------------------
 
-``_post_validate()`` (``src/routing/unified_classifier.py``) runs on the returned
-object before it is cached, correcting verdicts the rulebook says must hold
-(for example rerouting a continue-from-GitHub message).
+``_post_validate()`` (``src/routing/unified_classifier.py``) runs on the
+returned object before it is cached. It checks shape only and never reads the
+message to change the intent or a target:
+
+- It drops a malformed ``reply_language``, ``target_description`` or
+  ``architecture``.
+- A ``generation_intent`` verdict with no ``generation_route`` gets one from
+  the fields the model did fill in: ``smart`` when it wrote
+  ``refined_instructions`` and named no generator, else ``deterministic``.
+- A ``smart`` verdict with no ``refined_instructions`` uses the user's own
+  message as the brief.
+
+``get_or_classify()`` then applies ``_generate_button_guard()`` (see `Rules
+around the call`_), logs one ``[classify]`` line, and remembers the stated
+target and reply language.
 
 The pending-flow gate lives in ``json_intent_matches`` /
 ``json_no_intent_matched`` (``src/conversation/session_helpers.py``). When the assistant
@@ -332,73 +432,54 @@ State transitions are checked in this order (first match wins).
        Side-effect hook — primes the per-message classification cache.
        ALWAYS returns False, so it never transitions.
 
-   Priority 1: Intent-matched JSON transitions
+   Priority 1: Intent-matched transitions
        json_intent_matches(session, {'intent_name': 'X'})
-       → Reads the unified classifier's verdict (BAF's local classifier
-         is consulted only if the unified call never ran)
+       → Reads the unified classifier's verdict
 
    Priority 2: route_to_generation(session)
        → frontend_event callbacks and pending generator/smart-gen flows
 
-   Priority 3: Text-event intent transitions (voice / plain-text events)
-       when_intent_matched(intent)
-
-   Priority 4: Fallback transitions
+   Priority 3: Fallback transition
        json_no_intent_matched(session) → the state's fallback state
+
+All four transitions listen for ``ReceiveMessageEvent``, which matches both a
+typed message (a JSON event) and a spoken one (BAF transcribes the audio into a
+plain-text event), so voice and typing share one path.
 
 Priority 2 is deliberately cheap: ``should_route_to_generation()``
 (``src/codegen/generation_handler.py``) makes **no** LLM call and runs
 **no** text heuristics. It returns ``True`` only for ``frontend_event``
 payloads and for messages arriving while a generator config or smart-gen
-confirmation is pending. The older keyword safety nets
-(``_is_modeling_request``, ``_is_diagram_creation_request``, phrase lists)
-have been removed — the classifier's rulebook covers those cases directly.
+confirmation is pending.
 
 
-The Local Fallback Classifier
-------------------------------
+BAF's Own Classifier Is Not Used
+---------------------------------
 
-The agent's *default* BAF intent classifier is the **local, free**
-``SimpleIntentClassifier``, configured in
-``agent_setup.init_intent_classifier_config()``:
+No state has an intent (``add_unified_transitions`` never calls
+``when_intent_matched``), so BAF builds and trains **no** intent classifier at
+startup. Each transition names its intent as a string in its
+``json_intent_matches`` condition.
 
-.. code-block:: python
-
-   SimpleIntentClassifierConfiguration(framework='tensorflow')
-
-It is **not** an LLM. It trains at startup on the ``training_sentences``
-declared with every intent in ``modeling_agent.py`` — which is why those
-sentences are required, not optional. This keeps BAF's own per-message
-prediction free instead of costing an LLM round-trip on every message.
-
-It is consulted in only two situations:
-
-1. **Exception path** — the unified classifier returned ``fallback_intent``
-   (provider unavailable, call failed, empty message). Then
-   ``json_intent_matches`` falls through to
-   ``session.event.predicted_intent``.
-2. **Text events** — voice messages (after speech-to-text) and plain-text
-   events arrive without a JSON payload and route via
-   ``when_intent_matched`` (transition priority 3). The unified hook is
-   registered for JSON events only, so these transitions are the voice
-   path's only route; the state body still reads the unified verdict
-   through ``_common_preamble``.
-
-.. note::
-
-   The trade-off: BAF trains one Simple classifier per state at startup
-   (plus a NER model), which is why the container takes minutes to open its
-   WebSocket. See :doc:`deployment` for the health-check start period that
-   accounts for it.
+Voice messages take the same path as typed ones. The editor sends the
+workspace context as a ``user_set_variable`` right before the audio; after
+speech-to-text the transcript arrives as a plain-text event, and
+``parse_assistant_request`` rebuilds the request from that context. If the
+unified call fails (``fallback_intent``), the message goes to the state's
+fallback. In the create and modify states a ``fallback_intent`` verdict is
+answered (a quick response, else the fallback LLM reply), never modelled:
+building or editing a model on a guess is never right.
 
 
 Deterministic Guards After Routing
 ----------------------------------
 
 A few decisions are settled by text match in the state that received the
-message. The rules live in ``src/routing/guards.py`` as pure functions over
-the message (and the cached verdict where they depend on it); the state body
-or handler only maps the decision to a reply. The tables in
+message. They choose how that state answers (a canned reply, a decline, an
+answer instead of a model); none moves the message to another intent. The
+rules live in ``src/routing/guards.py`` as pure functions over the message
+(and the cached verdict where they depend on it); the state body or handler
+only maps the decision to a reply. The tables in
 ``tests/test_routing_guards.py`` pin each one.
 
 .. list-table::
@@ -412,43 +493,77 @@ or handler only maps the decision to a reply. The tables in
      - create / modify states
      - The classifier's create-vs-modify verdict over the state's default
        (they differ when a pending flow suppressed intent routing)
-   * - ``modeling_guard()``
+   * - ``modeling_guard(message, intent_name)``
      - create / modify states
      - First match wins: ``non_modeling`` (prompt injection, persona
-       hijack, shell commands; both states), the classifier-outage net
-       ``outage_decline`` / ``outage_artifact`` (only when the verdict is
-       missing or ``fallback_intent``), then ``self_contradictory`` and
-       ``too_vague`` (create only)
+       hijack, shell commands; both states), then ``undo`` (modify only: a
+       message that only asks to undo or revert is pointed to the editor's
+       undo). An empty or contentless create is the classifier's
+       ``needs_clarification``
    * - ``quick_response_key()``
-     - global fallback, greetings, modeling help
+     - a message with no verdict (``fallback_intent``) in the global
+       fallback, greetings, modeling-help and create / modify states
      - A canned capability / help / how-to-run reply, no LLM call
-   * - ``is_mixed_modeling_and_generation()``
-     - generation state
-     - "create a class diagram and generate Django": build the model first,
-       generation waits for the go-ahead
-   * - ``is_past_generation_question()``
-     - generation handler
-     - "what did you generate?" after a run is answered from its outcome
+   * - ``trace_question_guard()``
+     - trace-question state
+     - Without a trace record in the request: ``no_trace``, a fixed reply
+       (no record arrived; check or turn recording on in the Traceability
+       page), no LLM call. Without a record the classifier sends a rationale
+       or summary question to ``describe_model_intent`` itself
    * - ``generation_route()``
      - generation handler
      - The dispatch route of a verdict: ``generation_route`` on generation
        verdicts; ``modeling`` for create/modify; the generator menu on a
        classifier error; ``other`` otherwise
 
-The diagram-type keywords (layer 2) stay in the workspace orchestrator, see
-below. Answers to a pending question (replace/keep, GUI choice, generator
+Answers to a pending question (replace/keep, GUI choice, generator
 confirmations) are parsed by the pending-flow handlers, not by these guards.
 
 
 Diagram Type Resolution
 -----------------------
 
-Once the intent is classified and the state body executes, the system still
-needs to decide **which diagram type** to target. The classifier's
-``target_diagram_type`` is the primary signal; when it is ``None`` the
-workspace orchestrator's keyword / pattern / context cascade resolves it.
+The classifier picks the diagrams: ``target_diagram_type`` first, then
+``also_diagram_types``. The request planner turns them into steps and adds
+only what follows from facts (see :doc:`orchestration`). When the verdict
+names no diagram, ``default_diagram_type()`` in
+``src/orchestrator/workspace_orchestrator.py`` decides from the workspace: a
+create starts with ``ClassDiagram``, a modify stays on the open diagram.
+Nothing after the classifier picks a diagram from the user's words.
 
-See :doc:`orchestration` for the full three-level resolution system.
+
+Changing Routing
+----------------
+
+A routing change follows one loop:
+
+1. **Fix the rule in the prompt.** Add or reword the rule in the right
+   section of ``SYSTEM_PROMPT`` (``src/prompts/classifier.py``). Keep the
+   schema field descriptions to one line.
+2. **Add rows** to ``tests/routing_eval/cases/*.jsonl``: the message that
+   went wrong, and near neighbours that must keep their current routing.
+   The row format and labelling rules are in ``tests/routing_eval/README.md``.
+3. **Run the scoreboard** against the real classifier and compare the
+   totals with the previous run:
+
+   .. code-block:: bash
+
+      PYTHONPATH=src python tests/routing_eval/run.py --dry-run      # rows load, no LLM call
+      PYTHONPATH=src python tests/routing_eval/run.py --oracle       # code after the classifier, no LLM call
+      PYTHONPATH=src python tests/routing_eval/run.py --repeats 3 --out run.json
+
+   ``--oracle`` answers every row with its own label, so a failing row
+   points at the planner or the code after the classifier, not at the
+   model. ``--rescore run.json`` scores saved verdicts against edited
+   labels without an LLM call. The report gives a ``raw`` score (the
+   model's answer) and a ``final`` score (after ``_post_validate()``), and
+   reports rows seen as examples in the prompt separately.
+
+A deterministic rule is allowed only when it reads facts: workspace
+content, protocol fields, the open dialog, session records. A rule that
+re-reads the user's wording to overrule the verdict is not: fix the prompt
+instead. Pin a new rule in ``src/routing/guards.py`` with a row in
+``tests/test_routing_guards.py``.
 
 
 Debugging Intent Recognition
@@ -459,36 +574,26 @@ When routing goes wrong, check in this order:
 1. **Read the classification.** Every classification logs its ``reason``
    field. That one sentence usually explains the whole routing decision.
 
-2. **Check which classifier answered.** If the log shows a
-   ``fallback_intent`` with a reason like "LLM provider unavailable" or
-   "LLM returned no result", the unified call failed and BAF's local Simple
-   classifier decided instead — expect lower accuracy.
+2. **Check whether the classifier answered.** A ``fallback_intent`` whose
+   reason starts with ``[classifier-error]`` ("LLM provider unavailable",
+   "LLM returned no result") means the call failed. The message went to the
+   state's fallback; a create or modify state answered it instead of
+   modelling.
 
 3. **Check the pending-flow gate.** If the assistant had a question
    outstanding, look at ``pending_flow_action``. An ``answer`` verdict
    keeps the message in the current state by design; a ``new_request``
    verdict lets it route away.
 
-4. **Check the rulebook, not the intent descriptions.** Routing rules live
-   in ``prompts.classifier.SYSTEM_PROMPT``. The ``description=`` strings on
-   ``new_intent`` only feed the local fallback classifier.
+4. **Check the rulebook.** Routing rules live in
+   ``prompts.classifier.SYSTEM_PROMPT``.
 
-5. **Check the deterministic guards.** ``_names_unsupported_stack()`` forces
-   the smart route; the GitHub-continue regexes force an import. Neither
-   can be overridden by the LLM verdict. In a create / modify state,
-   ``guards.modeling_guard()`` may answer instead of modeling.
+5. **Check the guards.** In a create / modify state,
+   ``guards.modeling_guard()`` may answer instead of modelling.
 
-6. **Check diagram type resolution.** Does the classifier's
-   ``target_diagram_type`` match what you expect? If it is ``None``, step
-   through ``determine_target_diagram_type()`` (explicit keywords, then
-   discriminating patterns, then context fallback).
+6. **Check the diagrams and the plan.** The ``[classify]`` line shows
+   ``target=``. If the verdict is right and the steps are wrong, the
+   request planner logs its plan at debug level (``Plan: [...]``).
 
-.. code-block:: python
-
-   # Quick diagnostic snippet (no agent runtime needed):
-   from routing.unified_classifier import _names_unsupported_stack
-   from routing.generation_signals import detect_generator_type
-
-   msg = "your test message here"
-   print(f"Generator keyword:  {detect_generator_type(msg)}")
-   print(f"Unsupported stack:  {_names_unsupported_stack(msg)}")
+To reproduce a misroute, add the message as a scoreboard row and run it
+alone with ``--only <row id>``.

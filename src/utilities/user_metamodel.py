@@ -266,33 +266,3 @@ def format_user_metamodel_guide() -> str:
 
     _CACHED_GUIDE = "\n".join(lines)
     return _CACHED_GUIDE
-
-
-# ---------------------------------------------------------------------------
-# Help-question detection
-# ---------------------------------------------------------------------------
-
-# Explicit phrases that mark a help question as being about the user-profile
-# modeling environment even when the active diagram is not a UserDiagram.
-# Deliberately specific (not bare class names like "Culture") to avoid
-# misclassifying class-diagram help questions.
-_USER_PROFILE_HELP_MARKERS = (
-    "user profile",
-    "user-profile",
-    "user model",
-    "user-model",
-    "user metamodel",
-    "user-metamodel",
-    "user modeling",
-    "user modelling",
-    "target user",
-    "persona",
-)
-
-
-def is_user_profile_help(message: Optional[str]) -> bool:
-    """True if a help question is explicitly about user-profile modeling."""
-    if not message:
-        return False
-    lowered = message.lower()
-    return any(marker in lowered for marker in _USER_PROFILE_HELP_MARKERS)

@@ -431,13 +431,31 @@ def test_unknown_project_id_fails_closed_to_from_scratch():
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 
-def test_armed_project_is_recorded_and_promoted_on_success():
-    """The run's project is captured when it is ARMED (the completion callback
-    is a context-free frontend_event) and promoted once the run succeeds."""
+_SMART_SUCCESS = {"eventType": "generator_result", "ok": True, "metadata": {"smart": True}}
+
+
+def _confirm_run(session, project_id: str = _PROJECT_ID) -> None:
+    """The user answers 'yes' in ``project_id``: the prepared run is emitted."""
+    from codegen.generation_handler import handle_pending_smart_gen_confirmation
+
+    session.event = _project_session("yes", project_id).event
+    assert handle_pending_smart_gen_confirmation(session) is True
+
+
+def _finish_run(session, raw_payload=_SMART_SUCCESS) -> None:
     import types as _types
 
     from codegen.generation_handler import _handle_frontend_event
 
+    _handle_frontend_event(
+        _types.SimpleNamespace(action="frontend_event", message="", raw_payload=raw_payload),
+        session,
+    )
+
+
+def test_armed_project_is_recorded_and_promoted_on_success():
+    """The run's project is captured when it is ARMED (the completion callback
+    is a context-free frontend_event) and promoted once the run succeeds."""
     session = _project_session("I want a todo app")
     _build_smart_gen_confirmation(
         session, "Build a todo app", "anthropic", user_message="I want a todo app",
@@ -445,14 +463,8 @@ def test_armed_project_is_recorded_and_promoted_on_success():
     assert session.get(SMART_GEN_ARMED_PROJECT_ID) == _PROJECT_ID
     assert session.get(LAST_SMART_GEN_PROJECT_ID) is None  # armed is not finished
 
-    result = _types.SimpleNamespace(
-        action="frontend_event", message="",
-        raw_payload={
-            "eventType": "generator_result", "ok": True,
-            "metadata": {"smart": True},
-        },
-    )
-    _handle_frontend_event(result, session)
+    _confirm_run(session)
+    _finish_run(session)
     assert session.get(LAST_SMART_GEN_PROJECT_ID) == _PROJECT_ID
 
     # …and the follow-up in that same project is now fix-framed.
@@ -486,18 +498,60 @@ def test_failed_run_does_not_mark_the_project_as_generated():
     _handle_frontend_event(failure, session)
     assert session.get(LAST_SMART_GEN_PROJECT_ID) is None
 
-def test_legacy_run_without_a_project_id_still_counts_as_an_app():
-    """Runs recorded before project attribution carry only LAST_SMART_GEN_AT.
-    Failing closed on those silenced the follow-up signal, and "fix my app"
-    got prose instead of a fix run."""
+def test_a_card_in_another_project_does_not_take_over_the_running_run():
+    """A run started in project A and finishing after a card was shown in B was
+    credited to B: B got the 'update your existing app' copy and A lost it."""
     from codegen.generation_handler import _smart_gen_project_has_app
-    from common.session_keys import LAST_SMART_GEN_AT
-    import time as _t
+
+    session = _project_session("I want a todo app", "proj-A")
+    _build_smart_gen_confirmation(
+        session, "Build a todo app", "anthropic", user_message="I want a todo app",
+    )
+    _confirm_run(session, "proj-A")
+    session.event = _project_session("I want a blog", "proj-B").event
+    _build_smart_gen_confirmation(
+        session, "Build a blog", "anthropic", user_message="I want a blog",
+    )
+    _finish_run(session)
+
+    assert session.get(LAST_SMART_GEN_PROJECT_ID) == "proj-A"
+    assert _smart_gen_project_has_app(session, "proj-A") is True
+    assert _smart_gen_project_has_app(session, "proj-B") is False
+
+
+def test_a_run_with_no_project_id_is_no_app_for_any_project():
+    """A run recorded without a project id counted as an app in every project."""
+    from codegen.generation_handler import _smart_gen_project_has_app
 
     session = make_session("fix my app", project_snapshot={"id": "proj-A"})
-    session.set(LAST_SMART_GEN_AT, _t.time())
-    # No LAST_SMART_GEN_PROJECT_ID at all — the pre-attribution shape.
-    assert _smart_gen_project_has_app(session, "proj-A") is True
+    session.set(LAST_SMART_GEN_AT, time.time())
+    assert _smart_gen_project_has_app(session, "proj-A") is False
+
+
+def test_what_did_we_generate_is_not_answered_with_another_projects_run():
+    """'What did we generate?' in project C was answered with project A's outcome."""
+    from codegen.generation_handler import handle_generation_request
+    from protocol.adapters import parse_assistant_request
+
+    session = _project_session("I want a todo app", "proj-A")
+    _build_smart_gen_confirmation(
+        session, "Build a todo app", "anthropic", user_message="I want a todo app",
+    )
+    _confirm_run(session, "proj-A")
+    _finish_run(session)
+    # The classifier marks a question about the last run (about_last_run).
+    from common.session_keys import UNIFIED_CLASSIFICATION
+    from routing.unified_classifier import UnifiedClassification
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="generation_intent", about_last_run=True, reason="asks what the last run produced"))
+
+    session.event = _project_session("what did we generate?", "proj-A").event
+    same = handle_generation_request(session, parse_assistant_request(session))
+    assert "finished successfully" in same["message"]
+
+    session.event = _project_session("what did we generate?", "proj-C").event
+    other = handle_generation_request(session, parse_assistant_request(session))
+    assert "finished successfully" not in (other or {}).get("message", "")
 
 
 def test_a_recorded_project_id_that_mismatches_still_fails_closed():
@@ -750,8 +804,82 @@ def test_a_repo_with_the_app_is_still_updated_after_the_download_expired():
     assert _EXPIRED_NOTE not in payload["message"]
 
 
+@pytest.mark.parametrize("repo", [
+    {"fullName": "acme/orders", "hasCode": False},
+    {"fullName": "acme/orders"},
+])
+def test_a_linked_repo_of_unknown_code_is_not_called_gone(repo):
+    # The editor may continue from a linked repo whose code it has not reported.
+    import uuid
+
+    session = FakeSession({
+        "action": "user_message", "protocolVersion": "2.0", "message": "build an order tracking app",
+        "sessionId": uuid.uuid4().hex,
+        "context": {
+            "activeDiagramType": "ClassDiagram", "projectSnapshot": {"id": _PROJECT_ID, "diagrams": {}},
+            "githubRepo": repo,
+            "lastGeneration": {"request": "An order app.", "expired": True},
+        },
+    })
+    payload = _build_smart_gen_confirmation(
+        session, "Build the order app.", "anthropic", user_message="build an order tracking app",
+    )
+    assert "no longer available" not in payload["message"]
+
+
+# ---------------------------------------------------------------------------
+# A follow-up the editor will run as an edit of its last result says so,
+# whatever this socket remembers (a reload or a new tab starts it empty)
+# ---------------------------------------------------------------------------
+
+_LIVE_RUN = {"runId": "a" * 32, "at": 1794836873000, "request": "An order app.", "expired": False}
+
+
+def _follow_up_confirmation(message, last_generation, *, reason_prefix=""):
+    import uuid
+
+    session = FakeSession({
+        "action": "user_message", "protocolVersion": "2.0", "message": message,
+        "sessionId": uuid.uuid4().hex,
+        "context": {
+            "activeDiagramType": "ClassDiagram", "projectSnapshot": {"id": _PROJECT_ID, "diagrams": {}},
+            "lastGeneration": last_generation,
+        },
+    })
+    return _build_smart_gen_confirmation(
+        session, "Update the order app.", "anthropic", user_message=message, reason_prefix=reason_prefix,
+    )
+
+
+@pytest.mark.parametrize("message", ["the save button does nothing, please fix it", "add a search bar"])
+def test_a_follow_up_on_a_result_the_editor_still_holds_is_an_update(message):
+    payload = _follow_up_confirmation(message, _LIVE_RUN)
+    assert "update your existing app" in payload["message"]
+    assert "BESSER will generate your application" not in payload["message"]
+    assert payload["suggestedActions"][0]["label"] == "Fix it"
+
+
+def test_a_model_update_resume_on_a_held_result_is_an_update():
+    # Without an explicit mode the editor edits its last result here too.
+    payload = _follow_up_confirmation("add a search bar", _LIVE_RUN, reason_prefix="Model rebuilt and ready.")
+    assert payload["message"].startswith("Model rebuilt and ready.\n\nI'll update your existing app")
+    assert payload["suggestedActions"][0]["label"] == "Fix it"
+
+
+@pytest.mark.parametrize("last_generation", [
+    {"runId": "a" * 32, "at": 1794836873000},          # lifetime unknown: the editor decides later
+    {"request": "An order app.", "expired": False},  # no finished run to edit
+    {"runId": "", "expired": False},
+])
+def test_without_a_held_result_a_follow_up_keeps_the_generate_copy(last_generation):
+    payload = _follow_up_confirmation("add a search bar", last_generation)
+    assert "BESSER will generate your application" in payload["message"]
+    assert payload["suggestedActions"][0]["label"] == "Continue"
+
+
 def test_regenerating_after_expiry_rebuilds_from_the_last_runs_request():
     from common.pending_dialogs import PENDING_SMART_GEN_ORIGINAL_REQUEST
+    from prompts.spec_driven import with_later_request
 
     follow_up = "Can you regenerate the application's frontend and the backend?"
     session, _ = _branch_session("default", last_generation={"request": "An order app with customers.", "expired": True})
@@ -760,7 +888,8 @@ def test_regenerating_after_expiry_rebuilds_from_the_last_runs_request():
 
     assert payload["suggestedActions"][0]["label"] == "Continue"
     assert payload["message"].startswith(_EXPIRED_NOTE)
-    assert pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) == "An order app with customers."
+    assert pending_dialogs.get(session, PENDING_SMART_GEN_ORIGINAL_REQUEST) == with_later_request(
+        "An order app with customers.", follow_up)
 
 
 def test_expiry_note_does_not_promise_a_request_that_will_not_be_sent():

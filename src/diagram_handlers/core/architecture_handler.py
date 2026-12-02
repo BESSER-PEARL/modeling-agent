@@ -47,17 +47,6 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
     def _build_system_message(self, spec: Dict[str, Any]) -> str:
         """Reply text for a generated complete system."""
 
-    @abstractmethod
-    def generate_fallback_system(self) -> Dict[str, Any]:
-        """Starter diagram returned when generation fails unexpectedly."""
-
-    #: Name of the single-element starter when the request names none, e.g. "Component".
-    _STARTER_DEFAULT_NAME: str = ""
-
-    @abstractmethod
-    def _starter_element(self, name: str) -> Dict[str, Any]:
-        """Starter-diagram reply to a single-element request for ``name``."""
-
     def _build_system(
         self,
         user_request: str,
@@ -117,16 +106,3 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
             f"For example: {self._MODIFY_EXAMPLES}.",
         )
 
-    # No LLM call: a single-element request gets a starter diagram.
-    def _prepare_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, **kwargs,
-    ) -> str:
-        return self.extract_name_from_request(user_request, self._STARTER_DEFAULT_NAME)
-
-    def _build_single_element(
-        self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
-    ) -> Dict[str, Any]:
-        return self._starter_element(prepared)
-
-    def generate_fallback_element(self, request: str) -> Dict[str, Any]:
-        return self._starter_element(self.extract_name_from_request(request, self._STARTER_DEFAULT_NAME))

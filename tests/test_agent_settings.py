@@ -89,8 +89,6 @@ ROWS = [
      lambda s: float(s.cost_log_interval or 0)),
     ("compact_spec", "BESSER_AGENT_COMPACT_SPEC", True,
      lambda: os.environ.get("BESSER_AGENT_COMPACT_SPEC", "1") != "0", lambda s: s.compact_spec),
-    ("stt_language", "BESSER_AGENT_STT_LANGUAGE", None,
-     lambda: os.getenv("BESSER_AGENT_STT_LANGUAGE", "").strip() or None, lambda s: s.stt_language),
     ("backend_url", "BESSER_BACKEND_URL", "http://localhost:3001",
      lambda: os.environ.get("BESSER_BACKEND_URL", "http://localhost:3001").rstrip("/"), _telemetry_base),
     ("log_prompts", "LOG_PROMPTS", False,

@@ -15,7 +15,6 @@ from protocol.actions import (
     Action,
     assistant_message,
     inject_complete_system,
-    inject_element,
     model_reply,
 )
 
@@ -40,7 +39,7 @@ def test_action_covers_the_documented_wire_protocol():
         "user_message", "user_voice", "user_set_variable", "frontend_event", "replay_last_response",
         "inject_element", "inject_complete_system", "modify_model", "assistant_message", "agent_error",
         "create_diagram_tab", "trigger_generator", "trigger_smart_generator", "trigger_github_import",
-        "trigger_export", "trigger_deploy", "auto_generate_gui",
+        "trigger_export", "trigger_deploy", "trigger_github_save", "auto_generate_gui", "show_trace",
         "progress", "stream_start", "stream_chunk", "stream_done",
         "agent_reply_str",
     }
@@ -56,15 +55,6 @@ def test_assistant_message_builder():
     _same_bytes(
         assistant_message("boom", isError=True),
         {"action": "assistant_message", "message": "boom", "isError": True},
-    )
-
-
-def test_inject_element_builder():
-    element = {"className": "Book", "position": {"x": 0, "y": 0}}
-    _same_bytes(
-        inject_element(element, "ClassDiagram", "Added **Book**."),
-        {"action": "inject_element", "element": element, "diagramType": "ClassDiagram",
-         "message": "Added **Book**."},
     )
 
 
