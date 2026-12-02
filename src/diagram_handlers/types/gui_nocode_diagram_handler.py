@@ -157,7 +157,8 @@ def _band_kind(comp: Any) -> Optional[str]:
     if (
         tag == "nav"
         or {"ds-nav", "assistant-nav-header"} & set(_classes_of(comp))
-        or (tag == "header" and _navs(comp))
+        # A header with a heading is a hero that holds the menu, not the menu.
+        or (tag == "header" and _navs(comp) and not _section_has_heading(comp))
     ):
         return "nav"
     return "footer" if _is_footer(comp) else None
@@ -166,9 +167,22 @@ def _band_kind(comp: Any) -> Optional[str]:
 def _page_band(wrapper: Dict[str, Any], kind: str) -> Optional[Tuple[List[Any], Dict[str, Any]]]:
     """``(parent_list, band)`` for the page's first nav or footer band, else None.
 
-    Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is content."""
+    Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is
+    content. The menu inside a top-level hero <header> is the nav band."""
     top = wrapper.get("components")
-    return next(((top, comp) for comp in top if _band_kind(comp) == kind), None) if isinstance(top, list) else None
+    if not isinstance(top, list):
+        return None
+    band = next(((top, comp) for comp in top if _band_kind(comp) == kind), None)
+    if band or kind != "nav":
+        return band
+    for comp in top:
+        if isinstance(comp, dict) and comp.get("tagName") == "header" and _navs(comp):
+            menu = _navs(comp)[0]
+            return next(
+                (node["components"], menu) for node in _walk_nodes(comp)
+                if any(child is menu for child in node.get("components") or [])
+            )
+    return None
 
 
 def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
@@ -4293,7 +4307,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         table = _route_table(model)
         src_page, src_route = next(
             (page, route) for page, route in table
-            if any(comp is src for _p, _i, comp in _iter_section_components(_ensure_page_wrapper(page)))
+            if any(node is src for node in _walk_nodes(_ensure_page_wrapper(page)))
         )
         wanted = [
             _clean_text(name).lower()

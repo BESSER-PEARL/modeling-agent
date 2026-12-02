@@ -359,3 +359,32 @@ def test_a_nav_inside_main_is_not_the_menu(handler, model):
     top = _top(model, "About")
     assert top[0]["components"][0]["content"] == "Acme"
     assert top[1]["components"][0]["attributes"]["class"] == "breadcrumbs"
+
+
+def _hero_with_menu():
+    return {"tagName": "header", "attributes": {"class": "ds-hero"}, "components": [
+        _nav("Home"), {"tagName": "h1", "content": "Welcome to Acme"}, {"tagName": "p", "content": "pitch"}]}
+
+
+def test_a_hero_header_around_the_menu_is_not_copied_whole(handler, model):
+    """A hero <header> holding the menu was listed as 'nav', hiding its
+    heading, and copy_section 'nav' put the whole hero on the other pages."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _hero_with_menu()
+    assert handler._page_outline(model).splitlines()[0] == "- Home: Welcome to Acme | Welcome | Pricing | footer"
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    assert "from **Home**" in message
+    top = _top(model, "Contact")
+    assert top[0]["tagName"] == "nav" and top[0]["components"][0]["content"] == "Acme"
+    assert "Welcome to Acme" not in _labels(model, "Contact")
+    assert _styles_by_href(top[0]) == {"/home": IDLE, "/about": IDLE, "/contact": ACTIVE}
+
+
+def test_a_new_page_gets_the_menu_of_a_hero_header_not_the_hero(handler, model):
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _hero_with_menu()
+    handler.predict_structured = _batch({"operation": "add_page", "pageName": "Reports", "newPageName": "Reports"})
+    result = handler.generate_modification(
+        "add a reports page", model, raw_request="add a reports page", class_metadata=None,
+    )
+    top = _top(result["model"], "Reports")
+    assert top[0]["tagName"] == "nav" and top[0]["components"][0]["content"] == "Acme"
+    assert "Welcome to Acme" not in _labels(result["model"], "Reports")
