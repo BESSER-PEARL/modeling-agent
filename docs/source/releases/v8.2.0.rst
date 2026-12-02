@@ -70,6 +70,25 @@ Features
   is merged and a collaboration with itself is dropped. The reply lists every
   correction
   (`#106 <https://github.com/BESSER-PEARL/modeling-agent/pull/106>`_).
+* **Copy a section, menu or footer to other pages.** "Add the menu to all
+  pages" or "same footer on every page" copies the existing navigation bar,
+  footer or section from one page to the pages named, or to every other page.
+  A menu goes to the top of the page, a footer to the bottom and any other
+  section into the page's main column, with its styling. A page's own menu,
+  footer or section of the same heading is replaced, and the reply names the
+  pages where that happened, so nothing is doubled and asking again changes
+  nothing. A copied menu highlights the page it lands on, and a page named
+  that does not exist is named in the reply. A page the agent adds gets the
+  app's menu and footer from another page
+  (`#105 <https://github.com/BESSER-PEARL/modeling-agent/pull/105>`_).
+* **What each assistant turn cost.** The ``llmUsage`` of a terminal reply
+  also carries ``cachedTokens`` (the part of the input tokens read from a
+  prompt cache) and ``costUsd`` (the turn's estimated cost, at the model
+  catalog's rate for the route, else the vendor list price). When more than
+  one model served the turn, ``models`` gives each model's own totals.
+  ``costUsd`` is left out when any call of the turn ran on a model with no
+  price, so a cost is never understated
+  (`#110 <https://github.com/BESSER-PEARL/modeling-agent/pull/110>`_).
 
 Changes
 -------
@@ -96,9 +115,14 @@ Changes
   facts (the workspace, protocol fields, the open question). A message with no
   verdict is answered, never modelled, and the canned quick replies answer
   only such a message. The classifier's instructions are less than half their
-  earlier length. See :doc:`../intent_recognition`
+  earlier length. A request for an empty diagram ("a class diagram with
+  absolutely no classes") is one the classifier asks about: the agent asks
+  what to build instead of drawing a placeholder class, while a request that
+  only limits what to draw ("a bakery, no methods, only attributes") is
+  built. See :doc:`../intent_recognition`
   (`#103 <https://github.com/BESSER-PEARL/modeling-agent/pull/103>`_,
-  `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+  `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_,
+  `#109 <https://github.com/BESSER-PEARL/modeling-agent/pull/109>`_).
 * **A routing scoreboard.** ``tests/routing_eval`` scores labelled messages
   against the real classifier, and without an LLM call checks the code that
   runs after it. On ``gpt-6-luna``, 90.2% of 1,067 messages were routed
@@ -113,6 +137,19 @@ Changes
   again with its buttons
   (`#93 <https://github.com/BESSER-PEARL/modeling-agent/pull/93>`_,
   `#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **GUI edits start from what the section shows.** A GUI edit now sends the
+  model the current markup of the app's sections with the request (at most
+  40,000 characters; a menu or footer repeated unchanged on several pages is
+  sent once), and a section edit starts from that markup and changes only
+  what was asked. Live tables, charts and wired buttons appear as markers: a
+  marker kept in the rewrite puts the same element back, one left out removes
+  it. Before, the model rewrote a section it had not seen, so rewording a line
+  could lose the table or buttons next to it
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **GUI layout.** Two or more metric cards in a row are laid out side by side
+  in one row instead of one full-width section each, and sections in a page's
+  centred column sit closer together
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
 * **Edit runs.** The banner and the reply after a run that edited an existing
   app speak of updating the app (``metadata.mode``)
   (`#91 <https://github.com/BESSER-PEARL/modeling-agent/pull/91>`_).
@@ -276,6 +313,31 @@ Fixes
   footer, and a new page uses the app's theme. Screens designed in the same
   turn as a new class diagram bind to its classes and show their fields
   (`#104 <https://github.com/BESSER-PEARL/modeling-agent/pull/104>`_).
+* **Page menus.** A navigation bar added to a page with no menu goes to the
+  top of the page instead of under the content. A hero header that holds the
+  menu, or a breadcrumb in the content, is no longer taken for the page's
+  menu. Adding a page under a name already in use, or renaming a page to one,
+  no longer makes two pages of one name of which only the first could be
+  edited: the reply says so, and a section given with the new page is added to
+  the existing one
+  (`#105 <https://github.com/BESSER-PEARL/modeling-agent/pull/105>`_).
+* **Basic CRUD pages.** The agent read each of the editor's Basic CRUD pages
+  as one block, so an edit could only reach the whole page, an added section
+  landed below it and a page the agent added came out blank. An edit now
+  reaches the page's headings and parts, a page the agent adds gets the
+  sidebar menu, and the menu can be copied to a page made in the editor
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **GUI colours.** A custom primary or accent colour now also reaches the
+  buttons, the hero band and the shadow, which kept the preset's colours (a
+  teal app on the startup preset had violet-to-pink buttons); a preset hero
+  not drawn in its brand colours keeps its own look. Recolouring a section
+  whose background is set in its own style rule (the Basic CRUD sidebar) now
+  shows, where the reply used to report a change that did not appear
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **Method buttons.** A method button removed from a table is no longer added
+  back by the next edit, and a method added to the class after the GUI was
+  built gets its button
+  (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
 * **BPMN and state machines.** Repairing an unconnected node no longer adds
   invalid flows (into a start event, out of an end event, across pools). An
   unconnected state is left unconnected and named in the reply, instead of
@@ -300,7 +362,10 @@ Also new: ``target.constraintName`` on a class-diagram ``remove_element``,
 which removes one OCL constraint and never its class; on a Component diagram
 dependency, a ``stereotype`` of ``knows``, ``uses``, ``supervises``,
 ``submits``, ``collaborates`` or null, and ``collaborationDirection``; and the
-``errorCode`` values ``output_truncated`` and ``input_too_long``. Inbound, the
+``errorCode`` values ``output_truncated`` and ``input_too_long``; and on a
+terminal reply, ``llmUsage`` with the turn's ``model``, ``provider``,
+``inputTokens``, ``outputTokens``, ``cachedTokens``, ``costUsd`` and, when
+several models served the turn, ``models``. Inbound, the
 agent ignores ``user_file``, ``agent_reply_str`` and ``user_gui_event``, which
 the editor does not send, and ``user_set_variable`` sets only the user-key
 variables, ``_voice_context`` and the heartbeat.
@@ -331,6 +396,9 @@ Behaviour a user or operator notices:
 
 * A GUI rename or recolour costs one call on the small generation model; it
   used to be applied from the wording without one.
+* Every GUI edit sends the markup of the app's sections with the request (at
+  most 40,000 characters, about 10,000 tokens), so it reads more input tokens
+  than before.
 * An edit that removes most of a model applies only on its Confirm button or a
   bare yes.
 * At the model-mismatch card a typed "yes" no longer starts a run, and typed
