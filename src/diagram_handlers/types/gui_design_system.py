@@ -419,8 +419,14 @@ def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
         band = f"linear-gradient(135deg, {primary} 0%, {accent} 100%)"
         if "gradient" in t:
             t["gradient"] = band
-        t["hero_bg"] = band
-        t["hero_text"] = _readable_on(primary)
+        # Only a hero drawn in the preset's primary / accent follows them; a
+        # solid or light hero of its own stays as the preset made it.
+        swap = {preset["palette"][k].lower(): t["palette"][k] for k in ("primary", "accent")}
+        hero = re.sub("|".join(map(re.escape, swap)), lambda m: swap[m.group(0).lower()],
+                      t["hero_bg"], flags=re.IGNORECASE)
+        if hero != t["hero_bg"]:
+            t["hero_bg"] = hero
+            t["hero_text"] = _readable_on(primary)
         t["shadow"] = re.sub(
             r"rgba\([^)]*,\s*([\d.]+)\)",
             lambda m: _hex_to_rgba(primary, float(m.group(1))) if _rgb(primary) else m.group(0),

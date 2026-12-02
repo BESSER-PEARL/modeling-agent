@@ -266,3 +266,19 @@ def test_overridden_colours_reach_the_gradient_hero_and_shadow():
     assert dark["gradient"] == theme_tokens("startup")["gradient"]
     # A pale primary gets dark hero text.
     assert merge_theme_overrides("default", {"primary": "#fde68a"})["hero_text"] == "#0f172a"
+
+
+def test_a_hero_not_drawn_in_the_brand_colours_keeps_its_look():
+    # A primary override turned government's solid navy hero and health's light
+    # pastel hero into a primary-to-accent gradient, and finance's gradient to
+    # near-black into one to its accent: only a hero drawn in the preset's
+    # primary / accent follows the new colours, and keeps its shape.
+    from diagram_handlers.types.gui_design_system import merge_theme_overrides
+
+    government = merge_theme_overrides("government", {"primary": "#0f766e"})
+    assert government["hero_bg"] == "#0f766e"
+    health = merge_theme_overrides("health", {"primary": "#0f766e"})
+    assert (health["hero_bg"], health["hero_text"]) == (
+        theme_tokens("health")["hero_bg"], theme_tokens("health")["hero_text"])
+    finance = merge_theme_overrides("finance", {"primary": "#0f766e"})
+    assert finance["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #1f2933 100%)"
