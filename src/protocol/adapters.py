@@ -454,8 +454,10 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         payload_diagram_type,
         default=default_diagram_type,
     )
-    # The current model is resolved from ``projectSnapshot``; a legacy
-    # ``activeModel`` field, if sent, is ignored.
+    # NOTE: ``activeModel`` used to be read from the payload here, but as of
+    # PR 6.2 the frontend no longer sends it separately.  The model is now
+    # always resolved from ``projectSnapshot``.  We intentionally ignore the
+    # field if it still arrives from older frontends.
     raw_payload = _normalize_context_models(raw_payload, active_diagram_type)
     context_payload = raw_payload.get("context")
     context_payload = context_payload if isinstance(context_payload, dict) else {}
