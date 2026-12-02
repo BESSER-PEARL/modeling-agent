@@ -149,6 +149,42 @@ def _is_footer(comp: Any) -> bool:
     )
 
 
+def _band_kind(comp: Any) -> Optional[str]:
+    """``nav`` or ``footer`` for a page band, as the editor's Add Page reads it; else None."""
+    if not isinstance(comp, dict):
+        return None
+    tag = comp.get("tagName")
+    if (
+        tag == "nav"
+        or {"ds-nav", "assistant-nav-header"} & set(_classes_of(comp))
+        # A header with a heading is a hero that holds the menu, not the menu.
+        or (tag == "header" and _navs(comp) and not _section_has_heading(comp))
+    ):
+        return "nav"
+    return "footer" if _is_footer(comp) else None
+
+
+def _page_band(wrapper: Dict[str, Any], kind: str) -> Optional[Tuple[List[Any], Dict[str, Any]]]:
+    """``(parent_list, band)`` for the page's first nav or footer band, else None.
+
+    Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is
+    content. The menu inside a top-level hero <header> is the nav band."""
+    top = wrapper.get("components")
+    if not isinstance(top, list):
+        return None
+    band = next(((top, comp) for comp in top if _band_kind(comp) == kind), None)
+    if band or kind != "nav":
+        return band
+    for comp in top:
+        if isinstance(comp, dict) and comp.get("tagName") == "header" and _navs(comp):
+            menu = _navs(comp)[0]
+            return next(
+                (node["components"], menu) for node in _walk_nodes(comp)
+                if any(child is menu for child in node.get("components") or [])
+            )
+    return None
+
+
 def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
     """An empty page canvas with the style of the model's first page, so a new
     page wears the app's theme."""
@@ -3207,7 +3243,7 @@ def _wire_model_actions(
     for name, entry in read_only_pages.items():
         class_pages.setdefault(name, entry)
     if new_ids and len(new_ids) < len(page_index):
-        _add_new_pages_to_navs(wrappers, page_index, new_ids)
+        _add_new_pages_to_navs(wrappers, page_index, new_ids, model)
     for wrapper, entry in zip(wrappers, page_index):
         # Designs saved before these fixes still carry surplus widget markers
         # and links in text tags, and both survive the editor round-trip.
@@ -3318,55 +3354,184 @@ def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
             del attrs["class"]
 
 
+def _list_pages(
+    nav: Dict[str, Any], routes: Dict[str, Any], current_route: str, new_pages: List[Dict[str, str]],
+) -> None:
+    """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
+    nav of the page at *current_route*, when it lists pages and lacks it."""
+    entries = _page_list_entries(nav, routes)
+    if not entries:
+        return
+    listed = {link["attributes"]["href"] for _, _, link in entries}
+    # Copy an entry for another page so the active look stays put.
+    item, parent, _ = next(
+        (e for e in reversed(entries) if e[2]["attributes"]["href"] != current_route),
+        entries[-1],
+    )
+    pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
+    for page in new_pages:
+        if page["route"] in listed:
+            continue
+        clone = copy.deepcopy(item)
+        _point_link(_single_link(clone), page)
+        pos += 1
+        parent.insert(pos, clone)
+
+
 def _add_new_pages_to_navs(
     wrappers: List[Dict[str, Any]],
     page_index: List[Dict[str, str]],
     new_ids: set,
+    model: Dict[str, Any],
 ) -> None:
     """List pages a modification added in every nav that lists pages, and give
-    a new page without a nav a copy of a sibling's navigation header."""
+    a new page without a nav or footer a copy of a sibling's."""
     routes = {p["route"]: p for p in page_index}
     new_pages = [p for p in page_index if p["id"] in new_ids]
     for wrapper, current in zip(wrappers, page_index):
         for nav in _navs(wrapper):
-            entries = _page_list_entries(nav, routes)
-            if not entries:
-                continue
-            listed = {link["attributes"]["href"] for _, _, link in entries}
-            # Copy an entry for another page so the active look stays put.
-            item, parent, _ = next(
-                (e for e in reversed(entries) if e[2]["attributes"]["href"] != current["route"]),
-                entries[-1],
-            )
-            pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
-            for page in new_pages:
-                if page["route"] in listed:
-                    continue
-                clone = copy.deepcopy(item)
-                _point_link(_single_link(clone), page)
-                pos += 1
-                parent.insert(pos, clone)
+            _list_pages(nav, routes, current["route"], new_pages)
 
-    sibling = next(
-        (
-            (node, entry) for wrapper, entry in zip(wrappers, page_index)
-            if entry["id"] not in new_ids
-            for node in wrapper["components"]
-            if isinstance(node, dict) and "assistant-nav-header" in _classes_of(node)
-        ),
-        None,
-    )
-    if sibling is None:
-        return
-    header_src, sibling_page = sibling
-    for wrapper, entry in zip(wrappers, page_index):
-        if entry["id"] not in new_ids or _navs(wrapper):
+    for kind in ("nav", "footer"):
+        sibling = next(
+            (
+                (band[1], entry) for wrapper, entry in zip(wrappers, page_index)
+                if entry["id"] not in new_ids
+                for band in [_page_band(wrapper, kind)] if band
+            ),
+            None,
+        )
+        if sibling is None:
             continue
-        header = copy.deepcopy(header_src)
-        links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(header, routes)}
-        if sibling_page["route"] in links and entry["route"] in links:
-            _swap_look(links[sibling_page["route"]], links[entry["route"]])
-        wrapper["components"].insert(0, header)
+        band_src, sibling_page = sibling
+        for wrapper, entry in zip(wrappers, page_index):
+            if (
+                entry["id"] not in new_ids or _page_band(wrapper, kind)
+                or (kind == "nav" and _navs(wrapper))
+            ):
+                continue
+            band = _band_copy(band_src, routes, sibling_page["route"], entry["route"])
+            _fresh_ids(band, model)
+            wrapper["components"].insert(0 if kind == "nav" else len(wrapper["components"]), band)
+
+
+def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_route: str) -> Dict[str, Any]:
+    """A copy of *src* for another page: the look of the entry of its own page
+    (the active one) moves to the entry of the page it goes to."""
+    twin = copy.deepcopy(src)
+    links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
+    if src_route in links and dst_route in links:
+        _swap_look(links[src_route], links[dst_route])
+    return twin
+
+
+def _walk_nodes(node: Any):
+    """*node* and every component under it."""
+    if isinstance(node, dict):
+        yield node
+        for child in node.get("components") or []:
+            yield from _walk_nodes(child)
+
+
+def _reid(node: Dict[str, Any], new_id) -> Dict[str, str]:
+    """Rename each ``attributes.id`` under *node* to ``new_id(old)``, with the
+    references to it inside *node*. Returns old -> new."""
+    nodes = list(_walk_nodes(node))
+    renamed: Dict[str, str] = {}
+    for item in nodes:
+        attrs = item.get("attributes")
+        if isinstance(attrs, dict) and isinstance(attrs.get("id"), str) and attrs["id"]:
+            old = attrs["id"]
+            attrs["id"] = renamed[old] = new_id(old)
+    for item in nodes:
+        attrs = item.get("attributes")
+        for holder, key in ((attrs, "for"), (attrs, "data-instance-source"), (item, "instance-source")):
+            if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] in renamed:
+                holder[key] = renamed[holder[key]]
+    return renamed
+
+
+def _id_of_rule(rule: Any) -> Optional[str]:
+    """The id a style rule selects alone, else None: ``selectors: ["#id"]``,
+    a selector object ``{"name": id, "type": 2}``, or ``selectorsAdd: "#id"``
+    (as _parse_llm_css writes it)."""
+    if not isinstance(rule, dict):
+        return None
+    selectors = rule.get("selectors") or []
+    if isinstance(selectors, list) and len(selectors) == 1:
+        sel = selectors[0]
+        if isinstance(sel, str) and sel.startswith("#"):
+            return sel[1:]
+        if isinstance(sel, dict) and sel.get("type") == 2 and isinstance(sel.get("name"), str):
+            return sel["name"]
+        return None
+    add = rule.get("selectorsAdd")
+    if not selectors and isinstance(add, str) and re.fullmatch(r"#[-\w]+", add.strip()):
+        return add.strip()[1:]
+    return None
+
+
+def _rule_for_id(rule: Dict[str, Any], new: str) -> Dict[str, Any]:
+    """A copy of the ``#id`` rule *rule* that selects the id *new*, in the same form."""
+    twin = copy.deepcopy(rule)
+    if twin.get("selectors"):
+        sel = twin["selectors"][0]
+        twin["selectors"] = [{**sel, "name": new} if isinstance(sel, dict) else f"#{new}"]
+    else:
+        twin["selectorsAdd"] = f"#{new}"
+    return twin
+
+
+def _model_ids(model: Dict[str, Any]) -> set:
+    """Every ``attributes.id`` on the model's pages."""
+    return {
+        item["attributes"]["id"]
+        for page in model.get("pages") or [] if isinstance(page, dict)
+        for item in _walk_nodes(_ensure_page_wrapper(page))
+        if isinstance(item.get("attributes"), dict) and "id" in item["attributes"]
+    }
+
+
+def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
+    """Give each id in the copy *node* a new one, with a copy of its ``#id``
+    style rules: the editor keeps one component per id and drops the rest."""
+    used = _model_ids(model)
+
+    def new_id(old: str) -> str:
+        n = 2
+        while f"{old}-{n}" in used:
+            n += 1
+        used.add(f"{old}-{n}")
+        return f"{old}-{n}"
+
+    renamed = _reid(node, new_id)
+    styles: List[Any] = []
+    for rule in model.get("styles") or []:
+        styles.append(rule)
+        if _id_of_rule(rule) in renamed:
+            styles.append(_rule_for_id(rule, renamed[_id_of_rule(rule)]))
+    model["styles"] = styles
+
+
+def _drop_id_rules(node: Dict[str, Any], model: Dict[str, Any]) -> None:
+    """Remove the ``#id`` style rules of the ids in *node*, a component that
+    left the model, unless a component still in the model carries that id."""
+    ids = set(_reid(copy.deepcopy(node), lambda old: old)) - _model_ids(model)
+    model["styles"] = [rule for rule in model.get("styles") or [] if _id_of_rule(rule) not in ids]
+
+
+def _without_ids(node: Dict[str, Any], model: Dict[str, Any]) -> tuple:
+    """*node* with each id replaced by its position, and the style of those
+    ids: equal for two copies of one component."""
+    twin = copy.deepcopy(node)
+    seen: List[str] = []
+    _reid(twin, lambda old: seen.append(old) or f"#{len(seen)}")
+    rules = [
+        [{k: v for k, v in rule.items() if k not in ("selectors", "selectorsAdd")}
+         for rule in model.get("styles") or [] if _id_of_rule(rule) == old]
+        for old in seen
+    ]
+    return twin, rules
 
 
 def _drop_nav_entries(
@@ -3556,7 +3721,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             }
             pages.append(target_page)
 
-        components = _ensure_page_wrapper(target_page)["components"]
+        wrapper = _ensure_page_wrapper(target_page)
+        components = wrapper["components"]
+        # A second nav (breadcrumbs, tabs) does not go above the page's menu.
+        if _band_kind(section_component) == "nav" and _page_band(wrapper, "nav") is None:
+            components.insert(0, section_component)
+            return model
         mains = [c for c in components if _is_main(c)]
         if mains and not _is_full_width(section_component):
             mains[-1].setdefault("components", []).append(section_component)
@@ -3909,7 +4079,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             for parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page))
         ]
         q = _clean_text(query).lower()
-        exact = [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
+        # 'nav' / 'footer' name the page band, as the outline lists it.
+        exact = (
+            [band for page in (named or pages) for band in [_page_band(_ensure_page_wrapper(page), q)] if band]
+            if q in ("nav", "footer") else []
+        ) or [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
         if exact:
             return exact
         loose = [(parent, comp) for parent, comp in candidates if _match_section(comp, query)]
@@ -3969,8 +4143,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             labels: List[str] = []
             try:
                 wrapper = _ensure_page_wrapper(page)
+                bands = {id(band[1]) for kind in ("nav", "footer") for band in [_page_band(wrapper, kind)] if band}
                 for _parent, _idx, comp in _iter_section_components(wrapper):
-                    labels.append(_section_label(comp))
+                    labels.append(_band_kind(comp) if id(comp) in bands else _section_label(comp))
             except Exception:
                 pass
             lines.append(f"- {name}: " + (" | ".join(labels) if labels else "(empty)"))
@@ -3993,9 +4168,19 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         authored = spec.get("section") if isinstance(spec.get("section"), dict) else {}
         if _has_unusable_filter(authored.get("bind"), class_metadata):
             return model, _UNUSABLE_FILTER_MESSAGE
+        taken = {
+            _clean_text(page.get("name")).lower()
+            for page in model.get("pages", []) if isinstance(page, dict)
+        }
 
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
+            # Two pages of one name: every later edit would reach only the first.
+            if new_page_name.lower() != page_name.lower() and new_page_name.lower() in taken:
+                return model, (
+                    f"There is already a page named **{new_page_name}**. "
+                    "Your GUI is unchanged."
+                )
             renamed = False
             for page in model.get("pages", []):
                 if isinstance(page, dict) and _clean_text(page.get("name")).lower() == page_name.lower():
@@ -4018,13 +4203,24 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         if operation == "add_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
+            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
+            if new_page_name.lower() in taken:
+                if not section_spec:
+                    return model, (
+                        f"There is already a page named **{new_page_name}**. "
+                        "Your GUI is unchanged."
+                    )
+                model = self._append_section(model, new_page_name, _build_section_component(section_spec, class_metadata))
+                return model, (
+                    f"There is already a page named **{new_page_name}**, "
+                    "so I added the new section to it."
+                )
             new_page = {
                 "name": new_page_name,
                 "route_path": f"/{re.sub(r'[^a-z0-9-]+', '-', new_page_name.lower()).strip('-') or 'page'}",
                 "frames": [{"component": _new_page_wrapper(model)}],
             }
             model.setdefault("pages", []).append(new_page)
-            section_spec = spec.get("section") if isinstance(spec.get("section"), dict) else None
             if section_spec:
                 model = self._append_section(model, new_page_name, _build_section_component(section_spec, class_metadata))
             return model, f"Added a new page named **{new_page_name}**."
@@ -4044,6 +4240,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return model, (
                 f"I couldn't remove the **{page_name}** page (it either doesn't exist or "
                 "it's the only page). Your GUI is unchanged."
+            )
+
+        if operation == "copy_section":
+            return model, self._copy_section(
+                model, page_name, _clean_text(spec.get("sectionTitle")), spec.get("targetPages"),
             )
 
         if operation == "rename_section":
@@ -4117,6 +4318,104 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         section_component = _build_section_component(section_spec, class_metadata)
         model = self._append_section(model, page_name, section_component)
         return model, f"Added a new section to the **{page_name}** page."
+
+    def _copy_section(
+        self, model: Dict[str, Any], page_name: str, query: str, target_names: Any,
+    ) -> str:
+        """Copy the section *query* names from the page *page_name* (from any
+        page when it is not there) to the pages *target_names*, or to every
+        other page. A nav goes to the top and a footer to the bottom; a page's
+        own nav, footer or section of the same heading is replaced, not doubled."""
+        found = self._find_sections(model, page_name, query) or self._find_sections(model, "", query)
+        if not query or not found:
+            return (
+                f"I couldn't find a section matching **{query or 'that'}** to copy. "
+                "Your GUI is unchanged."
+            )
+        src = found[0][1]
+        table = _route_table(model)
+        src_page, src_route = next(
+            (page, route) for page, route in table
+            if any(node is src for node in _walk_nodes(_ensure_page_wrapper(page)))
+        )
+        asked = [
+            _clean_text(name) for name in (target_names if isinstance(target_names, list) else [])
+            if _clean_text(name)
+        ]
+        wanted = [name.lower() for name in asked]
+        page_names = {_clean_text(page.get("name")).lower() for page, _route in table}
+        missing = [name for name in asked if name.lower() not in page_names]
+        note = f" There is no page named {', '.join(f'**{name}**' for name in missing)}." if missing else ""
+        targets = [
+            (page, route) for page, route in table
+            if page is not src_page and (not wanted or _clean_text(page.get("name")).lower() in wanted)
+        ]
+        kind = _band_kind(src)
+        label = _section_label(src).lower() if _section_has_heading(src) else None
+        what = {"nav": "navigation bar", "footer": "footer"}.get(kind) or f"**{query}** section"
+        source_name = _clean_text(src_page.get("name"))
+        if not targets:
+            if missing:
+                return f"There is no page named {', '.join(f'**{name}**' for name in missing)}. Your GUI is unchanged."
+            return f"I couldn't find another page to copy the {what} to. Your GUI is unchanged."
+        # A full-width section above the source's <main> (a hero) goes above the target's.
+        src_top = _ensure_page_wrapper(src_page)["components"]
+        at = next((i for i, c in enumerate(src_top) if c is src), None)
+        above_main = at is not None and any(_is_main(c) for c in src_top[at + 1:])
+
+        routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
+        copied: List[str] = []
+        replaced: List[str] = []
+        for page, route in targets:
+            wrapper = _ensure_page_wrapper(page)
+            # A page the nav does not list (one of this batch, or one it left
+            # out) gets an entry, so the active look has one to move to.
+            seed = copy.deepcopy(src)
+            for nav in _navs(seed):
+                _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+            twin = _band_copy(seed, routes, src_route, route)
+            old = _page_band(wrapper, kind) if kind else next(
+                ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)
+                 if label and _section_has_heading(comp) and _section_label(comp).lower() == label),
+                None,
+            )
+            if old and _without_ids(old[1], model) == _without_ids(twin, model):
+                continue
+            if not kind and not label and any(
+                _without_ids(comp, model) == _without_ids(twin, model)
+                for _p, _i, comp in _iter_section_components(wrapper)
+            ):
+                # No heading to find it by: an equal section is this one.
+                continue
+            _fresh_ids(twin, model)
+            if old:
+                parent, gone = old
+                parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
+                _drop_id_rules(gone, model)
+                replaced.append(_clean_text(page.get("name")))
+            elif kind == "nav":
+                wrapper["components"].insert(0, twin)
+            elif kind == "footer":
+                wrapper["components"].append(twin)
+            else:
+                top = wrapper["components"]
+                main_at = next((i for i, c in enumerate(top) if _is_main(c)), None)
+                if above_main and main_at is not None:
+                    top.insert(main_at, twin)
+                else:
+                    self._append_section(model, _clean_text(page.get("name")), twin)
+            copied.append(_clean_text(page.get("name")))
+        if not copied:
+            return (
+                f"The {what} of **{source_name}** is already on "
+                f"{'those pages' if wanted else 'every other page'}. Your GUI is unchanged.{note}"
+            )
+        return (
+            f"Copied the {what} from **{source_name}** to "
+            + ", ".join(f"**{name}**" for name in copied) + "."
+            + (f" It replaced the one already on {', '.join(f'**{name}**' for name in replaced)}." if replaced else "")
+            + note
+        )
 
     def _remove_section(self, model: Dict[str, Any], page_name: str, query: str) -> bool:
         if not query:
