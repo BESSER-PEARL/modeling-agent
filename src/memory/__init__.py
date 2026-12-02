@@ -13,8 +13,12 @@ from .conversation_memory import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "MAX_ASSISTANT_MEMORY_CHARS", "ConversationMemory", "conversation_key", "get_memory",
-    "memory_session_key", "touch_memory",
+    "MAX_ASSISTANT_MEMORY_CHARS",
+    "ConversationMemory",
+    "conversation_key",
+    "get_memory",
+    "memory_session_key",
+    "touch_memory",
 ]
 
 

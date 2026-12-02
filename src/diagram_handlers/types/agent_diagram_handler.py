@@ -78,7 +78,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def get_system_prompt(self) -> str:
         return agent_prompts.SYSTEM_PROMPT
 
-    def _prepare_system(self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs) -> tuple[str, str]:
+    def _prepare_system(
+        self, user_request: str, existing_model: dict[str, Any] | None = None, **kwargs
+    ) -> tuple[str, str]:
         return agent_prompts.COMPLETE_SYSTEM_PROMPT, f"{user_request}"
 
     def _build_system(
