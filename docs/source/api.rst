@@ -229,7 +229,7 @@ Routing (``src/routing/``)
   - its system prompt, the authoritative routing rulebook, is ``SYSTEM_PROMPT`` in
     ``src/prompts/classifier.py``
   - re-exports the modules below it: ``classification.py`` (``UnifiedClassification``
-    and its vocabularies, ``_names_unsupported_stack``), ``classifier_context.py``
+    and its vocabularies), ``classifier_context.py``
     (history and the user block the call is shown) and ``classifier_postprocess.py``
     (``_post_validate``, target normalization, ``_safe_fallback``)
 

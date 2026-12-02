@@ -561,7 +561,7 @@ Action index
      - Meaning
    * - ``inject_element``
      - Yes
-     - Add one element to the canvas
+     - Add one element to the canvas (no longer sent since 2.4)
    * - ``inject_complete_system``
      - Yes
      - Inject a full diagram
@@ -711,7 +711,10 @@ are applied exactly as before.
 inject_element
 ~~~~~~~~~~~~~~
 
-Adds a single element to the diagram canvas.
+Adds a single element to the diagram canvas. No longer sent since protocol
+2.4: develop removed the single-element path, so every addition is a
+``modify_model`` or an ``inject_complete_system``. The editor keeps handling it
+for older agents.
 
 .. code-block:: json
 

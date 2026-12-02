@@ -7,7 +7,7 @@ This file provides guidance to Claude Code when working with code in this reposi
 `modeling-agent` is the conversational AI backend for the **BESSER Web Modeling Editor**
 (`editor.besser-pearl.org`): a standalone Python service built on the **BESSER Agentic Framework (BAF)** that
 talks to the frontend over a WebSocket, interprets natural-language modeling requests and returns structured
-actions (`inject_complete_system`, `inject_element`, `modify_model`, `trigger_generator`,
+actions (`inject_complete_system`, `modify_model`, `trigger_generator`,
 `trigger_smart_generator`, …) that the frontend applies to the canvas or hands to a generator.
 
 - **Caller**: the WME frontend's `packages/webapp/src/main/features/assistant/services/AssistantClient.ts`
@@ -287,11 +287,12 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   `user_api_key` / `user_api_provider` / `user_api_model` / `user_api_base`, passes `_voice_context`, carries the
   keep-alive heartbeat), `frontend_event` (generator result echo, routed deterministically, never classified),
   `replay_last_response` (after a reconnect: with `turnId` + `appliedSeqs`, re-send only that turn's unacknowledged terminal replies; without, the session's last terminal reply).
-- Emitted actions — terminal: `inject_element`, `inject_complete_system`, `modify_model`, `assistant_message`,
+- Emitted actions — terminal: `inject_complete_system`, `modify_model`, `assistant_message`,
   `agent_error`, `create_diagram_tab`, `trigger_generator`, `trigger_smart_generator`, `trigger_github_import`,
   `trigger_export`, `trigger_deploy`, `trigger_github_save`, `auto_generate_gui`, `show_trace` (after a trace answer; its `artifactId`
   only ever from `context.traceDigest.focus`); non-terminal: `progress`, `stream_start`, `stream_chunk`,
-  `stream_done`. There is **no `switch_diagram` action**. Terminal replies (`_TURN_REPLY_ACTIONS`) carry the turn's
+  `stream_done`. `inject_element` is no longer sent (the single-element path is gone since protocol 2.4; the schema keeps it
+  for older agents). There is **no `switch_diagram` action**. Terminal replies (`_TURN_REPLY_ACTIONS`) carry the turn's
   `llmUsage` once it made an LLM call, stamped in `_send_to_session`. An assistant-engine fault's `agent_error` adds
   `engineStatus` / `engine` (`user_key_reply`), so the editor offers the engine's fix, not a key.
 - The editor's `context.projectName` / `projectMetadata` / `activeModel` are declared in `wire.py` and ignored
