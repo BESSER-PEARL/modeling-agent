@@ -3585,13 +3585,18 @@ _CONTAINER_TAGS = {"section", "div", "header", "footer", "nav", "main", "article
 
 def _keep_element(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
     """An edit of one element (a line, a heading) returns that element: a lone
-    wrapper the model put around it is dropped, and it keeps its id, which its
-    ``#id`` style rule selects."""
+    bare section or div the model put around it is dropped, and it keeps its
+    id, which its ``#id`` style rule selects. A styled box or a link around it
+    is the user's and stays."""
     tag = old.get("tagName")
     if not tag or tag in _CONTAINER_TAGS:
         return new
     kids = [c for c in new.get("components") or [] if isinstance(c, dict)]
-    if new.get("tagName") != tag and len(kids) == 1 and kids[0].get("tagName") == tag:
+    bare = (
+        new.get("tagName") in ("section", "div") and set(_classes_of(new)) <= {"ds-section"}
+        and not new.get("style") and set(new.get("attributes") or {}) <= {"class"}
+    )
+    if bare and len(kids) == 1 and kids[0].get("tagName") == tag:
         new = kids[0]
     old_id = (old.get("attributes") or {}).get("id")
     if old_id and new.get("tagName") == tag:
