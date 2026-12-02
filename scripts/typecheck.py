@@ -22,7 +22,11 @@ from pathlib import Path
 # 252 since the develop 8.2.0 merge (231 before): the 21 new errors are all in code
 # develop added (class_diagram_handler 10, state_bodies 2, generation_signals 2, one each
 # elsewhere); the merge's own changes add none.
-BASELINE = 252
+# 270 since the 2026-12-02 develop merge: develop's 8.2.0 refresh added 28 errors in
+# new code (gui_html_converter 12, model_context 5, confirmation 5, bpmn orphan repair 5,
+# provider 3, ...) and dropped others with the code it removed; the merge fixed the
+# cheap ones (callable annotations, implicit Optional, None into helpers): net +18.
+BASELINE = 270
 
 ROOT = Path(__file__).resolve().parent.parent
 
