@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.3"
+PROTOCOL_VERSION = "2.4"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -122,6 +122,11 @@ class TraceCounts(_WireModel):
     artifacts: int | None = None
     links: int | None = None
     out_of_date_links: int | None = None
+    requirements: int | None = Field(
+        None,
+        description="The project's current requirement rows; more than the requirements sent means the rest "
+        "were cut (counted as not shown).",
+    )
     operations: TraceOperationCounts | None = None
 
 
@@ -306,15 +311,30 @@ class _Frame(_OutboundModel):
     )
 
 
-class LlmUsage(_WireModel):
-    """The turn's LLM totals so far, on its terminal replies once it made a call."""
+class LlmModelUsage(_WireModel):
+    """One model's LLM totals in a turn."""
 
-    model: str = Field(description="The model that used the most tokens this turn.")
+    model: str
     provider: str = Field(
         description="openai (the server), the user's own key's provider, or the assistant engine (claude-code, codex)."
     )
     input_tokens: int
     output_tokens: int
+    cached_tokens: int | None = Field(None, description="The part of inputTokens read from a prompt cache (2.4).")
+    cost_usd: float | None = Field(
+        None,
+        description="Estimated cost in USD at the agent's rates (2.4). Absent when a call had no price, and on "
+        "turns the assistant engine ran (the engine's own plan pays).",
+    )
+
+
+class LlmUsage(LlmModelUsage):
+    """The turn's LLM totals so far, on its terminal replies once it made a call."""
+
+    model: str = Field(description="The model that used the most tokens this turn.")
+    models: list[LlmModelUsage] | None = Field(
+        None, description="Each model's own totals, when more than one model served the turn (2.4)."
+    )
 
 
 class _Reply(_Frame):
@@ -353,6 +373,9 @@ class AgentError(_Reply):
 
 
 class InjectElement(_Reply):
+    """No longer sent since 2.4 (the single-element path is gone: every add is a
+    ``modify_model`` or a complete system); kept so an editor still reads an older agent."""
+
     action: Literal[Action.INJECT_ELEMENT]
     diagram_type: DiagramType
     diagram_id: str | None = None

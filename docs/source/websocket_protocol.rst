@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.3"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.4"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -41,6 +41,12 @@ page describe the same contract in prose; when they disagree, the schema wins.
   ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
+* ``2.4`` (8.2.0 refresh) adds ``cachedTokens``, ``costUsd`` and ``models`` to
+  ``llmUsage``, ``counts.requirements`` to ``context.traceDigest``, and the
+  ``output_truncated`` / ``input_too_long`` error codes. ``inject_element`` is no
+  longer sent (the single-element path is gone); the schema keeps it for older
+  agents. A class diagram's ``remove_element`` may name an OCL constraint with
+  ``target.constraintName`` (inside the open ``modification`` object).
 * ``2.3`` (8.2.0) adds ``context.traceDigest`` / ``context.traceabilityEnabled``
   inbound; the ``trigger_github_save`` and ``show_trace`` actions; ``llmUsage``
   on terminal replies; ``requirements`` / ``realizations`` /
@@ -60,7 +66,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.3"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.4"}
 
 
 Inbound Messages (Frontend → Backend)
