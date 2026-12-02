@@ -588,7 +588,7 @@ def test_dark_recolor_keeps_the_nav_text_readable(handler):
     nav = _ensure_page_wrapper(applied["pages"][0])["components"][0]
     brand, home, recs, button = nav["components"]
     assert nav["style"]["background-color"] == "#0b1f3a"
-    assert nav["style"]["color"] == "#ffffff"
+    assert "color" not in nav["style"]
     assert brand["style"]["color"] == "#ffffff"
     assert home["style"]["color"] == "#ffffff"
     assert next(r for r in applied["styles"] if r["selectors"] == ["#ihome"])["style"]["color"] == "#ffffff"
@@ -620,3 +620,36 @@ def test_dark_recolor_reaches_links_on_a_transparent_or_tinted_background(handle
     _brand, home, recs, _button = _ensure_page_wrapper(applied["pages"][0])["components"][0]["components"]
     assert home["style"]["color"] == "#ffffff"
     assert recs["style"]["color"] == "#ffffff"
+
+
+def _card_section_model(string_selectors):
+    """A ds-section > ds-card built the way a prompt writes it, on the
+    default theme; *string_selectors* saves the theme rules as the editor does."""
+    from diagram_handlers.types.gui_design_system import stylesheet_rules
+    from diagram_handlers.types.gui_nocode_diagram_handler import _build_section_component
+
+    html = ("<section class='ds-section'><h2 class='ds-heading'>Features</h2><div class='ds-grid-3'>"
+            "<div class='ds-card'><h3 class='ds-heading'>Fast</h3><p>Loves hiking.</p></div></div></section>")
+    section = _build_section_component({"title": "Features", "html": html}, None, [])
+    rules = copy.deepcopy(stylesheet_rules("default"))
+    if string_selectors:
+        rules = [{**r, "selectors": [s["name"] if isinstance(s, dict) else s for s in r.get("selectors") or []]}
+                 for r in rules]
+    return {"pages": [{"name": "Home", "frames": [{"component": {"type": "wrapper", "components": [section]}}]}],
+            "styles": rules}
+
+
+@pytest.mark.parametrize("string_selectors", [False, True])
+def test_dark_recolor_leaves_the_text_on_a_card_dark(handler, string_selectors):
+    """The theme's .ds-card is white: white text set on the section reached the
+    card's <p> by inheritance and its heading inline, white on white."""
+    model = _card_section_model(string_selectors)
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "Features", "color": "#0b1f3a"}
+    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+    section = _ensure_page_wrapper(applied["pages"][0])["components"][0]
+    heading, grid = section["components"]
+    card = grid["components"][0]
+    assert "color" not in section["style"]
+    assert heading["style"]["color"] == "#ffffff"
+    for node in card["components"]:
+        assert (node.get("style") or {}).get("color") != "#ffffff"

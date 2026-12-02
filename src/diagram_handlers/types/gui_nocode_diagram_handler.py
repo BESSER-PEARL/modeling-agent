@@ -3623,20 +3623,31 @@ def _contrast(a: Tuple[int, int, int], b: Tuple[int, int, int]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _own_surface(style: Dict[str, Any]) -> bool:
-    """True when *style* paints a background of its own (a button); a
-    transparent one or a faint tint (an active link) shows its parent's."""
-    value = _clean_text(style.get("background-color") or style.get("background")).lower()
+def _own_surface(styles: List[Dict[str, Any]]) -> bool:
+    """True when the first of *styles* (inline, ``#id`` rule, class rules) that
+    sets a background paints one of its own (a button, a card); a transparent
+    one or a faint tint (an active link) shows its parent's."""
+    value = next((v for v in (
+        _clean_text(st.get("background-color") or st.get("background")).lower() for st in styles) if v), "")
     if not value or value in ("transparent", "none", "inherit"):
         return False
     alpha = re.fullmatch(r"rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)", value)
     return not alpha or float(alpha.group(1)) >= 0.5
 
 
+def _has_own_text(node: Dict[str, Any]) -> bool:
+    """True when *node* holds text itself, not only through child elements."""
+    return bool(_clean_text(node.get("content"))) or any(
+        isinstance(c, dict) and c.get("type") == "textnode" and _clean_text(c.get("content"))
+        for c in node.get("components") or []
+    )
+
+
 def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background: str) -> None:
     """After *comp* gets *background*, give its text that no longer reads on it
-    white or near-black. A child with its own background
-    (a button) keeps its colours."""
+    white or near-black. A child with its own background (a button, a card)
+    keeps its colours, so the colour goes on the text, never on *comp* alone,
+    where a card would inherit it."""
     bg = _parse_rgb(background)
     if not bg:
         return
@@ -3651,37 +3662,46 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
         rgb = _parse_rgb(color)
         return rgb is not None and _contrast(rgb, bg) < 4.5 and dark(rgb) == dark(bg)
 
+    def class_name(sel: Any) -> Optional[str]:
+        # ``{"name": "ds-card"}`` as the agent writes it, ``"ds-card"`` as the editor saves it.
+        if isinstance(sel, dict) and sel.get("type", 1) == 1 and isinstance(sel.get("name"), str):
+            return sel["name"]
+        if isinstance(sel, str) and not sel.startswith("#"):
+            return sel.lstrip(".")
+        return None
+
     rules = [r for r in model.get("styles") or [] if isinstance(r, dict) and isinstance(r.get("style"), dict)]
     by_id = {_id_of_rule(r): r for r in rules if _id_of_rule(r)}
     by_class = {
-        sel["name"]: r for r in rules for sel in [(r.get("selectors") or [None])[0]]
-        if len(r.get("selectors") or []) == 1 and isinstance(sel, dict) and sel.get("type", 1) == 1
-        and isinstance(sel.get("name"), str)
+        name: r for r in rules if len(r.get("selectors") or []) == 1 and not r.get("state")
+        and not r.get("mediaText") for name in [class_name(r["selectors"][0])] if name
     }
-    # Text it inherits is the page's, dark in every theme.
-    if "color" not in (comp.get("style") or {}) and unreadable("#0f172a"):
-        comp.setdefault("style", {})["color"] = fg
 
-    def visit(node: Any, top: bool) -> None:
+    def visit(node: Any, top: bool, inherited: str) -> None:
         if not isinstance(node, dict):
             return
         style = node.get("style") if isinstance(node.get("style"), dict) else None
-        if not top and style and _own_surface(style):
+        rule = by_id.get((node.get("attributes") or {}).get("id"))
+        class_styles = [by_class[c]["style"] for c in _classes_of(node) if c in by_class]
+        if not top and _own_surface([s for s in (style, rule and rule["style"], *class_styles) if s]):
             return
-        node_id = (node.get("attributes") or {}).get("id")
-        if style and unreadable(style.get("color")):
-            style["color"] = fg
-        rule = by_id.get(node_id)
-        if rule and unreadable(rule["style"].get("color")):
-            rule["style"]["color"] = fg
-        if not top and not (style and "color" in style) and any(
-            unreadable(by_class[c]["style"].get("color")) for c in _classes_of(node) if c in by_class
-        ):
-            node.setdefault("style", {})["color"] = fg
+        class_color = next((s["color"] for s in class_styles if s.get("color")), None)
+        color = (style or {}).get("color") or (rule and rule["style"].get("color")) or class_color or inherited
+        # Only an element holding text changes: one around a card would pass the
+        # new colour on to the card's text. Its children inherit what it shows.
+        if _has_own_text(node):
+            if style and unreadable(style.get("color")):
+                style["color"] = fg
+            if rule and unreadable(rule["style"].get("color")):
+                rule["style"]["color"] = fg
+            if unreadable(color):
+                node.setdefault("style", {})["color"] = fg
+            color = (node.get("style") or {}).get("color") or (rule and rule["style"].get("color")) or color
         for child in node.get("components") or []:
-            visit(child, False)
+            visit(child, False, color)
 
-    visit(comp, True)
+    # Text it inherits is the page's, dark in every theme.
+    visit(comp, True, "#0f172a")
 
 
 def _id_of_rule(rule: Any) -> Optional[str]:
