@@ -132,3 +132,16 @@ def test_a_removed_method_button_stays_removed():
     # A later, unrelated edit does not bring it back either.
     later = _edit(edited, "Join", "Join us", _source(edited, "Join us").replace("Sign up", "Join"))
     assert [n["attributes"]["data-button-label"] for n in _of_type(later, "Catalog", "action-button")] == labels
+
+
+def test_a_marker_only_metric_section_keeps_its_section_wrapper():
+    """Generation, no edit: a bound section whose html is only the widget
+    marker came out as a bare metric card, so a KPI row mixed it with cards
+    in their ds-card frame."""
+    section = handler_module._build_section_component(
+        {"bind": {"kind": "metric_card", "className": "Book", "title": "Books"}, "html": "<!--WIDGET:metric-->"},
+        META,
+    )
+    assert section.get("tagName") == "section"
+    assert "ds-section" in section["attributes"]["class"]
+

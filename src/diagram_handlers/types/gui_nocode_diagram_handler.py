@@ -2379,8 +2379,8 @@ def _normalize_html_section(
     real = [n for n in nodes if isinstance(n, dict)]
     if not real:
         return None
-    if len(real) == 1 and not real[0].get("tagName") and real[0].get("type") not in (None, "", "textnode"):
-        return real[0]  # a lone widget is the section
+    if len(real) == 1 and real[0] in (kept or []):
+        return real[0]  # a lone widget restored from its keep marker (a copy) is the section
     if len(real) == 1 and _clean_text(real[0].get("tagName")):
         section = real[0]
     else:
