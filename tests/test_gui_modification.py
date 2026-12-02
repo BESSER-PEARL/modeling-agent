@@ -697,6 +697,26 @@ def test_dark_recolor_reaches_a_button_with_a_transparent_background(handler):
     assert button["style"]["color"] == "#ffffff"
 
 
+@pytest.mark.parametrize("css, button", [
+    (".app-ghost { background: transparent; border: 1px solid #cbd5e1; color: #334155 }",
+     "<button class='app-ghost'>Learn more</button>"),
+    (".app-shell button { background: none; border: 0; color: #334155 }", "<button>Menu</button>"),
+])
+def test_dark_recolor_reaches_a_button_the_ai_stylesheet_makes_transparent(handler, css, button):
+    """A button whose background a rule of the AI's own stylesheet clears shows
+    the section: it was taken for the browser's light button and stayed dark
+    on dark (1.6:1)."""
+    from diagram_handlers.types.gui_nocode_diagram_handler import _parse_llm_css
+
+    model = _section_model(f"<section class='ds-section'><h2 class='ds-heading'>Probe</h2>{button}</section>")
+    rules = _parse_llm_css(css)
+    assert rules[0]["selectors"] == [] and rules[0]["selectorsAdd"]
+    model["styles"] += rules
+    _, section = _recolored_section(handler, model)
+    node = next(n for n in _walk(section) if n.get("tagName") == "button")
+    assert node["style"]["color"] == "#ffffff"
+
+
 @pytest.mark.parametrize("theme, color, text", [("health", "#0b1f3a", "#ffffff"), ("startup", "#fef3c7", "#0f172a")])
 def test_recolor_hides_the_gradient_of_the_hero_class_rule(handler, theme, color, text):
     """The theme's .ds-hero paints a gradient: the new colour went under it, and

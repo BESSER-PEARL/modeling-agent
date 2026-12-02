@@ -3632,15 +3632,15 @@ def _contrast(a: Tuple[int, int, int], b: Tuple[int, int, int]) -> float:
 _CONTROL_TAGS = {"button", "input", "select", "option", "textarea"}
 
 
-def _own_surface(node: Dict[str, Any], styles: List[Dict[str, Any]]) -> bool:
+def _own_surface(node: Dict[str, Any], styles: List[Dict[str, Any]], cleared: bool = False) -> bool:
     """True when the first of *styles* (inline, ``#id`` rule, class rules) that
     sets a background paints one of its own (a button, a card), or none sets
-    one on a form control; a transparent one or a faint tint (an active link)
-    shows its parent's."""
+    one on a form control that no rule naming it (*cleared*) makes transparent;
+    a transparent one or a faint tint (an active link) shows its parent's."""
     value = next((v for v in (
         _clean_text(st.get("background-color") or st.get("background")).lower() for st in styles) if v), "")
     if not value:
-        return node.get("tagName") in _CONTROL_TAGS or node.get("type") == "action-button"
+        return not cleared and (node.get("tagName") in _CONTROL_TAGS or node.get("type") == "action-button")
     if value in ("transparent", "none", "inherit"):
         return False
     alpha = re.fullmatch(r"rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)", value)
@@ -3715,11 +3715,34 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
 
     rules = [r for r in model.get("styles") or [] if isinstance(r, dict) and isinstance(r.get("style"), dict)]
     by_id = {_id_of_rule(r): r for r in rules if _id_of_rule(r)}
+    def single_class(rule: Dict[str, Any]) -> Optional[str]:
+        selectors = rule.get("selectors") or []
+        if len(selectors) == 1:
+            return class_name(selectors[0])
+        # ``selectorsAdd: ".app-ghost"`` as _parse_llm_css writes it.
+        add = rule.get("selectorsAdd")
+        if not selectors and isinstance(add, str) and re.fullmatch(r"\.[-\w]+", add.strip()):
+            return add.strip()[1:]
+        return None
+
+    def subjects(rule: Dict[str, Any]) -> List[_Simple]:
+        # What a rule styles: ``button`` in ``.app-nav button``.
+        names = [class_name(s) for s in rule.get("selectors") or []]
+        if names:
+            return [] if None in names or rule.get("state") or rule.get("mediaText") else [(None, frozenset(names))]
+        return [chain[-1] for chain in _selector_chains(rule)]
+
     # Its position too: of two class rules, CSS shows the later one.
     by_class = {
-        name: (i, r) for i, r in enumerate(rules) if len(r.get("selectors") or []) == 1 and not r.get("state")
-        and not r.get("mediaText") for name in [class_name(r["selectors"][0])] if name
+        name: (i, r) for i, r in enumerate(rules) if not r.get("state")
+        and not r.get("mediaText") for name in [single_class(r)] if name
     }
+    # A control a rule makes transparent shows the section, whatever its ancestors.
+    clearing = [
+        s for r in rules
+        if _clean_text(r["style"].get("background-color") or r["style"].get("background")).lower()
+        in ("transparent", "none") for s in subjects(r)
+    ]
     # A rule inside the section (.ds-hero .ds-heading) outranks a class rule.
     nested = [(i, chain, r) for i, r in enumerate(rules) for chain in _selector_chains(r) if len(chain) > 1]
 
@@ -3735,7 +3758,8 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
             for i, chain, r in nested if _chain_matches(chain, key, ancestors)
         ]
         class_styles = [r["style"] for *_, r in sorted(matched, key=lambda m: m[:2], reverse=True)]
-        if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s]):
+        cleared = any(_chain_matches([s], key, []) for s in clearing)
+        if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s], cleared):
             return
         class_color = next((s["color"] for s in class_styles if s.get("color")), None)
         color = (style or {}).get("color") or (rule and rule["style"].get("color")) or class_color or inherited
