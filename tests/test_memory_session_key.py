@@ -144,4 +144,3 @@ def test_another_users_socket_cannot_replay_a_reply():
         assert sh.replay_last_reply(victim) is True
     finally:
         sh._last_reply_buffer.clear()
-
