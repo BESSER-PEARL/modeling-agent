@@ -3579,6 +3579,111 @@ def _reid(node: Dict[str, Any], new_id) -> List[Tuple[str, str]]:
     return pairs
 
 
+# Elements that hold other parts; anything else (a line, a heading, a button) is one element.
+_CONTAINER_TAGS = {"section", "div", "header", "footer", "nav", "main", "article", "aside", "form", "ul", "ol", "table"}
+
+
+def _keep_element(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
+    """An edit of one element (a line, a heading) returns that element: a lone
+    wrapper the model put around it is dropped, and it keeps its id, which its
+    ``#id`` style rule selects."""
+    tag = old.get("tagName")
+    if not tag or tag in _CONTAINER_TAGS:
+        return new
+    kids = [c for c in new.get("components") or [] if isinstance(c, dict)]
+    if new.get("tagName") != tag and len(kids) == 1 and kids[0].get("tagName") == tag:
+        new = kids[0]
+    old_id = (old.get("attributes") or {}).get("id")
+    if old_id and new.get("tagName") == tag:
+        attrs = new.get("attributes") if isinstance(new.get("attributes"), dict) else {}
+        attrs.setdefault("id", old_id)
+        new["attributes"] = attrs
+    return new
+
+
+def _parse_rgb(color: Any) -> Optional[Tuple[int, int, int]]:
+    """``(r, g, b)`` of a ``#rgb``, ``#rrggbb`` or ``rgb()``/``rgba()`` colour, else None."""
+    text = _clean_text(color).lower()
+    hex_match = re.fullmatch(r"#([0-9a-f]{3}|[0-9a-f]{6})", text)
+    if hex_match:
+        h = hex_match.group(1)
+        h = "".join(c * 2 for c in h) if len(h) == 3 else h
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    rgb_match = re.fullmatch(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)[^)]*\)", text)
+    return tuple(int(v) for v in rgb_match.groups()) if rgb_match else None
+
+
+def _contrast(a: Tuple[int, int, int], b: Tuple[int, int, int]) -> float:
+    """WCAG contrast ratio of two colours."""
+    def lum(rgb):
+        c = [v / 255 for v in rgb]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _own_surface(style: Dict[str, Any]) -> bool:
+    """True when *style* paints a background of its own (a button); a
+    transparent one or a faint tint (an active link) shows its parent's."""
+    value = _clean_text(style.get("background-color") or style.get("background")).lower()
+    if not value or value in ("transparent", "none", "inherit"):
+        return False
+    alpha = re.fullmatch(r"rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)", value)
+    return not alpha or float(alpha.group(1)) >= 0.5
+
+
+def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background: str) -> None:
+    """After *comp* gets *background*, give its text that no longer reads on it
+    white or near-black. A child with its own background
+    (a button) keeps its colours."""
+    bg = _parse_rgb(background)
+    if not bg:
+        return
+    def dark(rgb: Tuple[int, int, int]) -> bool:
+        return _contrast(rgb, (255, 255, 255)) > _contrast(rgb, (15, 23, 42))
+
+    fg = "#ffffff" if dark(bg) else "#0f172a"
+
+    def unreadable(color: Any) -> bool:
+        # Below the 4.5:1 text minimum and on the same side as the new background:
+        # a muted link on a light background is the design, not a defect.
+        rgb = _parse_rgb(color)
+        return rgb is not None and _contrast(rgb, bg) < 4.5 and dark(rgb) == dark(bg)
+
+    rules = [r for r in model.get("styles") or [] if isinstance(r, dict) and isinstance(r.get("style"), dict)]
+    by_id = {_id_of_rule(r): r for r in rules if _id_of_rule(r)}
+    by_class = {
+        sel["name"]: r for r in rules for sel in [(r.get("selectors") or [None])[0]]
+        if len(r.get("selectors") or []) == 1 and isinstance(sel, dict) and sel.get("type", 1) == 1
+        and isinstance(sel.get("name"), str)
+    }
+    # Text it inherits is the page's, dark in every theme.
+    if "color" not in (comp.get("style") or {}) and unreadable("#0f172a"):
+        comp.setdefault("style", {})["color"] = fg
+
+    def visit(node: Any, top: bool) -> None:
+        if not isinstance(node, dict):
+            return
+        style = node.get("style") if isinstance(node.get("style"), dict) else None
+        if not top and style and _own_surface(style):
+            return
+        node_id = (node.get("attributes") or {}).get("id")
+        if style and unreadable(style.get("color")):
+            style["color"] = fg
+        rule = by_id.get(node_id)
+        if rule and unreadable(rule["style"].get("color")):
+            rule["style"]["color"] = fg
+        if not top and not (style and "color" in style) and any(
+            unreadable(by_class[c]["style"].get("color")) for c in _classes_of(node) if c in by_class
+        ):
+            node.setdefault("style", {})["color"] = fg
+        for child in node.get("components") or []:
+            visit(child, False)
+
+    visit(comp, True)
+
+
 def _id_of_rule(rule: Any) -> Optional[str]:
     """The id a style rule selects alone, else None: ``selectors: ["#id"]``,
     a selector object ``{"name": id, "type": 2}``, or ``selectorsAdd: "#id"``
@@ -4243,6 +4348,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 if comp_id and _id_of_rule(rule) == comp_id and isinstance(rule.get("style"), dict):
                     rule["style"].pop("background", None)
                     rule["style"].pop("background-image", None)
+            _keep_text_readable(model, comp, color)
         return bool(matches)
 
     def _recolor_page(self, model: Dict[str, Any], page_names: List[str], color: str) -> None:
@@ -4469,7 +4575,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                     idx = next(i for i, c in enumerate(parent) if c is comp)
                     kept: List[Dict[str, Any]] = []
                     components_to_html(comp, kept)
-                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
+                    parent[idx] = _keep_element(comp, _build_section_component(section_spec, class_metadata, kept))
                     return model, f"Updated the **{query}** section."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to edit. "

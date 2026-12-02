@@ -550,3 +550,73 @@ class TestModificationCall:
         second = self._capture(handler, other, raw_request="make it red")
         assert first["system"] == second["system"]
         assert "Dashboard" in second["user"]
+
+
+def _dark_text_nav_model():
+    """An AI-designed page: a light nav whose brand and links carry their own
+    dark text colours, and a button on its own surface."""
+    nav = {
+        "tagName": "nav", "attributes": {"class": "assistant-nav-header", "id": "inav"},
+        "style": {"background-color": "#ffffff"},
+        "components": [
+            {"type": "text", "style": {"color": "#0f172a"}, "content": "Recommendations Tracker"},
+            {"type": "link", "attributes": {"href": "/home", "id": "ihome"}, "style": {"color": "#64748b"},
+             "components": [{"type": "textnode", "content": "Home"}]},
+            {"type": "link", "attributes": {"href": "/recs", "class": "nav-link"},
+             "components": [{"type": "textnode", "content": "Recommendations"}]},
+            {"tagName": "button", "style": {"background-color": "#ffffff", "color": "#2563eb"}, "content": "Sign in"},
+        ],
+    }
+    return {
+        "pages": [{"name": "Home", "frames": [{"component": {
+            "type": "wrapper", "style": {"color": "#0f172a"}, "components": [nav],
+        }}]}],
+        "styles": [
+            {"selectors": ["#ihome"], "style": {"color": "#334155"}},
+            {"selectors": [{"name": "nav-link"}], "style": {"color": "#475569"}},
+        ],
+    }
+
+
+def test_dark_recolor_keeps_the_nav_text_readable(handler):
+    """Live run on experimental, 2 Dec 2026: 'make the navigation bar dark blue
+    on every page' set #0b1f3a behind the brand (#0f172a) and the links
+    (#64748b), which then could hardly be read."""
+    model = _dark_text_nav_model()
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "nav", "color": "#0b1f3a"}
+    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+    nav = _ensure_page_wrapper(applied["pages"][0])["components"][0]
+    brand, home, recs, button = nav["components"]
+    assert nav["style"]["background-color"] == "#0b1f3a"
+    assert nav["style"]["color"] == "#ffffff"
+    assert brand["style"]["color"] == "#ffffff"
+    assert home["style"]["color"] == "#ffffff"
+    assert next(r for r in applied["styles"] if r["selectors"] == ["#ihome"])["style"]["color"] == "#ffffff"
+    assert recs["style"]["color"] == "#ffffff"  # its class rule colours it dark
+    assert button["style"] == {"background-color": "#ffffff", "color": "#2563eb"}  # its own surface
+
+
+def test_light_recolor_leaves_readable_text_alone(handler):
+    model = _dark_text_nav_model()
+    before = copy.deepcopy(model)
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "nav", "color": "#e0f2fe"}
+    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+    nav = _ensure_page_wrapper(applied["pages"][0])["components"][0]
+    old = _ensure_page_wrapper(before["pages"][0])["components"][0]
+    assert nav["components"] == old["components"]
+    assert applied["styles"] == before["styles"]
+    assert "color" not in nav["style"]
+
+
+def test_dark_recolor_reaches_links_on_a_transparent_or_tinted_background(handler):
+    """The live nav's links had ``background-color: transparent`` and the
+    active one a 10% tint: neither is a surface of its own."""
+    model = _dark_text_nav_model()
+    nav = _ensure_page_wrapper(model["pages"][0])["components"][0]
+    nav["components"][1]["style"]["background-color"] = "transparent"
+    nav["components"][2]["style"] = {"color": "#2563eb", "background-color": "rgba(37, 99, 235, 0.1)"}
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "nav", "color": "#0b1f3a"}
+    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+    _brand, home, recs, _button = _ensure_page_wrapper(applied["pages"][0])["components"][0]["components"]
+    assert home["style"]["color"] == "#ffffff"
+    assert recs["style"]["color"] == "#ffffff"
