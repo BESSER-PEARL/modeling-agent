@@ -309,7 +309,8 @@ def test_claude_records_usage(fake_bin, monkeypatch):
     _engine(monkeypatch, "claude-code", CLAUDE_SUCCESS)
     cli_engine.get_engine_client().predict_raw("x")
     assert calls == [{"prompt_tokens": 162, "completion_tokens": 7, "model": "a-model",
-                      "cached_prompt_tokens": 50, "cache_write_tokens": 100, "provider": "claude-code"}]
+                      "cached_prompt_tokens": 50, "cache_write_tokens": 100, "provider": "claude-code",
+                      "priced": False}]
 
 
 @pytest.mark.parametrize("engine, output", [("claude-code", CLAUDE_SUCCESS), ("codex", CODEX_SUCCESS)])
@@ -324,6 +325,9 @@ def test_the_turns_llm_usage_names_the_engine(fake_bin, monkeypatch, engine, out
     finally:
         turn_usage.end_turn()
     assert snapshot is not None and snapshot["provider"] == engine
+    # Tokens are reported, a cost is not: the engine's own plan pays (protocol 2.4).
+    assert snapshot["inputTokens"] > 0 and "cachedTokens" in snapshot
+    assert "costUsd" not in snapshot
 
 
 def test_model_for_names_the_engine_and_its_model(fake_bin, monkeypatch):

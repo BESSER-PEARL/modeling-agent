@@ -228,6 +228,7 @@ class TokenTracker:
         cached_prompt_tokens: int = 0,
         cache_write_tokens: int = 0,
         provider: str | None = None,
+        priced: bool = True,
     ) -> None:
         """Record a single LLM call's token usage.
 
@@ -236,11 +237,13 @@ class TokenTracker:
         prompt cache, billed at the cached and cache-write rates. ``provider``
         names the provider the call ran on for the turn's totals when it is
         not the request's (a server-key call during a BYOK request).
+        ``priced=False`` keeps the call's cost out of the turn's ``costUsd``
+        (an assistant-engine call: the engine's own plan pays, not per token).
         """
         total = prompt_tokens + completion_tokens
         cost_table = _cost_table_for(model)
-        priced = cost_table is not None
-        if not priced:
+        priced = priced and cost_table is not None
+        if cost_table is None:
             _warn_unknown_model(model)
             cost_table = _DEFAULT_COST
         uncached = max(prompt_tokens - cached_prompt_tokens - cache_write_tokens, 0)
