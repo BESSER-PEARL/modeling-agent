@@ -153,3 +153,31 @@ def test_a_generated_section_with_an_id_still_gets_the_section_class():
         {"html": "<section id='pricing'><h2>Pricing</h2><p>x</p></section>"}, META,
     )
     assert section["attributes"] == {"id": "pricing", "class": "ds-section"}
+
+
+FOOTER = "<footer class='ds-footer'><p>Library, 12 Main St. Open 9-5.</p></footer>"
+
+
+def test_a_band_repeated_on_every_page_is_shown_once():
+    """Every GUI edit carries the section source, and the nav / footer of each
+    page, the same markup on every page, was 40-73% of it."""
+    model = _generate([
+        {"name": name, "sections": [{"html": f"<section class='ds-section'><h2 class='ds-heading'>{name}</h2></section>"},
+                                    {"html": FOOTER}]}
+        for name in ("Catalog", "Members", "Loans")
+    ])
+    sources = _handler()._section_sources(model, META)
+    assert sources.count("Library, 12 Main St.") == 1
+    assert "## Members / footer\n(the same markup as Catalog / footer)" in sources
+    assert "## Loans / footer\n(the same markup as Catalog / footer)" in sources
+
+
+def test_a_section_that_cannot_be_shown_does_not_fail_the_edit(monkeypatch):
+    """The outline is guarded; the section source was not, so one section the
+    converter choked on turned every GUI edit into a generation error."""
+    def broken(node, kept, class_names=None):
+        raise ValueError("unexpected node")
+
+    monkeypatch.setattr(handler_module, "components_to_html", broken)
+    prompt = _handler()._prepare_modification("x", _generate([CATALOG, JOIN]), class_metadata=META)[2]
+    assert "- Catalog: nav | Our catalogue" in prompt and "SECTION SOURCE" in prompt

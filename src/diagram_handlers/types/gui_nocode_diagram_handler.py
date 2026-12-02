@@ -4288,16 +4288,29 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         self, model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """The markup of each section, for the modify prompt: what an
-        edit_section starts from. Over the budget, the last pages are left out."""
+        edit_section starts from. A nav or footer already shown on another
+        page is named, not repeated. Over the budget, the last pages are left out."""
         blocks: List[str] = []
+        shown: Dict[str, str] = {}
         used = 0
         class_names = {c["id"]: c["name"] for c in class_metadata or []}
         for page in model.get("pages", []):
             if not isinstance(page, dict):
                 continue
             name = _clean_text(page.get("name")) or "Page"
-            for _parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page)):
-                block = f"## {name} / {_band_kind(comp) or _section_label(comp)}\n{components_to_html(comp, [], class_names)}"
+            page_blocks: List[str] = []
+            try:
+                for _parent, _idx, comp in _iter_section_components(_ensure_page_wrapper(page)):
+                    where = f"{name} / {_band_kind(comp) or _section_label(comp)}"
+                    markup = components_to_html(comp, [], class_names)
+                    if _band_kind(comp):
+                        first = shown.setdefault(markup, where)
+                        if first != where:
+                            markup = f"(the same markup as {first})"
+                    page_blocks.append(f"## {where}\n{markup}")
+            except Exception:
+                continue
+            for block in page_blocks:
                 used += len(block)
                 if used > _SECTION_SOURCE_BUDGET:
                     return "\n\n".join(blocks + ["(the source of the remaining sections is not shown)"])
