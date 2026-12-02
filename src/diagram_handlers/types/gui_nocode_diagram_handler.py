@@ -3647,6 +3647,37 @@ def _own_surface(node: Dict[str, Any], styles: List[Dict[str, Any]]) -> bool:
     return not alpha or float(alpha.group(1)) >= 0.5
 
 
+_Simple = Tuple[Optional[str], frozenset]
+
+
+def _simple_selector(text: str) -> Optional[_Simple]:
+    """``(tag, classes)`` of ``button``, ``.ds-card`` or ``a.ds-btn``, else None."""
+    match = re.fullmatch(r"([a-zA-Z][\w-]*)?((?:\.[-\w]+)*)", text)
+    if not match:
+        return None
+    return (match.group(1) or "").lower() or None, frozenset(match.group(2).split(".")[1:])
+
+
+def _selector_chains(rule: Dict[str, Any]) -> List[List[_Simple]]:
+    """Each selector of a ``selectorsAdd`` rule as its simple selectors, outermost
+    first, when it has only tags, classes and spaces (``.ds-hero .ds-heading``);
+    none for a state or media rule."""
+    add = rule.get("selectorsAdd")
+    if rule.get("selectors") or rule.get("state") or rule.get("mediaText") or not isinstance(add, str):
+        return []
+    chains = [[_simple_selector(s) for s in part.split()] for part in add.split(",")]
+    return [chain for chain in chains if chain and None not in chain]
+
+
+def _chain_matches(chain: List[_Simple], node: _Simple, ancestors: List[_Simple]) -> bool:
+    def fits(simple: _Simple, key: _Simple) -> bool:
+        return simple[0] in (None, key[0]) and simple[1] <= key[1]
+
+    *outer, subject = chain
+    rest = iter(ancestors)
+    return fits(subject, node) and all(any(fits(s, a) for a in rest) for s in outer)
+
+
 def _has_own_text(node: Dict[str, Any]) -> bool:
     """True when *node* holds text itself, not only through child elements."""
     return bool(_clean_text(node.get("content"))) or any(
@@ -3689,14 +3720,21 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
         name: (i, r) for i, r in enumerate(rules) if len(r.get("selectors") or []) == 1 and not r.get("state")
         and not r.get("mediaText") for name in [class_name(r["selectors"][0])] if name
     }
+    # A rule inside the section (.ds-hero .ds-heading) outranks a class rule.
+    nested = [(i, chain, r) for i, r in enumerate(rules) for chain in _selector_chains(r) if len(chain) > 1]
 
-    def visit(node: Any, top: bool, inherited: str) -> None:
+    def visit(node: Any, top: bool, inherited: str, ancestors: List[_Simple]) -> None:
         if not isinstance(node, dict):
             return
         style = node.get("style") if isinstance(node.get("style"), dict) else None
         rule = by_id.get((node.get("attributes") or {}).get("id"))
-        class_styles = [r["style"] for _, r in sorted(
-            (by_class[c] for c in _classes_of(node) if c in by_class), key=lambda p: p[0], reverse=True)]
+        key = ((node.get("tagName") or "").lower(), frozenset(_classes_of(node)))
+        matched = [((1, 0), i, r) for i, r in (by_class[c] for c in _classes_of(node) if c in by_class)]
+        matched += [
+            ((sum(len(s[1]) for s in chain), sum(s[0] is not None for s in chain)), i, r)
+            for i, chain, r in nested if _chain_matches(chain, key, ancestors)
+        ]
+        class_styles = [r["style"] for *_, r in sorted(matched, key=lambda m: m[:2], reverse=True)]
         if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s]):
             return
         class_color = next((s["color"] for s in class_styles if s.get("color")), None)
@@ -3712,10 +3750,10 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
                 node.setdefault("style", {})["color"] = fg
             color = (node.get("style") or {}).get("color") or (rule and rule["style"].get("color")) or color
         for child in node.get("components") or []:
-            visit(child, False, color)
+            visit(child, False, color, [*ancestors, key])
 
     # Text it inherits is the page's, dark in every theme.
-    visit(comp, True, "#0f172a")
+    visit(comp, True, "#0f172a", [])
 
 
 def _id_of_rule(rule: Any) -> Optional[str]:
@@ -4376,6 +4414,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # Heroes use a gradient background; override with a solid color.
             style.pop("background", None)
             style["background-color"] = color
+            # A gradient from a class rule (the theme's .ds-hero) would cover the colour.
+            style["background-image"] = "none"
             # A background set in the element's own ``#id`` rule would still show.
             comp_id = (comp.get("attributes") or {}).get("id")
             for rule in model.get("styles") or []:

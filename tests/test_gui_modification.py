@@ -655,15 +655,15 @@ def test_dark_recolor_leaves_the_text_on_a_card_dark(handler, string_selectors):
         assert (node.get("style") or {}).get("color") != "#ffffff"
 
 
-def _section_model(html, extra=()):
-    """One prompt-written section on the default theme, plus *extra* components."""
+def _section_model(html, extra=(), theme="default"):
+    """One prompt-written section on *theme*, plus *extra* components."""
     from diagram_handlers.types.gui_design_system import stylesheet_rules
     from diagram_handlers.types.gui_nocode_diagram_handler import _build_section_component
 
     section = _build_section_component({"title": "Probe", "html": html}, None, [])
     section["components"].extend(copy.deepcopy(list(extra)))
     return {"pages": [{"name": "Home", "frames": [{"component": {"type": "wrapper", "components": [section]}}]}],
-            "styles": copy.deepcopy(stylesheet_rules("default"))}
+            "styles": copy.deepcopy(stylesheet_rules(theme))}
 
 
 def _recolored_section(handler, model, color="#0b1f3a"):
@@ -695,6 +695,21 @@ def test_dark_recolor_reaches_a_button_with_a_transparent_background(handler):
     _, section = _recolored_section(handler, _section_model(html))
     button = next(n for n in _walk(section) if n.get("tagName") == "button")
     assert button["style"]["color"] == "#ffffff"
+
+
+@pytest.mark.parametrize("theme, color, text", [("health", "#0b1f3a", "#ffffff"), ("startup", "#fef3c7", "#0f172a")])
+def test_recolor_hides_the_gradient_of_the_hero_class_rule(handler, theme, color, text):
+    """The theme's .ds-hero paints a gradient: the new colour went under it, and
+    the text was recoloured for a background that did not show (white on light
+    mint in the health theme, 1.1:1)."""
+    html = "<section class='ds-hero'><h1 class='ds-heading'>Probe</h1><p>Rooms by the sea.</p></section>"
+    model = _section_model(html, theme=theme)
+    hero_rule = next(r for r in model["styles"] if r.get("selectors") == [{"name": "ds-hero"}])
+    assert "gradient" in hero_rule["style"]["background"]
+    _, section = _recolored_section(handler, model, color)
+    assert section["style"]["background-color"] == color
+    assert section["style"]["background-image"] == "none"  # inline, over the class rule's gradient
+    assert [n["style"]["color"] for n in section["components"]] == [text, text]
 
 
 def _walk(node):
