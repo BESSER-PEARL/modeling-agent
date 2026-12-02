@@ -12,12 +12,6 @@ from typing import Any, Dict, List, Tuple
 
 from .whole_part import whole_part_kind
 
-# v3 class-like element types (abstract / interface / enum are stereotyped
-# classes in v4 and come back as their own v3 types).
-CLASS_ELEMENT_TYPES = frozenset({"Class", "AbstractClass", "Interface", "Enumeration"})
-# Object boxes: v3 wire form is "ObjectName"; "Object" is the legacy spelling.
-OBJECT_ELEMENT_TYPES = frozenset({"ObjectName", "Object"})
-
 # ---------------------------------------------------------------------------
 # Compact (one-line) model summary
 # ---------------------------------------------------------------------------
@@ -52,7 +46,7 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
                 # Count actual classes (not attributes/methods) for a clearer summary
                 class_names = [
                     el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") in CLASS_ELEMENT_TYPES
+                    if isinstance(el, dict) and el.get("type") == "Class"
                     and isinstance(el.get("name"), str) and el["name"].strip()
                 ]
                 class_count = len(class_names)
@@ -86,7 +80,7 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
                 # Count actual objects only — exclude attribute sub-elements.
                 object_names = [
                     el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES
+                    if isinstance(el, dict) and el.get("type") == "Object"
                     and isinstance(el.get("name"), str) and el["name"].strip()
                 ]
                 object_count = len(object_names)
@@ -145,8 +139,6 @@ def _clean_attr_name(raw: str) -> str:
     return name
 
 
-# Edges in a class diagram that are not associations between classes.
-_NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
 _OCL_HEADER_RE = re.compile(
@@ -197,17 +189,19 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
 
     lines: List[str] = []
 
-    # Collect classes (incl. abstract classes, interfaces and enumerations)
-    class_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, kind, attrs, methods}
+    # Collect classes (abstract classes and interfaces too) and enumerations
+    class_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, attrs, methods}
+    enum_names: Dict[str, str] = {}
     for eid, el in elements.items():
-        if not isinstance(el, dict) or el.get("type") not in CLASS_ELEMENT_TYPES:
-            continue
-        name = el.get("name")
+        el_type = el.get("type") if isinstance(el, dict) else None
+        name = el.get("name") if isinstance(el, dict) else None
         if not isinstance(name, str) or not name.strip():
             continue
-        class_data[eid] = {
-            "name": name.strip(), "kind": el.get("type"), "attrs": [], "methods": [],
-        }
+        if el_type in ("Class", "AbstractClass", "Interface"):
+            class_data[eid] = {"name": name.strip(), "attrs": [], "methods": [],
+                               "tag": " (interface)" if el_type == "Interface" else ""}
+        elif el_type == "Enumeration":
+            enum_names[eid] = name.strip()
 
     # Attach attributes and methods
     for eid, el in elements.items():
@@ -220,9 +214,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         raw_name = el.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
             continue
-        if el_type == "ClassAttribute" and class_data[owner]["kind"] == "Enumeration":
-            class_data[owner]["attrs"].append(_clean_attr_name(raw_name))
-        elif el_type == "ClassAttribute":
+        if el_type == "ClassAttribute":
             attr_type = el.get("attributeType", "")
             clean = _clean_attr_name(raw_name)
             if not attr_type and ":" in raw_name:
@@ -235,16 +227,14 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
 
     # Explicit class COUNT header first — so factual queries ("how many
     # classes?") are answered from a stated number, and relationships are
-    # never miscounted as classes. Enumerations are listed separately.
-    _KIND_TAG = {"AbstractClass": " (abstract)", "Interface": " (interface)"}
-    enum_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] == "Enumeration"]
-    class_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] != "Enumeration"]
+    # never miscounted as classes.
+    class_items = list(class_data.items())
     names_preview = ", ".join(cd["name"] for _, cd in class_items[:max_classes])
     if len(class_items) > max_classes:
         names_preview += f" (+{len(class_items) - max_classes} more)"
     lines.append(f"Classes ({len(class_items)}): {names_preview}")
     for cid, cd in class_items[:max_classes]:
-        parts = [f"  - {cd['name']}{_KIND_TAG.get(cd['kind'], '')}"]
+        parts = [f"  - {cd['name']}{cd['tag']}"]
         if cd["attrs"]:
             attrs_str = ", ".join(cd["attrs"][:max_attrs])
             if len(cd["attrs"]) > max_attrs:
@@ -253,15 +243,12 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         if cd["methods"]:
             parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}")
         lines.append(" | ".join(parts))
-    if enum_items:
-        enums = ", ".join(
-            f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
-            for _, cd in enum_items[:max_classes]
-        )
-        if len(enum_items) > max_classes:
-            enums += f" (+{len(enum_items) - max_classes} more)"
-        lines.append(f"Enumerations ({len(enum_items)}): {enums}")
-    names = {eid: cd["name"] for eid, cd in class_data.items()}
+    if enum_names:
+        enums = ", ".join(list(enum_names.values())[:max_classes])
+        if len(enum_names) > max_classes:
+            enums += f" (+{len(enum_names) - max_classes} more)"
+        lines.append(f"Enumerations ({len(enum_names)}): {enums}")
+    names = {**enum_names, **{eid: cd["name"] for eid, cd in class_data.items()}}
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
@@ -275,7 +262,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     assocs: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
-            if not isinstance(rel, dict) or rel.get("type") in _NON_ASSOCIATION_LINKS:
+            if not isinstance(rel, dict):
                 continue
             source = rel.get("source")
             target = rel.get("target")
@@ -467,7 +454,7 @@ def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -
 
     lines: List[str] = []
     for el in elements.values():
-        if not isinstance(el, dict) or el.get("type") not in OBJECT_ELEMENT_TYPES:
+        if not isinstance(el, dict) or el.get("type") != "Object":
             continue
         name = el.get("name", "Unnamed")
         class_name = el.get("className", "")
@@ -1259,7 +1246,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         for el in elements.values():
             if (
                 isinstance(el, dict)
-                and el.get("type") in CLASS_ELEMENT_TYPES
+                and el.get("type") == "Class"
                 and isinstance(el.get("name"), str)
                 and el["name"].strip()
             ):
@@ -1271,7 +1258,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         if not isinstance(elements, dict):
             return False
         for el in elements.values():
-            if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES:
+            if isinstance(el, dict) and el.get("type") == "Object":
                 return True
         return False
 

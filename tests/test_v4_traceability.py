@@ -89,7 +89,7 @@ def test_a_trace_question_on_a_v4_project_quotes_the_record_and_the_model(stream
     assert 'UPDATED name: "Client" -> "Customer"' in record
     # The current model, converted from v4, is the coverage reference.
     summary = prompt.split("CURRENT PROJECT SUMMARY")[1]
-    for name in ("Customer", "Order", "Person (abstract)", "Status {ACTIVE, INACTIVE}", "positiveTotal"):
+    for name in ("Customer", "Order", "Person", "Enumerations (1): Status", "positiveTotal"):
         assert name in summary, name
     # The button opens the digest's own artifact: the v4 node id.
     assert [json.loads(r) for r in session.replies] == [{
@@ -164,7 +164,7 @@ def test_workspace_content_checks_read_a_v4_snapshot():
     request = parse_v2_payload(make_v2_payload("hi", "ClassDiagram", project_snapshot=snapshot))
 
     assert workspace_diagram_types(request) == {"ClassDiagram", "AgentDiagram", "UserDiagram"}
-    assert resolve_agent_diagram_refs(request) == {"a-bot": "Bot"}
+    assert resolve_agent_diagram_refs(request) == {"a-empty": "Default", "a-bot": "Bot"}
     users = request.context.get_all_diagrams_of_type("UserDiagram")
     assert is_diagram_nontrivial(users[0]["model"], "UserDiagram")
     assert not is_diagram_nontrivial(

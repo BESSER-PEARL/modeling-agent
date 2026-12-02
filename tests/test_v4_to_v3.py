@@ -1125,8 +1125,8 @@ class TestAdapterBoundary:
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
         assert "Customer | attributes: customerId: int" in detail
-        # The abstract parent (a stereotyped v4 class) is listed and named.
-        assert "Person (abstract)" in detail
+        # The abstract parent (a stereotyped v4 class) is listed.
+        assert "  - Person | attributes: name: str" in detail
         assert "Generalizations (1): Customer extends Person" in detail
         assert 'Customer -> Order (association) [Customer 1, Order 0..*] "places"' in detail
 
