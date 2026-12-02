@@ -3628,13 +3628,20 @@ def _contrast(a: Tuple[int, int, int], b: Tuple[int, int, int]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _own_surface(styles: List[Dict[str, Any]]) -> bool:
+# Controls the browser paints on its own light surface when no background is set.
+_CONTROL_TAGS = {"button", "input", "select", "option", "textarea"}
+
+
+def _own_surface(node: Dict[str, Any], styles: List[Dict[str, Any]]) -> bool:
     """True when the first of *styles* (inline, ``#id`` rule, class rules) that
-    sets a background paints one of its own (a button, a card); a transparent
-    one or a faint tint (an active link) shows its parent's."""
+    sets a background paints one of its own (a button, a card), or none sets
+    one on a form control; a transparent one or a faint tint (an active link)
+    shows its parent's."""
     value = next((v for v in (
         _clean_text(st.get("background-color") or st.get("background")).lower() for st in styles) if v), "")
-    if not value or value in ("transparent", "none", "inherit"):
+    if not value:
+        return node.get("tagName") in _CONTROL_TAGS or node.get("type") == "action-button"
+    if value in ("transparent", "none", "inherit"):
         return False
     alpha = re.fullmatch(r"rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)", value)
     return not alpha or float(alpha.group(1)) >= 0.5
@@ -3688,7 +3695,7 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
         style = node.get("style") if isinstance(node.get("style"), dict) else None
         rule = by_id.get((node.get("attributes") or {}).get("id"))
         class_styles = [by_class[c]["style"] for c in _classes_of(node) if c in by_class]
-        if not top and _own_surface([s for s in (style, rule and rule["style"], *class_styles) if s]):
+        if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s]):
             return
         class_color = next((s["color"] for s in class_styles if s.get("color")), None)
         color = (style or {}).get("color") or (rule and rule["style"].get("color")) or class_color or inherited

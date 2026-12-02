@@ -653,3 +653,52 @@ def test_dark_recolor_leaves_the_text_on_a_card_dark(handler, string_selectors):
     assert heading["style"]["color"] == "#ffffff"
     for node in card["components"]:
         assert (node.get("style") or {}).get("color") != "#ffffff"
+
+
+def _section_model(html, extra=()):
+    """One prompt-written section on the default theme, plus *extra* components."""
+    from diagram_handlers.types.gui_design_system import stylesheet_rules
+    from diagram_handlers.types.gui_nocode_diagram_handler import _build_section_component
+
+    section = _build_section_component({"title": "Probe", "html": html}, None, [])
+    section["components"].extend(copy.deepcopy(list(extra)))
+    return {"pages": [{"name": "Home", "frames": [{"component": {"type": "wrapper", "components": [section]}}]}],
+            "styles": copy.deepcopy(stylesheet_rules("default"))}
+
+
+def _recolored_section(handler, model, color="#0b1f3a"):
+    spec = {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "Probe", "color": color}
+    applied, _ = handler._apply_modification_spec(model, spec, ["Home"], None)
+    return applied, _ensure_page_wrapper(applied["pages"][0])["components"][0]
+
+
+def test_dark_recolor_leaves_form_control_text_alone(handler):
+    """A button, select or option paints the browser's own light surface even
+    with no background set: the dark recolour turned their text white on light grey."""
+    html = ("<section class='ds-section'><h2 class='ds-heading'>Probe</h2><p>Pick a room.</p>"
+            "<button data-page='Rooms'>Book now</button><form data-class='Guest'>"
+            "<label class='ds-label'>Name</label><select name='x'><option>A</option></select>"
+            "<textarea name='note'>Hi</textarea></form></section>")
+    action = {"type": "action-button", "content": "Run report", "style": {}}
+    _, section = _recolored_section(handler, _section_model(html, [action]))
+    nodes = {n.get("tagName") or n.get("type"): n for n in _walk(section)}
+    assert nodes["p"]["style"]["color"] == "#ffffff"
+    assert nodes["label"]["style"]["color"] == "#ffffff"  # on the section itself
+    for tag in ("button", "select", "option", "textarea", "action-button"):
+        assert (nodes[tag].get("style") or {}).get("color") != "#ffffff", tag
+
+
+def test_dark_recolor_reaches_a_button_with_a_transparent_background(handler):
+    """A ghost button shows the section through it, so its text is the section's."""
+    html = ("<section class='ds-section'><h2 class='ds-heading'>Probe</h2>"
+            "<button style='background-color:transparent;color:#334155'>More</button></section>")
+    _, section = _recolored_section(handler, _section_model(html))
+    button = next(n for n in _walk(section) if n.get("tagName") == "button")
+    assert button["style"]["color"] == "#ffffff"
+
+
+def _walk(node):
+    yield node
+    for child in node.get("components") or []:
+        if isinstance(child, dict):
+            yield from _walk(child)
