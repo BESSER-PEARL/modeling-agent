@@ -3684,8 +3684,9 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
 
     rules = [r for r in model.get("styles") or [] if isinstance(r, dict) and isinstance(r.get("style"), dict)]
     by_id = {_id_of_rule(r): r for r in rules if _id_of_rule(r)}
+    # Its position too: of two class rules, CSS shows the later one.
     by_class = {
-        name: r for r in rules if len(r.get("selectors") or []) == 1 and not r.get("state")
+        name: (i, r) for i, r in enumerate(rules) if len(r.get("selectors") or []) == 1 and not r.get("state")
         and not r.get("mediaText") for name in [class_name(r["selectors"][0])] if name
     }
 
@@ -3694,7 +3695,8 @@ def _keep_text_readable(model: Dict[str, Any], comp: Dict[str, Any], background:
             return
         style = node.get("style") if isinstance(node.get("style"), dict) else None
         rule = by_id.get((node.get("attributes") or {}).get("id"))
-        class_styles = [by_class[c]["style"] for c in _classes_of(node) if c in by_class]
+        class_styles = [r["style"] for _, r in sorted(
+            (by_class[c] for c in _classes_of(node) if c in by_class), key=lambda p: p[0], reverse=True)]
         if not top and _own_surface(node, [s for s in (style, rule and rule["style"], *class_styles) if s]):
             return
         class_color = next((s["color"] for s in class_styles if s.get("color")), None)

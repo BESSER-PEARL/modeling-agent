@@ -702,3 +702,17 @@ def _walk(node):
     for child in node.get("components") or []:
         if isinstance(child, dict):
             yield from _walk(child)
+
+
+@pytest.mark.parametrize("classes", ["ds-badge ds-label", "ds-label ds-badge"])
+def test_dark_recolor_reads_the_later_class_rule(handler, classes):
+    """Two class rules set a colour: CSS shows the one later in the stylesheet
+    (.ds-label's dark text, after .ds-badge's light blue), whatever the order
+    of the classes on the element."""
+    html = f"<section class='ds-section'><h2 class='ds-heading'>Probe</h2><span class='{classes}'>New</span></section>"
+    model = _section_model(html)
+    names = [r["selectors"][0]["name"] for r in model["styles"] if len(r.get("selectors") or []) == 1]
+    assert names.index("ds-badge") < names.index("ds-label")
+    _, section = _recolored_section(handler, model)
+    badge = next(n for n in _walk(section) if n.get("tagName") == "span")
+    assert badge["style"]["color"] == "#ffffff"
