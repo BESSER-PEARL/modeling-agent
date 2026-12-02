@@ -217,3 +217,38 @@ def test_an_edited_table_part_stays_a_bare_table(handler, model):
         section={"title": "Booking List", "html": '<!--WIDGET:keep-0 table "Booking List"-->'},
     )
     assert table in _shell(model, "Booking")["components"][1]["components"]
+
+
+@pytest.mark.parametrize("html", [
+    '<section class="ds-section"><p>All reservations of the hotel</p></section>',
+    "<p>All reservations of the hotel</p>",
+])
+def test_a_reworded_line_keeps_its_element(handler, model, html):
+    """Live run on experimental, 2 Dec 2026: 'change the line Manage Booking
+    data to ...' came back in 2 of 3 runs as a new ds-section holding a <p>
+    without the id, so the line lost its #id style and gained band padding."""
+    model, message = _apply(
+        handler, model, operation="edit_section", pageName="Booking", sectionTitle="Manage Booking data",
+        section={"title": "Manage Booking data", "html": html},
+    )
+    assert "Updated" in message
+    main = _shell(model, "Booking")["components"][1]["components"]
+    line = next(c for c in main if "All reservations of the hotel" in _node_text(c))
+    assert line.get("tagName") == "p"
+    assert line["attributes"]["id"] == "iavc1"
+
+
+@pytest.mark.parametrize("html", [
+    '<div class="ds-card" style="background:#fef3c7;padding:16px"><p>All reservations of the hotel</p></div>',
+    '<a href="/booking"><p>All reservations of the hotel</p></a>',
+])
+def test_a_wrapper_the_user_asked_for_stays(handler, model, html):
+    """Only a bare section band is the model's own wrapper: a card or a link
+    around the line is what the user asked for."""
+    model, _message = _apply(
+        handler, model, operation="edit_section", pageName="Booking", sectionTitle="Manage Booking data",
+        section={"title": "Manage Booking data", "html": html},
+    )
+    main = _shell(model, "Booking")["components"][1]["components"]
+    line = next(c for c in main if "All reservations of the hotel" in _node_text(c))
+    assert line.get("tagName") in ("div", "a")
