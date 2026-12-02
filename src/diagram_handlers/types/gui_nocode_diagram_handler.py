@@ -3239,13 +3239,18 @@ def _wire_page_actions(
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
-    # Only under a table built in this pass: a button the user removed from
-    # an existing table stays removed.
+    # The table records the methods it gave one, so a button the user removed
+    # stays removed and a method added to the class later gets one.
     for class_id, (table_id, node, parent) in first_table.items():
-        if class_id not in new_tables:
-            continue
         cls = classes_by_id[class_id]
-        missing = [m for m in cls.get("methods", []) if (class_id, m["id"]) not in wired]
+        methods = cls.get("methods", [])
+        record = node["attributes"].get("data-method-buttons")
+        if record is None and class_id not in new_tables:
+            given = {m["id"] for m in methods}  # a table from before the record: left as it is
+        else:
+            given = set(str(record or "").split())
+        node["attributes"]["data-method-buttons"] = " ".join(m["id"] for m in methods)
+        missing = [m for m in methods if (class_id, m["id"]) not in wired and m["id"] not in given]
         row = _method_buttons_row({**cls, "methods": missing}, table_id=table_id) if missing else None
         if row:
             pos = next(i for i, item in enumerate(parent) if item is node)

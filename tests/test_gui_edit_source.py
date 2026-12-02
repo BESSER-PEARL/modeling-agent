@@ -181,3 +181,30 @@ def test_a_section_that_cannot_be_shown_does_not_fail_the_edit(monkeypatch):
     monkeypatch.setattr(handler_module, "components_to_html", broken)
     prompt = _handler()._prepare_modification("x", _generate([CATALOG, JOIN]), class_metadata=META)[2]
     assert "- Catalog: nav | Our catalogue" in prompt and "SECTION SOURCE" in prompt
+
+
+def _edit_with(model, meta, page, heading, html):
+    handler = _handler()
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=[
+        {"operation": "edit_section", "pageName": page, "sectionTitle": heading, "section": {"html": html}},
+    ])
+    return handler.generate_modification("edit", copy.deepcopy(model), raw_request="edit", class_metadata=meta)["model"]
+
+
+def test_a_method_added_after_the_build_gets_its_button():
+    """Buttons were added only under a table built in that pass, so a method
+    added to the class after the GUI was built never got one. The table now
+    records the methods it gave a button: only a method outside that record
+    gets one, and a button the user removed stays removed."""
+    model = _generate([CATALOG, JOIN])
+    source = _source(model, "Our catalogue")
+    end = source.index('action-button "Reserve"-->') + len('action-button "Reserve"-->')
+    model = _edit(model, "Catalog", "Our catalogue", source[:source.rindex("<!--WIDGET:keep-", 0, end)] + source[end:])
+    meta = copy.deepcopy(META)
+    meta[0]["methods"].append({"id": "m-refund", "name": "refund", "isInstanceMethod": True, "params": []})
+    later = _edit_with(model, meta, "Join", "Join us", _source(model, "Join us").replace("Sign up", "Join"))
+    methods = [n["attributes"].get("data-method") for n in _of_type(later, "Catalog", "action-button")]
+    assert "m-refund" in methods and "m-reserve" not in methods
+    # Once given, the new button is recorded too: a further edit adds nothing.
+    again = _edit_with(later, meta, "Join", "Join us", _source(later, "Join us"))
+    assert _of_type(again, "Catalog", "action-button") == _of_type(later, "Catalog", "action-button")
