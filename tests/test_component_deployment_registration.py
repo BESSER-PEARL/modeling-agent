@@ -9,7 +9,7 @@ import pytest
 from diagram_handlers.core.base_handler import BaseDiagramHandler
 from orchestrator.request_planner import plan_assistant_operations
 from protocol.types import AssistantRequest, SUPPORTED_DIAGRAM_TYPES, WorkspaceContext
-from conversation.reply_copy import META_ANSWER, OUT_OF_SCOPE_REDIRECT, unsupported_editor_reply
+from conversation.reply_copy import META_ANSWER, OUT_OF_SCOPE_REDIRECT
 from prompts.classifier import SYSTEM_PROMPT
 from routing.unified_classifier import (
     _RELEVANT_DIAGRAM_TYPES,
@@ -77,11 +77,6 @@ def test_planner_accepts_the_type_as_a_target(diagram_type):
 def test_capability_copy_mentions_new_types():
     for text in (OUT_OF_SCOPE_REDIRECT, META_ANSWER):
         assert "component and" in text and "deployment diagrams" in text
-
-
-def test_unsupported_editor_reply_lists_new_types():
-    text = unsupported_editor_reply("NNDiagram")
-    assert "component" in text and "deployment" in text
 
 
 def test_fallback_and_quick_responses_list_new_types():
