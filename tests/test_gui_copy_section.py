@@ -327,3 +327,35 @@ def test_nav_copied_to_a_page_of_the_same_batch_highlights_that_page(handler, mo
     home = _styles_by_href(_top(result["model"], "Home")[0])
     assert home == {"/home": ACTIVE, "/about": IDLE, "/contact": IDLE, "/reports": IDLE}
     assert len(_navs_of(result["model"], "Reports")) == 1
+
+
+# -- the page's menu is its top-level nav ---------------------------------------
+
+def _breadcrumb():
+    return {"tagName": "nav", "attributes": {"class": "breadcrumbs"}, "components": [
+        _link("Home"), {"tagName": "span", "content": "Welcome"}]}
+
+
+def test_an_appended_breadcrumb_stays_below_the_menu(handler, model):
+    """A breadcrumb went above the menu, and from then on copy_section 'nav'
+    copied the breadcrumb instead of the menu."""
+    spec = {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<nav class='breadcrumbs'><a href='/home'>Home</a> / <span>Welcome</span></nav>"}}
+    model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert "ds-nav" in _top(model, "Home")[0]["attributes"]["class"]
+    assert handler._page_outline(model).splitlines()[0] == "- Home: nav | Welcome | Pricing | breadcrumbs | footer"
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    contact = _navs_of(model, "Contact")
+    assert len(contact) == 1 and contact[0]["components"][0]["content"] == "Acme"
+    assert "navigation bar" in message
+
+
+def test_a_nav_inside_main_is_not_the_menu(handler, model):
+    """The target's breadcrumb inside <main> was taken for its menu: copied,
+    or overwritten by the menu."""
+    model["pages"][1]["frames"][0]["component"]["components"] = [_main(_breadcrumb(), _section("About us"))]
+    model, message = _apply(handler, model, pageName="About", sectionTitle="nav", targetPages=["About"])
+    assert "from **Home**" in message
+    top = _top(model, "About")
+    assert top[0]["components"][0]["content"] == "Acme"
+    assert top[1]["components"][0]["attributes"]["class"] == "breadcrumbs"

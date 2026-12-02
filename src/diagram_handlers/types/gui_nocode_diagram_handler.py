@@ -164,12 +164,11 @@ def _band_kind(comp: Any) -> Optional[str]:
 
 
 def _page_band(wrapper: Dict[str, Any], kind: str) -> Optional[Tuple[List[Any], Dict[str, Any]]]:
-    """``(parent_list, band)`` for the page's first nav or footer band, else None."""
-    return next(
-        ((parent, comp) for parent, _idx, comp in _iter_section_components(wrapper)
-         if _band_kind(comp) == kind),
-        None,
-    )
+    """``(parent_list, band)`` for the page's first nav or footer band, else None.
+
+    Only a top-level band counts: a nav inside <main> (breadcrumbs, tabs) is content."""
+    top = wrapper.get("components")
+    return next(((top, comp) for comp in top if _band_kind(comp) == kind), None) if isinstance(top, list) else None
 
 
 def _new_page_wrapper(model: Dict[str, Any]) -> Dict[str, Any]:
@@ -3679,8 +3678,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             }
             pages.append(target_page)
 
-        components = _ensure_page_wrapper(target_page)["components"]
-        if _band_kind(section_component) == "nav":
+        wrapper = _ensure_page_wrapper(target_page)
+        components = wrapper["components"]
+        # A second nav (breadcrumbs, tabs) does not go above the page's menu.
+        if _band_kind(section_component) == "nav" and _page_band(wrapper, "nav") is None:
             components.insert(0, section_component)
             return model
         mains = [c for c in components if _is_main(c)]
@@ -4037,9 +4038,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         q = _clean_text(query).lower()
         # 'nav' / 'footer' name the page band, as the outline lists it.
         exact = (
-            [(parent, comp) for parent, comp in candidates if _band_kind(comp) == q]
-            or [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
-        )
+            [band for page in (named or pages) for band in [_page_band(_ensure_page_wrapper(page), q)] if band]
+            if q in ("nav", "footer") else []
+        ) or [(parent, comp) for parent, comp in candidates if _section_label(comp).lower() == q]
         if exact:
             return exact
         loose = [(parent, comp) for parent, comp in candidates if _match_section(comp, query)]
@@ -4099,8 +4100,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             labels: List[str] = []
             try:
                 wrapper = _ensure_page_wrapper(page)
+                bands = {id(band[1]) for kind in ("nav", "footer") for band in [_page_band(wrapper, kind)] if band}
                 for _parent, _idx, comp in _iter_section_components(wrapper):
-                    labels.append(_band_kind(comp) or _section_label(comp))
+                    labels.append(_band_kind(comp) if id(comp) in bands else _section_label(comp))
             except Exception:
                 pass
             lines.append(f"- {name}: " + (" | ".join(labels) if labels else "(empty)"))
