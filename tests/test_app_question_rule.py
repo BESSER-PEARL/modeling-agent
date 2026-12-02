@@ -23,3 +23,10 @@ def test_the_generation_section_says_a_question_is_answered():
 def test_a_request_worded_as_a_question_stays_a_request():
     [rule] = [line for line in _generation_section().splitlines() if line.startswith("QUESTIONS:")]
     assert "worded as a question" in rule
+
+
+def test_a_question_whether_the_app_offers_a_feature_asks_for_it():
+    # "can ppl sign in with google on it now" after a run was answered in the chat
+    # (rule-smart-followup-02, 0 of 2 on Claude Haiku) once the rule covered every question.
+    [rule] = [line for line in _generation_section().splitlines() if line.startswith("QUESTIONS:")]
+    assert "offers a feature" in rule and "FOLLOW-UP" in rule

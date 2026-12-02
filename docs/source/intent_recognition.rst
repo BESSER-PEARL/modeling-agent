@@ -136,9 +136,12 @@ The user block passed to the classifier carries:
 - ``CHANGE TARGET`` when the editor sent ``context.changeTarget``: the
   project has a generated app and the user's next change goes to it (``the
   app``) or to the diagrams (``the model``). It decides only a change that
-  could go to either. Once an app exists (this line or ``RECENT SMART
-  GENERATION``), a question about it, or about how to run, deploy or use it,
-  is ``modeling_help_intent`` and never starts a run.
+  could go to either; a request that names the app or a diagram goes there
+  whatever the line. Once an app exists (this line or ``RECENT SMART
+  GENERATION``), a question about how to run, install, configure, deploy,
+  find or understand the generated code is ``modeling_help_intent`` and never
+  starts a run. A question whether the app offers a feature ("can people
+  sign in with Google now?") asks for it: a follow-up run.
 - ``REMEMBERED TARGET``, the platform the user stated earlier for this
   project, and ``CONVERSATION LANGUAGE`` for messages too short to tell.
 - ``MODEL BUILT FROM``, the user's request the assistant built this
