@@ -15,6 +15,7 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _band_kind,
     _ensure_page_wrapper,
     _iter_section_components,
+    _parse_llm_css,
     _section_label,
     _walk_nodes,
 )
@@ -388,3 +389,46 @@ def test_a_new_page_gets_the_menu_of_a_hero_header_not_the_hero(handler, model):
     top = _top(result["model"], "Reports")
     assert top[0]["tagName"] == "nav" and top[0]["components"][0]["content"] == "Acme"
     assert "Welcome to Acme" not in _labels(result["model"], "Reports")
+
+
+# -- #id rules in every form ----------------------------------------------------
+
+def _nav_ids(model, name):
+    return _top(model, name)[0]["attributes"]["id"]
+
+
+@pytest.mark.parametrize("rule", [
+    _parse_llm_css("#inav { background: teal }")[0],  # the agent's own stylesheet
+    {"selectors": [{"name": "inav", "type": 2}], "style": {"background": "teal"}},  # a selector object
+], ids=["selectorsAdd", "selector-object"])
+def test_id_rules_of_every_form_are_copied(handler, model, rule):
+    """Only ``selectors: ["#id"]`` was cloned: a copy styled by an
+    ``selectorsAdd`` or editor-saved id rule lost its style."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _nav("Home", ids=True)
+    model["styles"] = [rule]
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["About"])
+    new_id = _nav_ids(model, "About")
+    assert new_id != "inav"
+    clone = copy.deepcopy(rule)
+    if clone["selectors"]:
+        clone["selectors"][0]["name"] = new_id
+    else:
+        clone["selectorsAdd"] = f"#{new_id}"
+    assert model["styles"] == [rule, clone]
+    once = copy.deepcopy(model)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["About"])
+    assert model == once
+
+
+def test_a_replaced_nav_keeps_the_id_rule_another_page_uses(handler, model):
+    """Home and Contact shared the id 'inav' (an older copy): replacing
+    Contact's nav dropped the '#inav' rule that still styles Home's."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _nav("Home", ids=True)
+    model["pages"][2]["frames"][0]["component"]["components"][0] = {
+        **_nav("Contact", brand="Old brand"), "attributes": {"class": "ds-nav", "id": "inav"}}
+    rule = {"selectors": ["#inav"], "style": {"background": "teal"}}
+    model["styles"] = [rule]
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    assert _nav_ids(model, "Home") == "inav"
+    assert rule in model["styles"]
+    assert {"selectors": [f"#{_nav_ids(model, 'Contact')}"], "style": {"background": "teal"}} in model["styles"]

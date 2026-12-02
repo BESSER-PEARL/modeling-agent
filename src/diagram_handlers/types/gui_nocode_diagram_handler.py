@@ -3452,22 +3452,50 @@ def _reid(node: Dict[str, Any], new_id) -> Dict[str, str]:
 
 
 def _id_of_rule(rule: Any) -> Optional[str]:
-    """The id a style rule selects (``selectors: ["#id"]``), else None."""
-    selectors = rule.get("selectors") if isinstance(rule, dict) else None
-    if isinstance(selectors, list) and len(selectors) == 1 and isinstance(selectors[0], str) and selectors[0].startswith("#"):
-        return selectors[0][1:]
+    """The id a style rule selects alone, else None: ``selectors: ["#id"]``,
+    a selector object ``{"name": id, "type": 2}``, or ``selectorsAdd: "#id"``
+    (as _parse_llm_css writes it)."""
+    if not isinstance(rule, dict):
+        return None
+    selectors = rule.get("selectors") or []
+    if isinstance(selectors, list) and len(selectors) == 1:
+        sel = selectors[0]
+        if isinstance(sel, str) and sel.startswith("#"):
+            return sel[1:]
+        if isinstance(sel, dict) and sel.get("type") == 2 and isinstance(sel.get("name"), str):
+            return sel["name"]
+        return None
+    add = rule.get("selectorsAdd")
+    if not selectors and isinstance(add, str) and re.fullmatch(r"#[-\w]+", add.strip()):
+        return add.strip()[1:]
     return None
 
 
-def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
-    """Give each id in the copy *node* a new one, with a copy of its ``#id``
-    style rules: the editor keeps one component per id and drops the rest."""
-    used = {
+def _rule_for_id(rule: Dict[str, Any], new: str) -> Dict[str, Any]:
+    """A copy of the ``#id`` rule *rule* that selects the id *new*, in the same form."""
+    twin = copy.deepcopy(rule)
+    if twin.get("selectors"):
+        sel = twin["selectors"][0]
+        twin["selectors"] = [{**sel, "name": new} if isinstance(sel, dict) else f"#{new}"]
+    else:
+        twin["selectorsAdd"] = f"#{new}"
+    return twin
+
+
+def _model_ids(model: Dict[str, Any]) -> set:
+    """Every ``attributes.id`` on the model's pages."""
+    return {
         item["attributes"]["id"]
         for page in model.get("pages") or [] if isinstance(page, dict)
         for item in _walk_nodes(_ensure_page_wrapper(page))
         if isinstance(item.get("attributes"), dict) and "id" in item["attributes"]
     }
+
+
+def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
+    """Give each id in the copy *node* a new one, with a copy of its ``#id``
+    style rules: the editor keeps one component per id and drops the rest."""
+    used = _model_ids(model)
 
     def new_id(old: str) -> str:
         n = 2
@@ -3481,13 +3509,14 @@ def _fresh_ids(node: Dict[str, Any], model: Dict[str, Any]) -> None:
     for rule in model.get("styles") or []:
         styles.append(rule)
         if _id_of_rule(rule) in renamed:
-            styles.append({**copy.deepcopy(rule), "selectors": ["#" + renamed[_id_of_rule(rule)]]})
+            styles.append(_rule_for_id(rule, renamed[_id_of_rule(rule)]))
     model["styles"] = styles
 
 
 def _drop_id_rules(node: Dict[str, Any], model: Dict[str, Any]) -> None:
-    """Remove the ``#id`` style rules of the ids in *node*, a component leaving the model."""
-    ids = _reid(copy.deepcopy(node), lambda old: old)
+    """Remove the ``#id`` style rules of the ids in *node*, a component that
+    left the model, unless a component still in the model carries that id."""
+    ids = set(_reid(copy.deepcopy(node), lambda old: old)) - _model_ids(model)
     model["styles"] = [rule for rule in model.get("styles") or [] if _id_of_rule(rule) not in ids]
 
 
@@ -3498,7 +3527,7 @@ def _without_ids(node: Dict[str, Any], model: Dict[str, Any]) -> tuple:
     seen: List[str] = []
     _reid(twin, lambda old: seen.append(old) or f"#{len(seen)}")
     rules = [
-        [{k: v for k, v in rule.items() if k != "selectors"}
+        [{k: v for k, v in rule.items() if k not in ("selectors", "selectorsAdd")}
          for rule in model.get("styles") or [] if _id_of_rule(rule) == old]
         for old in seen
     ]
@@ -4347,8 +4376,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             _fresh_ids(twin, model)
             if old:
                 parent, gone = old
-                _drop_id_rules(gone, model)
                 parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
+                _drop_id_rules(gone, model)
             elif kind == "nav":
                 wrapper["components"].insert(0, twin)
             elif kind == "footer":
