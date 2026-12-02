@@ -460,13 +460,26 @@ an LLM call, the totals of its LLM calls so far:
 
    {"action": "stream_done", "streamId": "a1b2c3d4", "fullText": "...", "done": true,
     "llmUsage": {"model": "gpt-6-sol", "provider": "openai",
-                 "inputTokens": 4100, "outputTokens": 1300}}
+                 "inputTokens": 4100, "outputTokens": 1300,
+                 "cachedTokens": 2000, "costUsd": 0.01456,
+                 "models": [
+                   {"model": "gpt-6-luna", "provider": "openai", "inputTokens": 1100,
+                    "outputTokens": 100, "cachedTokens": 0, "costUsd": 0.00016},
+                   {"model": "gpt-6-sol", "provider": "openai", "inputTokens": 3000,
+                    "outputTokens": 1200, "cachedTokens": 2000, "costUsd": 0.0144}]}}
 
 * ``inputTokens`` / ``outputTokens`` sum every call of the turn made before the
   reply was sent: the classifier, the generation or answer, translations of
   templated replies. A turn that sends several terminal replies stamps each
   with the running totals, so the last one holds them all; the frontend keeps
   the latest per turn.
+* ``cachedTokens`` is the part of ``inputTokens`` read from a prompt cache.
+  ``costUsd`` is the turn's estimated cost at the rates the agent prices calls
+  with (the model catalog's for the route, else the vendor list price). It is
+  absent when any call of the turn ran on a model with no price: the tokens are
+  still sent, never a placeholder cost.
+* ``models`` lists each model's own totals, with the same fields, when more
+  than one model served the turn; it is absent otherwise.
 * ``model`` / ``provider`` name the model that used the most tokens (the first
   one on a tie). ``provider`` is the user's own key's provider (``openai``,
   ``anthropic``, ``mistral``, …) when one is active, else ``openai`` (the

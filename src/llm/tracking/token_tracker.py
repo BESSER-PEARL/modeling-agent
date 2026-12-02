@@ -235,7 +235,8 @@ class TokenTracker:
         """
         total = prompt_tokens + completion_tokens
         cost_table = _cost_table_for(model)
-        if cost_table is None:
+        priced = cost_table is not None
+        if not priced:
             _warn_unknown_model(model)
             cost_table = _DEFAULT_COST
         uncached = max(prompt_tokens - cached_prompt_tokens - cache_write_tokens, 0)
@@ -251,7 +252,8 @@ class TokenTracker:
 
         # The turn's totals, reported to the editor as llmUsage.
         try:
-            record_call(prompt_tokens, completion_tokens, model, provider=provider)
+            record_call(prompt_tokens, completion_tokens, model, provider=provider,
+                        cached_tokens=cached_prompt_tokens, cost_usd=cost if priced else None)
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Turn usage tracking failed (best-effort): %s", exc)
 

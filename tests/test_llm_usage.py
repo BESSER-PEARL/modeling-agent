@@ -34,6 +34,11 @@ def _frames(session):
     return [json.loads(r) for r in session.replies]
 
 
+def _base(usage):
+    """The four fields llmUsage has always had."""
+    return {key: usage[key] for key in ("model", "provider", "inputTokens", "outputTokens")}
+
+
 # --- TurnUsage ---------------------------------------------------------------------
 
 def test_no_call_no_usage():
@@ -45,7 +50,7 @@ def test_totals_are_named_after_the_model_that_used_most():
     usage.add(900, 40, model="gpt-6-luna", provider="openai")        # the classifier
     usage.add(3000, 1200, model="gpt-6-sol", provider="openai")      # the answer
     usage.add(200, 60, model="gpt-6-luna", provider="openai")        # a translation
-    assert usage.snapshot() == {"model": "gpt-6-sol", "provider": "openai",
+    assert _base(usage.snapshot()) == {"model": "gpt-6-sol", "provider": "openai",
                                 "inputTokens": 4100, "outputTokens": 1300}
 
 
@@ -70,7 +75,7 @@ def test_every_recorded_call_counts_in_the_open_turn():
     get_tracker().record(prompt_tokens=120, completion_tokens=30, model="gpt-6-luna")
     get_tracker().record_from_usage(type("U", (), {"prompt_tokens": 80, "completion_tokens": 20})(),
                                     model="gpt-6-luna")
-    assert tracking.current_turn().snapshot() == {"model": "gpt-6-luna", "provider": "openai",
+    assert _base(tracking.current_turn().snapshot()) == {"model": "gpt-6-luna", "provider": "openai",
                                                   "inputTokens": 200, "outputTokens": 50}
 
 
@@ -121,8 +126,8 @@ def test_a_terminal_reply_carries_the_turns_usage():
     session = _session()
     _with_usage(session)
     session_helpers.reply_message(session, "Your model has one class, Book.")
-    assert _frames(session)[0] == {"action": "assistant_message", "message": "Your model has one class, Book.",
-                                   "llmUsage": USAGE}
+    sent = _frames(session)[0]
+    assert sent["message"] == "Your model has one class, Book." and _base(sent["llmUsage"]) == USAGE
 
 
 def test_a_stream_stamps_its_done_frame_only():
@@ -147,7 +152,7 @@ def test_every_terminal_action_is_stamped(payload):
     session = _session()
     _with_usage(session)
     session_helpers.reply_payload(session, payload)
-    assert _frames(session)[0]["llmUsage"] == USAGE
+    assert _base(_frames(session)[0]["llmUsage"]) == USAGE
 
 
 def test_a_later_reply_carries_the_totals_so_far():
@@ -158,7 +163,7 @@ def test_a_later_reply_carries_the_totals_so_far():
     session_helpers.reply_payload(session, assistant_message("Done."))
     first, last = (f["llmUsage"] for f in _frames(session))
     assert first["inputTokens"] == 1000
-    assert last == {"model": "gpt-6-luna", "provider": "openai", "inputTokens": 1500, "outputTokens": 300}
+    assert _base(last) == {"model": "gpt-6-luna", "provider": "openai", "inputTokens": 1500, "outputTokens": 300}
 
 
 def test_no_llm_call_no_field():
@@ -180,7 +185,7 @@ def test_the_field_rides_along_with_the_turn_stamps_and_replays_as_sent():
     _with_usage(session)
     session_helpers.reply_message(session, "Your model has one class.")
     sent = _frames(session)[0]
-    assert sent["turnId"] == "t-9" and sent["llmUsage"] == USAGE
+    assert sent["turnId"] == "t-9" and _base(sent["llmUsage"]) == USAGE
     replay = FakeSession({**session.event.json, "action": "replay_last_response", "appliedSeqs": []})
     session_helpers.replay_last_reply(replay, state_bodies.parse_assistant_request(replay))
     assert json.loads(replay.replies[0]) == sent
@@ -200,7 +205,7 @@ def test_the_transition_hook_opens_the_turn_before_the_classifier(monkeypatch):
     session_helpers.begin_turn_usage(session)
     get_tracker().record(prompt_tokens=100, completion_tokens=200, model="gpt-6-sol")
     session_helpers.reply_message(session, "Book has a title.")
-    assert _frames(session)[0]["llmUsage"] == {"model": "gpt-6-luna", "provider": "openai",
+    assert _base(_frames(session)[0]["llmUsage"]) == {"model": "gpt-6-luna", "provider": "openai",
                                                 "inputTokens": 1000, "outputTokens": 240}
 
 
@@ -294,7 +299,7 @@ def test_two_sessions_interleaving_on_their_own_threads_keep_their_totals():
     for name, rows in results.items():
         assert len(rows) == 300
         for tokens, snapshot in rows:
-            assert snapshot == {"model": f"m-{name}", "provider": "openai",
+            assert _base(snapshot) == {"model": f"m-{name}", "provider": "openai",
                                 "inputTokens": 2 * tokens, "outputTokens": 1}
 
 
@@ -325,7 +330,7 @@ def test_a_rag_answer_is_counted_as_an_estimate_on_the_server_key(monkeypatch):
         byok_config.current_byok.reset(token)
     prompt = rag.create_prompt(history=[], docs=docs, question="what is an association class?")
     usage = _frames(session)[0]["llmUsage"]
-    assert usage == {"model": "gpt-6-luna", "provider": "openai",
+    assert _base(usage) == {"model": "gpt-6-luna", "provider": "openai",
                      "inputTokens": len(prompt) // 4, "outputTokens": len(answer) // 4}
 
 
@@ -340,3 +345,76 @@ def test_an_estimate_failure_never_breaks_the_answer(monkeypatch):
     monkeypatch.setattr(state_bodies, "_common_preamble", lambda s: SimpleNamespace(message="q?"))
     state_bodies.uml_rag_body(session)
     assert _frames(session)[0]["message"] == "The answer."
+
+
+# --- Cached tokens, cost and the split per model (G13) -------------------------------
+# Live evidence: quizapplication@caedc43 and three other pushed repos record 50
+# assistant turns each; their llmUsage had no cost and no cached tokens.
+
+def test_a_turn_reports_its_cached_tokens_and_cost():
+    """gpt-6-luna lists 0.1 / 0.01 (cached) / 0.5 USD per 1M tokens."""
+    tracking.begin_turn("evt")
+    details = type("D", (), {"cached_tokens": 1000})()
+    get_tracker().record_from_usage(
+        type("U", (), {"prompt_tokens": 2000, "completion_tokens": 1000, "prompt_tokens_details": details})(),
+        model="gpt-6-luna")
+    snapshot = tracking.current_turn().snapshot()
+    assert snapshot["cachedTokens"] == 1000
+    assert snapshot["costUsd"] == pytest.approx((1000 * 0.1 + 1000 * 0.01 + 1000 * 0.5) / 1e6)
+
+
+def test_an_anthropic_cache_read_counts_as_cached_tokens():
+    from llm.byok import BYOKClient
+    tracking.begin_turn("evt")
+    usage = type("U", (), {"input_tokens": 100, "output_tokens": 50,
+                           "cache_read_input_tokens": 4000, "cache_creation_input_tokens": 0})()
+    BYOKClient._track_anthropic(usage, "claude-sonnet-5-5")
+    snapshot = tracking.current_turn().snapshot()
+    assert snapshot["inputTokens"] == 4100 and snapshot["cachedTokens"] == 4000
+    assert snapshot["costUsd"] == pytest.approx((100 * 2.0 + 4000 * 0.1 + 50 * 10.0) / 1e6)
+
+
+def test_an_unpriced_model_sends_its_tokens_and_no_cost():
+    tracking.begin_turn("evt")
+    get_tracker().record(prompt_tokens=300, completion_tokens=20, model="acme-unlisted-1")
+    snapshot = tracking.current_turn().snapshot()
+    assert snapshot["inputTokens"] == 300 and snapshot["cachedTokens"] == 0
+    assert "costUsd" not in snapshot
+
+
+def test_one_unpriced_call_drops_the_turns_cost_rather_than_understate_it():
+    tracking.begin_turn("evt")
+    get_tracker().record(prompt_tokens=300, completion_tokens=20, model="gpt-6-luna")
+    assert tracking.current_turn().snapshot()["costUsd"] > 0
+    get_tracker().record(prompt_tokens=300, completion_tokens=20, model="acme-unlisted-1")
+    snapshot = tracking.current_turn().snapshot()
+    assert "costUsd" not in snapshot and "costUsd" not in snapshot["models"][1]
+    assert snapshot["models"][0]["costUsd"] > 0
+
+
+def test_a_turn_served_by_several_models_lists_each():
+    tracking.begin_turn("evt")
+    get_tracker().record(prompt_tokens=900, completion_tokens=40, model="gpt-6-luna")
+    get_tracker().record(prompt_tokens=3000, completion_tokens=1200, model="gpt-6-sol",
+                         cached_prompt_tokens=2000)
+    snapshot = tracking.current_turn().snapshot()
+    luna = (900 * 0.1 + 40 * 0.5) / 1e6
+    sol = (1000 * 2.0 + 2000 * 0.2 + 1200 * 10.0) / 1e6
+    assert snapshot["model"] == "gpt-6-sol" and snapshot["inputTokens"] == 3900
+    assert snapshot["cachedTokens"] == 2000 and snapshot["costUsd"] == pytest.approx(luna + sol)
+    assert snapshot["models"] == [
+        {"model": "gpt-6-luna", "provider": "openai", "inputTokens": 900, "outputTokens": 40,
+         "cachedTokens": 0, "costUsd": pytest.approx(luna)},
+        {"model": "gpt-6-sol", "provider": "openai", "inputTokens": 3000, "outputTokens": 1200,
+         "cachedTokens": 2000, "costUsd": pytest.approx(sol)},
+    ]
+
+
+def test_a_terminal_reply_carries_the_turns_cost():
+    session = _session()
+    _with_usage(session)
+    session_helpers.reply_message(session, "Done.")
+    sent = _frames(session)[0]["llmUsage"]
+    assert sent["cachedTokens"] == 0
+    assert sent["costUsd"] == pytest.approx((1000 * 0.1 + 250 * 0.5) / 1e6)
+    assert "models" not in sent
