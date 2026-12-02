@@ -3579,6 +3579,33 @@ def _reid(node: Dict[str, Any], new_id) -> List[Tuple[str, str]]:
     return pairs
 
 
+# Elements that hold other parts; anything else (a line, a heading, a button) is one element.
+_CONTAINER_TAGS = {"section", "div", "header", "footer", "nav", "main", "article", "aside", "form", "ul", "ol", "table"}
+
+
+def _keep_element(old: Dict[str, Any], new: Dict[str, Any]) -> Dict[str, Any]:
+    """An edit of one element (a line, a heading) returns that element: a lone
+    bare section or div the model put around it is dropped, and it keeps its
+    id, which its ``#id`` style rule selects. A styled box or a link around it
+    is the user's and stays."""
+    tag = old.get("tagName")
+    if not tag or tag in _CONTAINER_TAGS:
+        return new
+    kids = [c for c in new.get("components") or [] if isinstance(c, dict)]
+    bare = (
+        new.get("tagName") in ("section", "div") and set(_classes_of(new)) <= {"ds-section"}
+        and not new.get("style") and set(new.get("attributes") or {}) <= {"class"}
+    )
+    if bare and len(kids) == 1 and kids[0].get("tagName") == tag:
+        new = kids[0]
+    old_id = (old.get("attributes") or {}).get("id")
+    if old_id and new.get("tagName") == tag:
+        attrs = new.get("attributes") if isinstance(new.get("attributes"), dict) else {}
+        attrs.setdefault("id", old_id)
+        new["attributes"] = attrs
+    return new
+
+
 def _id_of_rule(rule: Any) -> Optional[str]:
     """The id a style rule selects alone, else None: ``selectors: ["#id"]``,
     a selector object ``{"name": id, "type": 2}``, or ``selectorsAdd: "#id"``
@@ -4469,7 +4496,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                     idx = next(i for i, c in enumerate(parent) if c is comp)
                     kept: List[Dict[str, Any]] = []
                     components_to_html(comp, kept)
-                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
+                    parent[idx] = _keep_element(comp, _build_section_component(section_spec, class_metadata, kept))
                     return model, f"Updated the **{query}** section."
             return model, (
                 f"I couldn't find a section matching **{query or 'that'}** to edit. "
