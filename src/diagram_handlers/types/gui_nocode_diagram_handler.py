@@ -4338,11 +4338,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             (page, route) for page, route in table
             if any(node is src for node in _walk_nodes(_ensure_page_wrapper(page)))
         )
-        wanted = [
-            _clean_text(name).lower()
-            for name in (target_names if isinstance(target_names, list) else [])
+        asked = [
+            _clean_text(name) for name in (target_names if isinstance(target_names, list) else [])
             if _clean_text(name)
         ]
+        wanted = [name.lower() for name in asked]
+        page_names = {_clean_text(page.get("name")).lower() for page, _route in table}
+        missing = [name for name in asked if name.lower() not in page_names]
+        note = f" There is no page named {', '.join(f'**{name}**' for name in missing)}." if missing else ""
         targets = [
             (page, route) for page, route in table
             if page is not src_page and (not wanted or _clean_text(page.get("name")).lower() in wanted)
@@ -4352,7 +4355,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         what = {"nav": "navigation bar", "footer": "footer"}.get(kind) or f"**{query}** section"
         source_name = _clean_text(src_page.get("name"))
         if not targets:
+            if missing:
+                return f"There is no page named {', '.join(f'**{name}**' for name in missing)}. Your GUI is unchanged."
             return f"I couldn't find another page to copy the {what} to. Your GUI is unchanged."
+        # A full-width section above the source's <main> (a hero) goes above the target's.
+        src_top = _ensure_page_wrapper(src_page)["components"]
+        at = next((i for i, c in enumerate(src_top) if c is src), None)
+        above_main = at is not None and any(_is_main(c) for c in src_top[at + 1:])
 
         routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
         copied: List[str] = []
@@ -4389,17 +4398,23 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             elif kind == "footer":
                 wrapper["components"].append(twin)
             else:
-                self._append_section(model, _clean_text(page.get("name")), twin)
+                top = wrapper["components"]
+                main_at = next((i for i, c in enumerate(top) if _is_main(c)), None)
+                if above_main and main_at is not None:
+                    top.insert(main_at, twin)
+                else:
+                    self._append_section(model, _clean_text(page.get("name")), twin)
             copied.append(_clean_text(page.get("name")))
         if not copied:
             return (
                 f"The {what} of **{source_name}** is already on "
-                f"{'those pages' if wanted else 'every other page'}. Your GUI is unchanged."
+                f"{'those pages' if wanted else 'every other page'}. Your GUI is unchanged.{note}"
             )
         return (
             f"Copied the {what} from **{source_name}** to "
             + ", ".join(f"**{name}**" for name in copied) + "."
             + (f" It replaced the one already on {', '.join(f'**{name}**' for name in replaced)}." if replaced else "")
+            + note
         )
 
     def _remove_section(self, model: Dict[str, Any], page_name: str, query: str) -> bool:

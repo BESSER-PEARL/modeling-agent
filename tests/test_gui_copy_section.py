@@ -468,3 +468,23 @@ def test_nav_copied_to_a_page_it_does_not_list_highlights_that_page(handler, mod
     once = copy.deepcopy(model)
     model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Blog"])
     assert model == once
+
+
+def test_a_copied_hero_keeps_its_place_above_the_content(handler, model):
+    """A hero copied to Contact landed under <main>, just above the footer."""
+    hero = {"tagName": "section", "attributes": {"class": "ds-hero"},
+            "components": [{"tagName": "h1", "content": "Big hero"}]}
+    model["pages"][0]["frames"][0]["component"]["components"].insert(1, hero)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="Big hero", targetPages=["Contact"])
+    assert [_band_kind(c) or _section_label(c) for c in _top(model, "Contact")] == [
+        "nav", "Big hero", "Write to us", "footer"]
+
+
+def test_an_unknown_target_page_is_named_in_the_reply(handler, model):
+    before = copy.deepcopy(model)
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing", targetPages=["Ghost"])
+    assert model == before
+    assert "**Ghost**" in message and "unchanged" in message.lower()
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing", targetPages=["About", "Ghost"])
+    assert _labels(model, "About") == ["About us", "Pricing"]
+    assert "**About**" in message and "no page named **Ghost**" in message
