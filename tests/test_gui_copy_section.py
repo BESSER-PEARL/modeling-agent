@@ -15,6 +15,7 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _band_kind,
     _ensure_page_wrapper,
     _iter_section_components,
+    _parse_llm_css,
     _section_label,
     _walk_nodes,
 )
@@ -327,3 +328,163 @@ def test_nav_copied_to_a_page_of_the_same_batch_highlights_that_page(handler, mo
     home = _styles_by_href(_top(result["model"], "Home")[0])
     assert home == {"/home": ACTIVE, "/about": IDLE, "/contact": IDLE, "/reports": IDLE}
     assert len(_navs_of(result["model"], "Reports")) == 1
+
+
+# -- the page's menu is its top-level nav ---------------------------------------
+
+def _breadcrumb():
+    return {"tagName": "nav", "attributes": {"class": "breadcrumbs"}, "components": [
+        _link("Home"), {"tagName": "span", "content": "Welcome"}]}
+
+
+def test_an_appended_breadcrumb_stays_below_the_menu(handler, model):
+    """A breadcrumb went above the menu, and from then on copy_section 'nav'
+    copied the breadcrumb instead of the menu."""
+    spec = {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<nav class='breadcrumbs'><a href='/home'>Home</a> / <span>Welcome</span></nav>"}}
+    model, _ = handler._apply_modification_spec(model, spec, PAGES, None)
+    assert "ds-nav" in _top(model, "Home")[0]["attributes"]["class"]
+    assert handler._page_outline(model).splitlines()[0] == "- Home: nav | Welcome | Pricing | breadcrumbs | footer"
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    contact = _navs_of(model, "Contact")
+    assert len(contact) == 1 and contact[0]["components"][0]["content"] == "Acme"
+    assert "navigation bar" in message
+
+
+def test_a_nav_inside_main_is_not_the_menu(handler, model):
+    """The target's breadcrumb inside <main> was taken for its menu: copied,
+    or overwritten by the menu."""
+    model["pages"][1]["frames"][0]["component"]["components"] = [_main(_breadcrumb(), _section("About us"))]
+    model, message = _apply(handler, model, pageName="About", sectionTitle="nav", targetPages=["About"])
+    assert "from **Home**" in message
+    top = _top(model, "About")
+    assert top[0]["components"][0]["content"] == "Acme"
+    assert top[1]["components"][0]["attributes"]["class"] == "breadcrumbs"
+
+
+def _hero_with_menu():
+    return {"tagName": "header", "attributes": {"class": "ds-hero"}, "components": [
+        _nav("Home"), {"tagName": "h1", "content": "Welcome to Acme"}, {"tagName": "p", "content": "pitch"}]}
+
+
+def test_a_hero_header_around_the_menu_is_not_copied_whole(handler, model):
+    """A hero <header> holding the menu was listed as 'nav', hiding its
+    heading, and copy_section 'nav' put the whole hero on the other pages."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _hero_with_menu()
+    assert handler._page_outline(model).splitlines()[0] == "- Home: Welcome to Acme | Welcome | Pricing | footer"
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    assert "from **Home**" in message
+    top = _top(model, "Contact")
+    assert top[0]["tagName"] == "nav" and top[0]["components"][0]["content"] == "Acme"
+    assert "Welcome to Acme" not in _labels(model, "Contact")
+    assert _styles_by_href(top[0]) == {"/home": IDLE, "/about": IDLE, "/contact": ACTIVE}
+
+
+def test_a_new_page_gets_the_menu_of_a_hero_header_not_the_hero(handler, model):
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _hero_with_menu()
+    handler.predict_structured = _batch({"operation": "add_page", "pageName": "Reports", "newPageName": "Reports"})
+    result = handler.generate_modification(
+        "add a reports page", model, raw_request="add a reports page", class_metadata=None,
+    )
+    top = _top(result["model"], "Reports")
+    assert top[0]["tagName"] == "nav" and top[0]["components"][0]["content"] == "Acme"
+    assert "Welcome to Acme" not in _labels(result["model"], "Reports")
+
+
+# -- #id rules in every form ----------------------------------------------------
+
+def _nav_ids(model, name):
+    return _top(model, name)[0]["attributes"]["id"]
+
+
+@pytest.mark.parametrize("rule", [
+    _parse_llm_css("#inav { background: teal }")[0],  # the agent's own stylesheet
+    {"selectors": [{"name": "inav", "type": 2}], "style": {"background": "teal"}},  # a selector object
+], ids=["selectorsAdd", "selector-object"])
+def test_id_rules_of_every_form_are_copied(handler, model, rule):
+    """Only ``selectors: ["#id"]`` was cloned: a copy styled by an
+    ``selectorsAdd`` or editor-saved id rule lost its style."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _nav("Home", ids=True)
+    model["styles"] = [rule]
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["About"])
+    new_id = _nav_ids(model, "About")
+    assert new_id != "inav"
+    clone = copy.deepcopy(rule)
+    if clone["selectors"]:
+        clone["selectors"][0]["name"] = new_id
+    else:
+        clone["selectorsAdd"] = f"#{new_id}"
+    assert model["styles"] == [rule, clone]
+    once = copy.deepcopy(model)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["About"])
+    assert model == once
+
+
+def test_a_replaced_nav_keeps_the_id_rule_another_page_uses(handler, model):
+    """Home and Contact shared the id 'inav' (an older copy): replacing
+    Contact's nav dropped the '#inav' rule that still styles Home's."""
+    model["pages"][0]["frames"][0]["component"]["components"][0] = _nav("Home", ids=True)
+    model["pages"][2]["frames"][0]["component"]["components"][0] = {
+        **_nav("Contact", brand="Old brand"), "attributes": {"class": "ds-nav", "id": "inav"}}
+    rule = {"selectors": ["#inav"], "style": {"background": "teal"}}
+    model["styles"] = [rule]
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Contact"])
+    assert _nav_ids(model, "Home") == "inav"
+    assert rule in model["styles"]
+    assert {"selectors": [f"#{_nav_ids(model, 'Contact')}"], "style": {"background": "teal"}} in model["styles"]
+
+
+# -- what the reply says, and no doubles --------------------------------------
+
+def test_a_replaced_section_is_reported_as_replaced(handler, model):
+    """Contact's own 'Pricing' section (with its form) was swapped out, and the
+    reply said only 'Copied'."""
+    pricing = _section("Pricing")
+    pricing["components"].append({"tagName": "form", "components": []})
+    model["pages"][2]["frames"][0]["component"]["components"][1]["components"].append(pricing)
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing")
+    assert "**About**" in message
+    assert "replaced" in message and "**Contact**" in message.split("replaced", 1)[1]
+    assert "replaced" not in _apply(handler, model, pageName="Home", sectionTitle="Pricing",
+                                    targetPages=["About", "Contact"])[1]
+
+
+def test_a_section_without_a_heading_is_not_doubled(handler, model):
+    table = {"tagName": "section", "attributes": {"class": "ds-section ds-table"},
+             "components": [{"tagName": "table", "components": []}]}
+    model["pages"][0]["frames"][0]["component"]["components"][1]["components"].append(table)
+    for _ in range(2):
+        model, message = _apply(handler, model, pageName="Home", sectionTitle="ds table", targetPages=["About"])
+    assert _labels(model, "About") == ["About us", "ds section ds table"]
+    assert "unchanged" in message.lower()
+
+
+def test_nav_copied_to_a_page_it_does_not_list_highlights_that_page(handler, model):
+    """An existing 'Blog' page the menu does not list kept Home highlighted."""
+    model["pages"].append(_page("Blog", _main(_section("Posts"))))
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Blog"])
+    blog = _styles_by_href(_top(model, "Blog")[0])
+    assert blog == {"/home": IDLE, "/about": IDLE, "/contact": IDLE, "/blog": ACTIVE}
+    once = copy.deepcopy(model)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="nav", targetPages=["Blog"])
+    assert model == once
+
+
+def test_a_copied_hero_keeps_its_place_above_the_content(handler, model):
+    """A hero copied to Contact landed under <main>, just above the footer."""
+    hero = {"tagName": "section", "attributes": {"class": "ds-hero"},
+            "components": [{"tagName": "h1", "content": "Big hero"}]}
+    model["pages"][0]["frames"][0]["component"]["components"].insert(1, hero)
+    model, _ = _apply(handler, model, pageName="Home", sectionTitle="Big hero", targetPages=["Contact"])
+    assert [_band_kind(c) or _section_label(c) for c in _top(model, "Contact")] == [
+        "nav", "Big hero", "Write to us", "footer"]
+
+
+def test_an_unknown_target_page_is_named_in_the_reply(handler, model):
+    before = copy.deepcopy(model)
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing", targetPages=["Ghost"])
+    assert model == before
+    assert "**Ghost**" in message and "unchanged" in message.lower()
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing", targetPages=["About", "Ghost"])
+    assert _labels(model, "About") == ["About us", "Pricing"]
+    assert "**About**" in message and "no page named **Ghost**" in message
