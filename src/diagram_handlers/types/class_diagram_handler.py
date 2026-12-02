@@ -2712,6 +2712,42 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return class_names, attr_names, method_names
 
+    @staticmethod
+    def _class_links(
+        current_model: Optional[Dict[str, Any]], mods: Optional[list] = None,
+    ) -> Optional[FrozenSet[FrozenSet[str]]]:
+        """Lowercased name pairs of the elements each relationship connects, in
+        either order as the editor matches them, or ``None`` when the model has
+        no relationship map. A class renamed by a ``modify_class`` in *mods* is
+        also found by its new name."""
+        if not isinstance(current_model, dict):
+            return None
+        elements, relationships = current_model.get("elements"), current_model.get("relationships")
+        if not isinstance(elements, dict) or not isinstance(relationships, dict):
+            return None
+
+        def _name(end: Any) -> Optional[str]:
+            el = elements.get(end.get("element")) if isinstance(end, dict) else None
+            name = el.get("name") if isinstance(el, dict) else None
+            return name.strip().lower() if isinstance(name, str) else None
+
+        renames: Dict[str, str] = {}
+        for m in mods or []:
+            target, changes = (m.get("target"), m.get("changes")) if isinstance(m, dict) else (None, None)
+            if (m.get("action") == "modify_class" and isinstance(target, dict) and isinstance(changes, dict)
+                    and isinstance(target.get("className"), str) and isinstance(changes.get("name"), str)):
+                renames[target["className"].strip().lower()] = changes["name"].strip().lower()
+        links = set()
+        for rel in relationships.values():
+            if not isinstance(rel, dict):
+                continue
+            src, tgt = _name(rel.get("source")), _name(rel.get("target"))
+            if src is None or tgt is None:
+                continue
+            links.add(frozenset((src, tgt)))
+            links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
+        return frozenset(links)
+
     def _describe_modification(
         self, action: str, target: dict, mod: Optional[dict] = None, elements: Optional[Dict[str, Any]] = None,
     ) -> str:
@@ -2743,6 +2779,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def _phantom_note_for_mod(
         self, mod: Dict[str, Any], class_names: set, attr_names: set, method_names: set,
         constraint_labels: FrozenSet[str] = frozenset(),
+        class_links: Optional[FrozenSet[FrozenSet[str]]] = None,
     ) -> Optional[str]:
         """Return a plain-language "couldn't find" note when *mod* removes or
         edits a target that doesn't exist in the model, else ``None`` (keep it).
@@ -2750,6 +2787,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         Conservative: an attribute/method is treated as missing only when it is
         absent from EVERY class (so an op that names the wrong class but a real
         field is still applied), and additions are never validated.
+        *class_links*: the connected class-name pairs (:meth:`_class_links`);
+        ``None`` skips the connection check.
         """
         action = mod.get("action")
         if action not in self._MUST_EXIST_ACTIONS:
@@ -2809,6 +2848,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         f"**{tgt}** to {verb}."
                     )
                 return f"I couldn't find **{missing[0]}** to {verb} a connection for."
+            # Both classes exist but nothing connects them: the editor changes nothing.
+            if src and tgt and class_links is not None and frozenset((src.lower(), tgt.lower())) not in class_links:
+                return (
+                    f"I couldn't find a connection between **{src}** and "
+                    f"**{tgt}** to {verb}."
+                )
             return None
         # 4) Class target (remove a class, rename a class, …).
         if cn:
@@ -2850,12 +2895,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
             and isinstance(m.get("changes"), dict) and isinstance(m["changes"].get("name"), str)
         }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
+        class_links = self._class_links(current_model, mods)
 
         kept: List[Any] = []
         notes: List[str] = []
         for mod in mods:
             note = (
-                self._phantom_note_for_mod(mod, class_names, attr_names, method_names, constraint_labels)
+                self._phantom_note_for_mod(
+                    mod, class_names, attr_names, method_names, constraint_labels, class_links,
+                )
                 if isinstance(mod, dict) else None
             )
             if note is None:

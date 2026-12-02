@@ -405,3 +405,58 @@ class TestEveryClassKindIsIndexed:
         spec = {"action": "modify_model", "modification": mod}
         assert handler._drop_phantom_target_ops(spec, self._model()) == []
         assert spec["modification"] is mod
+
+
+class TestConnectionTargets:
+    """BES-4 (new_year_resolution_tracker, 2026-12-02): the assistant replied
+    "Removed **Book**." for an edit it never made. A removal whose target is
+    not in the model must be reported as not found, and that includes a
+    connection between two classes that are not connected: the editor leaves
+    the model unchanged, so "Removed **Task → User**." was false."""
+
+    def _model(self):
+        return {
+            "elements": {
+                "c-task": {"id": "c-task", "name": "Task", "type": "Class", "owner": None},
+                "c-user": {"id": "c-user", "name": "User", "type": "Class", "owner": None},
+                "c-tag": {"id": "c-tag", "name": "Tag", "type": "Class", "owner": None},
+            },
+            "relationships": {
+                "r1": {"id": "r1", "type": "ClassBidirectional",
+                       "source": {"element": "c-task"}, "target": {"element": "c-tag"}},
+            },
+        }
+
+    def test_removing_a_connection_the_model_lacks_is_reported_not_found(self, handler):
+        result = _modify(handler, [
+            {"action": "remove_element", "target": {"sourceClass": "Task", "targetClass": "User"}},
+        ], self._model(), "remove the link between task and user")
+
+        assert result["action"] == "assistant_message"
+        assert result["message"] == "I couldn't find a connection between **Task** and **User** to remove."
+
+    def test_updating_a_connection_the_model_lacks_is_reported_not_found(self, handler):
+        result = _modify(handler, [
+            {"action": "modify_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"name": "labels"}},
+        ], self._model())
+
+        assert result["action"] == "assistant_message"
+        assert "couldn't find a connection between **User** and **Tag**" in result["message"]
+
+    @pytest.mark.parametrize("src, tgt", [("Task", "Tag"), ("Tag", "Task")])
+    def test_an_existing_connection_is_removed_whichever_way_it_is_named(self, handler, src, tgt):
+        result = _modify(handler, [
+            {"action": "remove_element", "target": {"sourceClass": src, "targetClass": tgt}},
+        ], self._model())
+
+        assert result["action"] == "modify_model"
+        assert result["message"] == f"Removed **{src} → {tgt}**."
+
+    def test_a_connection_of_a_class_renamed_in_the_same_batch_is_found(self, handler):
+        result = _modify(handler, [
+            {"action": "modify_class", "target": {"className": "Tag"}, "changes": {"name": "Label"}},
+            {"action": "remove_element", "target": {"sourceClass": "Task", "targetClass": "Label"}},
+        ], self._model())
+
+        assert _remaining_actions(result) == ["modify_class", "remove_element"]
