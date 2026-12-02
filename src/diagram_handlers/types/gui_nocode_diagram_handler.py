@@ -4356,6 +4356,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
         routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
         copied: List[str] = []
+        replaced: List[str] = []
         for page, route in targets:
             wrapper = _ensure_page_wrapper(page)
             seed = src
@@ -4373,11 +4374,18 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             )
             if old and _without_ids(old[1], model) == _without_ids(twin, model):
                 continue
+            if not kind and not label and any(
+                _without_ids(comp, model) == _without_ids(twin, model)
+                for _p, _i, comp in _iter_section_components(wrapper)
+            ):
+                # No heading to find it by: an equal section is this one.
+                continue
             _fresh_ids(twin, model)
             if old:
                 parent, gone = old
                 parent[next(i for i, c in enumerate(parent) if c is gone)] = twin
                 _drop_id_rules(gone, model)
+                replaced.append(_clean_text(page.get("name")))
             elif kind == "nav":
                 wrapper["components"].insert(0, twin)
             elif kind == "footer":
@@ -4393,6 +4401,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         return (
             f"Copied the {what} from **{source_name}** to "
             + ", ".join(f"**{name}**" for name in copied) + "."
+            + (f" It replaced the one already on {', '.join(f'**{name}**' for name in replaced)}." if replaced else "")
         )
 
     def _remove_section(self, model: Dict[str, Any], page_name: str, query: str) -> bool:

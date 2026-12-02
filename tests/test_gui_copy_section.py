@@ -432,3 +432,28 @@ def test_a_replaced_nav_keeps_the_id_rule_another_page_uses(handler, model):
     assert _nav_ids(model, "Home") == "inav"
     assert rule in model["styles"]
     assert {"selectors": [f"#{_nav_ids(model, 'Contact')}"], "style": {"background": "teal"}} in model["styles"]
+
+
+# -- what the reply says, and no doubles --------------------------------------
+
+def test_a_replaced_section_is_reported_as_replaced(handler, model):
+    """Contact's own 'Pricing' section (with its form) was swapped out, and the
+    reply said only 'Copied'."""
+    pricing = _section("Pricing")
+    pricing["components"].append({"tagName": "form", "components": []})
+    model["pages"][2]["frames"][0]["component"]["components"][1]["components"].append(pricing)
+    model, message = _apply(handler, model, pageName="Home", sectionTitle="Pricing")
+    assert "**About**" in message
+    assert "replaced" in message and "**Contact**" in message.split("replaced", 1)[1]
+    assert "replaced" not in _apply(handler, model, pageName="Home", sectionTitle="Pricing",
+                                    targetPages=["About", "Contact"])[1]
+
+
+def test_a_section_without_a_heading_is_not_doubled(handler, model):
+    table = {"tagName": "section", "attributes": {"class": "ds-section ds-table"},
+             "components": [{"tagName": "table", "components": []}]}
+    model["pages"][0]["frames"][0]["component"]["components"][1]["components"].append(table)
+    for _ in range(2):
+        model, message = _apply(handler, model, pageName="Home", sectionTitle="ds table", targetPages=["About"])
+    assert _labels(model, "About") == ["About us", "ds section ds table"]
+    assert "unchanged" in message.lower()
