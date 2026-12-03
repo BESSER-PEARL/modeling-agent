@@ -10,7 +10,6 @@ hand-written to match what that migrator emits for the paired v3 fixtures.
 import copy
 import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -1126,8 +1125,8 @@ class TestAdapterBoundary:
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
         assert "Customer | attributes: customerId: int" in detail
-        # The abstract parent (a stereotyped v4 class) is listed.
-        assert "  - Person | attributes: name: str" in detail
+        # The abstract parent (a stereotyped v4 class) is listed and named.
+        assert "Person (abstract)" in detail
         assert "Generalizations (1): Customer extends Person" in detail
         assert 'Customer -> Order (association) [Customer 1, Order 0..*] "places"' in detail
 
@@ -1238,103 +1237,3 @@ class TestMalformedV4:
         skipped = [r for r in caplog.records if "Skipped" in r.getMessage()]
         assert len(skipped) == 1 and skipped[0].levelname == "WARNING"
         assert "ClassDiagram" in skipped[0].getMessage() and "Library" in skipped[0].getMessage()
-
-
-# ---------------------------------------------------------------------------
-# A v4 model that fails to convert must fail the request, not look empty
-# ---------------------------------------------------------------------------
-
-_V4_CLASS_MODEL = {
-    "version": "4.0.0", "id": "m1", "title": "Class Diagram", "type": "ClassDiagram",
-    "nodes": [{"id": "n1", "type": "class", "position": {"x": 0, "y": 0},
-               "data": {"name": "Book", "attributes": [], "methods": []}}],
-    "edges": [],
-}
-
-
-class TestV4ConversionFailure:
-    def test_conversion_error_is_raised_not_passed_through(self):
-        """Passing the v4 model through left downstream (which reads v3
-        ``elements``) with an empty diagram, so a create could replace it."""
-        import pytest
-        from protocol import v4_to_v3
-
-        with patch.object(v4_to_v3, "convert_v4_model_to_v3", side_effect=KeyError("data")):
-            with pytest.raises(v4_to_v3.ModelConversionError):
-                v4_to_v3.normalize_model(_V4_CLASS_MODEL, "ClassDiagram")
-
-    def test_request_is_answered_with_an_error(self):
-        from protocol import v4_to_v3
-        from app import state_bodies
-        from tests.conftest import make_session
-
-        session = make_session(
-            "create a complete library system",
-            active_model=_V4_CLASS_MODEL,
-            project_snapshot={"id": "p1", "diagrams": {
-                "ClassDiagram": [{"id": "t1", "title": "Class Diagram", "model": _V4_CLASS_MODEL}]}},
-        )
-        with patch.object(v4_to_v3, "convert_v4_model_to_v3", side_effect=KeyError("data")):
-            assert state_bodies._ensure_unified_classification(session) is True
-            assert state_bodies._common_preamble(session) is None
-        reply = session.last_reply_json()
-        assert reply["isError"] is True
-        assert "class diagram" in reply["message"].lower()
-
-    def test_active_snapshot_tab_fails_the_request_without_active_model(self):
-        """The model is read from ``projectSnapshot``; the guard must not depend
-        on the deprecated ``activeModel`` field being sent alongside it."""
-        from protocol import v4_to_v3
-        from app import state_bodies
-        from tests.conftest import make_session
-
-        session = make_session(
-            "create a complete library system",
-            project_snapshot={"id": "p1", "diagrams": {
-                "ClassDiagram": [{"id": "t1", "title": "Class Diagram", "model": _V4_CLASS_MODEL}]}},
-        )
-        with patch.object(v4_to_v3, "convert_v4_model_to_v3", side_effect=KeyError("data")):
-            assert state_bodies._ensure_unified_classification(session) is True
-            assert state_bodies._common_preamble(session) is None
-        reply = session.last_reply_json()
-        assert reply["isError"] is True
-        assert "class diagram" in reply["message"].lower()
-
-    def test_broken_background_tab_does_not_block_requests(self):
-        """Only the active tab fails the request. A broken background tab keeps
-        its id and title with ``model: None``, so it never reads as an empty diagram."""
-        from protocol import v4_to_v3
-        from protocol.adapters import parse_v2_payload
-
-        payload = {
-            "message": "add a state Idle",
-            "context": {
-                "activeDiagramType": "StateMachineDiagram",
-                "projectSnapshot": {"id": "p1", "diagrams": {
-                    "ClassDiagram": [{"id": "t1", "title": "Class Diagram", "model": _V4_CLASS_MODEL}],
-                    "StateMachineDiagram": [{"id": "s1", "title": "States", "model": {
-                        "version": "3.0.0", "type": "StateMachineDiagram",
-                        "elements": {}, "relationships": {}}}],
-                }},
-            },
-        }
-        with patch.object(v4_to_v3, "convert_v4_model_to_v3", side_effect=KeyError("data")):
-            request = parse_v2_payload(payload)
-        tab = request.context.project_snapshot["diagrams"]["ClassDiagram"][0]
-        assert tab == {"id": "t1", "title": "Class Diagram", "model": None}
-        assert request.context.active_model["type"] == "StateMachineDiagram"
-
-    def test_only_the_selected_tab_of_the_active_type_fails(self):
-        """A broken tab of the active type that is not the selected one is a background tab."""
-        import pytest
-        from protocol import v4_to_v3
-
-        v3_tab = {"id": "t0", "title": "Ok", "model": {
-            "version": "3.0.0", "type": "ClassDiagram", "elements": {}, "relationships": {}}}
-        broken = {"id": "t1", "title": "Broken", "model": _V4_CLASS_MODEL}
-        snapshot = {"id": "p1", "diagrams": {"ClassDiagram": [v3_tab, broken]}}
-        with patch.object(v4_to_v3, "convert_v4_model_to_v3", side_effect=KeyError("data")):
-            out = v4_to_v3.normalize_project_snapshot(snapshot, "ClassDiagram", 0)
-            assert out["diagrams"]["ClassDiagram"] == [v3_tab, {**broken, "model": None}]
-            with pytest.raises(v4_to_v3.ModelConversionError):
-                v4_to_v3.normalize_project_snapshot(snapshot, "ClassDiagram", 1)

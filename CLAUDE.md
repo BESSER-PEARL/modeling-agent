@@ -254,6 +254,10 @@ Full reference: `docs/source/websocket_protocol.rst`. The traps:
   `ModelConversionError`; a failed background tab gets `model: None`. This inverts the frontend's `versionConverter.ts`; the mapping lives in BESSER's
   `docs/source/migrations/uml-v4-shape.md`. All downstream code reads v3 only; never add a v4 branch downstream.
   GUI, Quantum and Knowledge Graph models pass through.
+- **Outbound specs must work in both editors**: the production v3 editor and the v4 (React Flow) editor apply
+  them with their own modifiers, and the agent ships first. Changed specs (state-machine `remove_transition` by
+  `transitionId` and `add_transition` endpoints in `changes`, BPMN `governanceDsl` generated from `governancePolicy`,
+  …) are listed in `websocket_protocol.rst`; check a new spec shape against both editors' `modifiers/`.
 - **`user_id` is a URL query param** (`wss://host/agent?user_id=…`), read by `_extract_parameter_from_request('user_id', ...)` in
   `patches/websocket_platform.py`. It keys the BAF session; conversation memory keys on the inner `sessionId`
   under that BAF session id (`memory.memory_session_key`: `<user_id>:<sessionId>`).
