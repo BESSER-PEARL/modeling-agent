@@ -257,6 +257,18 @@ Field Reference
        earlier work they ask to continue or fix. When ``runId`` is set and ``expired`` is false, the
        editor still holds that run and, without an explicit ``mode``, edits
        it: the run confirmation then offers to update the existing app.
+   * - ``context.changeTarget``
+     - No
+     - Where the user's next change goes, from the "Changes go to" indicator
+       the editor shows while the project has a generated app: ``"app"`` (the
+       generated code) or ``"model"`` (the diagrams). Sent only while the
+       indicator is shown, so never with a ``lastGeneration`` that has
+       ``expired`` true unless the linked repository holds the code; any
+       other value is ignored. The classifier sees it
+       as a ``CHANGE TARGET`` line: a change that could go to either ("make it
+       nicer", "the layout is too cramped") follows it, an explicit request
+       ("add a Payment class", "generate sql") does not. Without it routing is
+       unchanged.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)

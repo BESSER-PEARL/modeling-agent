@@ -29,3 +29,31 @@ def test_oracle_verdict_passes_its_own_row(row_id):
     provider.row.value = row
     verdicts = run.classify(row, provider)
     assert run.passes(row, verdicts["final"]), verdicts["final"]
+
+
+def test_a_row_carries_the_change_target_to_the_classifier():
+    """``workspace.change_target`` reaches the request as ``context.changeTarget`` does."""
+    from routing.unified_classifier import _build_user_block
+
+    row = {"id": "x", "message": "make it nicer", "workspace": {"change_target": "model"}, "expect": {}}
+    request = run.build_request(row)
+    assert request.context.change_target == "model"
+    assert "CHANGE TARGET: the model" in _build_user_block(request)
+    assert run.build_request({**row, "workspace": {}}).context.change_target is None
+
+
+def test_a_row_with_an_unknown_change_target_is_refused():
+    with pytest.raises(SystemExit):
+        run.build_request({"id": "x", "message": "m", "workspace": {"change_target": "code"}, "expect": {}})
+
+
+@pytest.mark.parametrize("row_id", sorted(i for i, r in _ROWS.items() if r["file"] == "change_target"))
+def test_oracle_passes_every_change_target_row(row_id):
+    row = _ROWS[row_id]
+    provider = run.OracleProvider()
+    provider.row.value = row
+    assert run.passes(row, run.classify(row, provider)["final"])
+
+
+def test_the_change_target_rows_exist():
+    assert sum(r["file"] == "change_target" for r in _ROWS.values()) >= 30
