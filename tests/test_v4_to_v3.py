@@ -1237,3 +1237,74 @@ class TestMalformedV4:
         skipped = [r for r in caplog.records if "Skipped" in r.getMessage()]
         assert len(skipped) == 1 and skipped[0].levelname == "WARNING"
         assert "ClassDiagram" in skipped[0].getMessage() and "Library" in skipped[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# Hardening: non-string type, deep parent chains, link messages, NaN numbers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_type", [{"a": 1}, ["ClassDiagram"], 7])
+def test_normalize_model_tolerates_non_string_type(bad_type):
+    model = {"type": bad_type, "version": "4.0.0", "nodes": [], "edges": []}
+    try:
+        normalize_model(model)
+    except ModelConversionError:
+        pass  # the documented contract; any other exception escapes it
+
+
+def test_absolute_positions_deep_reverse_chain_is_iterative():
+    from protocol.v4_to_v3 import _absolute_positions
+
+    depth = 5000
+    # Reverse order: the deepest child is listed first, so a recursive resolver nests.
+    nodes = [
+        {"id": f"n{i}", "position": {"x": 1, "y": 2},
+         **({"parentId": f"n{i - 1}"} if i else {})}
+        for i in range(depth)
+    ][::-1]
+    pos = _absolute_positions(nodes)
+    assert pos[f"n{depth - 1}"] == (depth, 2 * depth)
+
+
+def test_absolute_positions_cycle_terminates():
+    from protocol.v4_to_v3 import _absolute_positions
+
+    nodes = [
+        {"id": "a", "position": {"x": 1, "y": 1}, "parentId": "b"},
+        {"id": "b", "position": {"x": 2, "y": 2}, "parentId": "a"},
+    ]
+    pos = _absolute_positions(nodes)
+    assert set(pos) == {"a", "b"}
+
+
+def test_edge_messages_map_to_v3_object_with_inverted_direction():
+    from protocol.v4_to_v3 import _convert_edge
+
+    edge = {
+        "id": "e1", "type": "CommunicationLink", "source": "a", "target": "b",
+        "data": {"messages": [
+            {"id": "m1", "text": "hello", "direction": "source"},
+            {"id": "m2", "text": "back", "direction": "target"},
+        ]},
+    }
+    rel = _convert_edge(edge)
+    assert rel["messages"] == {
+        "m1": {"id": "m1", "name": "hello", "direction": "target"},
+        "m2": {"id": "m2", "name": "back", "direction": "source"},
+    }
+
+
+def test_edge_without_messages_has_no_messages_key():
+    from protocol.v4_to_v3 import _convert_edge
+
+    rel = _convert_edge({"id": "e", "type": "CommunicationLink", "data": {}})
+    assert "messages" not in rel
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), "nan", "inf"])
+def test_num_rejects_non_finite(bad):
+    from protocol.v4_to_v3 import _num
+
+    assert _num(bad) == 0
+    assert _num(bad, 5) == 5

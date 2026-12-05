@@ -271,6 +271,15 @@ def _parse_last_generation(context_payload: Dict[str, Any]) -> Optional[Dict[str
     }
 
 
+_CHANGE_TARGETS = ("app", "model")
+
+
+def _parse_change_target(context_payload: Dict[str, Any]) -> Optional[str]:
+    """The optional ``context.changeTarget``: "app" or "model", else None."""
+    value = context_payload.get("changeTarget")
+    return value if value in _CHANGE_TARGETS else None
+
+
 def safe_json_loads(value: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(value, str):
         return None
@@ -518,6 +527,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         traceability_enabled=context_payload.get("traceabilityEnabled") is True,
         generation_key=_parse_generation_key(context_payload),
         last_generation=_parse_last_generation(context_payload),
+        change_target=_parse_change_target(context_payload),
     )
 
     # ── Parse file attachments ──

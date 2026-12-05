@@ -5,21 +5,25 @@ the converter and metamodel come from the BESSER checkout named in ``argv[1]``
 even when the test process has already bound ``besser`` to another install.
 
 stdin:  ``{"spec": <systemSpec>}`` — the agent's ``inject_complete_system``
-        payload. It is turned into editor JSON the way the frontend's
-        ``ComponentDiagramConverter.convertCompleteSystem`` does it (stereotype
-        and collaborationDirection copied as they are, one collaboration per
-        unordered pair, a role-breaking dependency refused).
+        payload. It is turned into editor JSON by the editor's own
+        ``ComponentDiagramConverter.convertCompleteSystem`` (``editor_bridge``);
+        a BESSER that still reads the v3 shape gets ``editor_json``, a shim of it
+        (stereotype and collaborationDirection copied as they are, one
+        collaboration per unordered pair, a role-breaking dependency refused).
 stdout: ``{"skip": reason}`` when this BESSER cannot answer, ``{"error": ...}``
         when the editor or BESSER refuses the diagram, else ``{"edges":
         [[source, target, kind, direction], ...]}`` (kind null for a plain
         dependency) after the model passed the B-UML export and the JSON export.
 """
+import importlib.util
 import json
 import re
 import sys
 
 if len(sys.argv) > 1:
     sys.path.insert(0, sys.argv[1])
+
+import editor_bridge  # noqa: E402  (this folder is on the path as the script's own)
 
 try:
     from besser.BUML.metamodel.uml_component.agentic import AgenticEdge, AgenticEdgeKind
@@ -114,10 +118,31 @@ def editor_json(spec):
     }}
 
 
+def backend_reads_v4():
+    """BESSER 9 reads only the editor's v4 shape (its legacy-format guard exists)."""
+    return importlib.util.find_spec(
+        "besser.utilities.web_modeling_editor.backend.services.validators.legacy_format") is not None
+
+
+def diagram_for(spec):
+    """The diagram the editor sends for *spec*: its own converter for v4, the shim for a v3 BESSER."""
+    if not backend_reads_v4():
+        return editor_json(spec)
+    try:
+        model = editor_bridge.convert("ComponentDiagramConverter", spec)
+    except editor_bridge.EditorRefused as exc:
+        raise ValueError(f"editor: {exc}") from exc
+    if model is None:
+        print(json.dumps({"skip": "the editor's converter needs Node and an editor checkout "
+                                  "with installed esbuild (EDITOR_CHECKOUT)"}))
+        sys.exit(0)
+    return {"title": spec.get("systemName") or "Components", "model": model}
+
+
 def main():
     spec = json.load(sys.stdin)["spec"]
     try:
-        model = process_component_diagram(editor_json(spec))
+        model = process_component_diagram(diagram_for(spec))
         component_model_to_code(model)
         component_object_to_json(model)
     except Exception as exc:  # noqa: BLE001 - the verdict is the report

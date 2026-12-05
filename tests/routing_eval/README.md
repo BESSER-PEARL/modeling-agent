@@ -43,7 +43,7 @@ One JSON object per line in `cases/*.jsonl`:
 | `id` | Unique, kebab-case, prefixed by the file's topic. |
 | `message` | Exactly what the user typed. |
 | `lang` | ISO 639-1 code of the message. |
-| `workspace` | What the editor holds. All keys optional: `active` (diagram type of the open tab, default `ClassDiagram`), `classes` (class names; empty or absent = no class model), `gui_pages` (number of GUI pages with content), `diagrams` (`{"StateMachineDiagram": ["Idle", "Busy"]}` for other diagram types and their element names), `github_has_code` (linked repo holds a generated app), `trace` (a traceability record was sent). |
+| `workspace` | What the editor holds. All keys optional: `active` (diagram type of the open tab, default `ClassDiagram`), `classes` (class names; empty or absent = no class model), `gui_pages` (number of GUI pages with content), `diagrams` (`{"StateMachineDiagram": ["Idle", "Busy"]}` for other diagram types and their element names), `github_has_code` (linked repo holds a generated app), `trace` (a traceability record was sent), `change_target` (`"app"` or `"model"`: the editor's "changes go to" indicator, sent as `context.changeTarget` only while the project has a generated app; absent = an editor that does not send it). |
 | `history` | Earlier turns, oldest first: `[{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]`. |
 | `recent_smart_gen` | `true` when a Spec-Driven run finished in this project minutes ago. |
 | `remembered_target` | `{"kind": "other", "description": "native Android app", "architecture": null}` when the user stated a target earlier. |
