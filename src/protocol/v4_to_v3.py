@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -223,11 +224,12 @@ def _num(value: Any, default: float = 0) -> float:
     if isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
-        return value
+        return value if math.isfinite(value) else default
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
+    return number if math.isfinite(number) else default
 
 
 def _str(value: Any, default: str = "") -> str:
@@ -316,21 +318,30 @@ def _absolute_positions(nodes: List[Dict[str, Any]]) -> Dict[str, Tuple[float, f
     by_id = {n.get("id"): n for n in nodes if isinstance(n.get("id"), str)}
     cache: Dict[str, Tuple[float, float]] = {}
 
-    def resolve(node_id: str, seen: set) -> Tuple[float, float]:
-        if node_id in cache:
-            return cache[node_id]
-        node = by_id.get(node_id) or {}
-        pos = _as_dict(node.get("position"))
-        x, y = _num(pos.get("x")), _num(pos.get("y"))
-        parent_id = node.get("parentId")
-        if isinstance(parent_id, str) and parent_id in by_id and parent_id not in seen:
-            px, py = resolve(parent_id, seen | {node_id})
-            x, y = x + px, y + py
-        cache[node_id] = (x, y)
-        return x, y
+    def local(node_id: str) -> Tuple[float, float]:
+        pos = _as_dict((by_id.get(node_id) or {}).get("position"))
+        return _num(pos.get("x")), _num(pos.get("y"))
 
-    for nid in by_id:
-        resolve(nid, {nid})
+    def parent_of(node_id: str) -> Optional[str]:
+        parent_id = (by_id.get(node_id) or {}).get("parentId")
+        return parent_id if isinstance(parent_id, str) and parent_id in by_id else None
+
+    for start in by_id:
+        if start in cache:
+            continue
+        # Walk up to a resolved ancestor, a root or a cycle, then fold back down.
+        chain: List[str] = []
+        seen = set()
+        cursor: Optional[str] = start
+        while cursor is not None and cursor not in cache and cursor not in seen:
+            seen.add(cursor)
+            chain.append(cursor)
+            cursor = parent_of(cursor)
+        bx, by = cache[cursor] if cursor is not None and cursor in cache else (0, 0)
+        for node_id in reversed(chain):
+            x, y = local(node_id)
+            bx, by = x + bx, y + by
+            cache[node_id] = (bx, by)
     return cache
 
 
@@ -701,6 +712,26 @@ def _agent_transition_fields(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _messages_to_v3(value: Any) -> Dict[str, Dict[str, Any]]:
+    """v4 ``data.messages`` (list of {id,text,direction}) -> v3 object keyed by id.
+
+    Inverts ``direction`` like the editor's ``convertV3MessagesToV4``.
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for index, message in enumerate(_as_list(value)):
+        if not isinstance(message, dict):
+            continue
+        mid = message.get("id")
+        if not isinstance(mid, str) or not mid:
+            mid = f"message-{index}"
+        out[mid] = {
+            "id": mid,
+            "name": _str(message.get("text")),
+            "direction": "source" if message.get("direction") == "target" else "target",
+        }
+    return out
+
+
 def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
     data = _as_dict(edge.get("data"))
     edge_type = _str(edge.get("type"))
@@ -731,6 +762,9 @@ def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
     )
     if data.get("isManuallyLayouted") is True:
         rel["isManuallyLayouted"] = True
+    messages = _messages_to_v3(data.get("messages"))
+    if messages:
+        rel["messages"] = messages
 
     if edge_type in _BPMN_EDGE_FLOW_TYPES:
         rel["type"] = "BPMNFlow"
@@ -958,7 +992,10 @@ def normalize_model(model: Any, diagram_type: Optional[str] = None) -> Any:
     """
     if not isinstance(model, dict):
         return model
-    if diagram_type in NON_UML_DIAGRAM_TYPES or model.get("type") in NON_UML_DIAGRAM_TYPES:
+    model_type = model.get("type")
+    if (isinstance(diagram_type, str) and diagram_type in NON_UML_DIAGRAM_TYPES) or (
+        isinstance(model_type, str) and model_type in NON_UML_DIAGRAM_TYPES
+    ):
         return model
     try:
         if is_v4_model(model):
