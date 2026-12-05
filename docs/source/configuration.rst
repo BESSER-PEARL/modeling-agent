@@ -272,11 +272,73 @@ use.
      - unset (off)
      - Log full LLM prompts (``1``, ``true`` or ``yes``; at import). Leave
        off outside local debugging.
+   * - ``BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS``
+     - ``3600``
+     - The rolling window of the chat caps below (see :ref:`chat-caps`).
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION``
+     - ``1200`` / ``10``
+     - Server-key LLM calls and estimated USD one connection may spend per
+       window.
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS``
+     - ``6000`` / ``60``
+     - The same for all connections from one client address; applied only
+       when ``BESSER_TRUSTED_PROXIES`` is set.
+   * - ``BESSER_TRUSTED_PROXIES``
+     - unset
+     - Comma-separated IPs or CIDRs of the proxies in front of the agent,
+       whose ``X-Forwarded-For`` names the client (repeated headers read as
+       one list). One entry that is not an
+       address trusts none, with a warning.
    * - ``ANONYMIZED_TELEMETRY`` / ``CHROMA_TELEMETRY_ENABLED``
      - ``False``
      - Set defensively at startup by ``modeling_agent.py`` to disable
        Chroma telemetry.
 
+
+.. _chat-caps:
+
+Chat caps on the server key
+---------------------------
+
+**Location:** ``src/llm/tracking/usage_caps.py``, checked in
+``patches/websocket_platform.py`` and at the start of each turn in
+``src/app/state_bodies.py``.
+
+The chat runs on the server's key unless the user armed their own. Before a
+``user_message`` starts a turn, and before a ``user_voice`` message is
+transcribed, the platform checks the sender's accounts. Past a cap the sender
+gets an ``agent_error`` with ``errorCode: "usage_cap"`` and
+``retryAfterSeconds`` (see :doc:`websocket_protocol`), and no turn runs, so no
+model is called. A ``replay_last_response`` is always admitted: it calls no
+model.
+
+- **Accounts.** The connection is the platform's session key, the editor's
+  stable ``?user_id=``, so the count holds across reconnects. The address is
+  the socket's peer, or, when the peer is in ``BESSER_TRUSTED_PROXIES``, the
+  rightmost ``X-Forwarded-For`` hop that is not a trusted proxy; IPv6 counts
+  by /64, and a header from any other peer is ignored. Without trusted proxies
+  the per-address cap is off: behind the deployment's nginx every user shares
+  its address. Set ``BESSER_TRUSTED_PROXIES`` together with the
+  ``X-Forwarded-For`` line in :doc:`deployment`.
+- **What counts.** Every LLM call the token tracker records on the server key
+  during the turn, at the tracker's estimated price (see
+  :ref:`cost-and-model-routing`). Calls on the user's own key do not count;
+  server-key calls inside a BYOK turn (the RAG answer, an image the user's
+  provider cannot read) do. Whisper and the RAG query embedding record no
+  usage, so they do not count.
+- **When.** When a message arrives, and again when its turn starts (before
+  its classification and before its state body): BAF queues turns on the
+  session's thread, so messages sent while earlier turns wait or run arrive
+  before those turns charge anything. A turn whose body has started finishes
+  even if it ends above a cap; the next one is refused.
+- **Defaults.** One message a minute for an hour, each a large
+  multi-diagram turn of 10 calls with a GUI generation every fifth turn,
+  is about 612 calls and $2.30; the per-connection defaults are twice and
+  four times that. ``0`` turns one cap off; a value that is not a number of
+  at least 0 reads as the default. The counts live in the process's memory: a
+  restart clears them, and two agent processes count separately.
 
 Bring Your Own Key (BYOK)
 --------------------------

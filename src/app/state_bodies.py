@@ -22,7 +22,7 @@ from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
-from llm.tracking import get_tracker
+from llm.tracking import get_tracker, usage_caps
 from llm.tracking.turn_usage import SERVER_PROVIDER
 from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest
@@ -127,8 +127,9 @@ def _conversation_memory(session: Session, request: AssistantRequest):
 def _ensure_unified_classification(session: Session) -> bool:
     """Priority-0 transition hook: populates the per-message classifier cache.
 
-    Normally returns False. Oversized messages return True to enter the
-    current state's preamble, which reports the rejection without an LLM call.
+    Normally returns False. Oversized messages, and messages whose turn starts
+    past a chat cap on the server key, return True to enter the current
+    state's preamble, which reports the rejection without an LLM call.
     The normal purpose is the side effect: one LLM call
     per message that sets ``session[UNIFIED_CLASSIFICATION]``, so the
     subsequent ``json_intent_matches`` transitions read our classifier's
@@ -155,6 +156,8 @@ def _ensure_unified_classification(session: Session) -> bool:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
             return False
+        if usage_caps.turn_refusal() is not None:
+            return True
         provider = _get_llm_provider() if _get_llm_provider else None
         classification = get_or_classify(
             session, request, provider, dialog_answer_verdict(session, request.message))
@@ -196,6 +199,12 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
         return None
     if getattr(_replay_req, "action", None) == Action.REPLAY_LAST_RESPONSE:
         replay_last_reply(session, _replay_req)
+        return None
+    # The platform checked the chat caps when the message arrived; a turn that
+    # waited behind others is checked again now, before its body calls a model.
+    cap_refusal = usage_caps.turn_refusal()
+    if cap_refusal is not None:
+        reply_payload(session, cap_refusal)
         return None
     follow_conversation(session, _replay_req)
     remember_repo_recap(session)

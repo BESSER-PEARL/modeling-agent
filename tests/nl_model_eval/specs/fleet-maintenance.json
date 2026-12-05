@@ -1,0 +1,163 @@
+{
+ "id": "fleet-maintenance",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A logistics company maintains its trucks. A truck has a licence plate, a make, a year of manufacture and a mileage. Drivers have a name and an employee number, and each driver is assigned to at most one truck at a time, while a truck can have several drivers. A garage has a name and a city. A maintenance record has a date, a description of the work, a cost and a kind (inspection, repair or tyre change); it is about one truck and is carried out by one garage.",
+ "reference": {
+  "systemName": "FleetMaintenance",
+  "classes": [
+   {
+    "className": "Truck",
+    "attributes": [
+     {
+      "name": "licencePlate",
+      "type": "String"
+     },
+     {
+      "name": "make",
+      "type": "String"
+     },
+     {
+      "name": "year",
+      "type": "int"
+     },
+     {
+      "name": "mileage",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Driver",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "employeeNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Garage",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "city",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "MaintenanceRecord",
+    "attributes": [
+     {
+      "name": "date",
+      "type": "Date"
+     },
+     {
+      "name": "description",
+      "type": "String"
+     },
+     {
+      "name": "cost",
+      "type": "float"
+     },
+     {
+      "name": "kind",
+      "type": "MaintenanceKind"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "MaintenanceKind",
+    "attributes": [
+     {
+      "name": "INSPECTION",
+      "type": null
+     },
+     {
+      "name": "REPAIR",
+      "type": null
+     },
+     {
+      "name": "TYRE_CHANGE",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Driver",
+    "target": "Truck",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..1",
+    "name": "truck",
+    "sourceRole": "drivers"
+   },
+   {
+    "type": "Association",
+    "source": "MaintenanceRecord",
+    "target": "Truck",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "truck",
+    "sourceRole": "maintenanceRecords"
+   },
+   {
+    "type": "Association",
+    "source": "MaintenanceRecord",
+    "target": "Garage",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "garage",
+    "sourceRole": "maintenanceRecords"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Truck.licencePlate": [
+   "licensePlate",
+   "plate",
+   "plateNumber"
+  ],
+  "Truck.year": [
+   "manufactureYear",
+   "buildYear"
+  ],
+  "MaintenanceKind": [
+   "MaintenanceType"
+  ],
+  "MaintenanceRecord": [
+   "Maintenance"
+  ],
+  "MaintenanceRecord.kind": [
+   "type",
+   "maintenanceType"
+  ]
+ }
+}

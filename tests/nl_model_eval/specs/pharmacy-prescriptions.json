@@ -1,0 +1,142 @@
+{
+ "id": "pharmacy-prescriptions",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A pharmacy handles prescriptions. A medication has a name, a strength such as 500 mg, and whether it needs a prescription. Doctors have a name and a registration number, and patients have a name and an insurance number. A prescription has an issue date, is written by one doctor for one patient, and consists of prescription items that exist only as part of it. Each item names one medication, a dosage text and the number of packs.",
+ "reference": {
+  "systemName": "PharmacyPrescriptions",
+  "classes": [
+   {
+    "className": "Medication",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "strength",
+      "type": "String"
+     },
+     {
+      "name": "prescriptionRequired",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Doctor",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "registrationNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Patient",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "insuranceNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Prescription",
+    "attributes": [
+     {
+      "name": "issueDate",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "PrescriptionItem",
+    "attributes": [
+     {
+      "name": "dosage",
+      "type": "String"
+     },
+     {
+      "name": "packs",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Prescription",
+    "target": "Doctor",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "doctor",
+    "sourceRole": "prescriptions"
+   },
+   {
+    "type": "Association",
+    "source": "Prescription",
+    "target": "Patient",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "patient",
+    "sourceRole": "prescriptions"
+   },
+   {
+    "type": "Composition",
+    "source": "PrescriptionItem",
+    "target": "Prescription",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "prescription",
+    "sourceRole": "items"
+   },
+   {
+    "type": "Association",
+    "source": "PrescriptionItem",
+    "target": "Medication",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "medication",
+    "sourceRole": "items"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Medication.prescriptionRequired": [
+   "requiresPrescription",
+   "needsPrescription",
+   "isPrescriptionOnly"
+  ],
+  "PrescriptionItem.packs": [
+   "quantity",
+   "packCount"
+  ]
+ }
+}

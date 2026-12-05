@@ -932,6 +932,15 @@ flag that the caller may override.
    * - ``handler_missing``
      - —
      - No handler registered for the target diagram type
+   * - ``usage_cap``
+     - yes
+     - The connection or its address used its share of the server key for the
+       current window (:ref:`chat-caps`). Always an ``agent_error``, sent
+       when the message arrives or when its turn starts, before the turn's
+       body calls a model. It carries ``retryAfterSeconds`` (when the sender
+       is under the caps again) and, for a request with a ``turnId``, that
+       ``turnId`` with its ``replySeq``; no ``suggestedRecovery``, since
+       retrying at once is refused again
    * - ``unknown``
      - —
      - Unclassified failure
@@ -1063,6 +1072,17 @@ Built by ``build_trigger_smart_generator_payload()`` in
        classifier marked so (``states_requirements``). The frontend does not keep that section as part of the project's
        request and tells the backend the follow-up states nothing new. An
        editor that does not know the field drops it and behaves as before.
+   * - ``primaryKindOverride``
+     - Optional, ``"class"`` when the project has a class diagram: the run is
+       driven by it. The frontend sends it to BESSER as
+       ``primary_kind_override``.
+   * - ``targetGeneratorOverride``
+     - Optional, ``"generate_web_app"`` only for a web-app target (stated or
+       remembered for the project) with no architecture asked for, in a project
+       with a class diagram and a GUI diagram. The frontend sends it as
+       ``target_generator_override``, and BESSER then skips its own generator
+       choice. Both fields only narrow the run's choices: BESSER ignores, with a
+       warning, a value it does not know, and checks the result as usual.
    * - ``message``
      - A neutral banner that names neither mode, since the frontend picks
        edit or rebuild after receiving the action. Current editors replace it

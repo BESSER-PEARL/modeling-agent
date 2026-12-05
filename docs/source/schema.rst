@@ -328,8 +328,9 @@ BESSER built-in.
      "message": "Starting the Spec-Driven Agent…"
    }
 
-An optional ``mode`` (``"generate"``) forces a rebuild; see
-:doc:`websocket_protocol`.
+An optional ``mode`` (``"generate"``) forces a rebuild, and the optional
+``primaryKindOverride`` / ``targetGeneratorOverride`` hand over the run's plan
+where facts settle it; see :doc:`websocket_protocol`.
 
 trigger_github_import
 ~~~~~~~~~~~~~~~~~~~~~

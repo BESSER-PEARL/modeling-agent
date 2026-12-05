@@ -1,0 +1,147 @@
+{
+ "id": "online-shop",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "An online shop sells products. A product has a name, a price and a stock quantity. A customer has a name, an email address and a shipping address. Customers place orders: each order belongs to one customer and has an order date and a status, which is pending, paid, shipped or delivered. An order is made of order lines that exist only as part of their order; each line has a quantity and a unit price and refers to exactly one product.",
+ "reference": {
+  "systemName": "OnlineShop",
+  "classes": [
+   {
+    "className": "Product",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "price",
+      "type": "float"
+     },
+     {
+      "name": "stockQuantity",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Customer",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     },
+     {
+      "name": "shippingAddress",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Order",
+    "attributes": [
+     {
+      "name": "orderDate",
+      "type": "Date"
+     },
+     {
+      "name": "status",
+      "type": "OrderStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "OrderStatus",
+    "attributes": [
+     {
+      "name": "PENDING",
+      "type": null
+     },
+     {
+      "name": "PAID",
+      "type": null
+     },
+     {
+      "name": "SHIPPED",
+      "type": null
+     },
+     {
+      "name": "DELIVERED",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "OrderLine",
+    "attributes": [
+     {
+      "name": "quantity",
+      "type": "int"
+     },
+     {
+      "name": "unitPrice",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Order",
+    "target": "Customer",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "customer",
+    "sourceRole": "orders"
+   },
+   {
+    "type": "Composition",
+    "source": "OrderLine",
+    "target": "Order",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "order",
+    "sourceRole": "lines"
+   },
+   {
+    "type": "Association",
+    "source": "OrderLine",
+    "target": "Product",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "product",
+    "sourceRole": "orderLines"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "OrderLine": [
+   "OrderItem",
+   "LineItem"
+  ],
+  "Product.stockQuantity": [
+   "quantityInStock"
+  ]
+ }
+}

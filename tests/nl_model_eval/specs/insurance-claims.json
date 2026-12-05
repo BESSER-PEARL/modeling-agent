@@ -1,0 +1,197 @@
+{
+ "id": "insurance-claims",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "An insurer handles claims. A policy holder has a name, an address and a date of birth. A policy has a policy number, a start date, an end date, a yearly premium and a kind (car, home or travel), and belongs to one policy holder. A claim has a claim number, the date of the incident, a description, the amount claimed and a status (submitted, under review, approved or rejected); each claim is made against one policy and is handled by at most one adjuster. Adjusters have a name and a region.",
+ "reference": {
+  "systemName": "InsuranceClaims",
+  "classes": [
+   {
+    "className": "PolicyHolder",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     },
+     {
+      "name": "dateOfBirth",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Policy",
+    "attributes": [
+     {
+      "name": "policyNumber",
+      "type": "String"
+     },
+     {
+      "name": "startDate",
+      "type": "Date"
+     },
+     {
+      "name": "endDate",
+      "type": "Date"
+     },
+     {
+      "name": "yearlyPremium",
+      "type": "float"
+     },
+     {
+      "name": "kind",
+      "type": "PolicyKind"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "PolicyKind",
+    "attributes": [
+     {
+      "name": "CAR",
+      "type": null
+     },
+     {
+      "name": "HOME",
+      "type": null
+     },
+     {
+      "name": "TRAVEL",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Claim",
+    "attributes": [
+     {
+      "name": "claimNumber",
+      "type": "String"
+     },
+     {
+      "name": "incidentDate",
+      "type": "Date"
+     },
+     {
+      "name": "description",
+      "type": "String"
+     },
+     {
+      "name": "amountClaimed",
+      "type": "float"
+     },
+     {
+      "name": "status",
+      "type": "ClaimStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ClaimStatus",
+    "attributes": [
+     {
+      "name": "SUBMITTED",
+      "type": null
+     },
+     {
+      "name": "UNDER_REVIEW",
+      "type": null
+     },
+     {
+      "name": "APPROVED",
+      "type": null
+     },
+     {
+      "name": "REJECTED",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Adjuster",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "region",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Policy",
+    "target": "PolicyHolder",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "holder",
+    "sourceRole": "policies"
+   },
+   {
+    "type": "Association",
+    "source": "Claim",
+    "target": "Policy",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "policy",
+    "sourceRole": "claims"
+   },
+   {
+    "type": "Association",
+    "source": "Claim",
+    "target": "Adjuster",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..1",
+    "name": "adjuster",
+    "sourceRole": "claims"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "PolicyKind": [
+   "PolicyType",
+   "InsuranceType"
+  ],
+  "Policy.kind": [
+   "type",
+   "policyType"
+  ],
+  "Policy.yearlyPremium": [
+   "annualPremium"
+  ],
+  "Claim.incidentDate": [
+   "dateOfIncident"
+  ],
+  "Claim.amountClaimed": [
+   "claimedAmount"
+  ]
+ }
+}
