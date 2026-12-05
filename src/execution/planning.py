@@ -16,6 +16,7 @@ from conversation.session_helpers import reply_message, reply_payload, emit_weba
 from orchestrator import plan_assistant_operations, verdict_targets
 from orchestrator.request_builders import build_request_for_target
 from routing.generation_signals import GENERATOR_PREREQUISITES
+from conversation.reply_copy import unsupported_editor_reply
 from utilities.original_request import current_target
 from common.errors import ErrorCode, ModelRefusal, classify_error, build_error_response
 from common import pending_dialogs
@@ -134,6 +135,15 @@ def execute_planned_operations(
 
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
     _targets = verdict_targets(_uc, request, default_mode)
+    # An editor the assistant cannot model in has its type normalized to
+    # ClassDiagram: unless the verdict names a diagram, the request would edit
+    # the class diagram instead.
+    _raw_context = (request.raw_payload or {}).get("context")
+    _raw_active = _raw_context.get("activeDiagramType") if isinstance(_raw_context, dict) else None
+    _unsupported = unsupported_editor_reply(_raw_active)
+    if _unsupported and not _targets:
+        reply_message(session, _unsupported)
+        return
     _app_target = current_target(session, request) or {}
     operations = plan_assistant_operations(
         request=request,
