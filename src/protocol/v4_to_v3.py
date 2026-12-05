@@ -506,6 +506,36 @@ def _convert_state_node(node, data, element, elements, body_type, fallback_type)
     element["hasFallbackBody"] = bool(fallback_ids)
 
 
+# Defaults the editor seeds on a reasoning state (versionConverter.ts
+# ``case "AgentReasoningState"``); a saved v4 node may omit any of them.
+_REASONING_DEFAULTS: Dict[str, Any] = {
+    "llm_name": "",
+    "max_steps": 8,
+    "enable_task_planning": True,
+    "stream_steps": True,
+    "system_prompt": "",
+    "fallback_message": "",
+}
+
+
+def _convert_reasoning_state_node(data, element) -> None:
+    """AgentState with ``stateType: "reasoning"`` -> the v3 ``AgentReasoningState``.
+
+    The editor folded the v3 element into ``AgentState``; the agent still reads
+    the v3 type. A reasoning state has no reply rows (the editor keeps the
+    ``bodies`` of a state toggled to reasoning but does not show them), so none
+    are expanded. The reasoning fields sit flat on the element, as in v3.
+    """
+    for key, default in _REASONING_DEFAULTS.items():
+        value = data.get(key)
+        if value is None or (isinstance(default, str) and not isinstance(value, str)):
+            element[key] = default
+    element["bodies"] = []
+    element["fallbackBodies"] = []
+    element["hasBody"] = False
+    element["hasFallbackBody"] = False
+
+
 def _convert_agent_intent_node(node, data, element, elements) -> None:
     node_id = element["id"]
     phrase_ids: List[str] = []
@@ -569,6 +599,8 @@ def _convert_user_node(node, data, element, elements) -> None:
 def _convert_node(node: Dict[str, Any], abs_pos, elements: Dict[str, Any]) -> Dict[str, Any]:
     data = _as_dict(node.get("data"))
     v3_type = _v3_node_type(node.get("type"))
+    if v3_type == "AgentState" and data.get("stateType") == "reasoning":
+        v3_type = "AgentReasoningState"
     element = _base_element(node, v3_type, abs_pos)
     for flag in _HEADER_FLAG_KEYS:
         if flag in element:
@@ -588,6 +620,8 @@ def _convert_node(node: Dict[str, Any], abs_pos, elements: Dict[str, Any]) -> Di
         )
         if not isinstance(element.get("replyType"), str):
             element["replyType"] = "text"
+    elif v3_type == "AgentReasoningState":
+        _convert_reasoning_state_node(data, element)
     elif v3_type == "AgentIntent":
         _convert_agent_intent_node(node, data, element, elements)
     elif v3_type == "UserModelName":

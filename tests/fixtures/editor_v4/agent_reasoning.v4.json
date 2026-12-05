@@ -1,0 +1,124 @@
+{
+  "version": "4.0.0",
+  "id": "d1",
+  "title": "Support agent",
+  "type": "AgentDiagram",
+  "nodes": [
+    {
+      "id": "init",
+      "type": "StateInitialNode",
+      "position": {
+        "x": 0,
+        "y": 40
+      },
+      "width": 220,
+      "height": 100,
+      "measured": {
+        "width": 220,
+        "height": 100
+      },
+      "data": {
+        "name": ""
+      }
+    },
+    {
+      "id": "greet",
+      "type": "AgentState",
+      "position": {
+        "x": 200,
+        "y": 0
+      },
+      "width": 220,
+      "height": 100,
+      "measured": {
+        "width": 220,
+        "height": 100
+      },
+      "data": {
+        "name": "Greeting",
+        "replyType": "text",
+        "bodies": [
+          {
+            "id": "g1",
+            "name": "Hello there",
+            "replyType": "text"
+          }
+        ]
+      }
+    },
+    {
+      "id": "think",
+      "type": "AgentState",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "width": 220,
+      "height": 100,
+      "measured": {
+        "width": 220,
+        "height": 100
+      },
+      "data": {
+        "name": "Investigate",
+        "stateType": "reasoning",
+        "llm_name": "gpt-main",
+        "max_steps": 5,
+        "enable_task_planning": false,
+        "stream_steps": true,
+        "system_prompt": "Be careful.",
+        "fallback_message": "Sorry, try later."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "t0",
+      "source": "init",
+      "target": "greet",
+      "type": "AgentStateTransitionInit",
+      "sourceHandle": "right",
+      "targetHandle": "left",
+      "data": {
+        "label": "",
+        "sourceMultiplicity": "",
+        "targetMultiplicity": "",
+        "sourceRole": "",
+        "targetRole": "",
+        "isManuallyLayouted": false,
+        "messages": [],
+        "points": []
+      }
+    },
+    {
+      "id": "t1",
+      "source": "greet",
+      "target": "think",
+      "type": "AgentStateTransition",
+      "sourceHandle": "right",
+      "targetHandle": "left",
+      "data": {
+        "label": "",
+        "sourceMultiplicity": "",
+        "targetMultiplicity": "",
+        "sourceRole": "",
+        "targetRole": "",
+        "isManuallyLayouted": false,
+        "messages": [],
+        "transitionType": "predefined",
+        "predefined": {
+          "predefinedType": "auto"
+        },
+        "legacyShape": 1,
+        "legacy": {
+          "transitionType": "predefined",
+          "predefined": {
+            "predefinedType": "auto"
+          }
+        },
+        "points": []
+      }
+    }
+  ],
+  "assessments": {}
+}
