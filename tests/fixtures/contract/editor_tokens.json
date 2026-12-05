@@ -1,52 +1,173 @@
 {
   "_source": {
-    "repository": "BESSER-PEARL/BESSER-WEB-MODELING-EDITOR",
-    "commit": "267b4b59",
+    "repository": "BESSER-PEARL/besser-web-modeling-editor",
+    "commit": "3b54614d",
     "files": [
-      "packages/editor/src/main/packages/bpmn/common/types.ts",
-      "packages/editor/src/main/packages/bpmn/bpmn-task/bpmn-task.ts",
-      "packages/editor/src/main/packages/bpmn/bpmn-gateway/bpmn-gateway.ts",
-      "packages/editor/src/main/packages/bpmn/bpmn-swimlane/bpmn-swimlane.ts",
-      "packages/editor/src/main/packages/common/agentic/agentic-tokens.ts",
-      "packages/editor/src/main/packages/uml-component-diagram/component-tokens.ts",
-      "packages/editor/src/main/typings.ts",
+      "packages/library/lib/services/bpmnCollaborationBlocks.ts",
+      "packages/library/lib/types/bpmnAgentic.ts",
+      "packages/library/lib/types/nodes/NodeProps.ts",
+      "packages/library/lib/utils/agenticTokens.ts",
       "packages/webapp/src/main/features/assistant/services/converters/BPMNDiagramConverter.ts",
       "packages/webapp/src/main/features/assistant/services/converters/ComponentDiagramConverter.ts",
       "packages/webapp/src/main/features/assistant/services/converters/DeploymentDiagramConverter.ts",
-      "packages/library/lib/services/bpmnCollaborationBlocks.ts"
+      "packages/webapp/src/main/features/assistant/services/shared/v4Builders.ts"
     ],
-    "note": "Copy of the editor-side vocabulary the modeling agent must emit. Update it together with the editor."
+    "note": "Copy of the editor-side vocabulary the modeling agent must emit. Regenerate it with `python tests/editor_tokens_sync.py <editor checkout>`; test_editor_contract.py compares it with the editor in CI."
   },
   "bpmn": {
-    "BPMNAgentProfile": ["solution", "supervision"],
-    "BPMNReflectionMode": ["none", "self", "cross", "human"],
-    "BPMNGatewayRole": ["diverging", "merging"],
-    "BPMNTaskType": ["default", "user", "service", "send", "receive", "manual", "business-rule", "script"],
-    "BPMNGatewayType": ["complex", "event-based", "exclusive", "inclusive", "parallel"],
-    "laneFields": ["id", "name", "isAgentic", "role", "trustScore", "multiplicity", "agentDiagramRef"],
-    "taskFields": ["isAgentic", "reflectionMode", "trustScore", "agentDiagramRef", "reflectionReviewerLaneId"],
-    "gatewayFields": ["isAgentic", "gatewayRole", "trustScore", "governancePolicy"],
-    "GovPolicyType": ["MajorityPolicy", "AbsoluteMajorityPolicy", "LeaderDrivenPolicy", "ConsensusPolicy"],
-    "poolFields": ["id", "name", "lanes"],
-    "flowFields": ["source", "target", "name"],
-    "dataObjectFields": ["id", "name"],
-    "dataAssociationFields": ["dataObject", "node", "direction"],
-    "dataAssociationDirections": ["input", "output"]
+    "BPMNAgentProfile": [
+      "solution",
+      "supervision"
+    ],
+    "BPMNReflectionMode": [
+      "none",
+      "self",
+      "cross",
+      "human"
+    ],
+    "BPMNGatewayRole": [
+      "diverging",
+      "merging"
+    ],
+    "BPMNTaskType": [
+      "default",
+      "user",
+      "service",
+      "send",
+      "receive",
+      "manual",
+      "business-rule",
+      "script"
+    ],
+    "BPMNGatewayType": [
+      "complex",
+      "event-based",
+      "exclusive",
+      "inclusive",
+      "parallel"
+    ],
+    "GovPolicyType": [
+      "MajorityPolicy",
+      "AbsoluteMajorityPolicy",
+      "LeaderDrivenPolicy",
+      "ConsensusPolicy"
+    ],
+    "dataAssociationDirections": [
+      "input",
+      "output"
+    ],
+    "laneFields": [
+      "id",
+      "name",
+      "isAgentic",
+      "role",
+      "trustScore",
+      "multiplicity",
+      "agentDiagramRef"
+    ],
+    "taskFields": [
+      "isAgentic",
+      "reflectionMode",
+      "trustScore",
+      "agentDiagramRef",
+      "reflectionReviewerLaneId"
+    ],
+    "gatewayFields": [
+      "isAgentic",
+      "gatewayRole",
+      "trustScore",
+      "governancePolicy"
+    ],
+    "poolFields": [
+      "id",
+      "name",
+      "lanes"
+    ],
+    "flowFields": [
+      "source",
+      "target",
+      "name"
+    ],
+    "dataObjectFields": [
+      "id",
+      "name"
+    ],
+    "dataAssociationFields": [
+      "dataObject",
+      "node",
+      "direction"
+    ]
   },
   "component": {
-    "AGENT_CATEGORY_TOKENS": ["solution", "supervision"],
-    "CAPABILITY_TOKENS": ["skill", "tool", "llm", "db", "rag"],
-    "AGENTIC_EDGE_KIND_TOKENS": ["knows", "uses", "supervises", "submits", "collaborates"],
-    "CollaborationDirection": ["directed", "reciprocal"],
-    "specKeys": ["systemName", "subsystems", "components", "dependencies"],
-    "componentFields": ["id", "name", "owner", "stereotype"],
-    "dependencyFields": ["source", "target", "stereotype", "collaborationDirection"]
+    "AGENT_CATEGORY_TOKENS": [
+      "solution",
+      "supervision"
+    ],
+    "CAPABILITY_TOKENS": [
+      "skill",
+      "tool",
+      "llm",
+      "db",
+      "rag"
+    ],
+    "AGENTIC_EDGE_KIND_TOKENS": [
+      "knows",
+      "uses",
+      "supervises",
+      "submits",
+      "collaborates"
+    ],
+    "CollaborationDirection": [
+      "directed",
+      "reciprocal"
+    ],
+    "specKeys": [
+      "systemName",
+      "subsystems",
+      "components",
+      "dependencies"
+    ],
+    "componentFields": [
+      "id",
+      "name",
+      "owner",
+      "stereotype"
+    ],
+    "dependencyFields": [
+      "source",
+      "target",
+      "stereotype",
+      "collaborationDirection"
+    ]
   },
   "deployment": {
-    "specKeys": ["systemName", "nodes", "artifacts", "deployComponents", "dependencies"],
-    "nodeFields": ["id", "name", "stereotype"],
-    "artifactFields": ["id", "name", "owner"],
-    "componentFields": ["id", "name", "stereotype", "manifestedBy"],
-    "dependencyFields": ["source", "target", "name"]
+    "specKeys": [
+      "systemName",
+      "nodes",
+      "artifacts",
+      "deployComponents",
+      "dependencies"
+    ],
+    "nodeFields": [
+      "id",
+      "name",
+      "stereotype"
+    ],
+    "artifactFields": [
+      "id",
+      "name",
+      "owner"
+    ],
+    "componentFields": [
+      "id",
+      "name",
+      "stereotype",
+      "manifestedBy"
+    ],
+    "dependencyFields": [
+      "source",
+      "target",
+      "name"
+    ]
   }
 }
