@@ -341,7 +341,7 @@ class WebSocketPlatform(Platform):
                         # Deliver anything buffered during a prior reconnect gap.
                         self._flush_outbox(str(session_key), conn)
                         # Past a chat cap: a typed refusal, and no turn, so no provider call.
-                        if self._refused_over_cap(session, cap_accounts, payload.message):
+                        if self._refused_over_cap(session, cap_accounts, payload.message, socket_byok):
                             continue
                         event: ReceiveMessageEvent = ReceiveMessageEvent.create_event_from(
                             message=payload.message,
@@ -364,7 +364,7 @@ class WebSocketPlatform(Platform):
                             _reset_request_byok(_byok_token)
                     elif payload.action == PayloadAction.USER_VOICE.value:
                         # Checked before the transcription, which is a provider call too.
-                        if self._refused_over_cap(session, cap_accounts, None):
+                        if self._refused_over_cap(session, cap_accounts, None, socket_byok):
                             continue
                         # Decode the base64 string to get audio bytes
                         audio_bytes = base64.b64decode(payload.message.encode('utf-8'))
@@ -556,16 +556,21 @@ class WebSocketPlatform(Platform):
         self._websocket_server.shutdown()
         logger.info(f'{self._agent.name}\'s WebSocketPlatform stopped')
 
-    def _refused_over_cap(self, session: Session, accounts: tuple, message) -> bool:
+    def _refused_over_cap(self, session: Session, accounts: tuple, message, socket_byok) -> bool:
         """Send the typed ``usage_cap`` refusal and return True when *accounts*
-        are past a chat cap (``llm.tracking.usage_caps``). A failing check
-        admits the message, logged, so the chat keeps working."""
+        are past a chat cap (``llm.tracking.usage_caps``). The check runs with
+        the key armed on this socket, as the turn will: a turn on the user's
+        own key is not refused. A failing check admits the message, logged, so
+        the chat keeps working."""
+        byok_token = _set_request_byok(socket_byok)
         try:
             from llm.tracking.usage_caps import refusal
             envelope = refusal(accounts, message)
         except Exception as exc:
             logger.error(f"Usage cap: the check failed and the message is admitted: {exc}")
             return False
+        finally:
+            _reset_request_byok(byok_token)
         if envelope is None:
             return False
         self._send(session.id, Payload(action=PayloadAction.AGENT_REPLY_STR, message=json.dumps(envelope)))

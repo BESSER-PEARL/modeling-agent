@@ -315,7 +315,11 @@ model is called. A ``replay_last_response`` is always admitted: it calls no
 model.
 
 - **Accounts.** The connection is the platform's session key, the editor's
-  stable ``?user_id=``, so the count holds across reconnects. The address is
+  stable ``?user_id=``, so the count holds across reconnects. The client
+  chooses that id (``?user_id=``, a header, else the socket's own id), so a
+  client that changes it gets a new count: the per-connection cap, the only
+  one on by default, limits an honest editor and is not abuse protection. The
+  per-address cap is, once ``BESSER_TRUSTED_PROXIES`` turns it on. The address is
   the socket's peer, or, when the peer is in ``BESSER_TRUSTED_PROXIES``, the
   rightmost ``X-Forwarded-For`` hop that is not a trusted proxy; IPv6 counts
   by /64, and a header from any other peer is ignored. Without trusted proxies
@@ -328,6 +332,11 @@ model.
   server-key calls inside a BYOK turn (the RAG answer, an image the user's
   provider cannot read) do. Whisper and the RAG query embedding record no
   usage, so they do not count.
+- **A turn on the user's own key** is never refused, even when the accounts
+  are past a cap (a refused user who adds a key is served on the next
+  message). Past a cap, its server-key calls are not made: the UML answer
+  comes from the user's key without the knowledge base, and an image the
+  user's provider cannot read fails with a "try again later" reply.
 - **When.** When a message arrives, and again when its turn starts (before
   its classification and before its state body): BAF queues turns on the
   session's thread, so messages sent while earlier turns wait or run arrive

@@ -406,3 +406,228 @@ def test_client_address_derivation():
     assert client("2001:db8::1", None, ()) == "2001:db8::/64"
     assert client(None, "1.2.3.4", trusted) is None  # a Unix socket has no address
     assert usage_caps._trusted_networks("10.0.0.0/8, not-an-address") == ()
+
+
+# --- A turn on the user's own key is not refused by the server-key caps -------------------
+
+ARM_KEY = {"action": PayloadAction.USER_SET_VARIABLE.value,
+           "message": {"user_api_provider": "openai", "user_api_key": "sk-test-not-a-real-key"}}
+DISARM_KEY = {"action": PayloadAction.USER_SET_VARIABLE.value, "message": {"user_api_key": ""}}
+
+
+def _connection_over_its_cap(monkeypatch, account="connection:browser-1"):
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    usage_caps._LEDGER.charge((account,), 0.01, usage_caps._now())
+
+
+def test_a_user_on_their_own_key_is_served_past_the_server_key_cap(clock, monkeypatch):
+    """Their turns spend nothing on the server key, so its cap is not theirs."""
+    _connection_over_its_cap(monkeypatch)
+    agent = _Agent(calls=3)
+
+    conn = _run(agent, _Conn([ARM_KEY, _message(), _message()]))
+
+    assert agent.turns == 2 and conn.errors() == []
+
+
+def test_a_refused_user_who_arms_a_key_is_served_on_the_next_turn(clock, monkeypatch):
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    agent = _Agent(calls=1)
+
+    conn = _run(agent, _Conn([_message(), _message(), ARM_KEY, _message(), DISARM_KEY, _message()]))
+
+    # Served, refused (server key, past the cap), served on their key, refused again without it.
+    assert agent.turns == 2
+    assert [e["errorCode"] for e in conn.errors()] == ["usage_cap", "usage_cap"]
+
+
+def test_a_voice_message_on_the_users_own_key_is_served_past_the_cap(clock, monkeypatch):
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    agent = _Agent(calls=1)
+
+    conn = _run(agent, _Conn([VOICE, VOICE, ARM_KEY, VOICE]))
+
+    assert (agent.transcribed, agent.turns) == (2, 2)
+    assert len(conn.errors()) == 1  # the second one, still on the server key
+
+
+def test_a_queued_turn_on_the_users_own_key_runs_past_the_cap(clock, monkeypatch):
+    _connection_over_its_cap(monkeypatch)
+    agent = _QueuedAgent(calls=2)
+
+    conn = _run(agent, _Conn([_message(), ARM_KEY, _message()]))
+    agent.run_queued_turns()
+
+    assert [e["errorCode"] for e in conn.errors()] == ["usage_cap"]  # the first, on the server key
+    assert agent.turns == 1 and agent.refused == []
+
+
+def _on_user_key(turn, provider="openai"):
+    def run():
+        token = current_byok.set(BYOKConfig(provider=provider, api_key="sk-test-not-a-real-key"))
+        try:
+            return turn()
+        finally:
+            current_byok.reset(token)
+    return contextvars.copy_context().run(run)
+
+
+def test_a_turn_on_the_users_own_key_that_starts_past_the_cap_is_classified_and_run(clock, monkeypatch):
+    from app import state_bodies as sb
+    from tests.conftest import make_session
+
+    classified, resumed = [], []
+    monkeypatch.setattr(sb, "get_or_classify", lambda *args: classified.append(args) or None)
+    monkeypatch.setattr(sb, "resume_pending", lambda session: resumed.append(session) or True)
+    session = make_session("add a class")
+
+    def turn():
+        _over_the_cap_in_this_context(monkeypatch)
+        assert usage_caps.turn_refusal() is None
+        assert sb._ensure_unified_classification(session) is False
+        sb._common_preamble(session)
+
+    _on_user_key(turn)
+
+    assert len(classified) == 1 and resumed == [session]  # the preamble went on to the body
+    assert session.last_reply_json() is None or session.last_reply_json().get("errorCode") != "usage_cap"
+
+
+# A BYOK turn still spends on the server key for an image its provider cannot
+# read and for the RAG answer; both are charged, so both stay under the cap.
+
+def _image_fallback_llm():
+    from unittest.mock import MagicMock
+    completion = types.SimpleNamespace(
+        choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="{}", refusal=None),
+                                       finish_reason="stop")],
+        usage=types.SimpleNamespace(prompt_tokens=1000, completion_tokens=50, total_tokens=1050,
+                                    prompt_tokens_details=None),
+    )
+    client = MagicMock()
+    client.chat.completions.create.return_value = completion
+    return types.SimpleNamespace(client=client, name="gpt-4o-mini", predict=MagicMock())
+
+
+def test_the_server_key_image_fallback_of_a_byok_turn_stays_under_the_cap(clock, monkeypatch):
+    from common.errors import ErrorCode, classify_error, ran_on_server_key
+    from llm.provider import LLMProvider
+
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    llm = _image_fallback_llm()
+    image = "data:image/png;base64,iVBORw0KGgo="
+
+    def turn():
+        usage_caps.charge_to(("connection:browser-1",))
+        LLMProvider(llm).complete("Read this mockup", model="gpt-4o-mini", images=[image])  # charged
+        assert usage_caps.turn_refusal() is None  # the turn itself runs on the user's key
+        with pytest.raises(Exception) as info:
+            LLMProvider(llm).complete("Read this mockup", model="gpt-4o-mini", images=[image])
+        return info.value
+
+    error = _on_user_key(turn, provider="nebius")  # Nebius reads no images
+
+    assert llm.client.chat.completions.create.call_count == 1  # the second never reached the server key
+    # Reported like any server-side limit on the image fallback, not as the user's key.
+    assert ran_on_server_key(error) and classify_error(error) is ErrorCode.RATE_LIMIT
+
+
+def test_the_rag_answer_of_a_byok_turn_past_the_cap_runs_on_the_users_key(clock, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from app import state_bodies as sb
+    from conversation import agent_context as ctx
+
+    session = FakeSession()
+    session.run_rag = MagicMock(return_value=types.SimpleNamespace(answer="from the spec", docs=[], llm_name="gpt-6-luna"))
+    answered = []
+    monkeypatch.setattr(ctx, "uml_rag", MagicMock())
+    monkeypatch.setattr(sb, "_common_preamble", lambda s: types.SimpleNamespace(message="what is a stereotype?"))
+    monkeypatch.setattr(sb, "reply_message", lambda s, text: None)
+    monkeypatch.setattr(sb, "_uml_llm_reply", lambda s, prompt, **kw: answered.append(prompt))
+
+    def turn():
+        sb.uml_rag_body(session)  # under the cap: the RAG engine answers on the server key
+        assert (session.run_rag.call_count, answered) == (1, [])
+        _over_the_cap_in_this_context(monkeypatch)
+        sb.uml_rag_body(session)
+
+    _on_user_key(turn)
+
+    assert session.run_rag.call_count == 1 and len(answered) == 1
+
+
+def test_a_refused_image_fallback_is_not_retried_and_reads_as_a_server_key_rate_limit(clock, monkeypatch):
+    """Through a handler's retry loop, as a real request reaches it: a server-key
+    429 is not retried there and is handed on as it is (``non_recoverable_cause``),
+    so ``model_operations`` gives its "shared AI service unavailable" reply."""
+    from common.errors import ErrorCode, classify_error, non_recoverable_cause, ran_on_server_key
+    from diagram_handlers.core import base_handler
+    from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+
+    waits = []
+    monkeypatch.setattr(base_handler.time, "sleep", waits.append)
+    llm = _image_fallback_llm()
+
+    def turn():
+        _over_the_cap_in_this_context(monkeypatch)
+        with pytest.raises(Exception) as info:
+            ClassDiagramHandler(llm).predict_with_retry(
+                "Read this mockup", max_retries=2, images=["data:image/png;base64,iVBORw0KGgo="])
+        return info.value
+
+    error = _on_user_key(turn, provider="nebius")
+
+    assert waits == [] and llm.client.chat.completions.create.call_count == 0
+    cause = non_recoverable_cause(error)
+    assert cause is not None and ran_on_server_key(cause)
+    assert classify_error(cause) is ErrorCode.RATE_LIMIT
+
+
+def _uml_question(monkeypatch, answered):
+    """A UML question whose RAG engine answers; ``answered`` gets the answers from the model alone."""
+    from unittest.mock import MagicMock
+
+    from app import state_bodies as sb
+    from conversation import agent_context as ctx
+
+    session = FakeSession()
+    session.run_rag = MagicMock(
+        return_value=types.SimpleNamespace(answer="from the spec", docs=[], llm_name="gpt-6-luna"))
+    rag = MagicMock()
+    rag.create_prompt.return_value = "the engine's prompt"
+    monkeypatch.setattr(ctx, "uml_rag", rag)
+    monkeypatch.setattr(sb, "_common_preamble", lambda s: types.SimpleNamespace(message="what is a stereotype?"))
+    monkeypatch.setattr(sb, "reply_message", lambda s, text: None)
+    monkeypatch.setattr(sb, "_uml_llm_reply", lambda s, prompt, **kw: answered.append(prompt))
+    return sb, session
+
+
+def test_the_rag_answers_of_a_byok_turn_count_toward_the_cap_that_stops_them(clock, monkeypatch):
+    """Nothing but the RAG answers themselves, each on the server key, takes the accounts to the cap."""
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "2")
+    answered = []
+    sb, session = _uml_question(monkeypatch, answered)
+
+    def turn():
+        usage_caps.charge_to(("connection:browser-1",))
+        for _ in range(4):
+            sb.uml_rag_body(session)
+
+    _on_user_key(turn)
+
+    assert session.run_rag.call_count == 2 and len(answered) == 2
+
+
+def test_a_server_key_turn_that_passes_the_cap_midway_keeps_its_rag_answer(clock, monkeypatch):
+    """It was checked when it started and may finish; only a turn on the user's key asks again."""
+    answered = []
+    sb, session = _uml_question(monkeypatch, answered)
+
+    def turn():
+        _over_the_cap_in_this_context(monkeypatch)  # its classification took it to the cap
+        sb.uml_rag_body(session)
+
+    contextvars.copy_context().run(turn)
+
+    assert session.run_rag.call_count == 1 and answered == []

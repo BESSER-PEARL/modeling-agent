@@ -21,6 +21,10 @@ and the plan's worker threads copy it, as they copy the BYOK key), and
   first turn charged anything passes the first check. A turn that has started
   may finish above a cap; the next one is refused. Calls on the user's own key are not counted; neither are Whisper
   and the RAG query embedding, which record no usage.
+- A turn on the user's own key is not refused (:func:`on_server_key` decides,
+  as it decides what is charged). The server-key calls inside such a turn (an
+  image the user's provider cannot read, the RAG answer) are charged, so each
+  asks :func:`fallback_refusal` first.
 
 The caps are read per message and the trusted proxies per connection, so a
 change applies without a restart. Defaults and variables: ``common.settings``.
@@ -40,6 +44,8 @@ from typing import Deque, Dict, Iterable, Optional, Tuple
 
 from common.errors import ErrorCode
 from common.settings import AgentSettings
+from llm.byok_config import get_current
+from llm.tracking.turn_usage import SERVER_PROVIDER
 from protocol.actions import Action
 
 logger = logging.getLogger(__name__)
@@ -172,6 +178,13 @@ def _inner(message) -> dict:
     return inner if isinstance(inner, dict) else {}
 
 
+def on_server_key(provider: Optional[str] = None) -> bool:
+    """Whether a call in this context runs on the server key, so the caps count
+    it: an explicit *provider* is the server's (a server-key call during a BYOK
+    request), else no BYOK key is active."""
+    return (provider == SERVER_PROVIDER) if provider else get_current() is None
+
+
 def _envelope(accounts: Tuple[str, ...]) -> Optional[dict]:
     """The ``agent_error`` for *accounts* when one is past a cap, else None."""
     settings = AgentSettings()
@@ -206,10 +219,11 @@ def refusal(accounts: Tuple[str, ...], message=None) -> Optional[dict]:
 
     *message* is the frame's ``message`` field: a replay request is always
     admitted (it re-sends a finished reply and calls no model), and the refusal
-    carries the request's ``turnId``.
+    carries the request's ``turnId``. So is a message whose turn runs on the
+    user's own key (the context's, set by the platform before it asks).
     """
     inner = _inner(message)
-    if inner.get("action") == Action.REPLAY_LAST_RESPONSE:
+    if inner.get("action") == Action.REPLAY_LAST_RESPONSE or not on_server_key():
         return None
     payload = _envelope(accounts)
     if payload is not None and inner.get("turnId"):
@@ -224,13 +238,31 @@ def turn_refusal() -> Optional[dict]:
     on the session's thread: messages sent while earlier turns are queued or
     running all arrive before those turns charge anything. So the turn checks
     its accounts again when it starts. Unstamped: the reply helpers add the
-    ``turnId``. A failing check runs the turn, logged, so the chat keeps working.
+    ``turnId``. A turn on the user's own key runs. A failing check runs the
+    turn, logged, so the chat keeps working.
     """
     try:
-        return _envelope(_accounts.get())
+        return _envelope(_accounts.get()) if on_server_key() else None
     except Exception as exc:
         logger.error("[usage-cap] the turn check failed and the turn runs: %s", exc)
         return None
+
+
+def fallback_refusal() -> Optional[dict]:
+    """The refusal for a server-key call inside a turn on the user's own key, or
+    None to make it. Such a turn started unchecked, and this call is charged.
+    None in a server-key turn, which was checked when it started and may finish."""
+    try:
+        return None if on_server_key() else _envelope(_accounts.get())
+    except Exception as exc:
+        logger.error("[usage-cap] the fallback check failed and the call runs: %s", exc)
+        return None
+
+
+class RateLimitError(RuntimeError):
+    """A server-key call inside a BYOK turn was not made: its accounts are past
+    a cap. Named as the SDKs name an HTTP 429, which the error handling reads by
+    class name (``common.errors``): not retried, and reported as a rate limit."""
 
 
 def charge_to(accounts: Tuple[str, ...]) -> contextvars.Token:

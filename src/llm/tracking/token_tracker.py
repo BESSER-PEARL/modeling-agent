@@ -258,9 +258,8 @@ class TokenTracker:
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Turn usage tracking failed (best-effort): %s", exc)
 
-        # The chat caps count server-key calls only: an explicit provider is the
-        # server's (a server-key call during a BYOK request), else no BYOK key is active.
-        if (provider == SERVER_PROVIDER) if provider else get_current() is None:
+        # The chat caps count server-key calls only.
+        if usage_caps.on_server_key(provider):
             usage_caps.charge(cost)
 
         with self._lock:

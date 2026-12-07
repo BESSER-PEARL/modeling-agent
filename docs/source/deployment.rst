@@ -191,7 +191,10 @@ The chat's per-address cap on the server key (:ref:`chat-caps`) needs the
 client's address: set ``BESSER_TRUSTED_PROXIES`` to the address the agent sees
 nginx connect from (with the compose file above, the Docker network's
 gateway). Until then only the per-connection cap applies, and the
-``X-Forwarded-For`` header is ignored.
+``X-Forwarded-For`` header is ignored. The per-connection cap is keyed on an
+id the client chooses (``?user_id=``), so it bounds an honest editor but not
+deliberate spend: the server key has no abuse protection until
+``BESSER_TRUSTED_PROXIES`` enables the per-address cap.
 
 CORS is enforced independently by the agent: ``platforms.websocket.origins``
 in ``config.yaml`` whitelists the browser origins allowed to open a socket.

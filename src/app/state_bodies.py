@@ -970,7 +970,9 @@ def uml_rag_body(session: Session):
         reply_message(session, "Please ask a question about UML — for example *'What is an association class?'*.")
         return
 
-    if ctx.uml_rag is None:
+    # The RAG engine answers on the server key: a turn on the user's key whose
+    # accounts are past a chat cap gets the answer from their key instead.
+    if ctx.uml_rag is None or usage_caps.fallback_refusal() is not None:
         logger.info("[UML_RAG] RAG unavailable — falling back to standard LLM")
         _uml_llm_reply(
             session,
