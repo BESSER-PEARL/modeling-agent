@@ -14,8 +14,11 @@ agent turns or shipped a visible defect (one free-tier session):
 Neutral examples only.
 """
 
+import re
+
 import diagram_handlers.types.class_diagram_handler as handler_mod
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+from diagram_handlers.types.gui_design_system import stylesheet_rules_from_tokens, theme_tokens
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUINoCodeDiagramHandler,
     _fit_nested_grids,
@@ -197,12 +200,16 @@ def _generate(html, css):
     return result["model"]
 
 
+def _classes(node):
+    return str((node.get("attributes") or {}).get("class", "")).split()
+
+
 def _by_class(model, name):
     found = []
 
     def walk(node):
         if isinstance(node, dict):
-            if name in str((node.get("attributes") or {}).get("class", "")).split():
+            if name in _classes(node):
                 found.append(node)
             for child in node.get("components") or []:
                 walk(child)
@@ -211,7 +218,34 @@ def _by_class(model, name):
     return found
 
 
-GRID_CSS = ".app-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }"
+def _rule_class(rule):
+    selectors = rule.get("selectors") or []
+    if len(selectors) == 1:
+        return selectors[0]["name"] if isinstance(selectors[0], dict) else selectors[0]
+    match = re.fullmatch(r"\.([\w-]+)", str(rule.get("selectorsAdd") or "").strip())
+    return match.group(1) if match else None
+
+
+def _columns_at(node, styles, width, media_last=False):
+    """The grid-template-columns a browser applies to *node* at *width* px,
+    for rules on one class each (equal specificity: the last match wins) and
+    ``(max-width: Npx)`` media. ``media_last`` orders the media rules after the
+    plain ones, as the GUI editor writes its CSS; otherwise source order, as
+    the generated app's stylesheet keeps it."""
+    rules = sorted(styles, key=lambda r: bool(r.get("mediaText"))) if media_last else styles
+    value = None
+    for rule in rules:
+        if _rule_class(rule) not in _classes(node) or "grid-template-columns" not in rule.get("style", {}):
+            continue
+        media = rule.get("mediaText")
+        if media and width > int(re.search(r"max-width:\s*(\d+)px", media).group(1)):
+            continue
+        value = rule["style"]["grid-template-columns"]
+    return (node.get("style") or {}).get("grid-template-columns", value)
+
+
+GRID_CSS = (".app-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }"
+            " @media (max-width: 640px) { .app-grid3 { grid-template-columns: 1fr; } }")
 
 
 class TestNestedGrids:
@@ -221,24 +255,58 @@ class TestNestedGrids:
             f"<section class='ds-section'><h2>Overview</h2><div class='app-grid3'>{inner}</div></section>",
             GRID_CSS)
         outer, *inners = _by_class(model, "app-grid3")
-        assert "grid-template-columns" not in (outer.get("style") or {})
+        assert _classes(outer) == ["app-grid3"]
         assert len(inners) == 3
         for grid in inners:
-            assert grid["style"]["grid-template-columns"] == "repeat(1, minmax(0, 1fr))"
-            assert grid["attributes"]["class"] == "app-grid3"
+            assert _classes(grid) == ["app-grid3", "app-grid3--fit-1"]
+            assert "grid-template-columns" not in (grid.get("style") or {})
+            for media_last in (False, True):
+                assert _columns_at(grid, model["styles"], 1280, media_last) == "repeat(1, minmax(0, 1fr))"
+                assert _columns_at(grid, model["styles"], 375, media_last) == "1fr"
+        assert sum(_rule_class(r) == "app-grid3--fit-1" for r in model["styles"]) == 2
 
-    def test_design_system_grids_count_too(self):
-        styles = [{"selectors": [{"name": "ds-grid-3"}],
-                   "style": {"display": "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))"}},
-                  {"selectors": [{"name": "ds-grid-2"}],
-                   "style": {"display": "grid", "grid-template-columns": "1fr 1fr"}}]
-        inner = {"tagName": "div", "attributes": {"class": "ds-grid-2"},
-                 "components": [{"tagName": "div"}]}
+    def test_two_cards_stay_one_column_on_a_phone(self):
+        """Fitted with an inline style, a two-card row stayed two columns on a
+        phone: the inline value beats the design system's media rule."""
+        styles = stylesheet_rules_from_tokens(theme_tokens("default"))
+        inner = {"tagName": "div", "attributes": {"class": "ds-grid-3"},
+                 "components": [{"tagName": "div"}, {"tagName": "div"}]}
         outer = {"tagName": "div", "attributes": {"class": "ds-grid-3"},
                  "components": [inner, {"tagName": "div"}, {"tagName": "div"}]}
         page = {"frames": [{"component": {"components": [outer]}}]}
+        phone_before = _columns_at(inner, styles, 375)
+        assert phone_before == "1fr"
+
         assert _fit_nested_grids([page], styles) == 1
+
+        for media_last in (False, True):
+            assert _columns_at(inner, styles, 1280, media_last) == "repeat(2, minmax(0, 1fr))"
+            assert _columns_at(inner, styles, 375, media_last) == phone_before
+            assert _columns_at(outer, styles, 1280, media_last) == "repeat(3, minmax(0, 1fr))"
+
+    def test_a_grid_with_inline_columns_gets_inline_columns(self):
+        inner = {"tagName": "div", "style": {"display": "grid", "grid-template-columns": "1fr 1fr 1fr"},
+                 "components": [{"tagName": "div"}]}
+        outer = {"tagName": "div", "style": {"display": "grid", "grid-template-columns": "1fr 1fr"},
+                 "components": [inner, {"tagName": "div"}]}
+        styles = []
+        assert _fit_nested_grids([{"frames": [{"component": outer}]}], styles) == 1
         assert inner["style"]["grid-template-columns"] == "repeat(1, minmax(0, 1fr))"
+        assert styles == []
+
+    def test_compound_selectors_are_not_counted(self):
+        styles = [{"selectors": [], "selectorsAdd": ".overview .app-grid3",
+                   "style": {"display": "grid", "grid-template-columns": "repeat(3, 1fr)"}},
+                  {"selectors": [{"name": "app-row"}, {"name": "wide"}],
+                   "style": {"display": "grid", "grid-template-columns": "repeat(3, 1fr)"}},
+                  {"selectors": [{"name": "ds-grid-3"}],
+                   "style": {"display": "grid", "grid-template-columns": "repeat(3, 1fr)"}}]
+        inners = [{"tagName": "div", "attributes": {"class": c}, "components": [{"tagName": "div"}]}
+                  for c in ("app-grid3", "app-row wide")]
+        outer = {"tagName": "div", "attributes": {"class": "ds-grid-3"},
+                 "components": [*inners, {"tagName": "div"}]}
+        assert _fit_nested_grids([{"frames": [{"component": outer}]}], styles) == 0
+        assert [_classes(n) for n in inners] == [["app-grid3"], ["app-row", "wide"]]
 
     def test_clean_layouts_are_untouched(self):
         # A top-level grid holding one card, and a nested grid with a card per column.
@@ -246,8 +314,9 @@ class TestNestedGrids:
         html = (f"<section class='ds-section'><h2>Plans</h2><div class='app-grid3'>{_card('Solo')}</div>"
                 f"<div class='app-grid3'><div class='app-grid3'>{full}</div></div></section>")
         model = _generate(html, GRID_CSS)
-        assert all("grid-template-columns" not in (g.get("style") or {})
+        assert all(_classes(g) == ["app-grid3"] and "grid-template-columns" not in (g.get("style") or {})
                    for g in _by_class(model, "app-grid3"))
+        assert not any("--fit-" in str(_rule_class(r)) for r in model["styles"])
 
     def test_column_count(self):
         assert _grid_column_count("repeat(3, minmax(0, 1fr))") == 3

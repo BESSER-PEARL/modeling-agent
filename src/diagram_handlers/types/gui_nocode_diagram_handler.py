@@ -305,6 +305,19 @@ def _grid_column_count(value: Any) -> int:
     return len(text.split())
 
 
+def _rule_class_names(rule: Dict[str, Any]) -> List[str]:
+    """The classes a rule targets on their own: its class selectors, or the
+    ``.name`` parts of its raw selector list. A compound selector
+    (``.a .b``, ``.a.b``) names none."""
+    names = [s.get("name") if isinstance(s, dict) else s for s in rule.get("selectors") or []]
+    if not names:
+        parts = [p.strip() for p in str(rule.get("selectorsAdd") or "").split(",")]
+        names = [p[1:] for p in parts if re.fullmatch(r"\.[\w-]+", p)]
+    elif len(names) > 1:
+        return []
+    return [n for n in names if isinstance(n, str)]
+
+
 def _grid_columns_by_class(styles: List[Dict[str, Any]]) -> Dict[str, int]:
     """Columns of each class a plain (non-media) rule makes a grid, in source
     order: a later rule overrides an earlier one."""
@@ -314,13 +327,7 @@ def _grid_columns_by_class(styles: List[Dict[str, Any]]) -> Dict[str, int]:
         if not isinstance(rule, dict) or rule.get("atRuleType") or rule.get("mediaText"):
             continue
         style = rule.get("style") if isinstance(rule.get("style"), dict) else {}
-        names = [s.get("name") if isinstance(s, dict) else s for s in rule.get("selectors") or []]
-        if not names:
-            parts = [p.strip() for p in str(rule.get("selectorsAdd") or "").split(",")]
-            names = [p[1:] for p in parts if re.fullmatch(r"\.[\w-]+", p)]
-        for name in names:
-            if not isinstance(name, str):
-                continue
+        for name in _rule_class_names(rule):
             if "display" in style:
                 display[name] = str(style["display"]).strip()
             if "grid-template-columns" in style:
@@ -331,39 +338,87 @@ def _grid_columns_by_class(styles: List[Dict[str, Any]]) -> Dict[str, int]:
     }
 
 
+def _fit_rules(source: str, name: str, count: int, styles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Rules of class *name*: *count* columns, then a copy of every media rule
+    that sets the columns of class *source*, in source order and capped at
+    *count*, so the narrow-screen layout of *source* still applies."""
+    fit = f"repeat({count}, minmax(0, 1fr))"
+    rules: List[Dict[str, Any]] = [
+        {"selectors": [{"name": name}], "style": {"grid-template-columns": fit}}]
+    for rule in styles:
+        style = rule.get("style") if isinstance(rule, dict) else None
+        if (not isinstance(style, dict) or not rule.get("mediaText")
+                or "grid-template-columns" not in style or source not in _rule_class_names(rule)):
+            continue
+        value = style["grid-template-columns"]
+        rules.append({
+            "selectors": [{"name": name}],
+            "atRuleType": rule.get("atRuleType") or "media",
+            "mediaText": rule["mediaText"],
+            "style": {"grid-template-columns": fit if _grid_column_count(value) > count else value},
+        })
+    return rules
+
+
+def _add_class(node: Dict[str, Any], name: str) -> None:
+    attrs = node.get("attributes")
+    if isinstance(attrs, dict) and isinstance(attrs.get("class"), str):
+        attrs["class"] = f"{attrs['class']} {name}".strip()
+    elif isinstance(node.get("classes"), list):
+        node["classes"].append(name)
+    else:
+        node["attributes"] = {**(attrs if isinstance(attrs, dict) else {}), "class": name}
+
+
 def _fit_nested_grids(pages: List[Dict[str, Any]], styles: List[Dict[str, Any]]) -> int:
     """Give a multi-column grid placed in a cell of another multi-column grid
     no more columns than it has children.
 
     An N-column grid holding one card inside each column of another grid
     squeezes the card to 1/N of a column (a 3-in-3 nesting leaves ~50 px, with
-    the text wrapping per word). Its ``grid-template-columns`` becomes one
-    column per child; its classes and other styles stay. Returns the number
-    of grids changed."""
+    the text wrapping per word). A grid whose columns come from a class gets a
+    class ``<class>--fit-<k>`` with k columns, appended to *styles* with a copy
+    of that class's media rules, so it still falls back to the class's narrow
+    layout on a phone. A grid whose columns are its own inline style gets k
+    inline columns: nothing responsive applied to it before either.
+
+    Limits: columns set by a compound selector (``.a .b``) are not counted, so
+    such a grid is left alone, and a compound rule that sets them outranks the
+    fit class. Media rules of the grid's other classes are not copied.
+    Returns the number of grids changed."""
     by_class = _grid_columns_by_class(styles)
+    added: set = set()
     fitted = 0
 
-    def columns(node: Dict[str, Any]) -> int:
+    def columns(node: Dict[str, Any]) -> tuple:
+        """(columns, the class they come from or None for the inline style)."""
         style = node.get("style") if isinstance(node.get("style"), dict) else {}
-        from_class = max((by_class.get(c, 0) for c in _classes_of(node)), default=0)
+        source = max(_classes_of(node), key=lambda c: by_class.get(c, 0), default=None)
+        from_class = by_class.get(source, 0) if source else 0
         display = str(style.get("display", "")).strip()
         if display and display not in ("grid", "inline-grid"):
-            return 0
+            return 0, None
         if style.get("grid-template-columns"):
-            return _grid_column_count(style["grid-template-columns"]) if display or from_class else 0
-        return from_class
+            return (_grid_column_count(style["grid-template-columns"]) if display or from_class else 0), None
+        return from_class, source
 
     def walk(node: Any, parent_columns: int) -> None:
         nonlocal fitted
         if not isinstance(node, dict):
             return
         children = [c for c in node.get("components") or [] if isinstance(c, dict) and c.get("type") != "textnode"]
-        own = columns(node)
-        if parent_columns >= 2 and own > len(children) >= 1:
-            style = node["style"] if isinstance(node.get("style"), dict) else {}
-            style["grid-template-columns"] = f"repeat({len(children)}, minmax(0, 1fr))"
-            node["style"] = style
-            own = len(children)
+        own, source = columns(node)
+        count = len(children)
+        if parent_columns >= 2 and own > count >= 1:
+            if source:
+                name = f"{source}--fit-{count}"
+                if name not in added:
+                    styles.extend(_fit_rules(source, name, count, styles))
+                    added.add(name)
+                _add_class(node, name)
+            else:
+                node["style"]["grid-template-columns"] = f"repeat({count}, minmax(0, 1fr))"
+            own = count
             fitted += 1
         for child in children:
             walk(child, own)

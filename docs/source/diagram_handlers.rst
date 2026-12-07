@@ -638,8 +638,11 @@ converter and web-app generator read. With a ClassDiagram:
 - **Nested grids.** A multi-column grid that is a direct item of another
   multi-column grid and has fewer children than columns gets one column per
   child (``_fit_nested_grids``), so a card is not squeezed to a fraction of
-  its cell. Column counts come from the plain (non-media) rules of the design
-  system and the design's CSS.
+  its cell. Column counts come from the plain (non-media) single-class rules
+  of the design system and the design's CSS. A grid whose columns come from a
+  class gets a ``<class>--fit-<k>`` class whose rules copy that class's media
+  rules, so it still drops to the class's phone layout; a grid with inline
+  columns gets inline columns. Compound selectors are not read.
 
 GUINoCodeDiagram Generation Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
