@@ -226,7 +226,7 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
 
     request = parse_assistant_request(session)
 
-    if handle_file_attachments(session, request):
+    if getattr(request, "action", None) != Action.FRONTEND_EVENT and handle_file_attachments(session, request):
         return None
 
     # Record user message in conversation memory. Keyed on the stable
