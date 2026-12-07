@@ -113,30 +113,54 @@ class TestEnumLiteralStyle:
 
 
 # ---------------------------------------------------------------------------
-# The external-identifier flag: the flagged attributes form one key
+# The external-identifier flag: only where the user states one; one key
 # ---------------------------------------------------------------------------
 
 class TestExternalIdMeaning:
+    def test_prompt_flags_only_a_stated_identifier(self):
+        assert ("set isExternalId=true (compact encoding: the '!' suffix, 'roomNumber: str!') on an "
+                "attribute ONLY when the user states or clearly implies that it identifies objects "
+                "of that class") in GEN_PROMPT
+        assert "is unique or is used to look one up, or they name it as the thing's own code" in GEN_PROMPT
+        assert ("When the user says nothing of the kind about a class, flag NOTHING on it, "
+                "even an email") in GEN_PROMPT
+        # The domain-inferred identifier it replaces invented uniqueness.
+        assert "else the attribute its domain plainly identifies it by" not in GEN_PROMPT
+        assert "a person's email" not in GEN_PROMPT
+        assert "NEVER invent constraints" in GEN_PROMPT
+
     def test_prompt_says_the_flags_form_one_key(self):
         assert ("The flagged attributes of a class TOGETHER form its key, so flag ONE "
                 "attribute per class") in GEN_PROMPT
         assert "two flags make the values unique only as a pair" in GEN_PROMPT
 
-    def test_prompt_flags_the_identifier_the_domain_plainly_uses(self):
-        assert "else the attribute its domain plainly identifies it by" in GEN_PROMPT
+    def test_prompt_sends_further_uniqueness_to_the_enforced_invariant(self):
+        assert "A further attribute the user says must be unique ON ITS OWN is not flagged" in GEN_PROMPT
+        assert ("write it as an invariant of exactly this form, context Customer inv uniqueUsername: "
+                "Customer.allInstances()->isUnique(username) — the generators turn exactly that "
+                "form into a unique column") in GEN_PROMPT
+        assert "ignored by the generators" not in GEN_PROMPT
 
-    def test_prompt_sends_further_uniqueness_to_an_invariant(self):
-        assert "A further attribute that must be unique ON ITS OWN is not flagged" in GEN_PROMPT
-        assert "Customer.allInstances()->isUnique(username)" in GEN_PROMPT
+    def test_reasoning_plans_a_stated_identifier_only(self):
+        assert "Did the user state or clearly imply that an attribute identifies" in REASONING
+        assert "on none where the user said nothing of the kind" in REASONING
+        assert "plan the invariant C.allInstances()->isUnique(attr)" in REASONING
+        assert "a person's email" not in REASONING
+        assert "Which attribute identifies each object to its users" not in REASONING
 
-    def test_reasoning_plans_one_identifier(self):
-        assert "Plan isExternalId on that ONE attribute" in REASONING
-
-    def test_schemas_describe_the_combined_key(self):
-        assert "together form its key" in AttributeSpec.model_fields["isExternalId"].description
-        assert "together form its key" in CompactClassSpec.model_fields["a"].description
-        assert "usually one per class" in COMPACT_ENCODING_RULES
-        assert "its value must be unique" not in AttributeSpec.model_fields["isExternalId"].description
+    def test_schemas_flag_a_stated_identifier_only(self):
+        full = AttributeSpec.model_fields["isExternalId"].description
+        compact = CompactClassSpec.model_fields["a"].description
+        assert full.startswith("True only when the user states or clearly implies")
+        assert "False when the user said nothing of the kind" in full
+        assert "together form its key" in full
+        assert "'!' suffix only if the user states or clearly implies" in compact
+        assert "none otherwise" in compact and "together form its key" in compact
+        assert "the identifier the user states or clearly implies" in COMPACT_ENCODING_RULES
+        assert "none when the user names none; usually one per class" in COMPACT_ENCODING_RULES
+        for text in (full, compact, COMPACT_ENCODING_RULES):
+            assert "identifies the object to its users" not in text
+        assert "its value must be unique" not in full
 
 
 # ---------------------------------------------------------------------------
