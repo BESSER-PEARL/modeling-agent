@@ -17,7 +17,7 @@ from common.errors import ErrorCode
 from common.flow_answers import is_bare_flow_answer, normalize_flow_token
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
-from utilities.model_utils import model_has_elements
+from utilities.model_utils import model_has_elements, project_is_empty
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
 from prompts import model_operations as operation_prompts
@@ -1036,8 +1036,11 @@ def execute_model_operation(
     )
     # The requirements a class diagram realizes are extracted only for a project
     # that records them in its trace: otherwise the extraction is an LLM call for nothing.
+    # Only in an empty project may a guard respell what the model generated:
+    # nothing else there names its elements yet.
     class_kwargs: Dict[str, Any] = (
-        {"record_requirements": request.context.traceability_enabled}
+        {"record_requirements": request.context.traceability_enabled,
+         "new_project": project_is_empty(request.context)}
         if target_diagram_type == "ClassDiagram" else {}
     )
     # The editor's validation repair: a failure reply must not ask its author,
