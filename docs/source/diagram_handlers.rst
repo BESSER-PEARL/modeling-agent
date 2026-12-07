@@ -272,6 +272,12 @@ hold for the guards below:
        the generators create the primary key, and the spec cannot mark an
        identifier. Also applied to a single class and to ``add_class``
        modifications.
+   * - ``_unify_enum_literal_style``
+     - An enumeration whose literals mix naming styles (``low``, ``Medium``,
+       ``veryHigh``) gets them in UPPER_SNAKE_CASE, with the defaults typed
+       by it and the literals its realizations name. Left alone: an
+       enumeration in one style, one whose new names would collide, and one
+       an OCL constraint or method body names.
 
 The reply (``_build_system_message``) explains each renamed association end:
 which class's link to which class, its new name, and the attribute or link it
@@ -629,6 +635,11 @@ converter and web-app generator read. With a ClassDiagram:
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
   stays after the rule it refines), up to 160 rules; the rules past that are
   not applied, and the log says how many.
+- **Nested grids.** A multi-column grid that is a direct item of another
+  multi-column grid and has fewer children than columns gets one column per
+  child (``_fit_nested_grids``), so a card is not squeezed to a fraction of
+  its cell. Column counts come from the plain (non-media) rules of the design
+  system and the design's CSS.
 
 GUINoCodeDiagram Generation Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
