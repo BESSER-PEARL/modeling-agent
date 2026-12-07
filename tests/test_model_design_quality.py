@@ -11,12 +11,17 @@ agent turns or shipped a visible defect (one free-tier session):
   current year as a literal, several controls opening the same dialog and
   menus listing the pages in a different order per page (prompt rules).
 
-Neutral examples only.
+Review of those fixes: an identifier is flagged only where the user states
+one (a wrong flag refuses real data), literals are respelled only in an empty
+project (a screen, object or stored record elsewhere names them), and a fitted
+grid keeps the narrow-screen rule of its class. Neutral examples only.
 """
 
 import re
+from unittest.mock import patch
 
 import diagram_handlers.types.class_diagram_handler as handler_mod
+from conversation import agent_context as ctx
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from diagram_handlers.types.gui_design_system import stylesheet_rules_from_tokens, theme_tokens
 from diagram_handlers.types.gui_nocode_diagram_handler import (
@@ -24,17 +29,20 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _fit_nested_grids,
     _grid_column_count,
 )
+from execution import planning
 from prompts import class_diagram as class_prompts
 from prompts import gui as gui_prompts
+from protocol.types import AssistantRequest, WorkspaceContext
 from schemas import AuthoredSystemGUISpec
 from schemas.class_diagram import AttributeSpec
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactClassSpec,
-    CompactRelationshipSpec,
     CompactSystemClassSpec,
 )
 from schemas.requirements import RealizationSpec
+from tests.conftest import FakeSession
+from utilities.model_utils import project_is_empty
 
 GEN_PROMPT = class_prompts.SYSTEM_GENERATION_PROMPT
 REASONING = class_prompts.reasoning_prompt("an order system")
@@ -89,30 +97,126 @@ class TestEnumLiteralStyle:
         assert ClassDiagramHandler(None)._unify_enum_literal_style(spec, "") == {}
         assert _literals(spec) == ["veryHigh", "VERY_HIGH"]
 
-    def test_through_generation_with_its_realization(self, monkeypatch):
-        compact = CompactSystemClassSpec(
-            name="Helpdesk",
-            classes=[
-                CompactClassSpec(n="Priority", a=["low", "Medium", "veryHigh"], m=[], k="enum"),
-                CompactClassSpec(n="Ticket", a=["title: str", "priority: Priority"], m=[], k=""),
-            ],
-            rels=[], ocl=[],
-            realizations=[RealizationSpec(requirement="R1", elements=["Priority.veryHigh"])],
-        )
-        monkeypatch.setattr(handler_mod, "COMPACT_SPEC_ENABLED", True)
-        monkeypatch.setattr(handler_mod, "extract_requirements", lambda handler, text: [
-            {"id": "R1", "kind": "data", "text": "A ticket can be very high priority"}])
-        monkeypatch.setattr(handler_mod, "extraction_model", lambda handler: "model")
-        handler = ClassDiagramHandler(None)
-        monkeypatch.setattr(handler, "predict_two_pass_structured", lambda **kw: compact)
 
-        result = handler.generate_complete_system(
-            "a helpdesk", raw_request="a helpdesk", record_requirements=True)
+def _generate_helpdesk(monkeypatch, **kwargs):
+    compact = CompactSystemClassSpec(
+        name="Helpdesk",
+        classes=[
+            CompactClassSpec(n="Priority", a=["low", "Medium", "veryHigh"], m=[], k="enum"),
+            CompactClassSpec(n="Ticket", a=["title: str", "priority: Priority"], m=[], k=""),
+        ],
+        rels=[], ocl=[],
+        realizations=[RealizationSpec(requirement="R1", elements=["Priority.veryHigh"])],
+    )
+    monkeypatch.setattr(handler_mod, "COMPACT_SPEC_ENABLED", True)
+    monkeypatch.setattr(handler_mod, "extract_requirements", lambda handler, text: [
+        {"id": "R1", "kind": "data", "text": "A ticket can be very high priority"}])
+    monkeypatch.setattr(handler_mod, "extraction_model", lambda handler: "model")
+    handler = ClassDiagramHandler(None)
+    monkeypatch.setattr(handler, "predict_two_pass_structured", lambda **kw: compact)
+    result = handler.generate_complete_system(
+        "a helpdesk", raw_request="a helpdesk", record_requirements=True, **kwargs)
+    enum = next(c for c in result["systemSpec"]["classes"] if c["className"] == "Priority")
+    return [a["name"] for a in enum["attributes"]], result["realizations"][0]["elements"][0]["name"]
 
-        enum = next(c for c in result["systemSpec"]["classes"] if c["className"] == "Priority")
-        assert [a["name"] for a in enum["attributes"]] == ["LOW", "MEDIUM", "VERY_HIGH"]
-        assert result["realizations"] == [{"requirement": "R1", "elements": [
-            {"type": "EnumerationLiteral", "name": "VERY_HIGH", "owner": "Priority"}]}]
+
+class TestLiteralsRespelledOnlyInANewProject:
+    def test_respelled_in_a_new_project_with_its_realization(self, monkeypatch):
+        assert _generate_helpdesk(monkeypatch, new_project=True) == (
+            ["LOW", "MEDIUM", "VERY_HIGH"], "VERY_HIGH")
+
+    def test_kept_when_the_caller_does_not_say_the_project_is_new(self, monkeypatch):
+        assert _generate_helpdesk(monkeypatch) == (["low", "Medium", "veryHigh"], "veryHigh")
+
+    def test_kept_when_the_diagram_being_replaced_has_elements(self, monkeypatch):
+        existing = {"elements": {"c1": {"type": "Enumeration", "name": "Priority"}}, "relationships": {}}
+        assert _generate_helpdesk(monkeypatch, new_project=True, existing_model=existing) == (
+            ["low", "Medium", "veryHigh"], "veryHigh")
+
+    def test_rule_16_respells_but_never_renames_an_existing_literal(self):
+        assert "each spelled in UPPER_SNAKE_CASE (awaiting payment => AWAITING_PAYMENT)" in GEN_PROMPT
+        assert ("An enumeration the workspace already holds keeps its literals exactly as they "
+                "are written there") in GEN_PROMPT
+        assert "never rename one" not in GEN_PROMPT
+
+
+def _uml(elements=None):
+    return {"model": {"type": "X", "elements": elements or {}, "relationships": {}}}
+
+
+def _gui(components):
+    return {"model": {"pages": [{"name": "Home", "frames": [
+        {"component": {"type": "wrapper", "components": components}}]}], "styles": []}}
+
+
+def _seeded_diagrams():
+    """A new project as the editor creates it: every UML diagram empty, the GUI
+    with one empty page, an empty circuit."""
+    return {
+        "ClassDiagram": [_uml()], "ObjectDiagram": [_uml()], "StateMachineDiagram": [_uml()],
+        "AgentDiagram": [_uml()], "UserDiagram": [_uml()], "GUINoCodeDiagram": [_gui([])],
+        "QuantumCircuitDiagram": [{"model": {"cols": []}}],
+        "KnowledgeGraphDiagram": [{"model": {"nodes": [], "edges": []}}],
+    }
+
+
+def _context(diagrams, **kwargs):
+    return WorkspaceContext(project_snapshot={"id": "p1", "diagrams": diagrams}, **kwargs)
+
+
+class TestProjectIsEmpty:
+    def test_a_seeded_project_is_empty(self):
+        assert project_is_empty(_context(_seeded_diagrams()))
+
+    def test_any_diagram_with_content_makes_it_not_empty(self):
+        for dtype, entry in (
+            ("GUINoCodeDiagram", _gui([{"tagName": "section"}])),
+            ("ObjectDiagram", _uml({"o1": {"type": "Object"}})),
+            ("StateMachineDiagram", _uml({"s1": {"type": "State"}})),
+            ("AgentDiagram", _uml({"a1": {"type": "AgentState"}})),
+            ("ClassDiagram", _uml({"e1": {"type": "Enumeration"}})),
+        ):
+            diagrams = _seeded_diagrams()
+            diagrams[dtype] = [_uml(), entry]
+            assert not project_is_empty(_context(diagrams)), dtype
+
+    def test_an_app_or_repo_with_code_makes_it_not_empty(self):
+        assert not project_is_empty(_context(_seeded_diagrams(), github_repo={"has_code": True}))
+        assert not project_is_empty(_context(_seeded_diagrams(), last_generation={"request": "x"}))
+
+    def test_no_snapshot_proves_nothing(self):
+        assert not project_is_empty(WorkspaceContext())
+
+
+class TestNewProjectReachesTheHandler:
+    def _new_project_flag(self, monkeypatch, diagrams):
+        seen = {}
+
+        class _Handler:
+            def generate_complete_system(self, prompt, **kw):
+                seen.update(kw)
+                return {"action": "inject_complete_system", "message": "Built.",
+                        "systemSpec": {"classes": [{"className": "Order"}], "relationships": []}}
+
+        class _Factory:
+            def get_handler(self, dtype):
+                return _Handler()
+
+        monkeypatch.setattr(ctx, "diagram_factory", _Factory())
+        request = AssistantRequest(message="an order system", context=_context(diagrams))
+        plan = [{"type": "model", "diagramType": "ClassDiagram", "mode": "complete_system",
+                 "request": "an order system"}]
+        with patch.object(planning, "plan_assistant_operations", return_value=plan):
+            planning.execute_planned_operations(FakeSession(), request, "complete_system", None)
+        return seen["new_project"]
+
+    def test_true_in_a_new_project(self, monkeypatch):
+        assert self._new_project_flag(monkeypatch, _seeded_diagrams()) is True
+
+    def test_false_when_a_screen_exists(self, monkeypatch):
+        diagrams = _seeded_diagrams()
+        diagrams["GUINoCodeDiagram"] = [_gui([{"tagName": "section"}])]
+        assert self._new_project_flag(monkeypatch, diagrams) is False
 
 
 # ---------------------------------------------------------------------------
@@ -341,3 +445,4 @@ class TestGuiPromptRules:
         assert ("never two buttons, or a button and a link, that open the same dialog"
                 in block)
         assert "A menu you author lists the pages in the same order on every page." in block
+

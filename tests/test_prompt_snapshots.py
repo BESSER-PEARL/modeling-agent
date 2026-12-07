@@ -111,7 +111,7 @@ EXPECTED = {
     "class_diagram.CLASS_KEY_RULES_BLOCK": "5cc2917b8a9da0cf",
     "class_diagram.ENUMERATION_RECOVERY_SYSTEM_PROMPT": "e97ad44fb611a1e0",
     "class_diagram.MODIFY_SYSTEM_PROMPT_CLASS": "704f8b81ab73357d",
-    "class_diagram.SYSTEM_GENERATION_PROMPT": "edc1c113704c5501",
+    "class_diagram.SYSTEM_GENERATION_PROMPT": "e5521ac344006942",
     "class_diagram.SYSTEM_PROMPT": "995c6b3ab6d183d1",
     "class_diagram.enumeration_recovery_prompt": "448eb48877bbbbc8",
     "class_diagram.reasoning_prompt": "d432fcadfee4f833",

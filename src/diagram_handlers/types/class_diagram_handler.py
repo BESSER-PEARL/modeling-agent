@@ -34,6 +34,7 @@ from schemas.compact_class_diagram import (
     expand_compact_spec,
 )
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
 
@@ -125,6 +126,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         *,
         prepared=None,
         record_requirements: bool = False,
+        new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
         """Generate a complete class diagram with two-pass structured outputs, domain patterns,
@@ -135,6 +137,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         length check and keeps the reasoning prompt lean. Falls back to the
         full ``user_request`` when not provided. ``record_requirements`` is True
         when the project records traces, the only place the requirements go.
+        ``new_project`` is True when every diagram of the project is empty:
+        only then are enumeration literals respelled.
         """
 
         system_prompt = prepared
@@ -308,13 +312,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self._sanitize_member_types(system_spec)
 
         # Guard: one naming style per enumeration ('reviewer', 'PCMember'
-        # side by side reads as two vocabularies in every dropdown).
+        # side by side reads as two vocabularies in every dropdown). Only in
+        # an empty project: elsewhere a screen, object, state machine or the
+        # stored data may name a literal, and none of them would follow.
         renamed_literals = {
             f"{enum}.{old}": f"{enum}.{new}"
             for enum, changed in self._unify_enum_literal_style(
                 system_spec, self._member_references(system_spec)).items()
             for old, new in changed.items()
-        }
+        } if new_project and not model_has_elements(existing_model) else {}
         for realization in claimed_realizations:
             if renamed_literals and isinstance(realization, dict) and isinstance(realization.get("elements"), list):
                 realization["elements"] = [renamed_literals.get(e, e) for e in realization["elements"]]
@@ -979,7 +985,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         generation prompt asks for. An enumeration in one style is left alone,
         and so is one whose renamed literals would collide or that a rule or
         method body names (*references*). Defaults of attributes typed with it
-        are renamed too. Returns ``{enum: {old: new}}`` for the renamed ones."""
+        are renamed too. Returns ``{enum: {old: new}}`` for the renamed ones.
+        Called only for a model built in an empty project (``_build_system``)."""
         renamed: Dict[str, Dict[str, str]] = {}
         classes = [c for c in system_spec.get("classes") or [] if isinstance(c, dict)]
         for enum in classes:

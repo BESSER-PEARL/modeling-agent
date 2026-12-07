@@ -275,9 +275,12 @@ hold for the guards below:
    * - ``_unify_enum_literal_style``
      - An enumeration whose literals mix naming styles (``low``, ``Medium``,
        ``veryHigh``) gets them in UPPER_SNAKE_CASE, with the defaults typed
-       by it and the literals its realizations name. Left alone: an
-       enumeration in one style, one whose new names would collide, and one
-       an OCL constraint or method body names.
+       by it and the literals its realizations name. Runs only when every
+       diagram of the project is empty (``new_project``, set by
+       ``model_operations`` from ``project_is_empty``): elsewhere a screen,
+       object, state machine or stored record may name a literal. Left alone:
+       an enumeration in one style, one whose new names would collide, and
+       one an OCL constraint or method body names.
 
 The reply (``_build_system_message``) explains each renamed association end:
 which class's link to which class, its new name, and the attribute or link it
