@@ -156,7 +156,7 @@ def _ensure_unified_classification(session: Session) -> bool:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
             return False
-        if usage_caps.turn_refusal() is not None:
+        if getattr(request, "action", None) != Action.FRONTEND_EVENT and usage_caps.turn_refusal() is not None:
             return True
         provider = _get_llm_provider() if _get_llm_provider else None
         classification = get_or_classify(
@@ -202,10 +202,12 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
         return None
     # The platform checked the chat caps when the message arrived; a turn that
     # waited behind others is checked again now, before its body calls a model.
-    cap_refusal = usage_caps.turn_refusal()
-    if cap_refusal is not None:
-        reply_payload(session, cap_refusal)
-        return None
+    # Frontend-event callbacks make no model call and must not be dropped.
+    if getattr(_replay_req, "action", None) != Action.FRONTEND_EVENT:
+        cap_refusal = usage_caps.turn_refusal()
+        if cap_refusal is not None:
+            reply_payload(session, cap_refusal)
+            return None
     follow_conversation(session, _replay_req)
     remember_repo_recap(session)
 

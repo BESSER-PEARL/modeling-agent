@@ -631,3 +631,85 @@ def test_a_server_key_turn_that_passes_the_cap_midway_keeps_its_rag_answer(clock
     contextvars.copy_context().run(turn)
 
     assert session.run_rag.call_count == 1 and answered == []
+
+
+def test_a_frontend_event_callback_past_the_cap_is_still_delivered(clock, monkeypatch):
+    """Generator completion callbacks (frontend_event) call no model and must not be dropped."""
+    from app import state_bodies as sb
+    from tests.conftest import FakeSession, make_v2_payload
+
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    agent = _Agent(calls=1)
+
+    conn = _run(agent, _Conn([
+        _message(),
+        _message(action="frontend_event", message="generator_result", turnId="t-2"),
+    ]))
+
+    assert agent.turns == 2 and conn.errors() == []
+
+    # Also verify the in-turn checks in _ensure_unified_classification and _common_preamble.
+    resumed = []
+    monkeypatch.setattr(sb, "resume_pending", lambda session: resumed.append(session) or True)
+    session = FakeSession(make_v2_payload("generator_result", action="frontend_event"))
+
+    def turn():
+        _over_the_cap_in_this_context(monkeypatch)
+        assert sb._ensure_unified_classification(session) is False
+        assert sb._common_preamble(session) is None
+
+    contextvars.copy_context().run(turn)
+    assert resumed == [session]
+    assert session.last_reply_json() is None
+
+
+def test_byok_vision_fallback_cap_surfaces_rate_limit_message_in_file_conversion(clock, monkeypatch):
+    """A usage_caps.RateLimitError during BYOK vision fallback surfaces the cap/rate-limit message."""
+    import base64
+    import sys
+    from ingestion.file_conversion_handler import _convert_image, _convert_pdf
+    from llm.provider import LLMProvider
+
+    monkeypatch.setenv("BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", "1")
+    llm = _image_fallback_llm()
+    img_b64 = base64.b64encode(b"fake-png").decode("ascii")
+
+    def turn():
+        _over_the_cap_in_this_context(monkeypatch)
+
+        def vision_fn(prompt, images, timeout=60):
+            return LLMProvider(llm).vision(prompt, images, timeout=timeout)
+
+        return _convert_image(img_b64, "diagram.png", vision_fn, None, "")
+
+    img_result = _on_user_key(turn, provider="nebius")
+    assert img_result["action"] == "agent_error"
+    assert img_result["errorCode"] == "usage_cap"
+    assert "usage limit" in img_result["message"].lower()
+    assert "Failed to process the image" not in img_result["message"]
+
+    # Also verify _convert_pdf's image fallback branch surfaces the same message.
+    def failing_vision(*_args, **_kwargs):
+        raise usage_caps.RateLimitError(
+            "This chat has reached the usage limit of the shared AI service for now."
+        )
+
+    class _FakeDoc:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, _idx):
+            return types.SimpleNamespace(close=lambda: None)
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "pypdfium2", types.SimpleNamespace(PdfDocument=lambda _b: _FakeDoc()))
+    monkeypatch.setattr("ingestion.file_conversion_handler.page_text", lambda _p: "")
+    monkeypatch.setattr("ingestion.file_conversion_handler._page_png", lambda _doc, _i: b"png")
+
+    pdf_result = _convert_pdf(b"%PDF-1.4", "diagram.pdf", lambda _p: "", failing_vision, None, "")
+    assert pdf_result["action"] == "agent_error"
+    assert pdf_result["errorCode"] == "usage_cap"
+    assert "usage limit" in pdf_result["message"].lower()
+    assert "Failed to process the diagram images" not in pdf_result["message"]

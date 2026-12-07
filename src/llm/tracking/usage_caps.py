@@ -217,13 +217,14 @@ def _envelope(accounts: Tuple[str, ...]) -> Optional[dict]:
 def refusal(accounts: Tuple[str, ...], message=None) -> Optional[dict]:
     """The ``agent_error`` for a message from *accounts* past a cap, or None to admit it.
 
-    *message* is the frame's ``message`` field: a replay request is always
-    admitted (it re-sends a finished reply and calls no model), and the refusal
-    carries the request's ``turnId``. So is a message whose turn runs on the
-    user's own key (the context's, set by the platform before it asks).
+    *message* is the frame's ``message`` field: replay requests and
+    ``frontend_event`` callbacks (e.g. generator completion) are always
+    admitted (they call no model), and the refusal carries the request's
+    ``turnId``. So is a message whose turn runs on the user's own key (the
+    context's, set by the platform before it asks).
     """
     inner = _inner(message)
-    if inner.get("action") == Action.REPLAY_LAST_RESPONSE or not on_server_key():
+    if inner.get("action") in (Action.REPLAY_LAST_RESPONSE, Action.FRONTEND_EVENT) or not on_server_key():
         return None
     payload = _envelope(accounts)
     if payload is not None and inner.get("turnId"):
