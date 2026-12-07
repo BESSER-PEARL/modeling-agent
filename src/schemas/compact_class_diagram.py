@@ -48,8 +48,9 @@ class CompactClassSpec(BaseModel):
         "Attributes, ONE string each: 'name: type'. Optional decorations: "
         "visibility prefix '+','-','#','~'; '/' prefix for derived; "
         "'= default' suffix for a default value; '?' suffix if optional; "
-        "'!' suffix if it is the natural/external identifier the user says "
-        "identifies the object (unique — e.g. 'roomNumber: str!'). "
+        "'!' suffix if it is the attribute that identifies the object to its "
+        "users (e.g. 'roomNumber: str!'); usually ONE per class, as the '!' "
+        "attributes of a class together form its key. "
         "For an enumeration class the entries are BARE literal names "
         "(UPPER_CASE, no type)."))
     m: List[str] = Field(description=(
@@ -122,8 +123,8 @@ COMPACT_ENCODING_RULES = (
     "datetime, date, time, or an enumeration name). Decorations when "
     "needed: visibility prefix '+'/'-'/'#'/'~', '/' prefix for derived, "
     "'= value' suffix for defaults, '?' suffix for optional, '!' suffix for "
-    "a natural/external identifier (isExternalId — 'roomNumber: str!' when "
-    "every room is identified by its room number). Enumeration "
+    "the identifier (isExternalId — 'roomNumber: str!' when every room is "
+    "identified by its room number; usually one per class, as rule 13 says). Enumeration "
     "classes list BARE literal names in a (UPPER_CASE, no type).\n"
     "- method string: 'name(param: type, ...) -> returnType' — omit "
     "'-> ...' when it returns nothing; '()' for no parameters. Parameter "
