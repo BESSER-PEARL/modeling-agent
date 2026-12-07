@@ -22,6 +22,7 @@ from diagram_handlers.types.gui_nocode_diagram_handler import (
     _grid_column_count,
 )
 from prompts import class_diagram as class_prompts
+from prompts import gui as gui_prompts
 from schemas import AuthoredSystemGUISpec
 from schemas.class_diagram import AttributeSpec
 from schemas.compact_class_diagram import (
@@ -230,3 +231,20 @@ class TestNestedGrids:
         assert _grid_column_count("[start] 1fr [mid] 1fr [end]") == 2
         assert _grid_column_count("repeat(auto-fill, minmax(200px, 1fr))") == 0
         assert _grid_column_count("none") == 0
+
+
+# ---------------------------------------------------------------------------
+# GUI prompt rules: relative periods, one control per action, one page order
+# ---------------------------------------------------------------------------
+
+class TestGuiPromptRules:
+    def test_no_current_year_as_a_fixed_filter_value(self):
+        prompt = gui_prompts.complete_system_prompt("default", "", "", "", "")
+        assert ("a period relative to today ('this year', 'this month') is such a condition, "
+                "so never write the current year or date as the fixed value") in prompt
+
+    def test_one_control_per_action_and_one_page_order(self):
+        block = gui_prompts.interactions_block(True)
+        assert ("never two buttons, or a button and a link, that open the same dialog"
+                in block)
+        assert "A menu you author lists the pages in the same order on every page." in block
