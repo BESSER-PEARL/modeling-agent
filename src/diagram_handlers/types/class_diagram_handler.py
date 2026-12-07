@@ -307,6 +307,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # optional parameters.
         self._sanitize_member_types(system_spec)
 
+        # Guard: one naming style per enumeration ('reviewer', 'PCMember'
+        # side by side reads as two vocabularies in every dropdown).
+        renamed_literals = {
+            f"{enum}.{old}": f"{enum}.{new}"
+            for enum, changed in self._unify_enum_literal_style(
+                system_spec, self._member_references(system_spec)).items()
+            for old, new in changed.items()
+        }
+        for realization in claimed_realizations:
+            if renamed_literals and isinstance(realization, dict) and isinstance(realization.get("elements"), list):
+                realization["elements"] = [renamed_literals.get(e, e) for e in realization["elements"]]
+
         # Guard: no set of classes may each need the other to exist first.
         # An "at least one" bound facing a link's mandatory back-reference
         # (Booking 1..* BookedRoom, BookedRoom 1 Booking) makes both create
@@ -945,6 +957,56 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "[ClassDiagram] Coerced %d unresolvable method member type(s); "
                 "an unknown token would have failed the whole conversion", coerced,
             )
+
+    @staticmethod
+    def _literal_style(name: str) -> str:
+        if re.fullmatch(r"[A-Z0-9_]+", name):
+            return "upper"
+        return "lower" if name[:1].islower() else "pascal"
+
+    @staticmethod
+    def _upper_snake(name: str) -> str:
+        """``metaReviewer`` / ``PCMember`` -> ``META_REVIEWER`` / ``PC_MEMBER``."""
+        text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+        text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", text)
+        return re.sub(r"_+", "_", text).upper()
+
+    def _unify_enum_literal_style(
+        self, system_spec: Dict[str, Any], references: str,
+    ) -> Dict[str, Dict[str, str]]:
+        """Write the literals of an enumeration that mixes naming styles
+        (``low``, ``Medium``, ``VERY_HIGH``) in UPPER_SNAKE_CASE, the style the
+        generation prompt asks for. An enumeration in one style is left alone,
+        and so is one whose renamed literals would collide or that a rule or
+        method body names (*references*). Defaults of attributes typed with it
+        are renamed too. Returns ``{enum: {old: new}}`` for the renamed ones."""
+        renamed: Dict[str, Dict[str, str]] = {}
+        classes = [c for c in system_spec.get("classes") or [] if isinstance(c, dict)]
+        for enum in classes:
+            if not enum.get("isEnumeration") or not isinstance(enum.get("className"), str):
+                continue
+            literals = [a for a in enum.get("attributes") or []
+                        if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"]]
+            names = [a["name"] for a in literals]
+            if len({self._literal_style(n) for n in names}) < 2:
+                continue
+            mapping = {n: self._upper_snake(n) for n in names}
+            if len(set(mapping.values())) < len(names) or any(
+                    self._is_referenced(old, references) for old, new in mapping.items() if old != new):
+                continue
+            for literal in literals:
+                literal["name"] = mapping[literal["name"]]
+            changed = {old: new for old, new in mapping.items() if old != new}
+            renamed[enum["className"]] = changed
+            for cls in classes:
+                for attr in cls.get("attributes") or []:
+                    if (isinstance(attr, dict) and attr.get("type") == enum["className"]
+                            and isinstance(attr.get("defaultValue"), str)):
+                        attr["defaultValue"] = re.sub(
+                            r"\w+", lambda m: changed.get(m.group(), m.group()), attr["defaultValue"])
+            logger.info("[ClassDiagram] Enumeration %s mixed literal styles; now UPPER_SNAKE_CASE",
+                        enum["className"])
+        return renamed
 
     def _dedupe_relationship_names(self, system_spec: Dict[str, Any]) -> None:
         """Ensure no two relationships share the same name.

@@ -14,12 +14,95 @@ agent turns or shipped a visible defect (one free-tier session):
 Neutral examples only.
 """
 
+import diagram_handlers.types.class_diagram_handler as handler_mod
+from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from prompts import class_diagram as class_prompts
 from schemas.class_diagram import AttributeSpec
-from schemas.compact_class_diagram import COMPACT_ENCODING_RULES, CompactClassSpec
+from schemas.compact_class_diagram import (
+    COMPACT_ENCODING_RULES,
+    CompactClassSpec,
+    CompactRelationshipSpec,
+    CompactSystemClassSpec,
+)
+from schemas.requirements import RealizationSpec
 
 GEN_PROMPT = class_prompts.SYSTEM_GENERATION_PROMPT
 REASONING = class_prompts.reasoning_prompt("an order system")
+
+
+# ---------------------------------------------------------------------------
+# Enumeration literals: one naming style per enumeration
+# ---------------------------------------------------------------------------
+
+def _enum_spec(literals, default=None, constraints=()):
+    return {
+        "classes": [
+            {"className": "Priority", "isEnumeration": True,
+             "attributes": [{"name": n} for n in literals]},
+            {"className": "Ticket", "attributes": [
+                {"name": "priority", "type": "Priority", "defaultValue": default}]},
+        ],
+        "relationships": [],
+        "constraints": list(constraints),
+    }
+
+
+def _literals(spec):
+    return [a["name"] for a in spec["classes"][0]["attributes"]]
+
+
+class TestEnumLiteralStyle:
+    def test_mixed_styles_become_upper_snake_case(self):
+        spec = _enum_spec(["low", "Medium", "veryHigh", "URGENT", "PCReview"], default="veryHigh")
+        renamed = ClassDiagramHandler(None)._unify_enum_literal_style(spec, "")
+        assert _literals(spec) == ["LOW", "MEDIUM", "VERY_HIGH", "URGENT", "PC_REVIEW"]
+        assert spec["classes"][1]["attributes"][0]["defaultValue"] == "VERY_HIGH"
+        assert renamed == {"Priority": {
+            "low": "LOW", "Medium": "MEDIUM", "veryHigh": "VERY_HIGH", "PCReview": "PC_REVIEW"}}
+
+    def test_one_style_is_left_alone(self):
+        handler = ClassDiagramHandler(None)
+        for literals in (["Low", "Medium", "High"], ["low", "veryHigh"], ["LOW", "VERY_HIGH"]):
+            spec = _enum_spec(literals)
+            assert handler._unify_enum_literal_style(spec, "") == {}
+            assert _literals(spec) == literals
+
+    def test_a_literal_a_rule_names_is_left_alone(self):
+        rule = "context Ticket inv notLow: self.priority <> Priority::low"
+        spec = _enum_spec(["low", "Medium"], constraints=[{"context": "Ticket", "expression": rule}])
+        handler = ClassDiagramHandler(None)
+        assert handler._unify_enum_literal_style(spec, handler._member_references(spec)) == {}
+        assert _literals(spec) == ["low", "Medium"]
+
+    def test_colliding_literals_are_left_alone(self):
+        spec = _enum_spec(["veryHigh", "VERY_HIGH"])
+        assert ClassDiagramHandler(None)._unify_enum_literal_style(spec, "") == {}
+        assert _literals(spec) == ["veryHigh", "VERY_HIGH"]
+
+    def test_through_generation_with_its_realization(self, monkeypatch):
+        compact = CompactSystemClassSpec(
+            name="Helpdesk",
+            classes=[
+                CompactClassSpec(n="Priority", a=["low", "Medium", "veryHigh"], m=[], k="enum"),
+                CompactClassSpec(n="Ticket", a=["title: str", "priority: Priority"], m=[], k=""),
+            ],
+            rels=[], ocl=[],
+            realizations=[RealizationSpec(requirement="R1", elements=["Priority.veryHigh"])],
+        )
+        monkeypatch.setattr(handler_mod, "COMPACT_SPEC_ENABLED", True)
+        monkeypatch.setattr(handler_mod, "extract_requirements", lambda handler, text: [
+            {"id": "R1", "kind": "data", "text": "A ticket can be very high priority"}])
+        monkeypatch.setattr(handler_mod, "extraction_model", lambda handler: "model")
+        handler = ClassDiagramHandler(None)
+        monkeypatch.setattr(handler, "predict_two_pass_structured", lambda **kw: compact)
+
+        result = handler.generate_complete_system(
+            "a helpdesk", raw_request="a helpdesk", record_requirements=True)
+
+        enum = next(c for c in result["systemSpec"]["classes"] if c["className"] == "Priority")
+        assert [a["name"] for a in enum["attributes"]] == ["LOW", "MEDIUM", "VERY_HIGH"]
+        assert result["realizations"] == [{"requirement": "R1", "elements": [
+            {"type": "EnumerationLiteral", "name": "VERY_HIGH", "owner": "Priority"}]}]
 
 
 # ---------------------------------------------------------------------------
