@@ -283,6 +283,98 @@ def _parse_llm_css(css: Any) -> List[Dict[str, Any]]:
     return rules
 
 
+_REPEAT_COLUMNS_RE = re.compile(r"^repeat\(\s*(\d+)\s*,")
+
+
+def _grid_column_count(value: Any) -> int:
+    """The columns a ``grid-template-columns`` value lays out: ``repeat(N, …)``
+    or one per track. 0 when the count depends on the width (auto-fill,
+    auto-fit) or there is no explicit grid."""
+    text = _clean_text(value)
+    match = _REPEAT_COLUMNS_RE.match(text)
+    if match:
+        return int(match.group(1))
+    if not text or "repeat(" in text or text == "none":
+        return 0
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+    while "(" in text:
+        stripped = re.sub(r"\([^()]*\)", "", text)
+        if stripped == text:
+            return 0
+        text = stripped
+    return len(text.split())
+
+
+def _grid_columns_by_class(styles: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Columns of each class a plain (non-media) rule makes a grid, in source
+    order: a later rule overrides an earlier one."""
+    display: Dict[str, str] = {}
+    columns: Dict[str, int] = {}
+    for rule in styles:
+        if not isinstance(rule, dict) or rule.get("atRuleType") or rule.get("mediaText"):
+            continue
+        style = rule.get("style") if isinstance(rule.get("style"), dict) else {}
+        names = [s.get("name") if isinstance(s, dict) else s for s in rule.get("selectors") or []]
+        if not names:
+            parts = [p.strip() for p in str(rule.get("selectorsAdd") or "").split(",")]
+            names = [p[1:] for p in parts if re.fullmatch(r"\.[\w-]+", p)]
+        for name in names:
+            if not isinstance(name, str):
+                continue
+            if "display" in style:
+                display[name] = str(style["display"]).strip()
+            if "grid-template-columns" in style:
+                columns[name] = _grid_column_count(style["grid-template-columns"])
+    return {
+        name: count for name, count in columns.items()
+        if count and display.get(name) in ("grid", "inline-grid")
+    }
+
+
+def _fit_nested_grids(pages: List[Dict[str, Any]], styles: List[Dict[str, Any]]) -> int:
+    """Give a multi-column grid placed in a cell of another multi-column grid
+    no more columns than it has children.
+
+    An N-column grid holding one card inside each column of another grid
+    squeezes the card to 1/N of a column (a 3-in-3 nesting leaves ~50 px, with
+    the text wrapping per word). Its ``grid-template-columns`` becomes one
+    column per child; its classes and other styles stay. Returns the number
+    of grids changed."""
+    by_class = _grid_columns_by_class(styles)
+    fitted = 0
+
+    def columns(node: Dict[str, Any]) -> int:
+        style = node.get("style") if isinstance(node.get("style"), dict) else {}
+        from_class = max((by_class.get(c, 0) for c in _classes_of(node)), default=0)
+        display = str(style.get("display", "")).strip()
+        if display and display not in ("grid", "inline-grid"):
+            return 0
+        if style.get("grid-template-columns"):
+            return _grid_column_count(style["grid-template-columns"]) if display or from_class else 0
+        return from_class
+
+    def walk(node: Any, parent_columns: int) -> None:
+        nonlocal fitted
+        if not isinstance(node, dict):
+            return
+        children = [c for c in node.get("components") or [] if isinstance(c, dict) and c.get("type") != "textnode"]
+        own = columns(node)
+        if parent_columns >= 2 and own > len(children) >= 1:
+            style = node["style"] if isinstance(node.get("style"), dict) else {}
+            style["grid-template-columns"] = f"repeat({len(children)}, minmax(0, 1fr))"
+            node["style"] = style
+            own = len(children)
+            fitted += 1
+        for child in children:
+            walk(child, own)
+
+    for page in pages:
+        for frame in page.get("frames") or []:
+            if isinstance(frame, dict):
+                walk(frame.get("component"), 0)
+    return fitted
+
+
 def _default_wrapper_component(tokens: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     # The page canvas takes its ground from the THEME, not from constants —
     # a teal app must not sit on a foreign gray/Inter base.
@@ -4081,6 +4173,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "current screens are untouched. Try describing the app "
                 "again with a bit more detail."
             )
+        fitted = _fit_nested_grids(pages, styles)
+        if fitted:
+            logger.info("[GUINoCode] %d nested grid(s) fitted to their children", fitted)
 
         model = {
             "pages": pages,

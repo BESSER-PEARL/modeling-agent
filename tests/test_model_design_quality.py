@@ -16,7 +16,13 @@ Neutral examples only.
 
 import diagram_handlers.types.class_diagram_handler as handler_mod
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+from diagram_handlers.types.gui_nocode_diagram_handler import (
+    GUINoCodeDiagramHandler,
+    _fit_nested_grids,
+    _grid_column_count,
+)
 from prompts import class_diagram as class_prompts
+from schemas import AuthoredSystemGUISpec
 from schemas.class_diagram import AttributeSpec
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
@@ -147,3 +153,80 @@ class TestClassPromptRules:
         assert "(timestamps," not in GEN_PROMPT
         assert ("No record-keeping timestamps (createdAt, updatedAt) unless the user asks "
                 "for them") in GEN_PROMPT
+
+
+# ---------------------------------------------------------------------------
+# GUI: a grid nested in a grid cell gets no more columns than children
+# ---------------------------------------------------------------------------
+
+def _card(text):
+    return f"<div class='ds-card'><h3>{text}</h3><p>{text} details</p></div>"
+
+
+def _generate(html, css):
+    handler = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
+    handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(
+        projectName="Shop", css=css, pages=[{"name": "Home", "sections": [{"html": html}]}])
+    result = handler.generate_complete_system("a shop")
+    assert result["action"] == "inject_complete_system"
+    return result["model"]
+
+
+def _by_class(model, name):
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if name in str((node.get("attributes") or {}).get("class", "")).split():
+                found.append(node)
+            for child in node.get("components") or []:
+                walk(child)
+
+    walk(model["pages"][0]["frames"][0]["component"])
+    return found
+
+
+GRID_CSS = ".app-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }"
+
+
+class TestNestedGrids:
+    def test_a_grid_in_each_column_of_a_grid_fits_its_one_card(self):
+        inner = "".join(f"<div class='app-grid3'>{_card(t)}</div>" for t in ("Open", "Closed", "Late"))
+        model = _generate(
+            f"<section class='ds-section'><h2>Overview</h2><div class='app-grid3'>{inner}</div></section>",
+            GRID_CSS)
+        outer, *inners = _by_class(model, "app-grid3")
+        assert "grid-template-columns" not in (outer.get("style") or {})
+        assert len(inners) == 3
+        for grid in inners:
+            assert grid["style"]["grid-template-columns"] == "repeat(1, minmax(0, 1fr))"
+            assert grid["attributes"]["class"] == "app-grid3"
+
+    def test_design_system_grids_count_too(self):
+        styles = [{"selectors": [{"name": "ds-grid-3"}],
+                   "style": {"display": "grid", "grid-template-columns": "repeat(3, minmax(0, 1fr))"}},
+                  {"selectors": [{"name": "ds-grid-2"}],
+                   "style": {"display": "grid", "grid-template-columns": "1fr 1fr"}}]
+        inner = {"tagName": "div", "attributes": {"class": "ds-grid-2"},
+                 "components": [{"tagName": "div"}]}
+        outer = {"tagName": "div", "attributes": {"class": "ds-grid-3"},
+                 "components": [inner, {"tagName": "div"}, {"tagName": "div"}]}
+        page = {"frames": [{"component": {"components": [outer]}}]}
+        assert _fit_nested_grids([page], styles) == 1
+        assert inner["style"]["grid-template-columns"] == "repeat(1, minmax(0, 1fr))"
+
+    def test_clean_layouts_are_untouched(self):
+        # A top-level grid holding one card, and a nested grid with a card per column.
+        full = "".join(_card(t) for t in ("A", "B", "C"))
+        html = (f"<section class='ds-section'><h2>Plans</h2><div class='app-grid3'>{_card('Solo')}</div>"
+                f"<div class='app-grid3'><div class='app-grid3'>{full}</div></div></section>")
+        model = _generate(html, GRID_CSS)
+        assert all("grid-template-columns" not in (g.get("style") or {})
+                   for g in _by_class(model, "app-grid3"))
+
+    def test_column_count(self):
+        assert _grid_column_count("repeat(3, minmax(0, 1fr))") == 3
+        assert _grid_column_count("1fr 2fr minmax(120px, 1fr)") == 3
+        assert _grid_column_count("[start] 1fr [mid] 1fr [end]") == 2
+        assert _grid_column_count("repeat(auto-fill, minmax(200px, 1fr))") == 0
+        assert _grid_column_count("none") == 0
