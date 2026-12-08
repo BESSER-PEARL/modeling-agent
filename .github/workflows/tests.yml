@@ -50,13 +50,12 @@ jobs:
       # (tests/test_followup_contract.py), the converters, the generators and the
       # Component profile (tests/test_hotel_model_contract.py,
       # tests/test_component_backend_contract.py). The agent's tests read the editor's v4
-      # diagrams, so BESSER and the editor are the React Flow branches until they are
-      # merged: then use `development` here and `develop` for the editor.
+      # diagrams: React Flow is merged into BESSER's `development` and the editor's `develop`.
       - name: Check out BESSER
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: BESSER-PEARL/BESSER
-          ref: arm/rf-release-sync
+          ref: development
           path: .besser
           persist-credentials: false
           sparse-checkout: |
@@ -72,7 +71,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: BESSER-PEARL/besser-web-modeling-editor
-          ref: arm/rf-release-sync
+          ref: develop
           path: .editor
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
