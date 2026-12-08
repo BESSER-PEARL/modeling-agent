@@ -1,0 +1,182 @@
+"""A screen added for a class that the same turn adds is bound to that class.
+
+Recorded case (warehouse_stock, run 6bcf250e, 2026-12-08): "Change the model:
+add a class Supplier (name, email, country). Each product has exactly one
+supplier ... Add a Suppliers table screen." The class step replied "Applied 2
+changes", the screen step "Added a new page named Suppliers". The screen step
+read the class diagram as it was when the turn began, found no Supplier, and
+drew a static table of four made-up suppliers instead of a live table.
+"""
+
+import json
+from unittest.mock import MagicMock
+
+import pytest
+
+import execution.model_operations as modeling
+from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+from orchestrator.request_builders import build_request_for_target
+from protocol.types import AssistantRequest, WorkspaceContext
+from utilities.class_metadata import extract_class_metadata
+
+from tests.conftest import FakeSession
+
+
+REQUEST = (
+    "Change the model: add a class Supplier (name, email, country). Each product has "
+    "exactly one supplier; a supplier supplies many products. Add a Suppliers table screen."
+)
+
+BUILD_CLASSES = {
+    "Warehouse": [("name", "str"), ("city", "str")],
+    "Product": [("sku", "str"), ("name", "str"), ("unitPrice", "float"),
+                ("quantityInStock", "int"), ("reorderLevel", "int")],
+    "StockMovement": [("date", "datetime"), ("quantity", "int")],
+    "Staff": [("username", "str"), ("fullName", "str"), ("email", "str"), ("role", "str")],
+}
+
+CLASS_REPLY = {
+    "action": "modify_model",
+    "diagramType": "ClassDiagram",
+    "modifications": [
+        {"action": "add_class", "target": {"className": "Supplier"},
+         "changes": {"className": "Supplier", "attributes": [
+             {"name": "name", "type": "str"}, {"name": "email", "type": "str"},
+             {"name": "country", "type": "str"}]}},
+        {"action": "add_relationship",
+         "target": {"sourceClass": "Product", "targetClass": "Supplier"},
+         "changes": {"relationshipType": "Association",
+                     "sourceMultiplicity": "*", "targetMultiplicity": "1"}},
+    ],
+    "message": "Applied 2 changes",
+}
+
+# The screen step's edit, as the saved page shows it: a Suppliers page holding
+# a table of Supplier with the columns name, email, country and four rows.
+ADD_SUPPLIERS_PAGE = {
+    "operation": "add_page", "pageName": "Suppliers", "newPageName": "Suppliers",
+    "section": {
+        "bind": {
+            "kind": "table", "className": "Supplier", "editable": True,
+            "columns": ["name", "email", "country"],
+            "rows": [
+                {"cells": ["Northstar Supply", "orders@northstarsupply.example", "Canada"]},
+                {"cells": ["Harbor Trade Co.", "hello@harbortrade.example", "United States"]},
+                {"cells": ["Alpine Goods", "contact@alpinegoods.example", "Switzerland"]},
+                {"cells": ["Cedar Wholesale", "sales@cedarwholesale.example", "United Kingdom"]},
+            ],
+        },
+        "html": ("<section class='ds-section'><h1 class='ds-heading'>Suppliers</h1>"
+                 "<p>Manage supplier contact details.</p>"
+                 "<div class='ds-card'><!--WIDGET:table--></div></section>"),
+    },
+}
+
+
+def _class_model(classes):
+    elements = {}
+    for name, attrs in classes.items():
+        cid = f"cls-{name}"
+        elements[cid] = {"id": cid, "name": name, "type": "Class", "owner": None,
+                         "attributes": [f"{cid}-{a}" for a, _ in attrs], "methods": []}
+        for attr, attr_type in attrs:
+            elements[f"{cid}-{attr}"] = {"id": f"{cid}-{attr}", "name": attr,
+                                         "type": "ClassAttribute", "owner": cid,
+                                         "attributeType": attr_type}
+    return {"version": "3.0.0", "type": "ClassDiagram", "elements": elements, "relationships": {}}
+
+
+def _batch(*operations):
+    class _Parsed:
+        def model_dump(self):
+            return {"operations": list(operations)}
+
+    return lambda *a, **k: _Parsed()
+
+
+def _nodes(node):
+    if isinstance(node, dict):
+        yield node
+        for child in node.get("components") or []:
+            yield from _nodes(child)
+
+
+@pytest.fixture
+def run_turn(monkeypatch):
+    """Run the turn's two steps as a plan does: the class edit, then the screen edit."""
+    gui = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
+    gui.predict_structured = _batch(ADD_SUPPLIERS_PAGE)
+    classes = MagicMock()
+    classes.generate_modification.return_value = json.loads(json.dumps(CLASS_REPLY))
+    factory = MagicMock()
+    factory.get_handler.side_effect = lambda diagram_type: (
+        gui if diagram_type == "GUINoCodeDiagram" else classes
+    )
+    monkeypatch.setattr(modeling.ctx, "diagram_factory", factory)
+    payloads = []
+    monkeypatch.setattr(modeling, "reply_payload", lambda _s, payload: payloads.append(payload))
+    for name in ("reply_progress", "reply_message"):
+        monkeypatch.setattr(modeling, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(modeling, "build_workspace_context_block", lambda *args, **kwargs: "")
+
+    def run():
+        class_model = _class_model(BUILD_CLASSES)
+        products = gui._parse_page_spec(
+            {"name": "Products", "sections": [
+                {"bind": {"kind": "table", "className": "Product", "columns": ["sku", "name"]}}]},
+            extract_class_metadata(class_model), all_page_names=["Products"],
+        )
+        gui_model = {"pages": [products], "styles": [], "assets": [], "symbols": [],
+                     "version": "0.21.13"}
+        snapshot = {"id": "p1", "diagrams": {
+            "ClassDiagram": [{"id": "cd1", "model": class_model}],
+            "GUINoCodeDiagram": [{"id": "gui1", "model": gui_model}],
+        }}
+        request = AssistantRequest(message=REQUEST, context=WorkspaceContext(
+            active_diagram_type="ClassDiagram", active_diagram_id="cd1",
+            active_model=class_model, project_snapshot=snapshot,
+        ))
+        session = FakeSession()
+        modeling.execute_model_operation(
+            session, request,
+            {"type": "model", "diagramType": "ClassDiagram", "mode": "modify_model",
+             "request": "Add the class Supplier (name, email, country); each product has one supplier"},
+            "modify_model",
+        )
+        modeling.execute_model_operation(
+            session, build_request_for_target(request, "GUINoCodeDiagram"),
+            {"type": "model", "diagramType": "GUINoCodeDiagram", "mode": "modify_model",
+             "request": "Add a Suppliers table screen"},
+            "modify_model",
+        )
+        return payloads
+
+    return run
+
+
+def test_a_table_page_for_a_class_added_in_the_same_turn_is_bound_to_it(run_turn):
+    payloads = run_turn()
+    gui_reply = next(p for p in payloads if p.get("diagramType") == "GUINoCodeDiagram")
+    assert "Added a new page named **Suppliers**" in gui_reply["message"]
+    page = next(p for p in gui_reply["model"]["pages"] if p["name"] == "Suppliers")
+    nodes = list(_nodes(page["frames"][0]["component"]))
+
+    tables = [n for n in nodes if n.get("type") == "table"]
+    assert len(tables) == 1, "the Suppliers page has no data-bound table"
+    attrs = tables[0]["attributes"]
+    # The editor gives a new class its own id; BESSER binds by id, else by name.
+    assert attrs["data-source"] == "Supplier"
+    assert [c["field"] for c in json.loads(attrs["columns"])] == ["name", "email", "country"]
+    assert attrs["action-buttons"] == "true"
+    # No static rows of made-up suppliers
+    assert not [n for n in nodes if n.get("tagName") in ("table", "td")]
+    assert "Northstar Supply" not in json.dumps(page)
+
+
+def test_a_class_the_diagram_already_has_keeps_its_id(run_turn):
+    """Only classes missing from the class diagram are bound by name."""
+    payloads = run_turn()
+    gui_reply = next(p for p in payloads if p.get("diagramType") == "GUINoCodeDiagram")
+    products = next(p for p in gui_reply["model"]["pages"] if p["name"] == "Products")
+    table = next(n for n in _nodes(products["frames"][0]["component"]) if n.get("type") == "table")
+    assert table["attributes"]["data-source"] == "cls-Product"

@@ -7,7 +7,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 import logging
 import threading
 import uuid
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
 from baf.core.session import Session
 
@@ -30,7 +30,7 @@ from utilities.model_resolution import (
     resolve_class_diagram,
 )
 from utilities.workspace_context import build_workspace_context_block
-from utilities.class_metadata import extract_class_metadata
+from utilities.class_metadata import added_class_metadata, extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
@@ -426,6 +426,37 @@ def _record_created_model_in_snapshot(
         "so a later generate step can validate its prerequisites."
     )
     return True
+
+
+# Classes a class-diagram edit of this turn added, kept in the request's
+# snapshot: the snapshot's class diagram is the one the turn began with.
+_ADDED_CLASSES_KEY = "addedClassesThisTurn"
+
+
+def _record_added_classes_in_snapshot(context: Any, result_payload: Dict[str, Any]) -> None:
+    """Make the classes a class-diagram edit adds visible to a later screen
+    step of the same plan ("add a class Supplier ... and a Suppliers screen")."""
+    mods = result_payload.get("modifications") or [result_payload.get("modification")]
+    added = added_class_metadata(mods)
+    snapshot = getattr(context, "project_snapshot", None)
+    if not added or context is None:
+        return
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+        context.project_snapshot = snapshot
+    snapshot.setdefault(_ADDED_CLASSES_KEY, []).extend(added)
+
+
+def _with_added_classes(
+    class_metadata: Optional[List[Dict[str, Any]]], request: AssistantRequest,
+) -> Optional[List[Dict[str, Any]]]:
+    """*class_metadata* plus the classes this turn added that it lacks."""
+    snapshot = getattr(request.context, "project_snapshot", None)
+    added = snapshot.get(_ADDED_CLASSES_KEY) if isinstance(snapshot, dict) else None
+    if not added:
+        return class_metadata
+    known = {c["name"] for c in class_metadata or []}
+    return list(class_metadata or []) + [c for c in added if c["name"] not in known]
 
 
 # ------------------------------------------------------------------
@@ -1021,10 +1052,11 @@ def execute_model_operation(
         class_diagram_model = _resolved_class_diagram or resolve_class_diagram(request)
         if isinstance(class_diagram_model, dict):
             gui_class_metadata = extract_class_metadata(class_diagram_model)
-            if gui_class_metadata:
-                logger.info(
-                    f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding"
-                )
+        gui_class_metadata = _with_added_classes(gui_class_metadata, request)
+        if gui_class_metadata:
+            logger.info(
+                f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding"
+            )
 
     logger.debug(f"[ModelOp] Modeling prompt ({len(modeling_prompt)} chars): {modeling_prompt[:300]!r}")
     logger.debug(f"[ModelOp] Target model present: {target_model is not None}, type: {type(target_model).__name__}")
@@ -1387,6 +1419,8 @@ def execute_model_operation(
         _record_created_model_in_snapshot(
             getattr(request, "context", None), target_diagram_type, result,
         )
+    elif result.get("action") == Action.MODIFY_MODEL and target_diagram_type == "ClassDiagram":
+        _record_added_classes_in_snapshot(getattr(request, "context", None), result)
 
     # ── Mismatch "Update model + generate" resume ────────────────────────
     # When this build is the model-rebuild half of the domain-mismatch
