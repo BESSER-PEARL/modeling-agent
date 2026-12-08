@@ -14,7 +14,9 @@ from unittest.mock import MagicMock
 import pytest
 
 import execution.model_operations as modeling
+from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+from schemas import ClassModificationResponse
 from orchestrator.request_builders import build_request_for_target
 from protocol.types import AssistantRequest, WorkspaceContext
 from utilities.class_metadata import extract_class_metadata
@@ -35,21 +37,17 @@ BUILD_CLASSES = {
     "Staff": [("username", "str"), ("fullName", "str"), ("email", "str"), ("role", "str")],
 }
 
-CLASS_REPLY = {
-    "action": "modify_model",
-    "diagramType": "ClassDiagram",
-    "modifications": [
-        {"action": "add_class", "target": {"className": "Supplier"},
-         "changes": {"className": "Supplier", "attributes": [
-             {"name": "name", "type": "str"}, {"name": "email", "type": "str"},
-             {"name": "country", "type": "str"}]}},
-        {"action": "add_relationship",
-         "target": {"sourceClass": "Product", "targetClass": "Supplier"},
-         "changes": {"relationshipType": "Association",
-                     "sourceMultiplicity": "*", "targetMultiplicity": "1"}},
-    ],
-    "message": "Applied 2 changes",
-}
+# The class step's edit ("Applied 2 changes"), as its LLM call returns it.
+CLASS_OPS = [
+    {"action": "add_class", "target": {"className": "Supplier"},
+     "changes": {"className": "Supplier", "attributes": [
+         {"name": "name", "type": "String"}, {"name": "email", "type": "String"},
+         {"name": "country", "type": "String"}]}},
+    {"action": "add_relationship",
+     "target": {"sourceClass": "Product", "targetClass": "Supplier"},
+     "changes": {"relationshipType": "Association",
+                 "sourceMultiplicity": "*", "targetMultiplicity": "1"}},
+]
 
 # The screen step's edit, as the saved page shows it: a Suppliers page holding
 # a table of Supplier with the columns name, email, country and four rows.
@@ -106,8 +104,9 @@ def run_turn(monkeypatch):
     """Run the turn's two steps as a plan does: the class edit, then the screen edit."""
     gui = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
     gui.predict_structured = _batch(ADD_SUPPLIERS_PAGE)
-    classes = MagicMock()
-    classes.generate_modification.return_value = json.loads(json.dumps(CLASS_REPLY))
+    classes = ClassDiagramHandler(llm=None)
+    classes.predict_structured = lambda *a, **k: ClassModificationResponse.model_validate(
+        {"modifications": CLASS_OPS})
     factory = MagicMock()
     factory.get_handler.side_effect = lambda diagram_type: (
         gui if diagram_type == "GUINoCodeDiagram" else classes
