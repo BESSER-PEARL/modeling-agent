@@ -12,6 +12,12 @@ from typing import Any, Dict, List, Tuple
 
 from .whole_part import whole_part_kind
 
+# v3 class-like element types (abstract / interface / enum are stereotyped
+# classes in v4 and come back as their own v3 types).
+CLASS_ELEMENT_TYPES = frozenset({"Class", "AbstractClass", "Interface", "Enumeration"})
+# Object boxes: v3 wire form is "ObjectName"; "Object" is the legacy spelling.
+OBJECT_ELEMENT_TYPES = frozenset({"ObjectName", "Object"})
+
 # ---------------------------------------------------------------------------
 # Compact (one-line) model summary
 # ---------------------------------------------------------------------------
@@ -46,7 +52,7 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
                 # Count actual classes (not attributes/methods) for a clearer summary
                 class_names = [
                     el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") == "Class"
+                    if isinstance(el, dict) and el.get("type") in CLASS_ELEMENT_TYPES
                     and isinstance(el.get("name"), str) and el["name"].strip()
                 ]
                 class_count = len(class_names)
@@ -80,7 +86,7 @@ def compact_model_summary(model_data: Any, diagram_type: str) -> str:
                 # Count actual objects only — exclude attribute sub-elements.
                 object_names = [
                     el.get("name") for el in elements.values()
-                    if isinstance(el, dict) and el.get("type") == "Object"
+                    if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES
                     and isinstance(el.get("name"), str) and el["name"].strip()
                 ]
                 object_count = len(object_names)
@@ -139,6 +145,8 @@ def _clean_attr_name(raw: str) -> str:
     return name
 
 
+# Edges in a class diagram that are not associations between classes.
+_NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
 _OCL_HEADER_RE = re.compile(
@@ -189,19 +197,17 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
 
     lines: List[str] = []
 
-    # Collect classes (abstract classes and interfaces too) and enumerations
-    class_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, attrs, methods}
-    enum_names: Dict[str, str] = {}
+    # Collect classes (incl. abstract classes, interfaces and enumerations)
+    class_data: Dict[str, Dict[str, Any]] = {}  # id -> {name, kind, attrs, methods}
     for eid, el in elements.items():
-        el_type = el.get("type") if isinstance(el, dict) else None
-        name = el.get("name") if isinstance(el, dict) else None
+        if not isinstance(el, dict) or el.get("type") not in CLASS_ELEMENT_TYPES:
+            continue
+        name = el.get("name")
         if not isinstance(name, str) or not name.strip():
             continue
-        if el_type in ("Class", "AbstractClass", "Interface"):
-            class_data[eid] = {"name": name.strip(), "attrs": [], "methods": [],
-                               "tag": " (interface)" if el_type == "Interface" else ""}
-        elif el_type == "Enumeration":
-            enum_names[eid] = name.strip()
+        class_data[eid] = {
+            "name": name.strip(), "kind": el.get("type"), "attrs": [], "methods": [],
+        }
 
     # Attach attributes and methods
     for eid, el in elements.items():
@@ -214,7 +220,9 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         raw_name = el.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
             continue
-        if el_type == "ClassAttribute":
+        if el_type == "ClassAttribute" and class_data[owner]["kind"] == "Enumeration":
+            class_data[owner]["attrs"].append(_clean_attr_name(raw_name))
+        elif el_type == "ClassAttribute":
             attr_type = el.get("attributeType", "")
             clean = _clean_attr_name(raw_name)
             if not attr_type and ":" in raw_name:
@@ -227,14 +235,16 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
 
     # Explicit class COUNT header first — so factual queries ("how many
     # classes?") are answered from a stated number, and relationships are
-    # never miscounted as classes.
-    class_items = list(class_data.items())
+    # never miscounted as classes. Enumerations are listed separately.
+    _KIND_TAG = {"AbstractClass": " (abstract)", "Interface": " (interface)"}
+    enum_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] == "Enumeration"]
+    class_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] != "Enumeration"]
     names_preview = ", ".join(cd["name"] for _, cd in class_items[:max_classes])
     if len(class_items) > max_classes:
         names_preview += f" (+{len(class_items) - max_classes} more)"
     lines.append(f"Classes ({len(class_items)}): {names_preview}")
     for cid, cd in class_items[:max_classes]:
-        parts = [f"  - {cd['name']}{cd['tag']}"]
+        parts = [f"  - {cd['name']}{_KIND_TAG.get(cd['kind'], '')}"]
         if cd["attrs"]:
             attrs_str = ", ".join(cd["attrs"][:max_attrs])
             if len(cd["attrs"]) > max_attrs:
@@ -243,12 +253,15 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
         if cd["methods"]:
             parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}")
         lines.append(" | ".join(parts))
-    if enum_names:
-        enums = ", ".join(list(enum_names.values())[:max_classes])
-        if len(enum_names) > max_classes:
-            enums += f" (+{len(enum_names) - max_classes} more)"
-        lines.append(f"Enumerations ({len(enum_names)}): {enums}")
-    names = {**enum_names, **{eid: cd["name"] for eid, cd in class_data.items()}}
+    if enum_items:
+        enums = ", ".join(
+            f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
+            for _, cd in enum_items[:max_classes]
+        )
+        if len(enum_items) > max_classes:
+            enums += f" (+{len(enum_items) - max_classes} more)"
+        lines.append(f"Enumerations ({len(enum_items)}): {enums}")
+    names = {eid: cd["name"] for eid, cd in class_data.items()}
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
@@ -262,7 +275,7 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     assocs: List[str] = []
     if isinstance(relationships, dict):
         for rel in relationships.values():
-            if not isinstance(rel, dict):
+            if not isinstance(rel, dict) or rel.get("type") in _NON_ASSOCIATION_LINKS:
                 continue
             source = rel.get("source")
             target = rel.get("target")
@@ -276,6 +289,13 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
                 label = _REL_LABEL.get(rtype, "association")
+                # The v4 editor sends a directed association as ClassBidirectional with one end
+                # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
+                if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
+                    label = "directed association"
+                    if source.get("navigable") is True:
+                        source, target = target, source
+                        src_name, tgt_name = tgt_name, src_name
                 if whole_part_kind(rtype):
                     # The editor draws the diamond at the TARGET end, which is
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a
@@ -454,7 +474,7 @@ def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -
 
     lines: List[str] = []
     for el in elements.values():
-        if not isinstance(el, dict) or el.get("type") != "Object":
+        if not isinstance(el, dict) or el.get("type") not in OBJECT_ELEMENT_TYPES:
             continue
         name = el.get("name", "Unnamed")
         class_name = el.get("className", "")
@@ -594,6 +614,25 @@ def _join_names(names: List[str], limit: int = 10) -> str:
     return text
 
 
+def _reasoning_note(el: Dict[str, Any]) -> str:
+    """One line for a reasoning state: it runs an LLM loop instead of sending replies."""
+    parts = ["reasoning state (LLM loop, no replies)"]
+    llm = el.get("llm_name")
+    parts.append(f"llm: {llm}" if isinstance(llm, str) and llm.strip() else "llm: agent default")
+    if el.get("max_steps") is not None:
+        parts.append(f"max steps: {el['max_steps']}")
+    for key, label in (("enable_task_planning", "task planning"), ("stream_steps", "streams steps")):
+        if isinstance(el.get(key), bool):
+            parts.append(f"{label}: {'on' if el[key] else 'off'}")
+    prompt = el.get("system_prompt")
+    if isinstance(prompt, str) and prompt.strip():
+        parts.append(f"system prompt: {prompt.strip()[:80]}")
+    fallback = el.get("fallback_message")
+    if isinstance(fallback, str) and fallback.strip():
+        parts.append(f"fallback message: {fallback.strip()[:80]}")
+    return ", ".join(parts)
+
+
 def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
     """Summarize an AgentDiagram model: states (with reply bodies), intents
     (with training phrases), the other components (LLMs, RAG DBs, tools,
@@ -620,7 +659,8 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
         if not isinstance(name, str) or not name.strip():
             continue
         if el.get("type") in _AGENT_STATE_TYPES:
-            state_data[eid] = {"name": name.strip(), "replies": []}
+            state_data[eid] = {"name": name.strip(), "replies": [], "reasoning": _reasoning_note(el)
+                               if el.get("type") == "AgentReasoningState" else ""}
         elif el.get("type") == "AgentIntent":
             intent_data[eid] = {"name": name.strip(), "phrases": []}
 
@@ -663,7 +703,9 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
         names_preview = _join_names([sd["name"] for sd in state_items], max_items)
         lines.append(f"States ({len(state_items)}): {names_preview}")
         for sd in state_items[:max_items]:
-            if sd["replies"]:
+            if sd["reasoning"]:
+                lines.append(f"  - {sd['name']} | {sd['reasoning']}")
+            elif sd["replies"]:
                 lines.append(f"  - {sd['name']} | replies: {'; '.join(sd['replies'][:5])}")
             else:
                 lines.append(f"  - {sd['name']}")
@@ -1246,7 +1288,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         for el in elements.values():
             if (
                 isinstance(el, dict)
-                and el.get("type") == "Class"
+                and el.get("type") in CLASS_ELEMENT_TYPES
                 and isinstance(el.get("name"), str)
                 and el["name"].strip()
             ):
@@ -1258,7 +1300,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         if not isinstance(elements, dict):
             return False
         for el in elements.values():
-            if isinstance(el, dict) and el.get("type") == "Object":
+            if isinstance(el, dict) and el.get("type") in OBJECT_ELEMENT_TYPES:
                 return True
         return False
 
@@ -1279,7 +1321,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
             return False
         for el in elements.values():
             if isinstance(el, dict) and el.get("type") in {
-                "AgentState", "AgentIntent", "AgentStateBody", "AgentIntentBody",
+                "AgentState", "AgentReasoningState", "AgentIntent", "AgentStateBody", "AgentIntentBody",
             }:
                 return True
         return False

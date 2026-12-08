@@ -195,7 +195,13 @@ Features
 - **Identifiers Stay Required:** ``modify_attribute`` with ``isOptional: true``
   on an attribute marked ``isId`` / ``isExternalId`` keeps it required (an
   optional identifier fails validation) and the reply says how to remove the
-  identifier mark first.
+  identifier mark first, unless the same edit removes that mark. An optional
+  attribute made an identifier also gets ``isOptional: false``, and making an
+  attribute the primary key (``isId``) clears the class's previous one with an
+  added ``modify_attribute``; the reply names both repairs.
+- **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
+  values the attribute already has, is dropped and the reply says nothing
+  changed, instead of confirming it.
 - **Literal Action Types:** Modification actions (``add_class``, ``modify_attribute``,
   etc.) are ``Literal`` types — the LLM cannot hallucinate invalid actions.
 - **Enum Type Safety:** The LLM prompt requires every referenced enum type
@@ -272,6 +278,15 @@ hold for the guards below:
        the generators create the primary key, and the spec cannot mark an
        identifier. Also applied to a single class and to ``add_class``
        modifications.
+   * - ``_unify_enum_literal_style``
+     - An enumeration whose literals mix naming styles (``low``, ``Medium``,
+       ``veryHigh``) gets them in UPPER_SNAKE_CASE, with the defaults typed
+       by it and the literals its realizations name. Runs only when every
+       diagram of the project is empty (``new_project``, set by
+       ``model_operations`` from ``project_is_empty``): elsewhere a screen,
+       object, state machine or stored record may name a literal. Left alone:
+       an enumeration in one style, one whose new names would collide, and
+       one an OCL constraint or method body names.
 
 The reply (``_build_system_message``) explains each renamed association end:
 which class's link to which class, its new name, and the attribute or link it
@@ -629,6 +644,14 @@ converter and web-app generator read. With a ClassDiagram:
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
   stays after the rule it refines), up to 160 rules; the rules past that are
   not applied, and the log says how many.
+- **Nested grids.** A multi-column grid that is a direct item of another
+  multi-column grid and has fewer children than columns gets one column per
+  child (``_fit_nested_grids``), so a card is not squeezed to a fraction of
+  its cell. Column counts come from the plain (non-media) single-class rules
+  of the design system and the design's CSS. A grid whose columns come from a
+  class gets a ``<class>--fit-<k>`` class whose rules copy that class's media
+  rules, so it still drops to the class's phone layout; a grid with inline
+  columns gets inline columns. Compound selectors are not read.
 
 GUINoCodeDiagram Generation Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -667,11 +690,17 @@ Features
   Python fixes for structural invariants the LLM violates despite the system
   prompt — ``_connect_orphaned_nodes`` reattaches a node with no incoming
   flow from a split gateway or the previous node in its pool (never into a
-  start event or out of an end event), ``_normalize_pool_refs`` and ``_infer_missing_lane_owners`` fix
-  pool/lane membership, ``_unique_id`` de-duplicates ids.
+  start event or out of an end event), ``_normalize_pool_refs`` and
+  ``_place_nodes_in_pools`` fix pool/lane membership (every node of a pooled
+  process gets a pool, and a lane when its pool has lanes;
+  ``_place_added_nodes`` gives added nodes a lane),
+  ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a message
+  flow inside one pool, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
   modification naming a node that does not exist is rejected rather than
-  applied to an arbitrary substitute.
+  applied to an arbitrary substitute. When only some modifications of a batch
+  are dropped, the reply ends with "I skipped N change(s) that referred to
+  elements I couldn't find."
 - **Positions are not generated here.** The editor's injector lays out the
   process (and any pools/lanes) and routes the flows itself. Flow *type*
   (message vs. sequence) is likewise derived on the editor side from pool
@@ -697,11 +726,19 @@ Pizza Store and Car Wash templates are not treated as agent swarms.
 - **Editor vocabulary.** Lane roles are ``solution`` / ``supervision``; lane
   ``multiplicity`` is the integer swarm size; tasks carry ``reflectionMode``
   and, for ``cross`` reflection, ``reflectionReviewerLaneId``; agentic
-  gateways carry ``gatewayRole`` and, when merging, ``governanceDsl``.
+  gateways carry ``gatewayRole`` and, when merging, a ``governancePolicy``
+  keyword (``MajorityPolicy``, ``AbsoluteMajorityPolicy``,
+  ``LeaderDrivenPolicy``, ``ConsensusPolicy``) that the v4 editor expands into
+  the gateway's Governance DSL; the LLM never writes DSL text. For the v3
+  editor, which reads only ``governanceDsl``, the handler also sends the
+  document the v4 editor would generate (``utilities/governance_dsl.py``, a
+  port of the editor's ``generateGovernanceDsl``).
 - **Project-scoped references.** ``agentDiagramRef`` is a project AgentDiagram
-  id in the editor. ``model_operations`` passes the project's AgentDiagram ids
-  (``resolve_agent_diagram_refs``) to the handler, the prompt lists them, and
-  any other value is cleared after generation or modification.
+  id in the editor. ``model_operations`` passes the ids of the project's
+  non-empty AgentDiagrams (``resolve_agent_diagram_refs``) to the handler, the
+  prompt lists them, and any other value is cleared after generation or
+  modification. A ``reflectionReviewerLaneId`` must name an existing lane or a
+  lane an earlier ``add_swimlane`` of the same batch creates.
 
 UserProfileDiagramHandler
 -------------------------
@@ -781,7 +818,8 @@ complete-system / modification / fallback flow and the shared modification
 rules. They also use the base handler's **reference guardrail**
 (``_validate_mod_refs``, shared with BPMN): a modification naming an element
 that is neither in the current model nor added or renamed earlier in the same
-batch is dropped instead of being applied to a substitute. The element map is
+batch is dropped instead of being applied to a substitute, and the reply
+notes how many changes were skipped. The element map is
 passed to it explicitly per request — handlers are singletons shared by every
 session, so no request state is kept on the handler.
 

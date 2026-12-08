@@ -34,6 +34,7 @@ from schemas.compact_class_diagram import (
     expand_compact_spec,
 )
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
 
@@ -125,6 +126,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         *,
         prepared=None,
         record_requirements: bool = False,
+        new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
         """Generate a complete class diagram with two-pass structured outputs, domain patterns,
@@ -135,6 +137,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         length check and keeps the reasoning prompt lean. Falls back to the
         full ``user_request`` when not provided. ``record_requirements`` is True
         when the project records traces, the only place the requirements go.
+        ``new_project`` is True when every diagram of the project is empty:
+        only then are enumeration literals respelled.
         """
 
         system_prompt = prepared
@@ -307,6 +311,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # optional parameters.
         self._sanitize_member_types(system_spec)
 
+        # Guard: one naming style per enumeration ('reviewer', 'PCMember'
+        # side by side reads as two vocabularies in every dropdown). Only in
+        # an empty project: elsewhere a screen, object, state machine or the
+        # stored data may name a literal, and none of them would follow.
+        renamed_literals = {
+            f"{enum}.{old}": f"{enum}.{new}"
+            for enum, changed in self._unify_enum_literal_style(
+                system_spec, self._member_references(system_spec)).items()
+            for old, new in changed.items()
+        } if new_project and not model_has_elements(existing_model) else {}
+        for realization in claimed_realizations:
+            if renamed_literals and isinstance(realization, dict) and isinstance(realization.get("elements"), list):
+                realization["elements"] = [renamed_literals.get(e, e) for e in realization["elements"]]
+
         # Guard: no set of classes may each need the other to exist first.
         # An "at least one" bound facing a link's mandatory back-reference
         # (Booking 1..* BookedRoom, BookedRoom 1 Booking) makes both create
@@ -476,6 +494,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "defaultValue": None,
                         "isOptional": False,
                         "isExternalId": False,
+                        "isId": False,
                     })
                 rewritten += 1
                 logger.info(
@@ -945,6 +964,57 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "[ClassDiagram] Coerced %d unresolvable method member type(s); "
                 "an unknown token would have failed the whole conversion", coerced,
             )
+
+    @staticmethod
+    def _literal_style(name: str) -> str:
+        if re.fullmatch(r"[A-Z0-9_]+", name):
+            return "upper"
+        return "lower" if name[:1].islower() else "pascal"
+
+    @staticmethod
+    def _upper_snake(name: str) -> str:
+        """``metaReviewer`` / ``PCMember`` -> ``META_REVIEWER`` / ``PC_MEMBER``."""
+        text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+        text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", text)
+        return re.sub(r"_+", "_", text).upper()
+
+    def _unify_enum_literal_style(
+        self, system_spec: Dict[str, Any], references: str,
+    ) -> Dict[str, Dict[str, str]]:
+        """Write the literals of an enumeration that mixes naming styles
+        (``low``, ``Medium``, ``VERY_HIGH``) in UPPER_SNAKE_CASE, the style the
+        generation prompt asks for. An enumeration in one style is left alone,
+        and so is one whose renamed literals would collide or that a rule or
+        method body names (*references*). Defaults of attributes typed with it
+        are renamed too. Returns ``{enum: {old: new}}`` for the renamed ones.
+        Called only for a model built in an empty project (``_build_system``)."""
+        renamed: Dict[str, Dict[str, str]] = {}
+        classes = [c for c in system_spec.get("classes") or [] if isinstance(c, dict)]
+        for enum in classes:
+            if not enum.get("isEnumeration") or not isinstance(enum.get("className"), str):
+                continue
+            literals = [a for a in enum.get("attributes") or []
+                        if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"]]
+            names = [a["name"] for a in literals]
+            if len({self._literal_style(n) for n in names}) < 2:
+                continue
+            mapping = {n: self._upper_snake(n) for n in names}
+            if len(set(mapping.values())) < len(names) or any(
+                    self._is_referenced(old, references) for old, new in mapping.items() if old != new):
+                continue
+            for literal in literals:
+                literal["name"] = mapping[literal["name"]]
+            changed = {old: new for old, new in mapping.items() if old != new}
+            renamed[enum["className"]] = changed
+            for cls in classes:
+                for attr in cls.get("attributes") or []:
+                    if (isinstance(attr, dict) and attr.get("type") == enum["className"]
+                            and isinstance(attr.get("defaultValue"), str)):
+                        attr["defaultValue"] = re.sub(
+                            r"\w+", lambda m: changed.get(m.group(), m.group()), attr["defaultValue"])
+            logger.info("[ClassDiagram] Enumeration %s mixed literal styles; now UPPER_SNAKE_CASE",
+                        enum["className"])
+        return renamed
 
     def _dedupe_relationship_names(self, system_spec: Dict[str, Any]) -> None:
         """Ensure no two relationships share the same name.
@@ -1718,7 +1788,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "attributes": [
                     {"name": literal, "type": None, "visibility": "public",
                      "isDerived": False, "defaultValue": None,
-                     "isOptional": False, "isExternalId": False}
+                     "isOptional": False, "isExternalId": False, "isId": False}
                     for literal in literals
                 ],
                 "methods": [],
@@ -2870,6 +2940,29 @@ class ClassDiagramHandler(BaseDiagramHandler):
             return None
         return None
 
+    @staticmethod
+    def _rewrite_renamed_class_refs(mod_list: List[Dict[str, Any]]) -> None:
+        """Point class references in steps after a rename at the new name.
+
+        The browser applies steps in order, so a later step that still names
+        the old class finds nothing.
+        """
+        renames: Dict[str, str] = {}
+        for mod in mod_list:
+            if not isinstance(mod, dict):
+                continue
+            target = mod.get("target")
+            if isinstance(target, dict) and renames:
+                for key in ("className", "sourceClass", "targetClass"):
+                    value = target.get(key)
+                    if isinstance(value, str) and value.strip().lower() in renames:
+                        target[key] = renames[value.strip().lower()]
+            changes = mod.get("changes")
+            if (mod.get("action") == "modify_class" and isinstance(target, dict)
+                    and isinstance(changes, dict) and isinstance(changes.get("name"), str)
+                    and changes["name"].strip() and isinstance(target.get("className"), str)):
+                renames[target["className"].strip().lower()] = changes["name"].strip()
+
     def _drop_phantom_target_ops(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
     ) -> List[str]:
@@ -2957,17 +3050,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
         "isDerived": ("isDerived", False),
         "isOptional": ("isOptional", False),
         "defaultValue": ("defaultValue", ""),
+        "isId": ("isId", False),
+        "isExternalId": ("isExternalId", False),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
-        """A note when *mod* is a ``modify_attribute`` that sets only values the
-        attribute already has, else ``None``. An attribute that is not found by
-        class and name, or stores no type, is not judged."""
+        """A note when *mod* is a ``modify_attribute`` that sets nothing, or only
+        values the attribute already has, else ``None``. An attribute that is
+        not found by class and name, or (for a change) stores no type, is not
+        judged."""
         target, changes = mod.get("target"), mod.get("changes")
         if mod.get("action") != "modify_attribute" or not isinstance(target, dict) or not isinstance(changes, dict):
             return None
         requested = {k: v for k, v in changes.items() if v is not None}
-        if not requested or set(requested) - {"name", "type", *self._ATTRIBUTE_CHANGE_FIELDS}:
+        if set(requested) - {"name", "type", *self._ATTRIBUTE_CHANGE_FIELDS}:
             return None
 
         class_name = (target.get("className") or "").strip().lower()
@@ -2985,6 +3081,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not class_name or not attr_name or len(found) != 1:
             return None
         attribute = found[0]
+        if not requested:
+            # A flag the schema does not know is dropped on parsing (#121).
+            name = self._clean_member_name(attribute.get("name"))
+            owner = str(elements[attribute["owner"]].get("name") or "").strip()
+            return (f"I couldn't tell what to change about **{name}** in **{owner}**, "
+                    "so nothing changed.")
         stored_type = attribute.get("attributeType")
         if not isinstance(stored_type, str) or not stored_type:
             return None
@@ -3639,6 +3741,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         f"[ClassDiagram] Stripped {before - len(mod_list)} "
                         "spurious modify_relationship entries from class rename"
                     )
+            self._rewrite_renamed_class_refs(mod_list)
 
             # Normalize remove_element targets — some LLMs misplace the class
             # name into other fields or leave className null. Promote any
@@ -4022,46 +4125,88 @@ class ClassDiagramHandler(BaseDiagramHandler):
     def _keep_identifiers_required(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
     ) -> List[str]:
-        """Remove ``isOptional: true`` from a ``modify_attribute`` of an
-        identifier attribute (``isId`` / ``isExternalId``): an optional
-        identifier fails validation. An op left with no change is dropped.
-        Returns one note per attribute kept required; mutates *spec*."""
+        """Keep the identifier rules in the ``modify_attribute`` ops of *spec*:
+        an identifier (``isId`` / ``isExternalId``) is never optional, and a
+        class has at most one ``isId``. ``isOptional: true`` on an identifier is
+        removed (an op left with no change is dropped); an attribute stored as
+        optional that becomes an identifier also gets ``isOptional: false``; the
+        old ``isId`` of a class whose primary key moves is cleared by an added
+        op. Returns one note per repair; mutates *spec*."""
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         if not isinstance(elements, dict):
             return []
         classes = self._existing_classes(current_model)
         class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
-        identifiers = {
-            (el.get("owner"), self._clean_member_name(el.get("name")).lower()):
-                self._clean_member_name(el.get("name"))
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
             for el in elements.values()
             if isinstance(el, dict) and el.get("type") == "ClassAttribute"
-            and (el.get("isId") or el.get("isExternalId"))
         }
         mods = spec.get("modifications")
         mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")])
                 if isinstance(m, dict)]
+
+        def _key(mod):
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            return (class_ids.get(str(target.get("className") or "").strip().lower()),
+                    self._clean_member_name(target.get("attributeName")).lower())
+
+        edits = [(m, _key(m), m["changes"]) for m in mods
+                 if m.get("action") == "modify_attribute" and isinstance(m.get("changes"), dict)]
+        cleared_ids = {key for _m, key, changes in edits if changes.get("isId") is False}
         kept: List[Dict[str, Any]] = []
         notes: List[str] = []
+        changed = False
         for mod in mods:
-            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            key = _key(mod)
             changes = mod.get("changes")
-            key = (class_ids.get(str(target.get("className") or "").strip().lower()),
-                   self._clean_member_name(target.get("attributeName")).lower())
-            if (mod.get("action") == "modify_attribute" and isinstance(changes, dict)
-                    and changes.get("isOptional") is True and key in identifiers):
+            adding = mod.get("action") == "add_attribute" and isinstance(changes, dict)
+            if adding:  # a new attribute: its name is in changes, nothing is stored
+                key = (key[0], self._clean_member_name(changes.get("name")).lower())
+                attribute = {"name": changes.get("name")} if key[0] and key[1] else None
+            else:
+                attribute = attributes.get(key)
+            if not (adding or mod.get("action") == "modify_attribute") \
+                    or not isinstance(changes, dict) or attribute is None:
+                kept.append(mod)
+                continue
+            name = self._clean_member_name(attribute.get("name"))
+            owner = classes[key[0]]["name"]
+            flag = {f: attribute.get(f) if changes.get(f) is None else changes[f]
+                    for f in ("isId", "isExternalId")}
+            if changes.get("isOptional") is True and (flag["isId"] or flag["isExternalId"]):
                 changes.pop("isOptional")
-                notes.append(
-                    f"I kept **{identifiers[key]}** in **{classes[key[0]]['name']}** "
-                    "required: it is marked as an identifier, and an identifier cannot be "
-                    "optional. To make it optional, first remove its identifier mark in "
-                    "the attribute's settings.")
-                if not any(v not in (None, "", []) for v in changes.values()):
-                    continue
+                changed = True
+                if adding:
+                    notes.append(f"**{name}** in **{owner}** is required: an identifier cannot be optional.")
+                else:
+                    notes.append(
+                        f"I kept **{name}** in **{owner}** required: it is marked as an identifier, "
+                        "and an identifier cannot be optional. To make it optional, first remove its "
+                        "identifier mark in the attribute's settings.")
+                    if not any(v not in (None, "", []) for v in changes.values()):
+                        continue
             kept.append(mod)
-        if notes and kept:
+            if ((changes.get("isId") or changes.get("isExternalId")) and attribute.get("isOptional")
+                    and changes.get("isOptional") is None):
+                changes["isOptional"] = False
+                notes.append(f"**{name}** in **{owner}** is now required: an identifier cannot be optional.")
+            if changes.get("isId") is True:
+                for (cls_id, attr_key), other in attributes.items():
+                    if cls_id != key[0] or attr_key == key[1] or not other.get("isId") \
+                            or (cls_id, attr_key) in cleared_ids:
+                        continue
+                    cleared_ids.add((cls_id, attr_key))
+                    other_name = self._clean_member_name(other.get("name"))
+                    kept.append({"action": "modify_attribute",
+                                 "target": {"className": owner, "attributeName": other_name},
+                                 "changes": {"isId": False}})
+                    changed = True
+                    notes.append(f"**{other_name}** is no longer the primary key of **{owner}**: "
+                                 "a class has one.")
+        if changed and kept:
             self._replace_ops(spec, kept)
-        elif notes:
+        elif changed:
             spec.pop("modification", None)
             spec.pop("modifications", None)
         return notes

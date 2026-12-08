@@ -26,7 +26,8 @@ class AttributeSpec(BaseModel):
     isDerived: bool = Field(default=False, description="Whether this is a derived/computed attribute.")
     defaultValue: Optional[str] = Field(default=None, description="Default value for the attribute.")
     isOptional: bool = Field(default=False, description="Whether this attribute is optional/nullable.")
-    isExternalId: bool = Field(default=False, description="Whether this attribute is the natural/external identifier the user says identifies the object (room number, email, ISBN) — its value must be unique.")
+    isExternalId: bool = Field(default=False, description="True only when the user states or clearly implies that this attribute identifies the object (says it identifies it, is unique or is used to look it up, or names it as the thing's own code, number or reference: room number, ISBN). False when the user said nothing of the kind. Usually ONE per class: the flagged attributes of a class together form its key, so two flags make the values unique only as a pair.")
+    isId: bool = Field(default=False, description="True only when the user explicitly asks for this attribute to be the primary key (the id). At most ONE per class. False otherwise; a natural identifier the user names (room number, ISBN) is isExternalId, not isId.")
 
 
 class MethodSpec(BaseModel):
@@ -286,6 +287,8 @@ class ClassModificationChanges(BaseModel):
     isDerived: Optional[bool] = Field(default=None, description="Set derived status for attribute")
     defaultValue: Optional[str] = Field(default=None, description="Set default value for attribute")
     isOptional: Optional[bool] = Field(default=None, description="Set optional status for attribute")
+    isId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true makes the attribute the primary key of its class (at most one per class), false removes that mark. Null leaves it as it is.")
+    isExternalId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true marks the attribute as an identifier the user names (natural key: room number, ISBN), false removes that mark. Null leaves it as it is.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")

@@ -1075,6 +1075,9 @@ def _drop_pending_smart_gen(session: Session) -> None:
     _clear_pending_smart_gen(session)
 
 
+_MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
+
+
 def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     """True when the verdict calls the message a new request, other than an
     off-topic interjection or the mismatch card's "Update model + generate"
@@ -1183,7 +1186,12 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         _drop_pending_smart_gen(session)
         return False
     if _abandons_prepared_run(session, request.message):
-        _clear_pending_smart_gen(session)
+        # A model edit or rebuild leaves the run unused: its request must not
+        # resurface on a later "continue" (an injected one included).
+        if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) in _MODEL_CHANGING_INTENTS:
+            _drop_pending_smart_gen(session)
+        else:
+            _clear_pending_smart_gen(session)
     return False
 
 
