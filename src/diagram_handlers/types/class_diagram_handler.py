@@ -4160,8 +4160,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         for mod in mods:
             key = _key(mod)
             changes = mod.get("changes")
-            attribute = attributes.get(key)
-            if mod.get("action") != "modify_attribute" or not isinstance(changes, dict) or attribute is None:
+            adding = mod.get("action") == "add_attribute" and isinstance(changes, dict)
+            if adding:  # a new attribute: its name is in changes, nothing is stored
+                key = (key[0], self._clean_member_name(changes.get("name")).lower())
+                attribute = {"name": changes.get("name")} if key[0] and key[1] else None
+            else:
+                attribute = attributes.get(key)
+            if not (adding or mod.get("action") == "modify_attribute") \
+                    or not isinstance(changes, dict) or attribute is None:
                 kept.append(mod)
                 continue
             name = self._clean_member_name(attribute.get("name"))
@@ -4171,12 +4177,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if changes.get("isOptional") is True and (flag["isId"] or flag["isExternalId"]):
                 changes.pop("isOptional")
                 changed = True
-                notes.append(
-                    f"I kept **{name}** in **{owner}** required: it is marked as an identifier, "
-                    "and an identifier cannot be optional. To make it optional, first remove its "
-                    "identifier mark in the attribute's settings.")
-                if not any(v not in (None, "", []) for v in changes.values()):
-                    continue
+                if adding:
+                    notes.append(f"**{name}** in **{owner}** is required: an identifier cannot be optional.")
+                else:
+                    notes.append(
+                        f"I kept **{name}** in **{owner}** required: it is marked as an identifier, "
+                        "and an identifier cannot be optional. To make it optional, first remove its "
+                        "identifier mark in the attribute's settings.")
+                    if not any(v not in (None, "", []) for v in changes.values()):
+                        continue
             kept.append(mod)
             if ((changes.get("isId") or changes.get("isExternalId")) and attribute.get("isOptional")
                     and changes.get("isOptional") is None):

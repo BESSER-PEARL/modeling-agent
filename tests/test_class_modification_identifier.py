@@ -167,3 +167,29 @@ class TestOneIdentifierPerClass:
 
         assert _changes(result) == [("Book", "isbn", {"isExternalId": False, "isOptional": True})]
         assert "I kept" not in result["message"]
+
+
+class TestANewAttributeKeepsTheRules:
+    def _add(self, **changes):
+        return {"action": "add_attribute", "target": {"className": "Book"},
+                "changes": {"name": "code", "type": "str", **changes}}
+
+    def test_a_new_primary_key_clears_the_old_one(self, handler):
+        result = _modify(handler, [self._add(isId=True)], _library(**{"a-bid": {"isId": True}}),
+                         request="add a code attribute as the primary key of Book")
+
+        assert [m["action"] for m in _ops(result)] == ["add_attribute", "modify_attribute"]
+        assert _changes(result)[1] == ("Book", "id", {"isId": False})
+        assert "**id** is no longer the primary key of **Book**" in result["message"]
+
+    def test_a_new_identifier_is_not_optional(self, handler):
+        result = _modify(handler, [self._add(isExternalId=True, isOptional=True)], _library())
+
+        changes = _ops(result)[0]["changes"]
+        assert changes["isExternalId"] is True and not changes.get("isOptional")
+        assert "**code** in **Book** is required" in result["message"]
+
+    def test_a_plain_new_attribute_is_left_alone(self, handler):
+        result = _modify(handler, [self._add(isOptional=True)], _library(**{"a-bid": {"isId": True}}))
+
+        assert _changes(result) == [("Book", None, {"name": "code", "type": "str", "isOptional": True})]
