@@ -50,10 +50,9 @@ V3_CLASS = {
         "person-name": {"id": "person-name", "name": "name", "type": "ClassAttribute",
                         "owner": "person", "bounds": {"x": 0, "y": 0, "width": 0, "height": 0},
                         "visibility": "public", "attributeType": "str"},
-        "person-greet": {"id": "person-greet", "name": "greet", "type": "ClassMethod",
+        "person-greet": {"id": "person-greet", "name": "+ greet(greeting: str): str", "type": "ClassMethod",
                          "owner": "person", "bounds": {"x": 0, "y": 0, "width": 0, "height": 0},
-                         "visibility": "public", "attributeType": "str", "returnType": "str",
-                         "parameters": [{"id": "p1", "name": "greeting", "parameterType": "str"}]},
+                         "visibility": "public", "attributeType": "str"},
         "customer": {"id": "customer", "name": "Customer", "type": "Class", "owner": None,
                      "bounds": {"x": 500, "y": 300, "width": 200, "height": 80},
                      "attributes": ["customer-id"], "methods": []},
@@ -340,7 +339,7 @@ class TestClassDiagram:
         out = convert_v4_model_to_v3(V4_CLASS)
         assert V4_CLASS == before
         # Output does not alias input containers.
-        out["elements"]["person-greet"]["parameters"][0]["name"] = "changed"
+        out["elements"]["person"]["attributes"].append("changed")
         assert V4_CLASS == before
 
     def test_partial_nodes_are_tolerated(self):
@@ -1336,3 +1335,39 @@ class TestDirectedAssociationSummary:
 
     def test_both_ends_navigable_stays_an_association(self):
         assert "Order -> Customer (association)" in self._summary(True, True)[0]
+
+
+class TestStructuredMethodRows:
+    """The v4 editor stores a method as a bare name plus ``parameters`` / ``returnType``; the old editor
+    sent one signature string, which ``class_metadata`` and the class handler still parse."""
+
+    @staticmethod
+    def _v3(method_row):
+        model = {"version": "4.0.0", "type": "ClassDiagram", "nodes": [
+            {"id": "room", "type": "class", "position": {"x": 0, "y": 0}, "width": 160, "height": 100,
+             "data": {"name": "Room", "attributes": [], "methods": [method_row]}}], "edges": []}
+        return convert_v4_model_to_v3(model, "ClassDiagram")
+
+    def test_a_structured_method_reaches_the_handlers_as_its_signature(self):
+        v3 = self._v3({"id": "m1", "name": "calculate_price", "visibility": "public", "returnType": "float",
+                       "parameters": [{"id": "p0", "name": "self", "parameterType": ""},
+                                      {"id": "p1", "name": "nights", "parameterType": "int"},
+                                      {"id": "p2", "name": "discount", "parameterType": "float"}]})
+        method = v3["elements"]["m1"]
+        assert method["name"] == "+ calculate_price(self, nights: int, discount: float): float"
+        assert "parameters" not in method and "returnType" not in method
+
+    def test_the_metadata_sees_an_instance_method_and_its_parameters(self):
+        from utilities.class_metadata import extract_class_metadata
+
+        v3 = self._v3({"id": "m1", "name": "book", "visibility": "private", "returnType": "",
+                       "parameters": [{"id": "p0", "name": "self", "parameterType": ""},
+                                      {"id": "p1", "name": "guest", "parameterType": "str"}]})
+        assert v3["elements"]["m1"]["name"] == "- book(self, guest: str)"
+        (room,) = extract_class_metadata(v3)
+        method = room["methods"][0]
+        assert method["isInstanceMethod"] is True and method["params"] == ["guest"]
+
+    def test_a_signature_the_row_already_carries_is_kept(self):
+        v3 = self._v3({"id": "m1", "name": "+ ping(): str", "visibility": "public"})
+        assert v3["elements"]["m1"]["name"] == "+ ping(): str"
