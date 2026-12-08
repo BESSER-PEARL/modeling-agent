@@ -289,6 +289,13 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
                 label = _REL_LABEL.get(rtype, "association")
+                # The v4 editor sends a directed association as ClassBidirectional with one end
+                # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
+                if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
+                    label = "directed association"
+                    if source.get("navigable") is True:
+                        source, target = target, source
+                        src_name, tgt_name = tgt_name, src_name
                 if whole_part_kind(rtype):
                     # The editor draws the diamond at the TARGET end, which is
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a

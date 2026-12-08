@@ -1128,7 +1128,7 @@ class TestAdapterBoundary:
         # The abstract parent (a stereotyped v4 class) is listed and named.
         assert "Person (abstract)" in detail
         assert "Generalizations (1): Customer extends Person" in detail
-        assert 'Customer -> Order (association) [Customer 1, Order 0..*] "places"' in detail
+        assert 'Customer -> Order (directed association) [Customer 1, Order 0..*] "places"' in detail
 
     def test_class_modify_path_finds_v4_classes(self):
         model = parse_v2_payload(_v4_payload()).current_model
@@ -1308,3 +1308,31 @@ def test_num_rejects_non_finite(bad):
 
     assert _num(bad) == 0
     assert _num(bad, 5) == 5
+
+
+class TestDirectedAssociationSummary:
+    """The v4 editor sends a directed association as ClassBidirectional with one end not navigable."""
+
+    @staticmethod
+    def _summary(source_navigable, target_navigable):
+        from utilities.model_context import detailed_model_summary
+
+        model = {"version": "4.0.0", "type": "ClassDiagram", "nodes": [
+            {"id": "a", "type": "class", "position": {"x": 0, "y": 0}, "width": 100, "height": 60,
+             "data": {"name": "Order", "attributes": [], "methods": []}},
+            {"id": "b", "type": "class", "position": {"x": 300, "y": 0}, "width": 100, "height": 60,
+             "data": {"name": "Customer", "attributes": [], "methods": []}}],
+            "edges": [{"id": "e", "type": "ClassBidirectional", "source": "a", "target": "b",
+                       "data": {"sourceMultiplicity": "*", "targetMultiplicity": "1",
+                                "sourceNavigable": source_navigable, "targetNavigable": target_navigable}}]}
+        v3 = convert_v4_model_to_v3(model, "ClassDiagram")
+        return [line for line in detailed_model_summary(v3, "ClassDiagram").splitlines() if "->" in line]
+
+    def test_navigable_target_reads_as_a_directed_association(self):
+        assert "Order -> Customer (directed association) [Order *, Customer 1]" in self._summary(False, True)[0]
+
+    def test_navigable_source_points_the_other_way(self):
+        assert "Customer -> Order (directed association) [Customer 1, Order *]" in self._summary(True, False)[0]
+
+    def test_both_ends_navigable_stays_an_association(self):
+        assert "Order -> Customer (association)" in self._summary(True, True)[0]
