@@ -508,6 +508,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                             "defaultValue": None,
                             "isOptional": False,
                             "isExternalId": False,
+                            "isId": False,
                         }
                     )
                 rewritten += 1
@@ -1856,6 +1857,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                             "defaultValue": None,
                             "isOptional": False,
                             "isExternalId": False,
+                            "isId": False,
                         }
                         for literal in literals
                     ],
@@ -3256,17 +3258,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
         "isDerived": ("isDerived", False),
         "isOptional": ("isOptional", False),
         "defaultValue": ("defaultValue", ""),
+        "isId": ("isId", False),
+        "isExternalId": ("isExternalId", False),
     }
 
     def _unchanged_attribute_note(self, mod: dict[str, Any], elements: dict[str, Any]) -> str | None:
-        """A note when *mod* is a ``modify_attribute`` that sets only values the
-        attribute already has, else ``None``. An attribute that is not found by
-        class and name, or stores no type, is not judged."""
+        """A note when *mod* is a ``modify_attribute`` that sets nothing, or only
+        values the attribute already has, else ``None``. An attribute that is
+        not found by class and name, or (for a change) stores no type, is not
+        judged."""
         target, changes = mod.get("target"), mod.get("changes")
         if mod.get("action") != "modify_attribute" or not isinstance(target, dict) or not isinstance(changes, dict):
             return None
         requested = {k: v for k, v in changes.items() if v is not None}
-        if not requested or set(requested) - {"name", "type", *self._ATTRIBUTE_CHANGE_FIELDS}:
+        if set(requested) - {"name", "type", *self._ATTRIBUTE_CHANGE_FIELDS}:
             return None
 
         class_name = (target.get("className") or "").strip().lower()
@@ -3289,6 +3294,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not class_name or not attr_name or len(found) != 1:
             return None
         attribute = found[0]
+        if not requested:
+            # A flag the schema does not know is dropped on parsing (#121).
+            name = self._clean_member_name(attribute.get("name"))
+            owner = str(elements[attribute["owner"]].get("name") or "").strip()
+            return f"I couldn't tell what to change about **{name}** in **{owner}**, so nothing changed."
         stored_type = attribute.get("attributeType")
         if not isinstance(stored_type, str) or not stored_type:
             return None
@@ -4376,52 +4386,105 @@ class ClassDiagramHandler(BaseDiagramHandler):
         spec: dict[str, Any],
         current_model: dict[str, Any] | None,
     ) -> list[str]:
-        """Remove ``isOptional: true`` from a ``modify_attribute`` of an
-        identifier attribute (``isId`` / ``isExternalId``): an optional
-        identifier fails validation. An op left with no change is dropped.
-        Returns one note per attribute kept required; mutates *spec*."""
+        """Keep the identifier rules in the ``modify_attribute`` ops of *spec*:
+        an identifier (``isId`` / ``isExternalId``) is never optional, and a
+        class has at most one ``isId``. ``isOptional: true`` on an identifier is
+        removed (an op left with no change is dropped); an attribute stored as
+        optional that becomes an identifier also gets ``isOptional: false``; the
+        old ``isId`` of a class whose primary key moves is cleared by an added
+        op. Returns one note per repair; mutates *spec*."""
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         if not isinstance(elements, dict):
             return []
         classes = self._existing_classes(current_model)
         class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
-        identifiers = {
-            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): self._clean_member_name(el.get("name"))
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
             for el in elements.values()
-            if isinstance(el, dict)
-            and el.get("type") == "ClassAttribute"
-            and (el.get("isId") or el.get("isExternalId"))
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute"
         }
         mods = spec.get("modifications")
         mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")]) if isinstance(m, dict)]
-        kept: list[dict[str, Any]] = []
-        notes: list[str] = []
-        for mod in mods:
+
+        def _key(mod):
             target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
-            changes = mod.get("changes")
-            key = (
+            return (
                 class_ids.get(str(target.get("className") or "").strip().lower()),
                 self._clean_member_name(target.get("attributeName")).lower(),
             )
+
+        edits = [
+            (m, _key(m), m["changes"])
+            for m in mods
+            if m.get("action") == "modify_attribute" and isinstance(m.get("changes"), dict)
+        ]
+        cleared_ids = {key for _m, key, changes in edits if changes.get("isId") is False}
+        kept: list[dict[str, Any]] = []
+        notes: list[str] = []
+        changed = False
+        for mod in mods:
+            key = _key(mod)
+            changes = mod.get("changes")
+            adding = mod.get("action") == "add_attribute" and isinstance(changes, dict)
+            if adding:  # a new attribute: its name is in changes, nothing is stored
+                key = (key[0], self._clean_member_name(changes.get("name")).lower())
+                attribute = {"name": changes.get("name")} if key[0] and key[1] else None
+            else:
+                attribute = attributes.get(key)
             if (
-                mod.get("action") == "modify_attribute"
-                and isinstance(changes, dict)
-                and changes.get("isOptional") is True
-                and key in identifiers
+                not (adding or mod.get("action") == "modify_attribute")
+                or not isinstance(changes, dict)
+                or attribute is None
             ):
+                kept.append(mod)
+                continue
+            name = self._clean_member_name(attribute.get("name"))
+            owner = classes[key[0]]["name"]
+            flag = {f: attribute.get(f) if changes.get(f) is None else changes[f] for f in ("isId", "isExternalId")}
+            if changes.get("isOptional") is True and (flag["isId"] or flag["isExternalId"]):
                 changes.pop("isOptional")
-                notes.append(
-                    f"I kept **{identifiers[key]}** in **{classes[key[0]]['name']}** "
-                    "required: it is marked as an identifier, and an identifier cannot be "
-                    "optional. To make it optional, first remove its identifier mark in "
-                    "the attribute's settings."
-                )
-                if not any(v not in (None, "", []) for v in changes.values()):
-                    continue
+                changed = True
+                if adding:
+                    notes.append(f"**{name}** in **{owner}** is required: an identifier cannot be optional.")
+                else:
+                    notes.append(
+                        f"I kept **{name}** in **{owner}** required: it is marked as an identifier, "
+                        "and an identifier cannot be optional. To make it optional, first remove its "
+                        "identifier mark in the attribute's settings."
+                    )
+                    if not any(v not in (None, "", []) for v in changes.values()):
+                        continue
             kept.append(mod)
-        if notes and kept:
+            if (
+                (changes.get("isId") or changes.get("isExternalId"))
+                and attribute.get("isOptional")
+                and changes.get("isOptional") is None
+            ):
+                changes["isOptional"] = False
+                notes.append(f"**{name}** in **{owner}** is now required: an identifier cannot be optional.")
+            if changes.get("isId") is True:
+                for (cls_id, attr_key), other in attributes.items():
+                    if (
+                        cls_id != key[0]
+                        or attr_key == key[1]
+                        or not other.get("isId")
+                        or (cls_id, attr_key) in cleared_ids
+                    ):
+                        continue
+                    cleared_ids.add((cls_id, attr_key))
+                    other_name = self._clean_member_name(other.get("name"))
+                    kept.append(
+                        {
+                            "action": "modify_attribute",
+                            "target": {"className": owner, "attributeName": other_name},
+                            "changes": {"isId": False},
+                        }
+                    )
+                    changed = True
+                    notes.append(f"**{other_name}** is no longer the primary key of **{owner}**: a class has one.")
+        if changed and kept:
             self._replace_ops(spec, kept)
-        elif notes:
+        elif changed:
             spec.pop("modification", None)
             spec.pop("modifications", None)
         return notes

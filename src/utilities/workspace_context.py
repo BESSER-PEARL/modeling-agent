@@ -23,6 +23,7 @@ def build_workspace_context_block(
     request: AssistantRequest,
     target_diagram_type: str,
     modifying: bool = False,
+    include_model_summaries: bool = True,
 ) -> str:
     """Build a compact workspace context string to append to LLM prompts.
 
@@ -32,6 +33,10 @@ def build_workspace_context_block(
       diagram: the handler then summarises the model it edits itself
     - Cross-diagram reference (for StateMachine/Object/GUI — consistency)
     - Non-empty diagram types in the project (so the LLM knows what's available)
+
+    Without *include_model_summaries* the open model's summary and the
+    cross-diagram reference are left out: for a prompt that carries the class
+    model in its own section (the GUI reasoning pass).
     """
     lines: list[str] = []
     lines.append(f"Target diagram type: {target_diagram_type}")
@@ -40,7 +45,7 @@ def build_workspace_context_block(
     active_model = request.context.active_model or request.current_model
     active_dt = request.context.active_diagram_type or request.diagram_type
     printed_class_model = None
-    if active_model is not None and not (modifying and active_dt == target_diagram_type):
+    if include_model_summaries and active_model is not None and not (modifying and active_dt == target_diagram_type):
         lines.append(detailed_model_summary(active_model, active_dt))
         if active_dt == "ClassDiagram":
             printed_class_model = active_model
@@ -50,10 +55,14 @@ def build_workspace_context_block(
     if isinstance(snapshot, dict):
         diagrams = snapshot.get("diagrams")
         if isinstance(diagrams, dict):
-            cross_ref = _build_cross_diagram_reference(
-                target_diagram_type,
-                request.context,
-                printed_class_model,
+            cross_ref = (
+                _build_cross_diagram_reference(
+                    target_diagram_type,
+                    request.context,
+                    printed_class_model,
+                )
+                if include_model_summaries
+                else ""
             )
             if cross_ref:
                 lines.append(cross_ref)

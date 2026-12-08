@@ -393,6 +393,35 @@ def _child_element(
     return element
 
 
+_VISIBILITY_SYMBOL = {"public": "+", "private": "-", "protected": "#", "package": "~"}
+
+
+def _method_signature(row: dict[str, Any]) -> str:
+    """The v3 method name, ``"+ f(a: int): bool"``, from a v4 row's ``name``, ``parameters`` and ``returnType``.
+
+    The class handler and ``class_metadata`` parse parameters, return type and instance methods from it.
+    A name that already holds a signature (an older v4 row) is kept as it is.
+    """
+    name = _str(row.get("name")).strip()
+    if "(" in name:
+        return name
+    params = []
+    for param in _as_list(row.get("parameters")):
+        if not isinstance(param, dict) or not _str(param.get("name")).strip():
+            continue
+        text = _str(param.get("name")).strip()
+        param_type = _str(param.get("parameterType")).strip()
+        if param_type:
+            text += f": {param_type}"
+        default = param.get("defaultValue")
+        if default not in (None, ""):
+            text += f" = {default}"
+        params.append(text)
+    signature = f"{_VISIBILITY_SYMBOL.get(_str(row.get('visibility')), '+')} {name}({', '.join(params)})"
+    return_type = _str(row.get("returnType")).strip()
+    return f"{signature}: {return_type}" if return_type else signature
+
+
 # ---------------------------------------------------------------------------
 # Per-node conversion
 # ---------------------------------------------------------------------------
@@ -448,7 +477,9 @@ def _convert_class_node(node, data, element, elements) -> None:
         if not isinstance(row, dict):
             continue
         rid = _row_id(row, node_id, "method", i)
-        elements[rid] = _child_element(row, rid, "ClassMethod", node_id)
+        method = _child_element(row, rid, "ClassMethod", node_id, exclude=("parameters", "returnType"))
+        method["name"] = _method_signature(row)
+        elements[rid] = method
         method_ids.append(rid)
     element["attributes"] = attr_ids
     element["methods"] = method_ids

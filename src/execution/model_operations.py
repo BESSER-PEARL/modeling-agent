@@ -290,7 +290,7 @@ def _elements_from_result(
                             "name": str(attr["name"]),
                             "attributeType": str(attr.get("type") or ""),
                         }
-                        for flag in ("isOptional", "isDerived", "isExternalId"):
+                        for flag in ("isOptional", "isDerived", "isExternalId", "isId"):
                             if attr.get(flag):
                                 element[flag] = True
                         if attr.get("defaultValue") is not None:
@@ -1092,6 +1092,18 @@ def execute_model_operation(
         {"agent_diagram_refs": resolve_agent_diagram_refs(request)} if target_diagram_type == "BPMN" else {}
     )
     # Screenshots / mockups the GUI reproduces (see ingestion/file_handling.py).
+    # The GUI reasoning pass gets the class model in its own section; the
+    # workspace block's model summaries would repeat it (~1k tokens per call).
+    gui_kwargs: dict[str, Any] = (
+        {
+            "reasoning_request": (
+                f"{conversation_context}{spec_block}{operation_request}\n\n"
+                f"{build_workspace_context_block(request, target_diagram_type, include_model_summaries=False)}"
+            )
+        }
+        if target_diagram_type == "GUINoCodeDiagram" and gui_class_metadata
+        else {}
+    )
     mockup_kwargs: dict[str, Any] = (
         {"images": operation["images"]} if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
     )
@@ -1179,6 +1191,7 @@ def execute_model_operation(
                     **bpmn_kwargs,
                     **mockup_kwargs,
                     **class_kwargs,
+                    **gui_kwargs,
                 )
     except Exception as exc:
         logger.error(f"❌ [ModelOp] Handler exception: {exc}", exc_info=True)

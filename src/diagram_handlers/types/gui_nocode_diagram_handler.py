@@ -429,7 +429,15 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         else:
             data_model_step = gui_prompts.DATA_MODEL_STEP
             chart_rule = gui_prompts.CHART_RULE
-        reasoning_prompt = gui_prompts.reasoning_prompt(user_request, data_model_step, chart_rule, domain)
+        # With class metadata, the reasoning pass reads the class model from
+        # data_model_step, not from the workspace block's summaries.
+        reasoning_request = kwargs.get("reasoning_request") if class_metadata else None
+        reasoning_prompt = gui_prompts.reasoning_prompt(
+            reasoning_request or user_request,
+            data_model_step,
+            chart_rule,
+            domain,
+        )
         if images:
             reasoning_prompt += gui_prompts.MOCKUP_REASONING_ADDENDUM
 
