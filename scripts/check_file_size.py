@@ -28,17 +28,22 @@ MAX_LINES = 1000
 # rules #120), v4_to_v3 (+71: reasoning states, converter hardening), model_context
 # (+20: reasoning-state summary, net of a duplicate OCL line dropped), gui_nocode handler
 # (+6: nested-grid fit), generation_handler (+2: abandon rule) and model_operations (+1).
+# On the second 2026-12-08 merge (develop 9922870) upstream's code grew
+# class_diagram_handler (+63: #121 identifier rules in modify_attribute / add_attribute),
+# v4_to_v3 (+31: v4 method signatures rebuilt), model_operations (+13: one class-model
+# read in the GUI reasoning pass, isId on built attributes) and the gui_nocode handler
+# (+8: same); upstream wrote +52 / +31 / +10 / +5, the rest is ruff format wrapping it.
 ALLOWLIST: dict[str, int] = {
     "src/app/state_bodies.py": 1185,
     "src/codegen/generation_handler.py": 1061,
     "src/diagram_handlers/core/base_handler.py": 1656,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1100,
-    "src/diagram_handlers/types/class_diagram_handler.py": 4870,
+    "src/diagram_handlers/types/class_diagram_handler.py": 4933,
     "src/diagram_handlers/types/gui_design_system.py": 1196,
-    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1078,
-    "src/execution/model_operations.py": 1491,
+    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1086,
+    "src/execution/model_operations.py": 1504,
     "src/ingestion/file_conversion_handler.py": 1229,
-    "src/protocol/v4_to_v3.py": 1122,
+    "src/protocol/v4_to_v3.py": 1153,
     "src/utilities/model_context.py": 1528,
 }
 
