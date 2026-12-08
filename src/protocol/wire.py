@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.4"
+PROTOCOL_VERSION = "2.5"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -239,6 +239,11 @@ class WorkspaceContext(_WireModel):
     trace_digest: TraceDigest | None = None
     traceability_enabled: bool | None = Field(
         None, description="The project records traces (opt-in); anything but true reads as off."
+    )
+    change_target: Literal["app", "model"] | None = Field(
+        None,
+        description="Where the user's next change goes, from the editor's \"Changes go to\" indicator, sent only "
+        "while the project has a generated app (2.5). Any other value is ignored.",
     )
 
 

@@ -219,7 +219,7 @@ installed by ``patches/websocket_platform.py`` as the server's
 .. code-block:: console
 
    $ curl -s http://localhost:8765/health
-   {"status": "ok", "service": "modeling-agent", "protocolVersion": "2.4"}
+   {"status": "ok", "service": "modeling-agent", "protocolVersion": "2.5"}
 
 The socket only listens once BAF has started, so ``200`` means the
 agent is ready for messages (``503`` with ``"status": "starting"`` is reserved

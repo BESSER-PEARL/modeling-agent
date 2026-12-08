@@ -231,3 +231,19 @@ def test_trace_digest_context_validates():
     parsed = wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload)
     assert parsed.context.trace_digest.focus[0].artifact_id == "a-book"
     assert parsed.context.traceability_enabled is True
+
+
+# --- 2.5: what the React Flow release (9.0.0) put on the wire -----------------
+
+
+def test_change_target_context_validates():
+    payload = json.loads(make_v2_payload("make it nicer")["message"])
+    payload["context"]["changeTarget"] = "app"
+    assert wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload).context.change_target == "app"
+    payload["context"]["changeTarget"] = "code"
+    with pytest.raises(Exception):
+        wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload)
+
+
+def test_protocol_version_is_2_5():
+    assert wire.PROTOCOL_VERSION == "2.5"

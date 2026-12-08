@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.4"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.5"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -41,6 +41,9 @@ page describe the same contract in prose; when they disagree, the schema wins.
   ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
+* ``2.5`` (9.0.0, React Flow) adds ``context.changeTarget`` (``"app"`` or
+  ``"model"``) inbound. Diagram models in ``projectSnapshot`` may be v4 (see
+  `Diagram model format (v3 and v4)`_); the agent still sends no v4.
 * ``2.4`` (8.2.0 refresh) adds ``cachedTokens``, ``costUsd`` and ``models`` to
   ``llmUsage``, ``counts.requirements`` to ``context.traceDigest``, and the
   ``output_truncated`` / ``input_too_long`` error codes. ``inject_element`` is no
@@ -66,7 +69,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.4"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.5"}
 
 
 Inbound Messages (Frontend → Backend)
