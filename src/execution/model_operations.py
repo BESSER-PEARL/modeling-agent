@@ -266,7 +266,7 @@ def _elements_from_result(
                             "id": attr_id, "type": "ClassAttribute", "owner": class_id,
                             "name": str(attr["name"]), "attributeType": str(attr.get("type") or ""),
                         }
-                        for flag in ("isOptional", "isDerived", "isExternalId"):
+                        for flag in ("isOptional", "isDerived", "isExternalId", "isId"):
                             if attr.get(flag):
                                 element[flag] = True
                         if attr.get("defaultValue") is not None:

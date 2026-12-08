@@ -195,7 +195,13 @@ Features
 - **Identifiers Stay Required:** ``modify_attribute`` with ``isOptional: true``
   on an attribute marked ``isId`` / ``isExternalId`` keeps it required (an
   optional identifier fails validation) and the reply says how to remove the
-  identifier mark first.
+  identifier mark first, unless the same edit removes that mark. An optional
+  attribute made an identifier also gets ``isOptional: false``, and making an
+  attribute the primary key (``isId``) clears the class's previous one with an
+  added ``modify_attribute``; the reply names both repairs.
+- **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
+  values the attribute already has, is dropped and the reply says nothing
+  changed, instead of confirming it.
 - **Literal Action Types:** Modification actions (``add_class``, ``modify_attribute``,
   etc.) are ``Literal`` types — the LLM cannot hallucinate invalid actions.
 - **Enum Type Safety:** The LLM prompt requires every referenced enum type

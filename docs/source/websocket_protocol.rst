@@ -386,6 +386,10 @@ editors already handle. What changed in the specs, and how each editor reads it:
 * **Class diagram**: steps after a class rename name the class by its new
   name, and a ``modify_relationship`` with real changes is kept next to the
   rename.
+  ``add_attribute`` / ``modify_attribute`` carry ``changes.isId`` and
+  ``changes.isExternalId`` (``true`` sets the mark, ``false`` removes it), and
+  a class attribute may carry ``isId``. The v4 editor applies them; an editor
+  without that fix ignores them, so the reply confirms a change it did not make.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

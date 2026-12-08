@@ -20,7 +20,7 @@ from .fragments import (
 CLASS_ACTIONS_BLOCK = """COMMON ACTIONS:
 - add_class — create a NEW class with attributes and methods. Put className, attributes, and methods in "changes".
 - modify_class — rename a class or change its properties
-- add_attribute / modify_attribute — add or change an attribute on a class
+- add_attribute / modify_attribute — add or change an attribute on a class. Its flags go in "changes": isId (the primary key, at most one per class), isExternalId (an identifier the user names, such as a room number or ISBN), isOptional, isDerived. true sets a flag, false removes it, null leaves it as it is.
 - add_method / modify_method — add or change a method on a class
 - add_relationship — create a NEW connection between two classes
 - modify_relationship — change an EXISTING relationship (multiplicity, type, name)
@@ -52,6 +52,9 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "rename User to Customer" → ONE modify_class (no relationship changes needed)
 - "add email to User" → add_attribute target.className="User", changes.name="email", changes.type="String" (target.attributeName stays null: the attribute does not exist yet)
 - "rename aliases in Brand to altNames" → modify_attribute target.className="Brand", target.attributeName="aliases", changes.name="altNames"
+- "make id the primary key of Book" / "make id the identifier of Book" → modify_attribute target.className="Book", target.attributeName="id", changes.isId=true (one modify_attribute per class when several classes are meant)
+- "books are identified by their isbn" → modify_attribute target.className="Book", target.attributeName="isbn", changes.isExternalId=true
+- "isbn is no longer an identifier" → modify_attribute target.className="Book", target.attributeName="isbn", changes.isExternalId=false
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
 - "connect Order to Customer" → add_relationship (Association)
 - "change multiplicity to many" → modify_relationship

@@ -797,7 +797,7 @@ ClassDiagram Schemas
    * - ``SystemClassSpec``
      - Complete class diagram (list of ``SingleClassSpec`` + ``RelationshipSpec``)
    * - ``AttributeSpec``
-     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional
+     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId
    * - ``MethodSpec``
      - Method with name (max 50), returnType, parameters, visibility, implementationType, code
    * - ``RelationshipSpec``
