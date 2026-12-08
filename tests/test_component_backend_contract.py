@@ -98,7 +98,7 @@ _STALE = {
 def test_a_stale_llm_answer_is_refused_without_the_check(dependency, refused_by):
     # Calibrates the probe: each raw dependency really does break the editor or BESSER.
     raw = SystemComponentSpec.model_validate({**_STALE, "dependencies": [dependency]}).model_dump()
-    assert refused_by in _besser(raw)["error"]
+    assert refused_by.lower() in _besser(raw)["error"].lower()
 
 
 def test_a_stale_llm_answer_exports_after_the_check(monkeypatch):

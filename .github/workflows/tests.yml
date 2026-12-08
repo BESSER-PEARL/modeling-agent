@@ -31,15 +31,21 @@ jobs:
         run: |
           python -m pip install -r requirements-dev.txt
           python -m pip install --no-deps -e .
+          # governancedsl depends on besser, which must come from the checkout below, not PyPI.
+          python -m pip install --no-deps governancedsl==0.1.1
       # BESSER's price file and model catalog, which tests/test_token_tracker.py
-      # pins the agent's copies to (it skips without them), and the packages
-      # tests/test_followup_contract.py imports the Spec-Driven Agent's
-      # requirements ledger through (it skips when besser is not importable).
+      # pins the agent's copies to (it skips without them), and the packages the
+      # contract tests import: the Spec-Driven Agent's requirements ledger
+      # (tests/test_followup_contract.py), the converters, the generators and the
+      # Component profile (tests/test_hotel_model_contract.py,
+      # tests/test_component_backend_contract.py). The agent's tests read the editor's v4
+      # diagrams, so BESSER and the editor are the React Flow branches until they are
+      # merged: then use `development` here and `develop` for the editor.
       - name: Check out BESSER
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           repository: BESSER-PEARL/BESSER
-          ref: development
+          ref: arm/rf-release-sync
           path: .besser
           persist-credentials: false
           sparse-checkout: |
@@ -48,19 +54,45 @@ jobs:
             besser/llm
             besser/utilities
             besser/spec_driven_agent
+      # The editor's own spec converters (TypeScript, bundled with esbuild) turn the
+      # agent's specs into the diagrams BESSER reads, and its sources hold the
+      # vocabulary tests/fixtures/contract/editor_tokens.json copies.
+      - name: Check out the editor
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: BESSER-PEARL/besser-web-modeling-editor
+          ref: arm/rf-release-sync
+          path: .editor
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .editor/.nvmrc
+          cache: npm
+          cache-dependency-path: .editor/package-lock.json
+      - name: Install the editor's dependencies
+        working-directory: .editor
+        run: npm ci --no-audit --no-fund
       - name: Run the unit tests
         env:
           BESSER_CHECKOUT: ${{ github.workspace }}/.besser
+          EDITOR_CHECKOUT: ${{ github.workspace }}/.editor
           PYTHONPATH: ${{ github.workspace }}/.besser
         run: python -m pytest tests -q --tb=short --ignore=tests/live
-      # A skip here means the agent no longer checks the follow-up headings it
-      # shares with BESSER, so it fails the job instead.
-      - name: The BESSER follow-up contract ran
+      # A skip here means the agent no longer checks the vocabulary and diagrams it
+      # shares with BESSER and the editor (follow-up headings, class and Component
+      # round trips, the Governance DSL, the editor's tokens), so it fails the job
+      # instead.
+      - name: The BESSER and editor contracts ran
         shell: bash
         env:
+          BESSER_CHECKOUT: ${{ github.workspace }}/.besser
+          EDITOR_CHECKOUT: ${{ github.workspace }}/.editor
           PYTHONPATH: ${{ github.workspace }}/.besser
         run: |
-          python -m pytest tests/test_followup_contract.py -q -rs | tee contract.log
+          python -m pytest tests/test_followup_contract.py tests/test_token_tracker.py \
+            tests/test_editor_contract.py tests/test_dual_editor_compat.py \
+            tests/test_component_backend_contract.py tests/test_hotel_model_contract.py \
+            -q -rs | tee contract.log
           ! grep -q SKIPPED contract.log
 
   lint:

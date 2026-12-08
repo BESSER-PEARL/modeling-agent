@@ -5,3 +5,15 @@ pytest==7.4.0
 hypothesis==6.156.1
 ruff==0.16.6
 import-linter==2.15
+
+# The contract tests (tests/test_*_contract.py, test_dual_editor_compat.py) import
+# BESSER from a checkout on PYTHONPATH (BESSER_CHECKOUT), so they need what BESSER
+# imports; CI fails when one of them skips. Pins follow BESSER's requirements.
+antlr4-python3-runtime>=4.13.1
+rdflib>=7.0.0
+bocl==1.0.4
+deep_translator
+fastapi>=0.159,<0.160
+# governancedsl declares besser as a dependency, so CI installs it on its own with
+# --no-deps (as BESSER's Dockerfile does); test_dual_editor_compat.py parses with it:
+#   python -m pip install --no-deps governancedsl==0.1.1
