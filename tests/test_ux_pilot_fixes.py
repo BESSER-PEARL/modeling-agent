@@ -689,6 +689,36 @@ def test_no_key_and_no_free_tier_says_a_key_is_needed(branch):
     assert "free model" not in message
 
 
+_LOCAL_KEY = {"tier": "local", "provider": "claude-code", "label": "Claude Code (your installed CLI)"}
+
+
+@pytest.mark.parametrize("branch", list(_BRANCHES))
+def test_local_engine_is_named_instead_of_a_key(branch):
+    message = _branch_confirmation(branch, _LOCAL_KEY)
+    assert "It will run on Claude Code (your installed CLI) on this computer" in message
+    assert "You need an API key" not in message
+    assert "free model" not in message
+    assert _KEY_LINK not in message
+
+
+@pytest.mark.parametrize("branch, long", [("rebuild", False), ("fix", False), ("other", True), ("default", True)])
+def test_local_engine_note_has_a_short_and_a_long_form(branch, long):
+    message = _branch_confirmation(branch, _LOCAL_KEY)
+    assert ("with your own account and its usage limits; no API key is needed." in message) is long
+
+
+@pytest.mark.parametrize("label, shown", [
+    ("My Local Engine", "My Local Engine"),
+    ("[click](https://evil.example)", "your installed AI tool"),
+    ("`code`", "your installed AI tool"),
+    (None, "your installed AI tool"),
+])
+def test_an_unknown_local_engine_shows_its_label_only_as_plain_text(label, shown):
+    message = _branch_confirmation("default", {"tier": "local", "provider": "other-cli", "label": label})
+    assert f"It will run on {shown} on this computer" in message
+    assert "evil.example" not in message
+
+
 @pytest.mark.parametrize("branch", list(_BRANCHES))
 def test_older_editor_without_a_key_keeps_todays_text(branch):
     assert _BRANCHES[branch][2] in _branch_confirmation(branch)

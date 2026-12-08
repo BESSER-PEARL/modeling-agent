@@ -711,9 +711,28 @@ def _generation_key(session: Session) -> dict[str, Any]:
     return {"tier": "own", "provider": None if cfg.base_url else cfg.provider, "model": cfg.model}
 
 
+# Names of the local engines a server may run on (the backend's ``local_engine.provider``).
+_LOCAL_ENGINE_NAMES = {"claude-code": "Claude Code (your installed CLI)"}
+_SHOWN_LABEL_RE = re.compile(r"^[\w .,()'-]{1,60}$")
+
+
+def _local_engine_name(key: dict[str, Any]) -> str:
+    """The engine's name: a known provider's, else the editor's label when it is plain text."""
+    known = _LOCAL_ENGINE_NAMES.get(key.get("provider") or "")
+    if known:
+        return known
+    label = key.get("label") or ""
+    return label if _SHOWN_LABEL_RE.match(label) else "your installed AI tool"
+
+
 def _key_note(session: Session, *, short: bool) -> str:
     """The confirmation's sentence about the key the run will use."""
     key = _generation_key(session)
+    if key["tier"] == "local":
+        sentence = f"It will run on {_local_engine_name(key)} on this computer"
+        if short:
+            return f"{sentence}."
+        return f"{sentence}, with your own account and its usage limits; no API key is needed."
     if key["tier"] == "own":
         name = PROVIDER_NAMES.get(key.get("provider") or "", "API")
         return f"It will use your own {name} key{_shown_model(key.get('model'))}."

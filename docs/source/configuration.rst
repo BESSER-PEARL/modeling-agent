@@ -403,6 +403,14 @@ The first three reach the user as an
 ``needs-sign-in``, ``rate-limited``) and ``engine`` for the editor
 (:doc:`websocket_protocol`, "agent_error").
 
+The engine answers the assistant only. Code generation (the Spec-Driven
+Agent) runs in the BESSER backend, which has its own Claude Code provider
+behind the same flag (the desktop app gives the backend the same variables
+when Claude Code is chosen; there is no Codex provider there). When the editor
+says the next run will use it (``context.generationKey`` with ``tier``
+``"local"``), the run confirmation names the engine instead of a key
+(:doc:`websocket_protocol`).
+
 .. list-table::
    :header-rows: 1
    :widths: 38 14 48
