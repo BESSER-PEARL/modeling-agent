@@ -290,17 +290,15 @@ The BESSER desktop app bundles the agent into its own Python
 installs its dependencies from a hash-locked file at this repository's root,
 with ``pip install --require-hashes --no-deps``:
 
-* ``requirements-desktop.lock``: the default bundle, **without TensorFlow**. Since
-  8.2.0 the agent trains and imports no BAF intent classifier at all, so the
-  launcher's lexical replacement of BAF's Keras classifier is no longer needed
-  (it stays harmless);
-* ``requirements-desktop-tensorflow.lock``: for ``--with-tensorflow``. BAF's
-  extra pins ``tensorflow-cpu``, which publishes Linux x64 and Windows x64
-  wheels only, so this variant cannot be installed on macOS.
+``requirements-desktop.lock``, with no TensorFlow: since 8.2.0 the agent trains
+and imports no BAF intent classifier at all, so the launcher's lexical
+replacement of BAF's Keras classifier is no longer needed (it stays harmless).
+The TensorFlow variant and ``--with-tensorflow`` are gone (the desktop's bundle
+script refuses that flag).
 
-Both are ``uv pip compile --universal --generate-hashes`` for Python 3.11 (one
+It is ``uv pip compile --universal --generate-hashes`` for Python 3.11 (one
 file for Linux x64, macOS arm64/x64 and Windows x64), generated from
-``requirements.txt`` by ``scripts/lock_desktop.py``. Refresh them in the same
+``requirements.txt`` by ``scripts/lock_desktop.py``. Refresh it in the same
 commit as any change to ``requirements.txt``:
 
 .. code-block:: bash
@@ -313,7 +311,7 @@ commit as any change to ``requirements.txt``:
 ``tests/test_desktop_lock.py`` checks offline that every requirement is pinned
 with hashes; CI re-runs uv and fails on a stale lock.
 
-**Left out of both locks** (``EXCLUDED`` in the script), because a dependency
+**Left out of the lock** (``EXCLUDED`` in the script), because a dependency
 requires them but the agent never imports them:
 
 .. list-table::

@@ -134,7 +134,7 @@ jobs:
       # The desktop bundle installs from these with --require-hashes; uv keeps
       # the committed pins as preferences, so this fails only when
       # requirements.txt changed without a refresh (or PyPI changed a pinned file).
-      - name: Desktop locks are current (requirements-desktop*.lock)
+      - name: Desktop lock is current (requirements-desktop.lock)
         run: |
           python -m pip install uv==0.11.32
           python scripts/lock_desktop.py --check

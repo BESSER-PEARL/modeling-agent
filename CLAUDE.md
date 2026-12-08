@@ -43,7 +43,7 @@ python -m pytest tests/test_bpmn.py                 # one diagram type
 lint-imports                                        # import layers (contracts in pyproject.toml)
 python scripts/typecheck.py                         # pyright ratchet: errors may only go down (BASELINE)
 python scripts/check_file_size.py                   # src/*.py over 1000 lines only if allowlisted, and may only shrink
-python scripts/lock_desktop.py                      # refresh requirements-desktop*.lock after editing requirements.txt
+python scripts/lock_desktop.py                      # refresh requirements-desktop.lock after editing requirements.txt
 
 # Routing scoreboard: labelled messages scored against the real classifier (tests/routing_eval/README.md)
 PYTHONPATH=src python tests/routing_eval/run.py --dry-run          # every row loads, no LLM call
