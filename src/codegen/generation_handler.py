@@ -646,6 +646,24 @@ def _run_starts_from_the_model(session: Session) -> bool:
     return _previous_result_gone(session) and not linked_repo_name(session)
 
 
+def _run_plan(session: Session) -> Tuple[Optional[str], Optional[str]]:
+    """The primary model kind and the BESSER generator of the run, where facts
+    settle them; None leaves the choice to BESSER.
+
+    The run is driven by the class diagram when the project has one. BESSER's
+    web-app generator is named only for a web-app target (stated or remembered)
+    with no architecture asked for, in a project holding the class and GUI
+    models it needs: BESSER then skips its own generator choice.
+    """
+    context = _request_context(session)
+    if context is None or not _project_has_diagram_model(context, "ClassDiagram"):
+        return None, None
+    target = _request_target(session)
+    web_app = (target.get("kind") == "web_app" and not target.get("architecture")
+               and not _missing_generator_prerequisites(context, "web_app"))
+    return "class", "generate_web_app" if web_app else None
+
+
 # A model value that is not shown: markup, a URL, or what looks like a key.
 _HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.IGNORECASE)
 _MAX_SHOWN_MODEL_CHARS = 80
@@ -1121,6 +1139,7 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     if not stashed_instructions.strip():
         return None
     session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
+    primary_kind, target_generator = _run_plan(session)
     return build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart",
@@ -1132,6 +1151,8 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         mode=stashed_mode,
         previous_result_gone=_run_starts_from_the_model(session),
         remember_newest=stashed_remember_newest,
+        primary_kind=primary_kind,
+        target_generator=target_generator,
     )
 
 

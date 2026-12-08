@@ -182,11 +182,21 @@ connection mid-flight:
        proxy_set_header Upgrade $http_upgrade;
        proxy_set_header Connection "upgrade";
        proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
        proxy_read_timeout 86400;
    }
 
 The ``auth_request`` gate lets nginx verify the user's session before
 permitting the upgrade; the agent still validates message semantics itself.
+
+The chat's per-address cap on the server key (:ref:`chat-caps`) needs the
+client's address: set ``BESSER_TRUSTED_PROXIES`` to the address the agent sees
+nginx connect from (with the compose file above, the Docker network's
+gateway). Until then only the per-connection cap applies, and the
+``X-Forwarded-For`` header is ignored. The per-connection cap is keyed on an
+id the client chooses (``?user_id=``), so it bounds an honest editor but not
+deliberate spend: the server key has no abuse protection until
+``BESSER_TRUSTED_PROXIES`` enables the per-address cap.
 
 CORS is enforced independently by the agent: ``platforms.websocket.origins``
 in ``config.yaml`` whitelists the browser origins allowed to open a socket.

@@ -1,0 +1,138 @@
+{
+ "id": "recipe-book",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A recipe book app. A recipe has a title, the number of servings, a preparation time in minutes and a difficulty: easy, medium or hard. An ingredient has a name and a unit, such as grams or millilitres. A recipe uses many ingredients and an ingredient appears in many recipes; for each ingredient of a recipe, the amount needed is stored. Recipes are written by one author, who has a name and a website.",
+ "reference": {
+  "systemName": "RecipeBook",
+  "classes": [
+   {
+    "className": "Recipe",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "servings",
+      "type": "int"
+     },
+     {
+      "name": "preparationMinutes",
+      "type": "int"
+     },
+     {
+      "name": "difficulty",
+      "type": "Difficulty"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Difficulty",
+    "attributes": [
+     {
+      "name": "EASY",
+      "type": null
+     },
+     {
+      "name": "MEDIUM",
+      "type": null
+     },
+     {
+      "name": "HARD",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Ingredient",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "unit",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "RecipeIngredient",
+    "attributes": [
+     {
+      "name": "amount",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Author",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "website",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Recipe",
+    "target": "Ingredient",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "ingredients",
+    "sourceRole": "recipes",
+    "associationClass": "RecipeIngredient"
+   },
+   {
+    "type": "Association",
+    "source": "Recipe",
+    "target": "Author",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "author",
+    "sourceRole": "recipes"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Recipe.preparationMinutes": [
+   "preparationTime",
+   "prepTime",
+   "prepTimeMinutes"
+  ],
+  "RecipeIngredient": [
+   "IngredientAmount",
+   "RecipeItem",
+   "IngredientQuantity",
+   "RecipeLine"
+  ],
+  "RecipeIngredient.amount": [
+   "quantity"
+  ]
+ }
+}

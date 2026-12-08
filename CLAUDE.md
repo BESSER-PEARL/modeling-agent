@@ -328,7 +328,8 @@ src/
 slot unconditionally on close; with the stable `?user_id=`, a tab's two sockets (widget + drawer) share one
 session key, so a closing socket would drop the live one's replies. The patch adds an ownership-guarded delete and
 reply-route-to-sender, keeps the BYOK variables with their socket (never on the session), and sets/resets the
-per-request BYOK contextvar. It also accepts only the editor's actions and session variables (`_voice_context`,
+per-request BYOK contextvar. It checks the chat caps on the server key when a message arrives and names
+the turn's cap accounts in the context (`llm/tracking/usage_caps.py`); the turn checks them again when it starts. It also accepts only the editor's actions and session variables (`_voice_context`,
 stamped with the tab's `sessionId`), caps frames at 96 MiB when `max_size` is unset, and serves again after an
 accept error. **Re-vendor it if the BAF pin changes, keeping all of this.**
 
