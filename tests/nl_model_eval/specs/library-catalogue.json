@@ -1,0 +1,115 @@
+{
+ "id": "library-catalogue",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: the Shelf benchmark's domain, extended",
+ "prose": "Build a small library catalogue. A shelf has a label and a location. A book has a title, an ISBN, a page count and a genre, which is fiction, science or history. Every book stands on exactly one shelf, and a shelf can hold many books. An author has a name and a birth year. A book is written by one or more authors, and an author can write many books.",
+ "reference": {
+  "systemName": "LibraryCatalogue",
+  "classes": [
+   {
+    "className": "Shelf",
+    "attributes": [
+     {
+      "name": "label",
+      "type": "String"
+     },
+     {
+      "name": "location",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Book",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "isbn",
+      "type": "String"
+     },
+     {
+      "name": "pageCount",
+      "type": "int"
+     },
+     {
+      "name": "genre",
+      "type": "Genre"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Genre",
+    "attributes": [
+     {
+      "name": "FICTION",
+      "type": null
+     },
+     {
+      "name": "SCIENCE",
+      "type": null
+     },
+     {
+      "name": "HISTORY",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Author",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "birthYear",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Book",
+    "target": "Shelf",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "shelf",
+    "sourceRole": "books"
+   },
+   {
+    "type": "Association",
+    "source": "Book",
+    "target": "Author",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1..*",
+    "name": "authors",
+    "sourceRole": "books"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Book.pageCount": [
+   "pages",
+   "numberOfPages"
+  ]
+ }
+}

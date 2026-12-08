@@ -31,10 +31,19 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from common.errors import ImagesNotSupported, ModelRefusal, OutputTruncated
+from common.errors import (
+    SERVER_IMAGE_FALLBACK_MESSAGE,
+    ErrorCode,
+    ImagesNotSupported,
+    ModelRefusal,
+    OutputTruncated,
+    classify_error,
+    ran_on_server_key,
+)
 from conversation.session_helpers import user_key_reply
 from llm import byok
 from llm.model_config import MODEL_VISION
+from llm.tracking import usage_caps
 from prompts import file_conversion as file_prompts
 from protocol.actions import Action, inject_complete_system
 from utilities.image_inputs import data_url
@@ -521,9 +530,10 @@ def _convert_pdf(
         return _too_large_response(f"PDF '{filename}'")
     except Exception as e:
         logger.error(f"[FileConversion] Vision API call failed for PDF: {e}")
-        return _vision_user_key_reply(e) or _error_response(
+        return _vision_error_reply(
+            e,
             f"Failed to process the diagram images from PDF '{filename}'. "
-            "Please make sure the PDF contains clear UML diagrams."
+            "Please make sure the PDF contains clear UML diagrams.",
         )
 
     result = _parse_llm_response(raw_text, filename, "PDF (image)", expected_type=requested_type)
@@ -544,6 +554,21 @@ def _vision_user_key_reply(error: Exception) -> dict[str, Any] | None:
     """Like ``user_key_reply``, except that a user's key that cannot read
     images left the call to the server key, so the refusal is not theirs."""
     return user_key_reply(error) if byok.active_vision_model() else None
+
+
+def _vision_error_reply(error: Exception, fallback_message: str) -> dict[str, Any]:
+    """Map a failed vision call in PDF/image conversion to a user-facing error."""
+    if isinstance(error, usage_caps.RateLimitError):
+        return {
+            **_error_response(str(error) or SERVER_IMAGE_FALLBACK_MESSAGE),
+            "errorCode": ErrorCode.USAGE_CAP.value,
+        }
+    user_reply = _vision_user_key_reply(error)
+    if user_reply is not None:
+        return user_reply
+    if ran_on_server_key(error) and classify_error(error) in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
+        return _error_response(SERVER_IMAGE_FALLBACK_MESSAGE)
+    return _error_response(fallback_message)
 
 
 def _convert_image(
@@ -588,8 +613,9 @@ def _convert_image(
             return _too_large_response("image")
         except Exception as e:
             logger.error(f"[FileConversion] Vision API call failed: {e}")
-            return _vision_user_key_reply(e) or _error_response(
-                "Failed to process the image. Please make sure the image contains a clear UML diagram or UI mockup."
+            return _vision_error_reply(
+                e,
+                "Failed to process the image. Please make sure the image contains a clear UML diagram or UI mockup.",
             )
         if raw_text:
             break

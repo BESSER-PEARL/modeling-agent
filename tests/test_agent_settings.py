@@ -7,6 +7,7 @@ values, so a change to a variable's name, default or parsing fails here.
 """
 
 import importlib
+import math
 import os
 import sys
 
@@ -26,6 +27,16 @@ def _old_model(tier, default):
 
 def _model(field):
     return lambda s: getattr(s, field)
+
+
+def _cap_reading(variable, default):
+    def read():
+        try:
+            number = float(os.environ.get(variable, str(default)).strip())
+        except ValueError:
+            return default
+        return number if math.isfinite(number) and number >= 0 else default
+    return read
 
 
 def _current_route(_settings):
@@ -124,6 +135,16 @@ ROWS = [
     ("enable_codex_provider", "BESSER_ENABLE_CODEX_PROVIDER", False,
      lambda: os.getenv("BESSER_ENABLE_CODEX_PROVIDER", "").strip().lower() in ("1", "true", "yes", "on"),
      lambda s: s.enable_codex_provider),
+    # New with the chat caps (S54): the documented reading, a number of at least 0 or the default.
+    *[(field, variable, default, _cap_reading(variable, default), _model(field)) for field, variable, default in (
+        ("chat_cap_window_seconds", "BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS", 3600.0),
+        ("chat_cap_calls_per_connection", "BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", 1200.0),
+        ("chat_cap_usd_per_connection", "BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION", 10.0),
+        ("chat_cap_calls_per_address", "BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS", 6000.0),
+        ("chat_cap_usd_per_address", "BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS", 60.0),
+    )],
+    ("trusted_proxies", "BESSER_TRUSTED_PROXIES", "",
+     lambda: os.getenv("BESSER_TRUSTED_PROXIES", ""), lambda s: s.trusted_proxies),
 ]
 
 EDGE_VALUES = [

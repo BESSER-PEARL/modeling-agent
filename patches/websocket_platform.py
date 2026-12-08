@@ -105,6 +105,47 @@ def _process_request_hook(agent):
     return make_process_request(lambda: bool(getattr(agent, "_trained", False)))
 
 
+def _usage_cap_accounts(session_key, conn) -> tuple:
+    """The chat-cap accounts of this socket (``llm.tracking.usage_caps``): its
+    session key and, behind a trusted proxy, its client address. ``()`` (not
+    capped, logged) if the agent's module fails, so the chat keeps working."""
+    try:
+        from llm.tracking.usage_caps import accounts_of
+        request = getattr(conn, "request", None)
+        headers = getattr(request, "headers", {}) if request else {}
+        # A repeated header is one list (RFC 9110); ``get`` raises on it, which left the socket uncapped.
+        if hasattr(headers, "get_all"):
+            forwarded_for = ", ".join(headers.get_all("X-Forwarded-For")) or None
+        else:
+            forwarded_for = headers.get("X-Forwarded-For") if hasattr(headers, "get") else None
+        peer = getattr(conn, "remote_address", None)
+        return accounts_of(str(session_key), peer[0] if isinstance(peer, tuple) and peer else None, forwarded_for)
+    except Exception as exc:
+        logger.error(f"Usage cap: this socket is not capped, its accounts failed: {exc}")
+        return ()
+
+
+def _charge_usage_to(accounts):
+    """Charge the server-key calls of the turn about to start to *accounts*;
+    set before ``receive_event`` like the BYOK key, so the turn's thread sees it."""
+    try:
+        from llm.tracking.usage_caps import charge_to
+        return charge_to(accounts)
+    except Exception as exc:
+        logger.error(f"Usage cap: this turn is not counted: {exc}")
+        return None
+
+
+def _stop_charging(token) -> None:
+    if token is None:
+        return
+    try:
+        from llm.tracking.usage_caps import stop_charging
+        stop_charging(token)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(f"Usage cap: could not reset the turn's accounts: {exc}")
+
+
 def _keep_conversation_alive(baf_session_id, tab_id) -> None:
     """Tell the conversation memory that this tab is still connected.
 
@@ -260,6 +301,7 @@ class WebSocketPlatform(Platform):
             if str(session_key) not in self._connections:
                 self._claim_slot(str(session_key), conn, None, sender=True)
             session = self._agent.get_or_create_session(session_key, self, username, query_session_name)
+            cap_accounts = _usage_cap_accounts(session_key, conn)
             try:
 
                 for payload_str in conn:
@@ -313,6 +355,9 @@ class WebSocketPlatform(Platform):
                         logger.info("REPLY_ROUTE: key=%r -> conn=%r (message sender)" % (session_key, conn.id))
                         # Deliver anything buffered during a prior reconnect gap.
                         self._flush_outbox(str(session_key), conn)
+                        # Past a chat cap: a typed refusal, and no turn, so no provider call.
+                        if self._refused_over_cap(session, cap_accounts, payload.message, socket_byok):
+                            continue
                         event: ReceiveMessageEvent = ReceiveMessageEvent.create_event_from(
                             message=payload.message,
                             session=session,
@@ -326,11 +371,16 @@ class WebSocketPlatform(Platform):
                         # session's event-loop thread for this turn. Reset after
                         # so the handler thread never leaks the key.
                         _byok_token = _set_request_byok(socket_byok)
+                        _cap_token = _charge_usage_to(cap_accounts)
                         try:
                             self._agent.receive_event(event)
                         finally:
+                            _stop_charging(_cap_token)
                             _reset_request_byok(_byok_token)
                     elif payload.action == PayloadAction.USER_VOICE.value:
+                        # Checked before the transcription, which is a provider call too.
+                        if self._refused_over_cap(session, cap_accounts, None, socket_byok):
+                            continue
                         # Decode the base64 string to get audio bytes
                         audio_bytes = base64.b64decode(payload.message.encode('utf-8'))
                         message = self._agent.nlp_engine.speech2text(session, audio_bytes)
@@ -345,9 +395,11 @@ class WebSocketPlatform(Platform):
                             human=True)
                         # BYOK request boundary (voice turn) — see USER_MESSAGE.
                         _byok_token = _set_request_byok(socket_byok)
+                        _cap_token = _charge_usage_to(cap_accounts)
                         try:
                             self._agent.receive_event(event)
                         finally:
+                            _stop_charging(_cap_token)
                             _reset_request_byok(_byok_token)
                     # The editor sends no user_file, agent_reply_str or user_gui_event,
                     # and any client could start a turn with them: they are ignored.
@@ -519,6 +571,26 @@ class WebSocketPlatform(Platform):
             logger.warning('Interrupted while waiting for WebSocket connections to close; continuing shutdown.')
         self._websocket_server.shutdown()
         logger.info(f'{self._agent.name}\'s WebSocketPlatform stopped')
+
+    def _refused_over_cap(self, session: Session, accounts: tuple, message, socket_byok) -> bool:
+        """Send the typed ``usage_cap`` refusal and return True when *accounts*
+        are past a chat cap (``llm.tracking.usage_caps``). The check runs with
+        the key armed on this socket, as the turn will: a turn on the user's
+        own key is not refused. A failing check admits the message, logged, so
+        the chat keeps working."""
+        byok_token = _set_request_byok(socket_byok)
+        try:
+            from llm.tracking.usage_caps import refusal
+            envelope = refusal(accounts, message)
+        except Exception as exc:
+            logger.error(f"Usage cap: the check failed and the message is admitted: {exc}")
+            return False
+        finally:
+            _reset_request_byok(byok_token)
+        if envelope is None:
+            return False
+        self._send(session.id, Payload(action=PayloadAction.AGENT_REPLY_STR, message=json.dumps(envelope)))
+        return True
 
     def _send(self, session_id, payload: Payload) -> None:
         session_id = str(session_id)

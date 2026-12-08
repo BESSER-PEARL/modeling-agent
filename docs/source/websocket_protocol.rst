@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.6"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.7"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -41,6 +41,9 @@ page describe the same contract in prose; when they disagree, the schema wins.
   ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
+* ``2.7`` adds ``primaryKindOverride`` / ``targetGeneratorOverride`` on
+  ``trigger_smart_generator``, the ``usage_cap`` error code and its
+  ``retryAfterSeconds`` on ``agent_error`` (:ref:`chat-caps`).
 * ``2.6`` adds the ``"local"`` tier and its ``label`` to ``context.generationKey``
   (the desktop app's backend runs the next generation on the user's installed
   Claude Code CLI).
@@ -72,7 +75,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.6"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.7"}
 
 
 Inbound Messages (Frontend → Backend)
@@ -1176,6 +1179,15 @@ flag that the caller may override.
    * - ``handler_missing``
      - —
      - No handler registered for the target diagram type
+   * - ``usage_cap``
+     - yes
+     - The connection or its address used its share of the server key for the
+       current window (:ref:`chat-caps`). Always an ``agent_error``, sent
+       when the message arrives or when its turn starts, before the turn's
+       body calls a model. It carries ``retryAfterSeconds`` (when the sender
+       is under the caps again) and, for a request with a ``turnId``, that
+       ``turnId`` with its ``replySeq``; no ``suggestedRecovery``, since
+       retrying at once is refused again
    * - ``unknown``
      - —
      - Unclassified failure
@@ -1307,6 +1319,17 @@ Built by ``build_trigger_smart_generator_payload()`` in
        classifier marked so (``states_requirements``). The frontend does not keep that section as part of the project's
        request and tells the backend the follow-up states nothing new. An
        editor that does not know the field drops it and behaves as before.
+   * - ``primaryKindOverride``
+     - Optional, ``"class"`` when the project has a class diagram: the run is
+       driven by it. The frontend sends it to BESSER as
+       ``primary_kind_override``.
+   * - ``targetGeneratorOverride``
+     - Optional, ``"generate_web_app"`` only for a web-app target (stated or
+       remembered for the project) with no architecture asked for, in a project
+       with a class diagram and a GUI diagram. The frontend sends it as
+       ``target_generator_override``, and BESSER then skips its own generator
+       choice. Both fields only narrow the run's choices: BESSER ignores, with a
+       warning, a value it does not know, and checks the result as usual.
    * - ``message``
      - A neutral banner that names neither mode, since the frontend picks
        edit or rebuild after receiving the action. Current editors replace it

@@ -12,6 +12,7 @@ from loading.
 
 from __future__ import annotations
 
+import math
 from typing import Annotated
 
 from pydantic import BeforeValidator, Field, SecretStr
@@ -26,6 +27,23 @@ def _one_of(*words: str):
 def _stripped_or(default: str):
     """The stripped value, or *default* when that is blank."""
     return BeforeValidator(lambda value: str(value).strip() or default)
+
+
+def _non_negative_or(default: float):
+    """The value as a finite number of at least 0, or *default* when it is not one."""
+
+    def parse(value):
+        try:
+            number = float(str(value).strip())
+        except ValueError:
+            return default
+        return number if math.isfinite(number) and number >= 0 else default
+
+    return BeforeValidator(parse)
+
+
+def _cap(variable: str, default: float, description: str):
+    return Field(default=default, validation_alias=variable, description=description)
 
 
 def _model(tier: str, default: str, description: str):
@@ -103,6 +121,40 @@ class AgentSettings(BaseSettings):
         default="600",
         validation_alias="BESSER_AGENT_COST_LOG_INTERVAL",
         description="Seconds between the token/cost INFO lines (blank or 0: off). Read at import.",
+    )
+
+    # -- Chat caps on the server key (llm.tracking.usage_caps; read per message) --
+    # A value that is not a number of at least 0 reads as the default; 0 turns that cap off.
+    chat_cap_window_seconds: Annotated[float, _non_negative_or(3600.0)] = _cap(
+        "BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS", 3600.0, "Rolling window of the chat caps, in seconds."
+    )
+    chat_cap_calls_per_connection: Annotated[float, _non_negative_or(1200.0)] = _cap(
+        "BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION",
+        1200.0,
+        "Server-key LLM calls one connection (the ?user_id= session) may make per window.",
+    )
+    chat_cap_usd_per_connection: Annotated[float, _non_negative_or(10.0)] = _cap(
+        "BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION",
+        10.0,
+        "Estimated server-key spend, in USD, one connection may make per window.",
+    )
+    chat_cap_calls_per_address: Annotated[float, _non_negative_or(6000.0)] = _cap(
+        "BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS",
+        6000.0,
+        "Server-key LLM calls of all connections from one client address per window "
+        "(applied only when BESSER_TRUSTED_PROXIES is set).",
+    )
+    chat_cap_usd_per_address: Annotated[float, _non_negative_or(60.0)] = _cap(
+        "BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS",
+        60.0,
+        "Estimated server-key spend, in USD, of all connections from one client address per window "
+        "(applied only when BESSER_TRUSTED_PROXIES is set).",
+    )
+    trusted_proxies: str = Field(
+        default="",
+        validation_alias="BESSER_TRUSTED_PROXIES",
+        description="Comma-separated IPs or CIDRs of the proxies whose X-Forwarded-For names the client "
+        "(blank: none, and the per-address cap is off).",
     )
 
     # -- Features and diagnostics ----------------------------------------------

@@ -33,16 +33,21 @@ MAX_LINES = 1000
 # v4_to_v3 (+31: v4 method signatures rebuilt), model_operations (+13: one class-model
 # read in the GUI reasoning pass, isId on built attributes) and the gui_nocode handler
 # (+8: same); upstream wrote +52 / +31 / +10 / +5, the rest is ruff format wrapping it.
+# On the third 2026-12-08 merge (develop ab5c143) upstream's code grew
+# class_diagram_handler (+209: ab5c143's guard keeping a subclass attribute change off
+# the parent and its siblings, +168 upstream, the rest ruff format and two type narrows),
+# file_conversion_handler (+26: usage-cap reply for vision calls) and state_bodies (+13:
+# chat-cap checks before a turn calls a model).
 ALLOWLIST: dict[str, int] = {
-    "src/app/state_bodies.py": 1185,
+    "src/app/state_bodies.py": 1198,
     "src/codegen/generation_handler.py": 1061,
     "src/diagram_handlers/core/base_handler.py": 1656,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1100,
-    "src/diagram_handlers/types/class_diagram_handler.py": 4933,
+    "src/diagram_handlers/types/class_diagram_handler.py": 5142,
     "src/diagram_handlers/types/gui_design_system.py": 1196,
     "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1086,
     "src/execution/model_operations.py": 1504,
-    "src/ingestion/file_conversion_handler.py": 1229,
+    "src/ingestion/file_conversion_handler.py": 1255,
     "src/protocol/v4_to_v3.py": 1153,
     "src/utilities/model_context.py": 1528,
 }

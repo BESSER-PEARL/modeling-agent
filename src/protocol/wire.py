@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.6"
+PROTOCOL_VERSION = "2.7"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -379,6 +379,9 @@ class AgentError(_Reply):
         "errorCode stays auth_error / rate_limit for older editors.",
     )
     engine: EngineName | None = Field(None, description="The engine engineStatus is about.")
+    retry_after_seconds: int | None = Field(
+        None, description="usage_cap only: seconds until the sender is under the chat caps again (2.7)."
+    )
 
 
 class InjectElement(_Reply):
@@ -473,6 +476,13 @@ class TriggerSmartGenerator(_Reply):
         None,
         alias="remember_newest",
         description="Sent only as false: the last later-request section states nothing new; do not keep it.",
+    )
+    primary_kind_override: Literal["class"] | None = Field(
+        None, description="The run is driven by the class diagram; sent to BESSER as primary_kind_override (2.7)."
+    )
+    target_generator_override: Literal["generate_web_app"] | None = Field(
+        None,
+        description="BESSER's generator for the run, skipping its own choice; sent as target_generator_override (2.7).",
     )
 
 

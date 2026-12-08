@@ -75,7 +75,7 @@ from execution.model_operations import GUI_CHOICE_IN_REQUEST
 from ingestion.file_handling import handle_file_attachments
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
-from llm.tracking import get_tracker
+from llm.tracking import get_tracker, usage_caps
 from llm.tracking.turn_usage import SERVER_PROVIDER
 from memory import get_memory, memory_session_key
 from orchestrator import default_diagram_type
@@ -148,8 +148,9 @@ def _conversation_memory(session: Session, request: AssistantRequest):
 def _ensure_unified_classification(session: Session) -> bool:
     """Priority-0 transition hook: populates the per-message classifier cache.
 
-    Normally returns False. Oversized messages return True to enter the
-    current state's preamble, which reports the rejection without an LLM call.
+    Normally returns False. Oversized messages, and messages whose turn starts
+    past a chat cap on the server key, return True to enter the current
+    state's preamble, which reports the rejection without an LLM call.
     The normal purpose is the side effect: one LLM call
     per message that sets ``session[UNIFIED_CLASSIFICATION]``, so the
     subsequent ``json_intent_matches`` transitions read our classifier's
@@ -176,6 +177,8 @@ def _ensure_unified_classification(session: Session) -> bool:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
             return False
+        if getattr(request, "action", None) != Action.FRONTEND_EVENT and usage_caps.turn_refusal() is not None:
+            return True
         provider = _get_llm_provider() if _get_llm_provider else None
         classification = get_or_classify(session, request, provider, dialog_answer_verdict(session, request.message))
         logger.info(
@@ -217,6 +220,14 @@ def _common_preamble(session: Session) -> AssistantRequest | None:
     if getattr(_replay_req, "action", None) == Action.REPLAY_LAST_RESPONSE:
         replay_last_reply(session, _replay_req)
         return None
+    # The platform checked the chat caps when the message arrived; a turn that
+    # waited behind others is checked again now, before its body calls a model.
+    # Frontend-event callbacks make no model call and must not be dropped.
+    if getattr(_replay_req, "action", None) != Action.FRONTEND_EVENT:
+        cap_refusal = usage_caps.turn_refusal()
+        if cap_refusal is not None:
+            reply_payload(session, cap_refusal)
+            return None
     follow_conversation(session, _replay_req)
     remember_repo_recap(session)
 
@@ -232,7 +243,7 @@ def _common_preamble(session: Session) -> AssistantRequest | None:
 
     request = parse_assistant_request(session)
 
-    if handle_file_attachments(session, request):
+    if getattr(request, "action", None) != Action.FRONTEND_EVENT and handle_file_attachments(session, request):
         return None
 
     # Record user message in conversation memory. Keyed on the stable
@@ -976,7 +987,9 @@ def uml_rag_body(session: Session):
         reply_message(session, "Please ask a question about UML — for example *'What is an association class?'*.")
         return
 
-    if ctx.uml_rag is None:
+    # The RAG engine answers on the server key: a turn on the user's key whose
+    # accounts are past a chat cap gets the answer from their key instead.
+    if ctx.uml_rag is None or usage_caps.fallback_refusal() is not None:
         logger.info("[UML_RAG] RAG unavailable — falling back to standard LLM")
         _uml_llm_reply(
             session,

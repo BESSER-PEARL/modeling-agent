@@ -1,0 +1,157 @@
+{
+ "id": "bug-tracker",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "An issue tracker for software teams. A project has a name and a key. A user has a username and an email. An issue has a title, a description, a severity (minor, major or critical) and a creation date; each issue belongs to one project and is reported by one user. Comments have a text and a timestamp, are written by one user, and exist only as part of their issue.",
+ "reference": {
+  "systemName": "BugTracker",
+  "classes": [
+   {
+    "className": "Project",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "key",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "User",
+    "attributes": [
+     {
+      "name": "username",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Issue",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "description",
+      "type": "String"
+     },
+     {
+      "name": "severity",
+      "type": "Severity"
+     },
+     {
+      "name": "createdAt",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Severity",
+    "attributes": [
+     {
+      "name": "MINOR",
+      "type": null
+     },
+     {
+      "name": "MAJOR",
+      "type": null
+     },
+     {
+      "name": "CRITICAL",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Comment",
+    "attributes": [
+     {
+      "name": "text",
+      "type": "String"
+     },
+     {
+      "name": "timestamp",
+      "type": "datetime"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Issue",
+    "target": "Project",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "project",
+    "sourceRole": "issues"
+   },
+   {
+    "type": "Association",
+    "source": "Issue",
+    "target": "User",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "reporter",
+    "sourceRole": "reportedIssues"
+   },
+   {
+    "type": "Composition",
+    "source": "Comment",
+    "target": "Issue",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "issue",
+    "sourceRole": "comments"
+   },
+   {
+    "type": "Association",
+    "source": "Comment",
+    "target": "User",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "author",
+    "sourceRole": "comments"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Issue.createdAt": [
+   "creationDate",
+   "created",
+   "createdOn"
+  ],
+  "Comment.timestamp": [
+   "postedAt"
+  ],
+  "Comment.text": [
+   "content",
+   "body"
+  ]
+ }
+}

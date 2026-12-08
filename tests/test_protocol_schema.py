@@ -255,5 +255,30 @@ def test_generation_key_local_tier_validates():
     assert (key.tier, key.provider, key.label) == ("local", "claude-code", "Claude Code")
 
 
-def test_protocol_version_is_2_6():
-    assert wire.PROTOCOL_VERSION == "2.6"
+def test_protocol_version_is_2_7():
+    assert wire.PROTOCOL_VERSION == "2.7"
+
+
+# --- 2.7: the run plan and the chat caps ---------------------------------------
+
+
+def test_trigger_smart_generator_run_plan_validates():
+    from codegen.smart_generation_handler import GenerationClassification, build_trigger_smart_generator_payload
+
+    payload = build_trigger_smart_generator_payload(
+        GenerationClassification(route="smart", refined_instructions="Build the shop.", reason="test"),
+        primary_kind="class",
+        target_generator="generate_web_app",
+    )
+    frame = _validates(payload)
+    assert (frame.primary_kind_override, frame.target_generator_override) == ("class", "generate_web_app")
+    schema = json.dumps(wire.json_schema())
+    assert "primaryKindOverride" in schema and "targetGeneratorOverride" in schema
+
+
+def test_usage_cap_refusal_validates():
+    frame = _validates(
+        {"action": "agent_error", "message": "capped", "errorCode": "usage_cap", "retryable": True,
+         "retryAfterSeconds": 120}
+    )
+    assert frame.error_code == "usage_cap" and frame.retry_after_seconds == 120

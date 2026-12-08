@@ -1,0 +1,133 @@
+{
+ "id": "gym-membership",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "A gym wants to manage its members. A member has a name, an email address and a join date. Each member holds exactly one membership plan; a plan has a name, a monthly fee and whether it includes group classes. Trainers have a name and a specialty. The gym runs class sessions with a title, a start time and a maximum number of participants; each session is led by one trainer, and members can sign up for many sessions.",
+ "reference": {
+  "systemName": "GymMembership",
+  "classes": [
+   {
+    "className": "Member",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     },
+     {
+      "name": "joinDate",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "MembershipPlan",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "monthlyFee",
+      "type": "float"
+     },
+     {
+      "name": "includesClasses",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Trainer",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "specialty",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ClassSession",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "maxParticipants",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Member",
+    "target": "MembershipPlan",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "plan",
+    "sourceRole": "members"
+   },
+   {
+    "type": "Association",
+    "source": "ClassSession",
+    "target": "Trainer",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "trainer",
+    "sourceRole": "sessions"
+   },
+   {
+    "type": "Association",
+    "source": "ClassSession",
+    "target": "Member",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "participants",
+    "sourceRole": "sessions"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "MembershipPlan": [
+   "Plan",
+   "Membership"
+  ],
+  "ClassSession": [
+   "Session",
+   "GroupClass",
+   "FitnessClass",
+   "GymClass"
+  ],
+  "MembershipPlan.includesClasses": [
+   "includesGroupClasses"
+  ]
+ }
+}

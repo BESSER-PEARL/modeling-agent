@@ -1,0 +1,135 @@
+{
+ "id": "conference-program",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: the conference fixture's domain, reduced",
+ "prose": "Plan a conference program. A conference has a name, a start date and an end date. It is organised in tracks, each with a title, and every track belongs to one conference. A session has a title, a start time and a duration in minutes; each session is part of one track and is held in one room. A room has a name and a capacity. Speakers have a name and a short bio; a session can have several speakers, and a speaker can give several sessions.",
+ "reference": {
+  "systemName": "ConferenceProgram",
+  "classes": [
+   {
+    "className": "Conference",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "startDate",
+      "type": "Date"
+     },
+     {
+      "name": "endDate",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Track",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Session",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "durationMinutes",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Room",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "capacity",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Speaker",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "bio",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Track",
+    "target": "Conference",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "conference",
+    "sourceRole": "tracks"
+   },
+   {
+    "type": "Association",
+    "source": "Session",
+    "target": "Track",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "track",
+    "sourceRole": "sessions"
+   },
+   {
+    "type": "Association",
+    "source": "Session",
+    "target": "Room",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "room",
+    "sourceRole": "sessions"
+   },
+   {
+    "type": "Association",
+    "source": "Session",
+    "target": "Speaker",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "speakers",
+    "sourceRole": "sessions"
+   }
+  ],
+  "constraints": []
+ }
+}

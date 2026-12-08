@@ -3360,6 +3360,212 @@ class ClassDiagramHandler(BaseDiagramHandler):
         return notes
 
     # ------------------------------------------------------------------
+    # Inherited attributes: a change for one class must not reach its siblings
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _names_class(text: str, name: str) -> bool:
+        """Whether *text* names the class *name* (a plural is the same class)."""
+        return bool(re.search(rf"\b{re.escape(name)}(?:e?s)?\b", text or "", re.IGNORECASE))
+
+    def _guard_inherited_attribute_ops(
+        self,
+        spec: dict[str, Any],
+        current_model: dict[str, Any] | None,
+        request_text: str,
+    ) -> list[str]:
+        """Keep a removal, rename or retype of an attribute that a class only
+        inherits from reaching the parent's other subclasses.
+
+        "Patients no longer have a phone" arrives as ``remove_element`` of
+        ``Person.phone`` (or of ``Patient.phone``, which the class only
+        inherits); applied as is, Doctor and Staff lose it too. When the
+        attribute's owner is an abstract class and the named subclasses are
+        among its direct children, the attribute moves down: it leaves the
+        parent and is added to the children that keep it. A rename or retype,
+        a concrete parent, a deeper chain or an identifier cannot be moved
+        without changing something nobody named, so the op is dropped and the
+        reply asks, naming the classes that share the attribute.
+
+        An op on the parent when the request names no subclass, or names the
+        parent, is the user's own and stays. Mutates *spec*, returns the notes.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        relationships = current_model.get("relationships") if isinstance(current_model, dict) else None
+        if (
+            not isinstance(elements, dict)
+            or not isinstance(relationships, dict)
+            or spec.get("action") != Action.MODIFY_MODEL
+        ):
+            return []
+        mods = spec.get("modifications")
+        if not isinstance(mods, list):
+            mods = [spec["modification"]] if isinstance(spec.get("modification"), dict) else []
+        if not mods:
+            return []
+
+        parents: dict[str, list[str]] = {}
+        children: dict[str, list[str]] = {}
+        for rel in relationships.values():
+            if isinstance(rel, dict) and rel.get("type") in _INHERITANCE_REL_TYPES:
+                child, parent = (rel.get("source") or {}).get("element"), (rel.get("target") or {}).get("element")
+                if (
+                    isinstance(child, str)
+                    and isinstance(parent, str)
+                    and child in elements
+                    and parent in elements
+                    and child != parent
+                ):
+                    parents.setdefault(child, []).append(parent)
+                    children.setdefault(parent, []).append(child)
+
+        def _reach(start: str, links: dict[str, list[str]]) -> list[str]:
+            seen: list[str] = []
+            frontier = [start]
+            while frontier:
+                frontier = [n for f in frontier for n in links.get(f, []) if n not in seen and n != start]
+                seen += [n for n in frontier if n not in seen]
+            return seen
+
+        def _class_id(name: Any) -> str | None:
+            ids = [
+                eid
+                for eid, el in elements.items()
+                if isinstance(el, dict)
+                and el.get("type") in _CLASS_ELEMENT_TYPES
+                and str(el.get("name") or "").strip().lower() == str(name or "").strip().lower()
+            ]
+            return ids[0] if len(ids) == 1 else None
+
+        def _own_attribute(cid: str, attr: str) -> dict[str, Any] | None:
+            return next(
+                (
+                    el
+                    for el in elements.values()
+                    if isinstance(el, dict)
+                    and el.get("type") == "ClassAttribute"
+                    and el.get("owner") == cid
+                    and self._clean_member_name(el.get("name")).lower() == attr
+                ),
+                None,
+            )
+
+        def _name(cid: str) -> str:
+            return str(elements[cid].get("name") or "").strip()
+
+        # (owner id, attribute) -> the subclasses the user means, the ops it came from.
+        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for mod in mods:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            action = mod.get("action")
+            if action == "remove_element":
+                if not target.get("attributeName") or target.get("methodName") or target.get("constraintName"):
+                    continue
+            elif action != "modify_attribute":
+                continue
+            attr = self._clean_member_name(target.get("attributeName")).lower()
+            cid = _class_id(target.get("className"))
+            if not attr or cid is None:
+                continue
+            if _own_attribute(cid, attr) is not None:
+                owner = cid
+                below = _reach(owner, children)
+                named = {d for d in below if self._names_class(request_text, _name(d))}
+                if not named or self._names_class(request_text, _name(owner)):
+                    continue
+            else:
+                owner = next((a for a in _reach(cid, parents) if _own_attribute(a, attr) is not None), None)
+                if owner is None:
+                    continue
+                if self._names_class(request_text, _name(owner)):
+                    continue
+                named = {cid} | {d for d in _reach(owner, children) if self._names_class(request_text, _name(d))}
+            group = groups.setdefault((owner, attr, action), {"named": set(), "ops": []})
+            group["named"] |= named
+            group["ops"].append(mod)
+        if not groups:
+            return []
+
+        replacements: dict[int, list[dict[str, Any]]] = {}
+        notes: list[str] = []
+        for (owner, attr, action), group in groups.items():
+            named: set = group["named"]
+            attribute = _own_attribute(owner, attr)
+            assert attribute is not None  # a group's owner is the class that has the attribute
+            member = self._clean_member_name(attribute.get("name"))
+            direct = children.get(owner, [])
+            named_tree = set(named).union(*(_reach(n, children) for n in named))
+            sharers = ([owner] if elements[owner].get("type") != "AbstractClass" else []) + [
+                d for d in _reach(owner, children) if d not in named_tree
+            ]
+            if not sharers:
+                # Every class the attribute reaches was named: the parent is the one place to change.
+                for op in group["ops"]:
+                    op["target"]["className"] = _name(owner)
+                continue
+            for op in group["ops"]:
+                replacements[id(op)] = []
+            keep = [c for c in direct if c not in named]
+            movable = (
+                action == "remove_element"
+                and elements[owner].get("type") == "AbstractClass"
+                and named <= set(direct)
+                and not attribute.get("isId")
+                and not attribute.get("isExternalId")
+                and all(len(parents.get(c, [])) == 1 for c in named | set(keep))
+            )
+            labels = lambda ids: ", ".join(f"**{_name(i)}**" for i in sorted(ids, key=_name))  # noqa: E731
+            if movable:
+                fields = {
+                    "type": attribute.get("attributeType"),
+                    "visibility": attribute.get("visibility"),
+                    "isOptional": attribute.get("isOptional"),
+                    "isDerived": attribute.get("isDerived"),
+                    "defaultValue": attribute.get("defaultValue"),
+                }
+                kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
+                ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
+                ops += [
+                    {"action": "add_attribute", "target": {"className": _name(c)}, "changes": {"name": member, **kept}}
+                    for c in keep
+                    if _own_attribute(c, attr) is None
+                ]
+                replacements[id(group["ops"][0])] = ops
+                notes.append(
+                    f"**{member}** was declared once, on **{_name(owner)}**, which {labels(keep)} also "
+                    f"inherit from, so I moved it down to {labels(keep)} and removed it from "
+                    f"**{_name(owner)}**. Only {labels(named)} lose{'s' if len(named) == 1 else ''} it."
+                )
+                logger.info(
+                    "[ClassDiagram] Pushed attribute '%s' of '%s' down to %d sibling(s)",
+                    member,
+                    _name(owner),
+                    len(keep),
+                )
+            else:
+                verb = "remove" if action == "remove_element" else "change"
+                notes.append(
+                    f"**{member}** is declared once, on **{_name(owner)}**, and {labels(sharers)} share it, so "
+                    f"changing it for {labels(named)} alone would {verb} it for them too. I did not change it. "
+                    f"Do you want to {verb} it on **{_name(owner)}** for all of them, or only for {labels(named)}?"
+                )
+                logger.info(
+                    "[ClassDiagram] Asked before changing inherited attribute '%s' of '%s'", member, _name(owner)
+                )
+        if not replacements:
+            return notes
+        out: list[dict[str, Any]] = []
+        for mod in mods:
+            out.extend(replacements.get(id(mod), [mod]))
+        spec.pop("modification", None)
+        spec.pop("modifications", None)
+        if len(out) == 1:
+            spec["modification"] = out[0]
+        elif out:
+            spec["modifications"] = out
+        return notes
+
+    # ------------------------------------------------------------------
     # Modification Support (Existing - Updated for new architecture)
     # ------------------------------------------------------------------
 
@@ -4124,6 +4330,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # (after the loop: it is no reason to sample again).
         if not refactor_reply[0]:
             not_found_notes = not_found_notes + self._drop_unchanged_attribute_ops(modification_spec, current_model)
+        not_found_notes = not_found_notes + self._guard_inherited_attribute_ops(
+            modification_spec, current_model, request_text
+        )
 
         # If every op was a phantom-target removal/edit, nothing remains to
         # apply — surface the not-found note(s) as a plain message rather

@@ -140,7 +140,7 @@ Code Generation (``src/codegen/``)
   - ``GenerationClassification`` — a generation verdict in the shape the
     dispatch code reads (built from the unified verdict; no LLM fills it)
   - ``build_trigger_smart_generator_payload(classification, original_request,
-    mode, previous_result_gone, remember_newest)``
+    mode, previous_result_gone, remember_newest, primary_kind, target_generator)``
 
 Orchestration (``src/orchestrator/``)
 -------------------------------------

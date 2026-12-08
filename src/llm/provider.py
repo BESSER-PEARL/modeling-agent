@@ -58,6 +58,7 @@ from llm.model_config import (
     sampling_params,
     supports_custom_temperature,
 )
+from llm.tracking import usage_caps
 from utilities.image_inputs import openai_content
 from utilities.json_repair import validate_llm_json
 
@@ -104,8 +105,12 @@ def _on_server_key(in_place_of_user_key: bool):
     if not in_place_of_user_key:
         yield
         return
+    # Charged to the turn's chat-cap accounts, so not made past a cap.
+    cap_refusal = usage_caps.fallback_refusal()
     token = current_byok.set(None)
     try:
+        if cap_refusal is not None:
+            raise usage_caps.RateLimitError(cap_refusal["message"])
         yield
     except Exception as exc:
         exc.server_key_fallback = True
