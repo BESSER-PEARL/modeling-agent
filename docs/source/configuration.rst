@@ -395,7 +395,10 @@ be checked against the real CLI here, and the agent validates locally anyway. Fa
 everything it started, and an answer longer than 16 MB stops it (``EngineFailed``).
 The CLI's environment is the agent's minus the agent's own secrets
 (``BESSER_LOCAL_TOKEN``, ``BESSER_DESKTOP_LLM_KEY``/``_PROVIDER``) and a host Claude
-Code session's variables. A model name that is not one (for example one starting
+Code session's variables. Claude Code also gets ``CLAUDE_CODE_DISABLE_CLAUDE_MDS=1``
+and ``CLAUDE_CODE_DISABLE_AUTO_MEMORY=1``: ``--setting-sources user`` keeps the
+user's own auth settings but would also load their ``CLAUDE.md`` files and
+auto-memory, which then leaked into the assistant's replies. A model name that is not one (for example one starting
 with ``-``, which the CLI would read as an option) is ignored with a warning.
 The first three reach the user as an
 ``agent_error`` that names the command to run (``claude auth login``,

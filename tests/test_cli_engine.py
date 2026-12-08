@@ -85,7 +85,8 @@ FAKE_CLI = textwrap.dedent('''\
             json.dump({{"argv": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
                         "files": sorted(os.listdir(".")),
                         "env": {{k: v for k, v in os.environ.items() if k.startswith(("FAKE_", "CLAUDECODE",
-                               "ANTHROPIC", "OPENAI", "BESSER_CLI_ENV", "HOME", "CLAUDE_CONFIG_DIR"))}}}}, f)
+                               "ANTHROPIC", "OPENAI", "BESSER_CLI_ENV", "HOME", "CLAUDE_CONFIG_DIR",
+                               "CLAUDE_CODE_DISABLE"))}}}}, f)
     mode = os.environ.get("FAKE_MODE", "ok")
     if mode == "sleep":
         time.sleep(30)
@@ -211,6 +212,15 @@ def test_child_environment_keeps_home_drops_host_session_and_forwards_keys():
                    "ANTHROPIC_API_KEY": "user-key", "PATH": "/bin"}
 
 
+def test_child_environment_keeps_the_users_memory_out_of_claude_code_only():
+    # Live: a reply ended with a section of the user's own ~/.claude/CLAUDE.md.
+    environ = {"HOME": "/home/u", "BESSER_CLI_ENV_CLAUDE_CODE_DISABLE_CLAUDE_MDS": "0"}
+    env = cli_engine.child_environment(environ, "claude-code")
+    assert env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
+    assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    assert cli_engine.child_environment({"HOME": "/home/u"}, "codex") == {"HOME": "/home/u"}
+
+
 # ---------------------------------------------------------------------------
 # Claude Code
 # ---------------------------------------------------------------------------
@@ -235,6 +245,7 @@ def test_claude_completion_round_trip(fake_bin, monkeypatch):
     message = json.loads(rec["stdin"])
     assert message["type"] == "user" and message["message"]["content"] == "Describe a library"
     assert "CLAUDECODE" not in rec["env"] and rec["env"]["ANTHROPIC_API_KEY"] == "user-key"
+    assert rec["env"]["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == rec["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
     assert not any(k.startswith("BESSER_CLI_ENV") for k in rec["env"])
     assert not os.path.exists(rec["cwd"])  # the scratch directory is removed
 

@@ -209,16 +209,24 @@ def _valid_model(value: str, variable: str) -> str | None:
     return None
 
 
-def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
+# ``--setting-sources user`` keeps the user's auth settings but would also load
+# their CLAUDE.md files and auto-memory, which then leak into the replies.
+_CLAUDE_NO_MEMORY = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+
+def child_environment(environ: Mapping[str, str], engine: str | None = None) -> dict[str, str]:
     """The CLI's environment: the agent's own (HOME and the CLIs' config
     variables untouched), without a host Claude Code session's variables,
-    plus the ``BESSER_CLI_ENV_*`` variables under their real names."""
+    plus the ``BESSER_CLI_ENV_*`` variables under their real names. Claude
+    Code also gets the switches that keep the user's memory out."""
     env = {k: v for k, v in environ.items() if not k.startswith(FORWARD_PREFIX)}
     for name in (*_HOST_SESSION_VARIABLES, *_AGENT_SECRETS):
         env.pop(name, None)
     for key, value in environ.items():
         if key.startswith(FORWARD_PREFIX) and len(key) > len(FORWARD_PREFIX):
             env[key[len(FORWARD_PREFIX) :]] = value
+    if engine == CLAUDE_CODE:
+        env.update(_CLAUDE_NO_MEMORY)
     return env
 
 
@@ -481,7 +489,7 @@ class CLIEngineClient:
             run = self._runner(
                 argv,
                 stdin_text,
-                env=child_environment(self._environ),
+                env=child_environment(self._environ, self.config.engine),
                 cwd=workdir,
                 timeout=timeout,
                 label=spec.label,
