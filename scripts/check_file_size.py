@@ -23,18 +23,23 @@ MAX_LINES = 1000
 # destructive-edit and same-turn screen fixes), file_conversion_handler (+136, typed
 # message, merged files, partial reads) and model_context (+75, OCL constraint blocks,
 # per-section caps); the rest shrank with the single-element path develop removed.
+# On the 2026-12-08 merge (React Flow released on develop) upstream's code grew
+# class_diagram_handler (+127: connection fixes #115, identifier and enumeration-literal
+# rules #120), v4_to_v3 (+71: reasoning states, converter hardening), model_context
+# (+20: reasoning-state summary, net of a duplicate OCL line dropped), gui_nocode handler
+# (+6: nested-grid fit), generation_handler (+2: abandon rule) and model_operations (+1).
 ALLOWLIST: dict[str, int] = {
     "src/app/state_bodies.py": 1185,
-    "src/codegen/generation_handler.py": 1059,
+    "src/codegen/generation_handler.py": 1061,
     "src/diagram_handlers/core/base_handler.py": 1656,
     "src/diagram_handlers/types/bpmn_diagram_handler.py": 1100,
-    "src/diagram_handlers/types/class_diagram_handler.py": 4743,
+    "src/diagram_handlers/types/class_diagram_handler.py": 4870,
     "src/diagram_handlers/types/gui_design_system.py": 1196,
-    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1072,
-    "src/execution/model_operations.py": 1490,
+    "src/diagram_handlers/types/gui_nocode_diagram_handler.py": 1078,
+    "src/execution/model_operations.py": 1491,
     "src/ingestion/file_conversion_handler.py": 1229,
-    "src/protocol/v4_to_v3.py": 1051,
-    "src/utilities/model_context.py": 1508,
+    "src/protocol/v4_to_v3.py": 1122,
+    "src/utilities/model_context.py": 1528,
 }
 
 ROOT = Path(__file__).resolve().parent.parent
