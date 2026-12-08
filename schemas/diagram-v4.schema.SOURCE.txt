@@ -1,10 +1,11 @@
 diagram-v4.schema.json is vendored, not generated here. Do not edit it.
 
-Source:  BESSER-PEARL/BESSER, schemas/diagram-v4.schema.json, commit 85e4a586
+Source:  BESSER-PEARL/BESSER, schemas/diagram-v4.schema.json, commit 3d9eb4f5
          (branch work), exported from
          besser/utilities/web_modeling_editor/backend/models/diagram_v4.py by
-         scripts/export_diagram_schema.py. diagramSchemaVersion 1.3.0
-         (1.3.0: ComponentDependency edge data interfaceBinding /
+         scripts/export_diagram_schema.py. diagramSchemaVersion 1.4.0
+         (1.4.0: locked?: boolean on the node, edge and model envelopes,
+         editor state the backend ignores; 1.3.0: ComponentDependency edge data interfaceBinding /
          collaborationDirection, UserModelName data displayLabel /
          personalization / profilePersonalizationRules and row
          personalization; 1.2.0: AgentActionRow.ws_options_label, the label
