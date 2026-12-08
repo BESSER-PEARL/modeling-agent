@@ -486,7 +486,7 @@ def _build_smart_gen_confirmation(
 
     The copy is CONTEXT-AWARE: a first build gets from-scratch wording +
     a "Continue" button; a fix / modify of an already-generated app gets
-    fix-framing + a "Fix it" button (from-scratch wording reads wrong when
+    fix-framing + an "Update the app" button (from-scratch wording reads wrong when
     the user only wants a fix). Both branches keep the
     same confirm token so the confirm gate fires identically, and each says
     which key the run will use (``_key_note``). The fix branch is taken when the
@@ -564,7 +564,7 @@ def _build_smart_gen_confirmation(
             f"{_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
-        confirm_label = "Fix it"
+        confirm_label = "Update the app"
     elif target.get("kind") == "other" and target.get("description"):
         message = (
             f"{prefix}I'll build a **{target['description']}** from your "
@@ -593,7 +593,7 @@ def _build_smart_gen_confirmation(
         # only Run; the user can simply not click it (or type another request)
         # to not proceed. The confirm PROMPT is identical in both branches so
         # the existing confirm gate (``_SMART_GEN_CONFIRM_PHRASES``) fires the
-        # same way whether the button says "Continue" or "Fix it".
+        # same way whether the button says "Continue" or "Update the app".
         "suggestedActions": [
             {
                 "label": confirm_label,
