@@ -34,7 +34,7 @@ class AttributeSpec(BaseModel):
     isOptional: bool = Field(default=False, description="Whether this attribute is optional/nullable.")
     isExternalId: bool = Field(
         default=False,
-        description="Whether this attribute is the natural/external identifier the user says identifies the object (room number, email, ISBN) — its value must be unique.",
+        description="True only when the user states or clearly implies that this attribute identifies the object (says it identifies it, is unique or is used to look it up, or names it as the thing's own code, number or reference: room number, ISBN). False when the user said nothing of the kind. Usually ONE per class: the flagged attributes of a class together form its key, so two flags make the values unique only as a pair.",
     )
 
 

@@ -12,11 +12,10 @@ real request.
 
 import pytest
 
-from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from diagram_handlers.types.component_diagram_handler import ComponentDiagramHandler
 from protocol.adapters import parse_v2_payload
 from protocol.v4_to_v3 import convert_v4_model_to_v3
-from schemas import ClassModificationResponse, ComponentModificationResponse
+from schemas import ComponentModificationResponse
 from tests.conftest import make_v2_payload
 from utilities.class_metadata import extract_class_metadata, format_class_metadata_for_prompt
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
@@ -95,26 +94,7 @@ def test_every_v4_constraint_block_gets_a_label():
     ]
     summary = detailed_model_summary(model, "ClassDiagram")
     assert "book_has_title" in summary and "Account::deposit pre" in summary
-
-
-def test_removing_a_v4_constraint_by_name_keeps_its_class():
-    model = _request("ClassDiagram", _library_with_constraints_v4()).current_model
-    parsed = ClassModificationResponse.model_validate(
-        {
-            "modifications": [
-                {
-                    "action": "remove_element",
-                    "target": {"className": "Book", "constraintName": "book_has_title"},
-                }
-            ]
-        }
-    )
-    handler = ClassDiagramHandler(llm=None)
-    handler.predict_structured = lambda *a, **k: parsed
-    result = handler.generate_modification("remove book_has_title constraint", model)
-    mods = result.get("modifications") or [result.get("modification")]
-    assert [(m["action"], m["target"].get("constraintName")) for m in mods] == [("remove_element", "book_has_title")]
-    assert mods[0]["target"]["className"] == "Book"
+    # Removal by label: tests/test_v4_traceability.py (upstream's v4 port).
 
 
 # --- GUI class metadata: abstract bases kept, interfaces left out (cae70f1, 54c2951) ---

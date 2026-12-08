@@ -659,10 +659,6 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             failed_types=failed_types,
         )
 
-    # No smart-gen resume here: the mismatch "Update model + generate" rebuild
-    # never reaches this question (model_operations skips the re-ask and owns
-    # that resume, scoped to the exact rebuild prompt). Any smart-gen stash
-    # still present belongs to an earlier, unrelated request.
     return True
 
 

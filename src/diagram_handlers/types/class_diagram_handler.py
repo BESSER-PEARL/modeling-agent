@@ -25,12 +25,12 @@ from schemas.compact_class_diagram import (
     expand_compact_spec,
 )
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 
 from ..core.base_handler import (
     SINGLE_CLASS_OPTIONAL,
     SINGLE_CLASS_REQUIRED,
-    SKIPPED_PARTS_NOTE,
     BaseDiagramHandler,
     ModelRefusal,
     ReplyNow,
@@ -136,6 +136,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         *,
         prepared=None,
         record_requirements: bool = False,
+        new_project: bool = False,
         **kwargs,
     ) -> dict[str, Any]:
         """Generate a complete class diagram with two-pass structured outputs, domain patterns,
@@ -146,6 +147,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         length check and keeps the reasoning prompt lean. Falls back to the
         full ``user_request`` when not provided. ``record_requirements`` is True
         when the project records traces, the only place the requirements go.
+        ``new_project`` is True when every diagram of the project is empty:
+        only then are enumeration literals respelled.
         """
 
         system_prompt = prepared
@@ -316,6 +319,25 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # return type it is stripped outright — the metamodel has no
         # optional parameters.
         self._sanitize_member_types(system_spec)
+
+        # Guard: one naming style per enumeration ('reviewer', 'PCMember'
+        # side by side reads as two vocabularies in every dropdown). Only in
+        # an empty project: elsewhere a screen, object, state machine or the
+        # stored data may name a literal, and none of them would follow.
+        renamed_literals = (
+            {
+                f"{enum}.{old}": f"{enum}.{new}"
+                for enum, changed in self._unify_enum_literal_style(
+                    system_spec, self._member_references(system_spec)
+                ).items()
+                for old, new in changed.items()
+            }
+            if new_project and not model_has_elements(existing_model)
+            else {}
+        )
+        for realization in claimed_realizations:
+            if renamed_literals and isinstance(realization, dict) and isinstance(realization.get("elements"), list):
+                realization["elements"] = [renamed_literals.get(e, e) for e in realization["elements"]]
 
         # Guard: no set of classes may each need the other to exist first.
         # An "at least one" bound facing a link's mandatory back-reference
@@ -955,6 +977,66 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "an unknown token would have failed the whole conversion",
                 coerced,
             )
+
+    @staticmethod
+    def _literal_style(name: str) -> str:
+        if re.fullmatch(r"[A-Z0-9_]+", name):
+            return "upper"
+        return "lower" if name[:1].islower() else "pascal"
+
+    @staticmethod
+    def _upper_snake(name: str) -> str:
+        """``metaReviewer`` / ``PCMember`` -> ``META_REVIEWER`` / ``PC_MEMBER``."""
+        text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+        text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", text)
+        return re.sub(r"_+", "_", text).upper()
+
+    def _unify_enum_literal_style(
+        self,
+        system_spec: dict[str, Any],
+        references: str,
+    ) -> dict[str, dict[str, str]]:
+        """Write the literals of an enumeration that mixes naming styles
+        (``low``, ``Medium``, ``VERY_HIGH``) in UPPER_SNAKE_CASE, the style the
+        generation prompt asks for. An enumeration in one style is left alone,
+        and so is one whose renamed literals would collide or that a rule or
+        method body names (*references*). Defaults of attributes typed with it
+        are renamed too. Returns ``{enum: {old: new}}`` for the renamed ones.
+        Called only for a model built in an empty project (``_build_system``)."""
+        renamed: dict[str, dict[str, str]] = {}
+        classes = [c for c in system_spec.get("classes") or [] if isinstance(c, dict)]
+        for enum in classes:
+            if not enum.get("isEnumeration") or not isinstance(enum.get("className"), str):
+                continue
+            literals = [
+                a
+                for a in enum.get("attributes") or []
+                if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"]
+            ]
+            names = [a["name"] for a in literals]
+            if len({self._literal_style(n) for n in names}) < 2:
+                continue
+            mapping = {n: self._upper_snake(n) for n in names}
+            if len(set(mapping.values())) < len(names) or any(
+                self._is_referenced(old, references) for old, new in mapping.items() if old != new
+            ):
+                continue
+            for literal in literals:
+                literal["name"] = mapping[literal["name"]]
+            changed = {old: new for old, new in mapping.items() if old != new}
+            renamed[enum["className"]] = changed
+            for cls in classes:
+                for attr in cls.get("attributes") or []:
+                    if (
+                        isinstance(attr, dict)
+                        and attr.get("type") == enum["className"]
+                        and isinstance(attr.get("defaultValue"), str)
+                    ):
+                        attr["defaultValue"] = re.sub(
+                            r"\w+", lambda m, changed=changed: changed.get(m.group(), m.group()), attr["defaultValue"]
+                        )
+            logger.info("[ClassDiagram] Enumeration %s mixed literal styles; now UPPER_SNAKE_CASE", enum["className"])
+        return renamed
 
     def _dedupe_relationship_names(self, system_spec: dict[str, Any]) -> None:
         """Ensure no two relationships share the same name.
@@ -2845,6 +2927,58 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return class_names, attr_names, method_names
 
+    @staticmethod
+    def _class_links(
+        current_model: dict[str, Any] | None,
+        mods: list | None = None,
+    ) -> frozenset[frozenset[str]] | None:
+        """Lowercased name pairs of the elements each relationship connects, in
+        either order as the editor matches them, or ``None`` when the model has
+        no relationship map. A class renamed by a ``modify_class`` in *mods* is
+        also found by its new name, and a link an ``add_relationship`` in *mods*
+        creates is included."""
+        if not isinstance(current_model, dict):
+            return None
+        elements, relationships = current_model.get("elements"), current_model.get("relationships")
+        if not isinstance(elements, dict) or not isinstance(relationships, dict):
+            return None
+
+        def _name(end: Any) -> str | None:
+            el = elements.get(end.get("element")) if isinstance(end, dict) else None
+            name = el.get("name") if isinstance(el, dict) else None
+            return name.strip().lower() if isinstance(name, str) else None
+
+        renames: dict[str, str] = {}
+        for m in mods or []:
+            target, changes = (m.get("target"), m.get("changes")) if isinstance(m, dict) else (None, None)
+            if (
+                m.get("action") == "modify_class"
+                and isinstance(target, dict)
+                and isinstance(changes, dict)
+                and isinstance(target.get("className"), str)
+                and isinstance(changes.get("name"), str)
+            ):
+                renames[target["className"].strip().lower()] = changes["name"].strip().lower()
+        links = set()
+        for rel in relationships.values():
+            if not isinstance(rel, dict):
+                continue
+            src, tgt = _name(rel.get("source")), _name(rel.get("target"))
+            if src is None or tgt is None:
+                continue
+            links.add(frozenset((src, tgt)))
+            links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
+        # The editor applies ops in order: a link an add_relationship in the batch creates is found too.
+        for m in mods or []:
+            target = m.get("target") if isinstance(m, dict) and m.get("action") == "add_relationship" else None
+            src, tgt = (
+                (target.get("sourceClass"), target.get("targetClass")) if isinstance(target, dict) else (None, None)
+            )
+            if isinstance(src, str) and isinstance(tgt, str):
+                src, tgt = src.strip().lower(), tgt.strip().lower()
+                links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
+        return frozenset(links)
+
     def _describe_modification(
         self,
         action: str,
@@ -2886,6 +3020,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         attr_names: set,
         method_names: set,
         constraint_labels: frozenset[str] = frozenset(),
+        class_links: frozenset[frozenset[str]] | None = None,
     ) -> str | None:
         """Return a plain-language "couldn't find" note when *mod* removes or
         edits a target that doesn't exist in the model, else ``None`` (keep it).
@@ -2893,6 +3028,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         Conservative: an attribute/method is treated as missing only when it is
         absent from EVERY class (so an op that names the wrong class but a real
         field is still applied), and additions are never validated.
+        *class_links*: the connected class-name pairs (:meth:`_class_links`);
+        ``None`` skips the connection check.
         """
         action = mod.get("action")
         if action not in self._MUST_EXIST_ACTIONS:
@@ -2949,6 +3086,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 if src and tgt:
                     return f"I couldn't find a connection between **{src}** and **{tgt}** to {verb}."
                 return f"I couldn't find **{missing[0]}** to {verb} a connection for."
+            # Both classes exist but nothing connects them: the editor changes nothing.
+            if src and tgt and class_links is not None and frozenset((src.lower(), tgt.lower())) not in class_links:
+                return f"I couldn't find a connection between **{src}** and **{tgt}** to {verb}."
             return None
         # 4) Class target (remove a class, rename a class, …).
         if cn:
@@ -2956,41 +3096,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 return f"I couldn't find **{cn}** to {verb}."
             return None
         return None
-
-    @staticmethod
-    def _is_rename_echo_relationship_mod(mod: dict[str, Any], mod_list: list[dict[str, Any]]) -> bool:
-        """True for a modify_relationship whose only change restates a class
-        rename made in the same batch (or that changes nothing)."""
-        if not isinstance(mod, dict) or mod.get("action") != "modify_relationship":
-            return False
-        renamed: set = set()
-        for m in mod_list:
-            changes = m.get("changes") if isinstance(m, dict) else None
-            if m.get("action") == "modify_class" and isinstance(changes, dict) and changes.get("name"):
-                old = (m.get("target") or {}).get("className")
-                renamed.add(str(changes["name"]).strip().lower())
-                if isinstance(old, str):
-                    renamed.add(old.strip().lower())
-        if not renamed:
-            return False
-        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
-        set_fields = {k: v for k, v in changes.items() if v not in (None, "", [], {})}
-        if not set_fields:
-            return True
-        if not set(set_fields) <= {"name", "className"}:
-            return False
-        names = [v.strip().lower() for v in set_fields.values() if isinstance(v, str)]
-        if len(names) == len(set_fields) and all(n in renamed for n in names):
-            return True
-        # A name built from a renamed class ('ClientOrder') on a link of that
-        # class is an echo too; one of its own ('submits') is a real rename.
-        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
-        ends = {
-            target[k].strip().lower()
-            for k in ("sourceClass", "targetClass", "className")
-            if isinstance(target.get(k), str)
-        }
-        return bool(ends & renamed) and all(any(r in n for r in renamed) for n in names)
 
     @staticmethod
     def _rewrite_renamed_class_refs(mod_list: list[dict[str, Any]]) -> None:
@@ -3058,12 +3163,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
             and isinstance(m["changes"].get("name"), str)
         }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model or {}))
+        class_links = self._class_links(current_model, mods)
 
         kept: list[Any] = []
         notes: list[str] = []
         for mod in mods:
             note = (
-                self._phantom_note_for_mod(mod, class_names, attr_names, method_names, constraint_labels)
+                self._phantom_note_for_mod(
+                    mod,
+                    class_names,
+                    attr_names,
+                    method_names,
+                    constraint_labels,
+                    class_links,
+                )
                 if isinstance(mod, dict)
                 else None
             )
@@ -3082,12 +3195,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec["modification"] = kept[0]
         elif kept:
             spec["modifications"] = kept
-        if kept:
-            # The message was built from the pre-drop list; describe only what remains.
-            previous = spec.get("message") or ""
-            marker = SKIPPED_PARTS_NOTE
-            skip_note = previous[previous.find(marker) :] if marker in previous else ""
-            spec["message"] = self._default_modification_message(spec, elements=elements) + skip_note
         return notes
 
     # The editor's TYPE_ALIASES (typeNormalization.ts): the type it stores for a requested one.
@@ -3811,17 +3918,37 @@ class ClassDiagramHandler(BaseDiagramHandler):
         _dup_errors, system_prompt, user_prompt = prepared
 
         def _strip_spurious_relationship_mods(mod_list):
-            """Strip modify_relationship entries that only echo a modify_class
-            rename -- relationships are linked by ID and follow the rename.
-            A relationship edit with real changes (multiplicity, role, type,
-            a new label) is kept."""
-            before = len(mod_list)
-            mod_list = [m for m in mod_list if not self._is_rename_echo_relationship_mod(m, mod_list)]
-            if len(mod_list) < before:
-                logger.info(
-                    f"[ClassDiagram] Stripped {before - len(mod_list)} "
-                    "spurious modify_relationship entries from class rename"
+            """Strip the modify_relationship echoes of a modify_class rename
+            (relationships are linked by ID and update automatically): an op
+            on the renamed class that changes nothing but a name built from a
+            renamed class ('ClientOrder'), not one of its own ('submits')."""
+            renamed: set = set()
+            for m in mod_list:
+                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
+                    renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
+            renamed.discard(None)
+
+            def _is_rename_echo(m):
+                if m.get("action") != "modify_relationship":
+                    return False
+                target = m.get("target") or {}
+                ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
+                changes = m.get("changes") or {}
+                names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
+                return (
+                    bool(ends & renamed)
+                    and all(v is None for k, v in changes.items() if k not in ("name", "className"))
+                    and all(any(r.lower() in n.lower() for r in renamed) for n in names)
                 )
+
+            if renamed:
+                before = len(mod_list)
+                mod_list = [m for m in mod_list if not _is_rename_echo(m)]
+                if len(mod_list) < before:
+                    logger.info(
+                        f"[ClassDiagram] Stripped {before - len(mod_list)} "
+                        "spurious modify_relationship entries from class rename"
+                    )
             self._rewrite_renamed_class_refs(mod_list)
 
             # Normalize remove_element targets — some LLMs misplace the class

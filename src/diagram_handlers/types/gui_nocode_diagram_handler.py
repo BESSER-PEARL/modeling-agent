@@ -117,6 +117,7 @@ from .gui_page_actions import (
     _fresh_ids,
     _id_of_rule,
     _is_link,
+    _keep_element,
     _list_pages,
     _make_crud_button,
     _make_method_button,
@@ -186,6 +187,8 @@ from .gui_widgets_base import (
     _default_wrapper_component,
     _ensure_page_wrapper,
     _feature_list_component,
+    _fit_nested_grids,
+    _grid_column_count,
     _heading_text,
     _hero_component,
     _human_label,
@@ -520,6 +523,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "current screens are untouched. Try describing the app "
                 "again with a bit more detail."
             )
+        fitted = _fit_nested_grids(pages, styles)
+        if fitted:
+            logger.info("[GUINoCode] %d nested grid(s) fitted to their children", fitted)
 
         model = {
             "pages": pages,
@@ -934,7 +940,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                     idx = next(i for i, c in enumerate(parent) if c is comp)
                     kept: list[dict[str, Any]] = []
                     components_to_html(comp, kept)
-                    parent[idx] = _build_section_component(section_spec, class_metadata, kept)
+                    parent[idx] = _keep_element(comp, _build_section_component(section_spec, class_metadata, kept))
                     return model, f"Updated the **{query}** section."
             return model, (f"I couldn't find a section matching **{query or 'that'}** to edit. Your GUI is unchanged.")
 

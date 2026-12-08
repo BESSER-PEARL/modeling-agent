@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -241,11 +242,12 @@ def _num(value: Any, default: float = 0) -> float:
     if isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
-        return value
+        return value if math.isfinite(value) else default
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
+    return number if math.isfinite(number) else default
 
 
 def _str(value: Any, default: str = "") -> str:
@@ -334,21 +336,30 @@ def _absolute_positions(nodes: list[dict[str, Any]]) -> dict[str, tuple[float, f
     by_id = {n.get("id"): n for n in nodes if isinstance(n.get("id"), str)}
     cache: dict[str, tuple[float, float]] = {}
 
-    def resolve(node_id: str, seen: set) -> tuple[float, float]:
-        if node_id in cache:
-            return cache[node_id]
-        node = by_id.get(node_id) or {}
-        pos = _as_dict(node.get("position"))
-        x, y = _num(pos.get("x")), _num(pos.get("y"))
-        parent_id = node.get("parentId")
-        if isinstance(parent_id, str) and parent_id in by_id and parent_id not in seen:
-            px, py = resolve(parent_id, seen | {node_id})
-            x, y = x + px, y + py
-        cache[node_id] = (x, y)
-        return x, y
+    def local(node_id: str) -> tuple[float, float]:
+        pos = _as_dict((by_id.get(node_id) or {}).get("position"))
+        return _num(pos.get("x")), _num(pos.get("y"))
 
-    for nid in by_id:
-        resolve(nid, {nid})
+    def parent_of(node_id: str) -> str | None:
+        parent_id = (by_id.get(node_id) or {}).get("parentId")
+        return parent_id if isinstance(parent_id, str) and parent_id in by_id else None
+
+    for start in by_id:
+        if start in cache:
+            continue
+        # Walk up to a resolved ancestor, a root or a cycle, then fold back down.
+        chain: list[str] = []
+        seen = set()
+        cursor: str | None = start
+        while cursor is not None and cursor not in cache and cursor not in seen:
+            seen.add(cursor)
+            chain.append(cursor)
+            cursor = parent_of(cursor)
+        bx, by = cache[cursor] if cursor is not None and cursor in cache else (0, 0)
+        for node_id in reversed(chain):
+            x, y = local(node_id)
+            bx, by = x + bx, y + by
+            cache[node_id] = (bx, by)
     return cache
 
 
@@ -524,6 +535,36 @@ def _convert_state_node(node, data, element, elements, body_type, fallback_type)
     element["hasFallbackBody"] = bool(fallback_ids)
 
 
+# Defaults the editor seeds on a reasoning state (versionConverter.ts
+# ``case "AgentReasoningState"``); a saved v4 node may omit any of them.
+_REASONING_DEFAULTS: dict[str, Any] = {
+    "llm_name": "",
+    "max_steps": 8,
+    "enable_task_planning": True,
+    "stream_steps": True,
+    "system_prompt": "",
+    "fallback_message": "",
+}
+
+
+def _convert_reasoning_state_node(data, element) -> None:
+    """AgentState with ``stateType: "reasoning"`` -> the v3 ``AgentReasoningState``.
+
+    The editor folded the v3 element into ``AgentState``; the agent still reads
+    the v3 type. A reasoning state has no reply rows (the editor keeps the
+    ``bodies`` of a state toggled to reasoning but does not show them), so none
+    are expanded. The reasoning fields sit flat on the element, as in v3.
+    """
+    for key, default in _REASONING_DEFAULTS.items():
+        value = data.get(key)
+        if value is None or (isinstance(default, str) and not isinstance(value, str)):
+            element[key] = default
+    element["bodies"] = []
+    element["fallbackBodies"] = []
+    element["hasBody"] = False
+    element["hasFallbackBody"] = False
+
+
 def _convert_agent_intent_node(node, data, element, elements) -> None:
     node_id = element["id"]
     phrase_ids: list[str] = []
@@ -591,6 +632,8 @@ def _convert_user_node(node, data, element, elements) -> None:
 def _convert_node(node: dict[str, Any], abs_pos, elements: dict[str, Any]) -> dict[str, Any]:
     data = _as_dict(node.get("data"))
     v3_type = _v3_node_type(node.get("type"))
+    if v3_type == "AgentState" and data.get("stateType") == "reasoning":
+        v3_type = "AgentReasoningState"
     element = _base_element(node, v3_type, abs_pos)
     for flag in _HEADER_FLAG_KEYS:
         if flag in element:
@@ -608,6 +651,8 @@ def _convert_node(node: dict[str, Any], abs_pos, elements: dict[str, Any]) -> di
         _convert_state_node(node, data, element, elements, "AgentStateBody", "AgentStateFallbackBody")
         if not isinstance(element.get("replyType"), str):
             element["replyType"] = "text"
+    elif v3_type == "AgentReasoningState":
+        _convert_reasoning_state_node(data, element)
     elif v3_type == "AgentIntent":
         _convert_agent_intent_node(node, data, element, elements)
     elif v3_type == "UserModelName":
@@ -687,6 +732,26 @@ def _agent_transition_fields(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _messages_to_v3(value: Any) -> dict[str, dict[str, Any]]:
+    """v4 ``data.messages`` (list of {id,text,direction}) -> v3 object keyed by id.
+
+    Inverts ``direction`` like the editor's ``convertV3MessagesToV4``.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for index, message in enumerate(_as_list(value)):
+        if not isinstance(message, dict):
+            continue
+        mid = message.get("id")
+        if not isinstance(mid, str) or not mid:
+            mid = f"message-{index}"
+        out[mid] = {
+            "id": mid,
+            "name": _str(message.get("text")),
+            "direction": "source" if message.get("direction") == "target" else "target",
+        }
+    return out
+
+
 def _convert_edge(edge: dict[str, Any]) -> dict[str, Any]:
     data = _as_dict(edge.get("data"))
     edge_type = _str(edge.get("type"))
@@ -715,6 +780,9 @@ def _convert_edge(edge: dict[str, Any]) -> dict[str, Any]:
     )
     if data.get("isManuallyLayouted") is True:
         rel["isManuallyLayouted"] = True
+    messages = _messages_to_v3(data.get("messages"))
+    if messages:
+        rel["messages"] = messages
 
     if edge_type in _BPMN_EDGE_FLOW_TYPES:
         rel["type"] = "BPMNFlow"
@@ -955,7 +1023,10 @@ def normalize_model(model: Any, diagram_type: str | None = None) -> Any:
     """
     if not isinstance(model, dict):
         return model
-    if diagram_type in NON_UML_DIAGRAM_TYPES or model.get("type") in NON_UML_DIAGRAM_TYPES:
+    model_type = model.get("type")
+    if (isinstance(diagram_type, str) and diagram_type in NON_UML_DIAGRAM_TYPES) or (
+        isinstance(model_type, str) and model_type in NON_UML_DIAGRAM_TYPES
+    ):
         return model
     try:
         if is_v4_model(model):

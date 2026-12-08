@@ -136,9 +136,9 @@ def execute_planned_operations(
 
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
     _targets = verdict_targets(_uc, request, default_mode)
-    # The frontend has editors the assistant cannot model in (their type is
-    # normalized to ClassDiagram); unless the verdict names a diagram, a
-    # request typed there would edit the class diagram instead.
+    # An editor the assistant cannot model in has its type normalized to
+    # ClassDiagram: unless the verdict names a diagram, the request would edit
+    # the class diagram instead.
     _raw_context = (request.raw_payload or {}).get("context")
     _raw_active = _raw_context.get("activeDiagramType") if isinstance(_raw_context, dict) else None
     _unsupported = unsupported_editor_reply(_raw_active)

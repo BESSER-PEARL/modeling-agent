@@ -167,7 +167,7 @@ def _get_classification_from_cache_or_classify(session, request):
 
 logger = logging.getLogger(__name__)
 
-_MODEL_CHANGING_INTENTS = {"create_complete_system_intent", "modify_model_intent"}
+_MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
 
 
 def handle_pending_smart_gen_confirmation(session: Session) -> bool:
@@ -200,9 +200,12 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         _drop_pending_smart_gen(session)
         return False
     if _abandons_prepared_run(session, request.message):
-        # Put back the request the card replaced, so a later bare "yes" cannot
-        # rebuild the abandoned run's text (e.g. an injected "push and deploy").
-        _drop_pending_smart_gen(session)
+        # A model edit or rebuild leaves the run unused: its request must not
+        # resurface on a later "continue" (an injected one included).
+        if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) in _MODEL_CHANGING_INTENTS:
+            _drop_pending_smart_gen(session)
+        else:
+            _clear_pending_smart_gen(session)
     return False
 
 
@@ -676,8 +679,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> di
         # keeps the stash alive when THIS message is exactly the stashed rebuild
         # prompt — the intended continuation. A different create typed after a
         # mismatch falls through here and abandons normally (no spurious resume).
-        # The request the card replaced comes back (see _drop_pending_smart_gen).
-        _drop_pending_smart_gen(session)
+        _clear_pending_smart_gen(session)
 
     pending_generator, pending_config = _get_pending_state(session)
     _use_pending = bool(pending_generator and pending_generator != _AWAITING_SELECTION)

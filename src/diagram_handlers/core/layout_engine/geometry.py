@@ -186,7 +186,7 @@ _PRIMARY_ELEMENT_TYPES: dict[str, set[str]] = {
     "ClassDiagram": {"Class"},
     "ObjectDiagram": {"Object"},
     "StateMachineDiagram": {"State", "StateInitialNode", "StateFinalNode"},
-    "AgentDiagram": {"AgentState", "StateInitialNode"},
+    "AgentDiagram": {"AgentState", "AgentReasoningState", "StateInitialNode"},
     "UserDiagram": {"UserModelName"},
 }
 

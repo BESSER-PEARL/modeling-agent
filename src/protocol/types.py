@@ -41,6 +41,10 @@ class WorkspaceContext:
     # it was started with, or None) and ``expired`` (its download lifetime has
     # passed). None when the editor does not say.
     last_generation: dict[str, Any] | None = None
+    # Where the user's next change goes (``context.changeTarget``): "app" (the
+    # generated code) or "model" (the diagrams). The editor sends it only while
+    # the project has a generated app; None otherwise and from older editors.
+    change_target: str | None = None
 
     def get_active_index(self, diagram_type: str) -> int:
         """Return the active tab index for the given diagram type (default 0)."""

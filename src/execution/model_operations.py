@@ -24,7 +24,6 @@ from common.pending_dialogs import (
     PENDING_GUI_CHOICE,
     PENDING_SMART_GEN_INSTRUCTIONS,
     PENDING_SMART_GEN_PROVIDER,
-    PENDING_SMART_GEN_REPLACED_REQUEST,
     PENDING_SMART_GEN_TIMESTAMP,
     PENDING_WEBAPP_GENERATE,
     PLAN_GENERATION_CONFIRM_FLAG,
@@ -64,7 +63,7 @@ from utilities.model_resolution import (
     resolve_object_reference_diagram,
     resolve_target_model,
 )
-from utilities.model_utils import model_has_elements
+from utilities.model_utils import model_has_elements, project_is_empty
 from utilities.original_request import (
     current_target,
     original_request_for_project,
@@ -849,8 +848,6 @@ def execute_model_operation(
         # Resume requests may contain only the planner summary or the mismatch
         # button's synthesized prompt. Reuse only a proven same-project source.
         spec_to_stash = original_request_for_project(session, request_project_id(request)) or operation_request
-        # The model is rebuilt from the pending spec: abandoning the run no longer reverts it.
-        pending_dialogs.clear(session, PENDING_SMART_GEN_REPLACED_REQUEST)
     # Confirmation resumes and mismatch buttons can carry synthesized
     # sub-prompts. They must not overwrite the original create request.
     remember_request = spec_to_stash if spec_to_stash and not resuming_spec else None
@@ -1100,8 +1097,12 @@ def execute_model_operation(
     )
     # The requirements a class diagram realizes are extracted only for a project
     # that records them in its trace: otherwise the extraction is an LLM call for nothing.
+    # Only in an empty project may a guard respell what the model generated:
+    # nothing else there names its elements yet.
     class_kwargs: dict[str, Any] = (
-        {"record_requirements": request.context.traceability_enabled} if target_diagram_type == "ClassDiagram" else {}
+        {"record_requirements": request.context.traceability_enabled, "new_project": project_is_empty(request.context)}
+        if target_diagram_type == "ClassDiagram"
+        else {}
     )
     # The editor's validation repair: a failure reply must not ask its author,
     # the editor, to rephrase. The editor lists the open issues.

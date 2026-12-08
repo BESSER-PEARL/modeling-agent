@@ -327,6 +327,11 @@ Fixes
   reaches the page's headings and parts, a page the agent adds gets the
   sidebar menu, and the menu can be copied to a page made in the editor
   (`#107 <https://github.com/BESSER-PEARL/modeling-agent/pull/107>`_).
+* **Rewording a line.** Changing the text of a single line or heading on a
+  page changed the text but could wrap it in a new section, so it lost its own
+  style and gained section padding. The line now keeps its element, and a card,
+  link or quote the user asked for around it stays
+  (`#113 <https://github.com/BESSER-PEARL/modeling-agent/pull/113>`_).
 * **GUI colours.** A custom primary or accent colour now also reaches the
   buttons, the hero band and the shadow, which kept the preset's colours (a
   teal app on the startup preset had violet-to-pink buttons); a preset hero

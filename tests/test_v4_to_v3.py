@@ -1125,10 +1125,10 @@ class TestAdapterBoundary:
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
         assert "Customer | attributes: customerId: int" in detail
-        # The summary lists only plain ``Class`` elements (same for v3 input), so
-        # the abstract parent is shown by id.
-        assert "Generalizations (1): Customer extends" in detail
-        assert 'Customer -> Order (association) [Customer 1, Order 0..*] "places"' in detail
+        # The abstract parent (a stereotyped v4 class) is listed and named.
+        assert "Person (abstract)" in detail
+        assert "Generalizations (1): Customer extends Person" in detail
+        assert 'Customer -> Order (directed association) [Customer 1, Order 0..*] "places"' in detail
 
     def test_class_modify_path_finds_v4_classes(self):
         model = parse_v2_payload(_v4_payload()).current_model
@@ -1237,3 +1237,102 @@ class TestMalformedV4:
         skipped = [r for r in caplog.records if "Skipped" in r.getMessage()]
         assert len(skipped) == 1 and skipped[0].levelname == "WARNING"
         assert "ClassDiagram" in skipped[0].getMessage() and "Library" in skipped[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# Hardening: non-string type, deep parent chains, link messages, NaN numbers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad_type", [{"a": 1}, ["ClassDiagram"], 7])
+def test_normalize_model_tolerates_non_string_type(bad_type):
+    model = {"type": bad_type, "version": "4.0.0", "nodes": [], "edges": []}
+    try:
+        normalize_model(model)
+    except ModelConversionError:
+        pass  # the documented contract; any other exception escapes it
+
+
+def test_absolute_positions_deep_reverse_chain_is_iterative():
+    from protocol.v4_to_v3 import _absolute_positions
+
+    depth = 5000
+    # Reverse order: the deepest child is listed first, so a recursive resolver nests.
+    nodes = [
+        {"id": f"n{i}", "position": {"x": 1, "y": 2},
+         **({"parentId": f"n{i - 1}"} if i else {})}
+        for i in range(depth)
+    ][::-1]
+    pos = _absolute_positions(nodes)
+    assert pos[f"n{depth - 1}"] == (depth, 2 * depth)
+
+
+def test_absolute_positions_cycle_terminates():
+    from protocol.v4_to_v3 import _absolute_positions
+
+    nodes = [
+        {"id": "a", "position": {"x": 1, "y": 1}, "parentId": "b"},
+        {"id": "b", "position": {"x": 2, "y": 2}, "parentId": "a"},
+    ]
+    pos = _absolute_positions(nodes)
+    assert set(pos) == {"a", "b"}
+
+
+def test_edge_messages_map_to_v3_object_with_inverted_direction():
+    from protocol.v4_to_v3 import _convert_edge
+
+    edge = {
+        "id": "e1", "type": "CommunicationLink", "source": "a", "target": "b",
+        "data": {"messages": [
+            {"id": "m1", "text": "hello", "direction": "source"},
+            {"id": "m2", "text": "back", "direction": "target"},
+        ]},
+    }
+    rel = _convert_edge(edge)
+    assert rel["messages"] == {
+        "m1": {"id": "m1", "name": "hello", "direction": "target"},
+        "m2": {"id": "m2", "name": "back", "direction": "source"},
+    }
+
+
+def test_edge_without_messages_has_no_messages_key():
+    from protocol.v4_to_v3 import _convert_edge
+
+    rel = _convert_edge({"id": "e", "type": "CommunicationLink", "data": {}})
+    assert "messages" not in rel
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), "nan", "inf"])
+def test_num_rejects_non_finite(bad):
+    from protocol.v4_to_v3 import _num
+
+    assert _num(bad) == 0
+    assert _num(bad, 5) == 5
+
+
+class TestDirectedAssociationSummary:
+    """The v4 editor sends a directed association as ClassBidirectional with one end not navigable."""
+
+    @staticmethod
+    def _summary(source_navigable, target_navigable):
+        from utilities.model_context import detailed_model_summary
+
+        model = {"version": "4.0.0", "type": "ClassDiagram", "nodes": [
+            {"id": "a", "type": "class", "position": {"x": 0, "y": 0}, "width": 100, "height": 60,
+             "data": {"name": "Order", "attributes": [], "methods": []}},
+            {"id": "b", "type": "class", "position": {"x": 300, "y": 0}, "width": 100, "height": 60,
+             "data": {"name": "Customer", "attributes": [], "methods": []}}],
+            "edges": [{"id": "e", "type": "ClassBidirectional", "source": "a", "target": "b",
+                       "data": {"sourceMultiplicity": "*", "targetMultiplicity": "1",
+                                "sourceNavigable": source_navigable, "targetNavigable": target_navigable}}]}
+        v3 = convert_v4_model_to_v3(model, "ClassDiagram")
+        return [line for line in detailed_model_summary(v3, "ClassDiagram").splitlines() if "->" in line]
+
+    def test_navigable_target_reads_as_a_directed_association(self):
+        assert "Order -> Customer (directed association) [Order *, Customer 1]" in self._summary(False, True)[0]
+
+    def test_navigable_source_points_the_other_way(self):
+        assert "Customer -> Order (directed association) [Customer 1, Order *]" in self._summary(True, False)[0]
+
+    def test_both_ends_navigable_stays_an_association(self):
+        assert "Order -> Customer (association)" in self._summary(True, True)[0]

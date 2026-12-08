@@ -479,6 +479,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         default.
         """
         states: set = set()
+        reasoning: set = set()
         intents: set = set()
         components: dict[str, set] = {}  # element type -> names
         if isinstance(current_model, dict):
@@ -493,12 +494,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 key = name.strip().lower()
                 if el_type in ("AgentState", "AgentReasoningState"):
                     states.add(key)
+                    if el_type == "AgentReasoningState":
+                        reasoning.add(key)
                 elif el_type == "AgentIntent":
                     intents.add(key)
                 elif isinstance(el_type, str):
                     components.setdefault(el_type, set()).add(key)
         rag = components.get("AgentRagElement", set())
-        return {"states": states, "intents": intents, "rag": rag, "components": components}
+        return {"states": states, "reasoning": reasoning, "intents": intents, "rag": rag, "components": components}
 
     @staticmethod
     def _mod_target_names(mod: dict[str, Any]) -> dict[str, str | None]:
@@ -615,7 +618,11 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 intent_target = names["intentName"]
 
                 if action in ("remove_element", "modify_state", "add_state_body"):
-                    if (
+                    if action == "add_state_body" and state_target in index["reasoning"]:
+                        # The editor draws a reasoning state without reply rows; a row added
+                        # to it would be saved and never shown or sent.
+                        skipped.append({"reason": "reasoning_state", "mod": mod})
+                    elif (
                         state_target
                         and state_target in states
                         or intent_target
@@ -904,6 +911,12 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 "That element already exists in the agent diagram, so I didn't add a "
                 "duplicate. Did you want to rename it, add replies/training phrases, or "
                 "connect it to another state? Let me know what to change."
+            )
+        if "reasoning_state" in reasons:
+            return (
+                "That state is a reasoning state: it runs an LLM loop instead of sending "
+                "fixed replies, so it has no reply rows to add to. Did you want to add the "
+                "reply to a regular state, or add a transition from the reasoning state?"
             )
         if "missing_target" in reasons:
             return (

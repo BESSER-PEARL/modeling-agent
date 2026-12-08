@@ -156,8 +156,6 @@ def _clean_attr_name(raw: str) -> str:
 
 # Edges in a class diagram that are not associations between classes.
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
-
-
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
 _OCL_HEADER_RE = re.compile(
@@ -308,6 +306,13 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
                 label = _REL_LABEL.get(rtype, "association")
+                # The v4 editor sends a directed association as ClassBidirectional with one end
+                # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
+                if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
+                    label = "directed association"
+                    if source.get("navigable") is True:
+                        source, target = target, source
+                        src_name, tgt_name = tgt_name, src_name
                 if whole_part_kind(rtype):
                     # The editor draws the diamond at the TARGET end, which is
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a
@@ -339,17 +344,6 @@ def _summarize_class_diagram(model: dict[str, Any], *, max_classes: int = 20, ma
             lines.append(f"  - {con['label']}: {text}")
         if len(constraints) > 30:
             lines.append(f"  (+{len(constraints) - 30} more)")
-
-    constraints: list[str] = []
-    for el in elements.values():
-        if not isinstance(el, dict) or el.get("type") != "ClassOCLConstraint":
-            continue
-        text = el.get("constraint") or el.get("expression") or el.get("name")
-        if isinstance(text, str) and text.strip():
-            constraints.append(" ".join(text.split()))
-    if constraints:
-        more = f" (+{len(constraints) - 15} more)" if len(constraints) > 15 else ""
-        lines.append(f"OCL constraints ({len(constraints)}): " + "; ".join(constraints[:15]) + more)
 
     return lines
 
@@ -641,6 +635,25 @@ def _join_names(names: list[str], limit: int = 10) -> str:
     return text
 
 
+def _reasoning_note(el: dict[str, Any]) -> str:
+    """One line for a reasoning state: it runs an LLM loop instead of sending replies."""
+    parts = ["reasoning state (LLM loop, no replies)"]
+    llm = el.get("llm_name")
+    parts.append(f"llm: {llm}" if isinstance(llm, str) and llm.strip() else "llm: agent default")
+    if el.get("max_steps") is not None:
+        parts.append(f"max steps: {el['max_steps']}")
+    for key, label in (("enable_task_planning", "task planning"), ("stream_steps", "streams steps")):
+        if isinstance(el.get(key), bool):
+            parts.append(f"{label}: {'on' if el[key] else 'off'}")
+    prompt = el.get("system_prompt")
+    if isinstance(prompt, str) and prompt.strip():
+        parts.append(f"system prompt: {prompt.strip()[:80]}")
+    fallback = el.get("fallback_message")
+    if isinstance(fallback, str) and fallback.strip():
+        parts.append(f"fallback message: {fallback.strip()[:80]}")
+    return ", ".join(parts)
+
+
 def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> list[str]:
     """Summarize an AgentDiagram model: states (with reply bodies), intents
     (with training phrases), the other components (LLMs, RAG DBs, tools,
@@ -667,7 +680,11 @@ def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> l
         if not isinstance(name, str) or not name.strip():
             continue
         if el.get("type") in _AGENT_STATE_TYPES:
-            state_data[eid] = {"name": name.strip(), "replies": []}
+            state_data[eid] = {
+                "name": name.strip(),
+                "replies": [],
+                "reasoning": _reasoning_note(el) if el.get("type") == "AgentReasoningState" else "",
+            }
         elif el.get("type") == "AgentIntent":
             intent_data[eid] = {"name": name.strip(), "phrases": []}
 
@@ -710,7 +727,9 @@ def _summarize_agent_diagram(model: dict[str, Any], *, max_items: int = 20) -> l
         names_preview = _join_names([sd["name"] for sd in state_items], max_items)
         lines.append(f"States ({len(state_items)}): {names_preview}")
         for sd in state_items[:max_items]:
-            if sd["replies"]:
+            if sd["reasoning"]:
+                lines.append(f"  - {sd['name']} | {sd['reasoning']}")
+            elif sd["replies"]:
                 lines.append(f"  - {sd['name']} | replies: {'; '.join(sd['replies'][:5])}")
             else:
                 lines.append(f"  - {sd['name']}")
@@ -1412,6 +1431,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
         for el in elements.values():
             if isinstance(el, dict) and el.get("type") in {
                 "AgentState",
+                "AgentReasoningState",
                 "AgentIntent",
                 "AgentStateBody",
                 "AgentIntentBody",

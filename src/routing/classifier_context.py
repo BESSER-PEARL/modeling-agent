@@ -56,6 +56,18 @@ def _history_lines(history: list | None) -> list:
     return out
 
 
+_CHANGE_TARGET_LINES = {
+    "app": (
+        "CHANGE TARGET: the app. This project has a generated app, and the editor's "
+        "indicator says the user's next change goes to that app (its code)."
+    ),
+    "model": (
+        "CHANGE TARGET: the model. This project has a generated app, and the editor's "
+        "indicator says the user's next change goes to the model (the diagrams)."
+    ),
+}
+
+
 def _build_user_block(
     request: AssistantRequest,
     history: list | None = None,
@@ -115,6 +127,12 @@ def _build_user_block(
             "smart / Spec-Driven generation completed in this conversation within "
             "the last few minutes, or its linked GitHub repo holds the app."
         )
+
+    # See CHANGE TARGET in the system prompt: the editor's indicator, a fact.
+    change_target = getattr(getattr(request, "context", None), "change_target", None)
+    if change_target in _CHANGE_TARGET_LINES:
+        lines.append("")
+        lines.append(_CHANGE_TARGET_LINES[change_target])
 
     # Recent conversation turns so the classifier can resolve referents
     # ("the same", "continue", "do that for all", "it", "that one")
