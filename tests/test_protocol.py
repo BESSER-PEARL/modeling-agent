@@ -251,6 +251,19 @@ class TestGenerationKey:
         assert _with_context(generationKey={"tier": "none", "model": None}).context.generation_key == {
             "tier": "none", "provider": None, "model": None}
 
+    def test_local_tier_carries_the_engine_and_its_label(self):
+        key = _with_context(generationKey={
+            "tier": "local", "provider": "claude-code", "label": " Claude Code (your installed CLI) ",
+        }).context.generation_key
+        assert key == {
+            "tier": "local", "provider": "claude-code", "model": None, "label": "Claude Code (your installed CLI)",
+        }
+
+    def test_local_tier_label_is_optional_and_capped(self):
+        assert _with_context(generationKey={"tier": "local", "label": 7}).context.generation_key["label"] is None
+        assert len(_with_context(generationKey={"tier": "local", "label": "x" * 500}).context.generation_key[
+            "label"]) == 100
+
     @pytest.mark.parametrize("value", [
         None, "own", ["own"], {}, {"tier": "paid"}, {"tier": 1}, {"provider": "openai"},
     ])

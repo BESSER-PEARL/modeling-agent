@@ -34,7 +34,8 @@ class WorkspaceContext:
     # opt-in; an editor that does not send the field records nothing.
     traceability_enabled: bool = False
     # What the editor's next Spec-Driven run would use: ``tier`` ("own" | "free"
-    # | "none"), ``provider`` and ``model`` (None when not given). Never the key.
+    # | "none" | "local"), ``provider`` and ``model`` (None when not given), and
+    # for "local" the engine's ``label``. Never the key.
     # None when the editor does not say (older editors).
     generation_key: dict[str, Any] | None = None
     # The editor's last Spec-Driven run of this project: ``request`` (the text

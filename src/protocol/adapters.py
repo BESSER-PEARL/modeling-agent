@@ -244,7 +244,7 @@ def _parse_trace_digest(context_payload: dict[str, Any]) -> dict[str, Any] | Non
     return digest
 
 
-_GENERATION_KEY_TIERS = ("own", "free", "none")
+_GENERATION_KEY_TIERS = ("own", "free", "none", "local")
 
 
 def _parse_generation_key(context_payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -253,11 +253,15 @@ def _parse_generation_key(context_payload: dict[str, Any]) -> dict[str, Any] | N
     if not isinstance(key, dict) or key.get("tier") not in _GENERATION_KEY_TIERS:
         return None
     provider, model = key.get("provider"), key.get("model")
-    return {
+    parsed = {
         "tier": key["tier"],
         "provider": provider.strip().lower()[:40] or None if isinstance(provider, str) else None,
         "model": model.strip()[:100] or None if isinstance(model, str) else None,
     }
+    if key["tier"] == "local":
+        label = key.get("label")
+        parsed["label"] = label.strip()[:100] or None if isinstance(label, str) else None
+    return parsed
 
 
 def _parse_last_generation(context_payload: dict[str, Any]) -> dict[str, Any] | None:

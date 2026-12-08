@@ -34,7 +34,7 @@ from .actions import Action
 # every turn (``protocolVersion``; see ``conversation.session_helpers``). Major
 # 2 is the double-encoded v2 envelope: inbound payloads still say "2.0", and
 # the agent accepts any 2.x.
-PROTOCOL_VERSION = "2.5"
+PROTOCOL_VERSION = "2.6"
 
 DiagramType = Literal[
     "ClassDiagram",
@@ -78,9 +78,13 @@ class GitHubRepo(_WireModel):
 class GenerationKey(_WireModel):
     """What the next Spec-Driven run would use; never the key itself."""
 
-    tier: Literal["own", "free", "none"]
+    tier: Literal["own", "free", "none", "local"] = Field(
+        description="own: the user's key; free: the keyless tier; none: no key and no free tier; "
+        "local: an engine on the user's computer (the desktop app's installed CLI, 2.6)."
+    )
     provider: str | None = None
     model: str | None = None
+    label: str | None = Field(None, description="The local engine's name, as the server labels it (tier local).")
 
 
 class LastGeneration(_WireModel):

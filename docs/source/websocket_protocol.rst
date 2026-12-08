@@ -32,7 +32,7 @@ declared, and that every handler envelope in
 page describe the same contract in prose; when they disagree, the schema wins.
 
 **Versions.** The contract's version is ``PROTOCOL_VERSION`` in
-``src/protocol/wire.py`` (``"2.5"``), ``MAJOR.MINOR``:
+``src/protocol/wire.py`` (``"2.6"``), ``MAJOR.MINOR``:
 
 * The major is the envelope generation. Inbound v2 payloads say
   ``"protocolVersion": "2.0"``; the agent accepts any ``2.x`` value. A payload
@@ -41,6 +41,9 @@ page describe the same contract in prose; when they disagree, the schema wins.
   ``frontend_event``) is read as ``""``, never as chat text.
 * The minor is bumped with every change to the exported schema the editor can
   see (an additive field, a new action). A breaking change bumps the major.
+* ``2.6`` adds the ``"local"`` tier and its ``label`` to ``context.generationKey``
+  (the desktop app's backend runs the next generation on the user's installed
+  Claude Code CLI).
 * ``2.5`` (9.0.0, React Flow) adds ``context.changeTarget`` (``"app"`` or
   ``"model"``) inbound. Diagram models in ``projectSnapshot`` may be v4 (see
   `Diagram model format (v3 and v4)`_); the agent still sends no v4.
@@ -69,7 +72,7 @@ unstamped frames, exactly as before; older clients ignore the extra key.
 .. code-block:: json
 
    {"action": "progress", "message": "Generating class diagram...", "step": 1,
-    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.5"}
+    "total": 3, "turnId": "t-42", "replySeq": 1, "protocolVersion": "2.6"}
 
 
 Inbound Messages (Frontend → Backend)
@@ -299,10 +302,13 @@ Field Reference
      - No
      - What the next Spec-Driven run would use: ``{tier, provider, model}``
        with ``tier`` ``"own"`` (a stored user key; ``provider`` is set and
-       ``model`` is the chosen model or null), ``"free"`` or ``"none"`` (no key
-       and no free tier). Never contains the key. The run confirmation names
-       the user's key, or the free model, from it; without it the agent reads
-       the key armed on the socket. Malformed values are ignored.
+       ``model`` is the chosen model or null), ``"free"``, ``"none"`` (no key
+       and no free tier) or ``"local"`` (2.6: an engine on the user's computer,
+       e.g. ``provider`` ``"claude-code"``, with its ``label``). Never contains
+       the key. The run confirmation names the user's key, the free model or
+       the local engine from it (an unknown engine's label only as plain text);
+       without it the agent reads the key armed on the socket. Malformed values
+       are ignored.
    * - ``context.lastGeneration``
      - No
      - The editor's last Spec-Driven run of this project:

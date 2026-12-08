@@ -245,5 +245,15 @@ def test_change_target_context_validates():
         wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload)
 
 
-def test_protocol_version_is_2_5():
-    assert wire.PROTOCOL_VERSION == "2.5"
+# --- 2.6: the desktop app's local engine for generation ------------------------
+
+
+def test_generation_key_local_tier_validates():
+    payload = json.loads(make_v2_payload("generate the app")["message"])
+    payload["context"]["generationKey"] = {"tier": "local", "provider": "claude-code", "label": "Claude Code"}
+    key = wire.INBOUND_PAYLOAD_ADAPTER.validate_python(payload).context.generation_key
+    assert (key.tier, key.provider, key.label) == ("local", "claude-code", "Claude Code")
+
+
+def test_protocol_version_is_2_6():
+    assert wire.PROTOCOL_VERSION == "2.6"
