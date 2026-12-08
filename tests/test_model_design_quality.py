@@ -445,4 +445,3 @@ class TestGuiPromptRules:
         assert ("never two buttons, or a button and a link, that open the same dialog"
                 in block)
         assert "A menu you author lists the pages in the same order on every page." in block
-
