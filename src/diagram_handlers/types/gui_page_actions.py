@@ -12,7 +12,6 @@ from .gui_forms_charts import _all_attributes, _is_required, _make_enum_select, 
 from .gui_html_converter import lift_actions_from_text, lift_controls_from_labels, splice_widget
 from .gui_sections import _node_text
 from .gui_widgets_base import (
-    _classes_of,
     _clean_text,
     _ensure_page_wrapper,
     _human_label,
@@ -834,35 +833,6 @@ def _reid(node: dict[str, Any], new_id) -> list[tuple[str, str]]:
             if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] in renamed:
                 holder[key] = renamed[holder[key]]
     return pairs
-
-
-# Elements that hold other parts; anything else (a line, a heading, a button) is one element.
-_CONTAINER_TAGS = {"section", "div", "header", "footer", "nav", "main", "article", "aside", "form", "ul", "ol", "table"}
-
-
-def _keep_element(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """An edit of one element (a line, a heading) returns that element: a lone
-    bare section or div the model put around it is dropped, and it keeps its
-    id, which its ``#id`` style rule selects. A styled box or a link around it
-    is the user's and stays."""
-    tag = old.get("tagName")
-    if not tag or tag in _CONTAINER_TAGS:
-        return new
-    kids = [c for c in new.get("components") or [] if isinstance(c, dict)]
-    bare = (
-        new.get("tagName") in ("section", "div")
-        and set(_classes_of(new)) <= {"ds-section"}
-        and not new.get("style")
-        and set(new.get("attributes") or {}) <= {"class"}
-    )
-    if bare and len(kids) == 1 and kids[0].get("tagName") == tag:
-        new = kids[0]
-    old_id = (old.get("attributes") or {}).get("id")
-    if old_id and new.get("tagName") == tag:
-        attrs = new.get("attributes") if isinstance(new.get("attributes"), dict) else {}
-        attrs.setdefault("id", old_id)
-        new["attributes"] = attrs
-    return new
 
 
 def _id_of_rule(rule: Any) -> str | None:
