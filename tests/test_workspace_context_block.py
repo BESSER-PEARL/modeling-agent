@@ -102,3 +102,14 @@ def test_a_listed_diagram_names_its_type_once():
     listed = _other_diagrams(block)
     assert "- StateMachineDiagram: " in listed
     assert "StateMachineDiagram: StateMachineDiagram:" not in listed
+
+
+def test_without_model_summaries_the_block_keeps_only_the_target_and_the_diagram_list():
+    """For the GUI reasoning pass, which reads the class model from its own section."""
+    request, _ = _class_tab_request(3)
+
+    block = build_workspace_context_block(request, "GUINoCodeDiagram", include_model_summaries=False)
+
+    assert "Target diagram type: GUINoCodeDiagram" in block
+    assert "Current class diagram:" not in block and "Reference ClassDiagram" not in block
+    assert "Other diagrams in project:" in block

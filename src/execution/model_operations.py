@@ -7,7 +7,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 import logging
 import threading
 import uuid
-from typing import Any, Dict, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
 from baf.core.session import Session
 
@@ -30,7 +30,7 @@ from utilities.model_resolution import (
     resolve_class_diagram,
 )
 from utilities.workspace_context import build_workspace_context_block
-from utilities.class_metadata import extract_class_metadata
+from utilities.class_metadata import added_class_metadata, extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
@@ -39,6 +39,7 @@ from conversation.reply_copy import (
     AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
 )
 from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
+from common.session_keys import UNIFIED_CLASSIFICATION
 from common import pending_dialogs
 from common.pending_dialogs import (
     AI_DESIGN_FAILED,
@@ -265,7 +266,7 @@ def _elements_from_result(
                             "id": attr_id, "type": "ClassAttribute", "owner": class_id,
                             "name": str(attr["name"]), "attributeType": str(attr.get("type") or ""),
                         }
-                        for flag in ("isOptional", "isDerived", "isExternalId"):
+                        for flag in ("isOptional", "isDerived", "isExternalId", "isId"):
                             if attr.get(flag):
                                 element[flag] = True
                         if attr.get("defaultValue") is not None:
@@ -427,6 +428,37 @@ def _record_created_model_in_snapshot(
     return True
 
 
+# Classes a class-diagram edit of this turn added, kept in the request's
+# snapshot: the snapshot's class diagram is the one the turn began with.
+_ADDED_CLASSES_KEY = "addedClassesThisTurn"
+
+
+def _record_added_classes_in_snapshot(context: Any, result_payload: Dict[str, Any]) -> None:
+    """Make the classes a class-diagram edit adds visible to a later screen
+    step of the same plan ("add a class Supplier ... and a Suppliers screen")."""
+    mods = result_payload.get("modifications") or [result_payload.get("modification")]
+    added = added_class_metadata(mods)
+    snapshot = getattr(context, "project_snapshot", None)
+    if not added or context is None:
+        return
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+        context.project_snapshot = snapshot
+    snapshot.setdefault(_ADDED_CLASSES_KEY, []).extend(added)
+
+
+def _with_added_classes(
+    class_metadata: Optional[List[Dict[str, Any]]], request: AssistantRequest,
+) -> Optional[List[Dict[str, Any]]]:
+    """*class_metadata* plus the classes this turn added that it lacks."""
+    snapshot = getattr(request.context, "project_snapshot", None)
+    added = snapshot.get(_ADDED_CLASSES_KEY) if isinstance(snapshot, dict) else None
+    if not added:
+        return class_metadata
+    known = {c["name"] for c in class_metadata or []}
+    return list(class_metadata or []) + [c for c in added if c["name"] not in known]
+
+
 # ------------------------------------------------------------------
 # Shared confirmation flow for existing-model guard
 # ------------------------------------------------------------------
@@ -438,6 +470,19 @@ def _matches_regen_prompt(session: Session, request: AssistantRequest) -> bool:
         return False
     msg = " ".join((getattr(request, "message", "") or "").strip().lower().split())
     return msg == " ".join(_regen_prompt.strip().lower().split())
+
+
+def _classifier_asked_for_new_tab(
+    session: Session, request: AssistantRequest, target_diagram_type: str,
+) -> bool:
+    """True when this turn's verdict is disposition new_tab for this type and a tab is free."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    if getattr(verdict, "model_disposition", None) != "new_tab":
+        return False
+    if getattr(verdict, "target_diagram_type", None) not in (None, target_diagram_type):
+        return False
+    tabs = request.context.get_all_diagrams_of_type(target_diagram_type)
+    return (len(tabs) if tabs else 1) < MAX_TABS
 
 
 def existing_model_actions(can_add_tab: bool) -> list:
@@ -521,6 +566,8 @@ _CHILD_SCOPE_TARGET_KEYS = (
     "relationshipName", "relationshipId",
     "sourceClass", "targetClass",
     "sourceStateName", "targetStateName",
+    "sourceState", "targetState",
+    "sourceObject", "targetObject",
     "transitionName", "transitionId",
 )
 
@@ -817,7 +864,18 @@ def execute_model_operation(
             )
         else:
             existing_model = resolve_target_model(request, target_diagram_type)
-            if model_has_elements(existing_model):
+            if model_has_elements(existing_model) and _classifier_asked_for_new_tab(
+                session, request, target_diagram_type,
+            ):
+                # "In a new diagram tab, create ..." already answers the
+                # replace/keep/new-tab question.
+                logger.info(
+                    f"[ModelOp] Classifier disposition new_tab — creating the "
+                    f"{target_diagram_type} in a new tab without asking"
+                )
+                _create_new_tab = True
+                _replace_existing = True
+            elif model_has_elements(existing_model):
                 from utilities.model_context import compact_model_summary
 
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
@@ -994,10 +1052,11 @@ def execute_model_operation(
         class_diagram_model = _resolved_class_diagram or resolve_class_diagram(request)
         if isinstance(class_diagram_model, dict):
             gui_class_metadata = extract_class_metadata(class_diagram_model)
-            if gui_class_metadata:
-                logger.info(
-                    f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding"
-                )
+        gui_class_metadata = _with_added_classes(gui_class_metadata, request)
+        if gui_class_metadata:
+            logger.info(
+                f"[ModelOp] Resolved {len(gui_class_metadata)} class(es) for GUI chart binding"
+            )
 
     logger.debug(f"[ModelOp] Modeling prompt ({len(modeling_prompt)} chars): {modeling_prompt[:300]!r}")
     logger.debug(f"[ModelOp] Target model present: {target_model is not None}, type: {type(target_model).__name__}")
@@ -1030,6 +1089,15 @@ def execute_model_operation(
         if target_diagram_type == "BPMN" else {}
     )
     # Screenshots / mockups the GUI reproduces (see ingestion/file_handling.py).
+    # The GUI reasoning pass gets the class model in its own section; the
+    # workspace block's model summaries would repeat it (~1k tokens per call).
+    gui_kwargs: Dict[str, Any] = (
+        {"reasoning_request": (
+            f"{conversation_context}{spec_block}{operation_request}\n\n"
+            f"{build_workspace_context_block(request, target_diagram_type, include_model_summaries=False)}"
+        )}
+        if target_diagram_type == "GUINoCodeDiagram" and gui_class_metadata else {}
+    )
     mockup_kwargs: Dict[str, Any] = (
         {"images": operation["images"]}
         if target_diagram_type == "GUINoCodeDiagram" and operation.get("images") else {}
@@ -1124,6 +1192,7 @@ def execute_model_operation(
                     **bpmn_kwargs,
                     **mockup_kwargs,
                     **class_kwargs,
+                    **gui_kwargs,
                 )
     except Exception as exc:
         logger.error(f"❌ [ModelOp] Handler exception: {exc}", exc_info=True)
@@ -1350,6 +1419,8 @@ def execute_model_operation(
         _record_created_model_in_snapshot(
             getattr(request, "context", None), target_diagram_type, result,
         )
+    elif result.get("action") == Action.MODIFY_MODEL and target_diagram_type == "ClassDiagram":
+        _record_added_classes_in_snapshot(getattr(request, "context", None), result)
 
     # ── Mismatch "Update model + generate" resume ────────────────────────
     # When this build is the model-rebuild half of the domain-mismatch

@@ -27,7 +27,8 @@ from typing import Dict, Optional
 from common.settings import AgentSettings
 from llm.byok_config import get_current
 from llm.model_catalog import load_model_catalog
-from llm.tracking.turn_usage import record_call
+from llm.tracking import usage_caps
+from llm.tracking.turn_usage import SERVER_PROVIDER, record_call
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +257,10 @@ class TokenTracker:
                         cached_tokens=cached_prompt_tokens, cost_usd=cost if priced else None)
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Turn usage tracking failed (best-effort): %s", exc)
+
+        # The chat caps count server-key calls only.
+        if usage_caps.on_server_key(provider):
+            usage_caps.charge(cost)
 
         with self._lock:
             # Global bucket

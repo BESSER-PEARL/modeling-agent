@@ -171,6 +171,7 @@ class ErrorCode(str, Enum):
     MODEL_REFUSAL = "model_refusal"
     OUTPUT_TRUNCATED = "output_truncated"
     INPUT_TOO_LONG = "input_too_long"
+    USAGE_CAP = "usage_cap"
     UNKNOWN = "unknown"
 
 
@@ -263,6 +264,11 @@ _RECOVERY_HINTS: Dict[str, Dict[str, Any]] = {
         "message": "The request was too long for the AI model.",
         "recovery": "try a shorter request, or split a large model into smaller parts",
         "retryable": False,
+    },
+    "usage_cap": {
+        "message": "This chat has reached its usage limit on the shared AI service for now.",
+        "recovery": "wait and try again later",
+        "retryable": True,
     },
     "unknown": {
         "message": "Something went wrong.",

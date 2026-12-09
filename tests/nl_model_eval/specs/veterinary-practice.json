@@ -1,0 +1,154 @@
+{
+ "id": "veterinary-practice",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A veterinary practice keeps records of pets. An owner has a name, a phone number and an address. A pet has a name, a species (dog, cat, bird or rabbit), a birth date and a weight in kilograms; every pet has exactly one owner, and an owner may have several pets. Vets have a name and a licence number. A visit has a date, a reason and a cost; it is for one pet and is handled by one vet.",
+ "reference": {
+  "systemName": "VeterinaryPractice",
+  "classes": [
+   {
+    "className": "Owner",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Pet",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "species",
+      "type": "Species"
+     },
+     {
+      "name": "birthDate",
+      "type": "Date"
+     },
+     {
+      "name": "weight",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Species",
+    "attributes": [
+     {
+      "name": "DOG",
+      "type": null
+     },
+     {
+      "name": "CAT",
+      "type": null
+     },
+     {
+      "name": "BIRD",
+      "type": null
+     },
+     {
+      "name": "RABBIT",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Vet",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "licenceNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Visit",
+    "attributes": [
+     {
+      "name": "date",
+      "type": "Date"
+     },
+     {
+      "name": "reason",
+      "type": "String"
+     },
+     {
+      "name": "cost",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Pet",
+    "target": "Owner",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "owner",
+    "sourceRole": "pets"
+   },
+   {
+    "type": "Association",
+    "source": "Visit",
+    "target": "Pet",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "pet",
+    "sourceRole": "visits"
+   },
+   {
+    "type": "Association",
+    "source": "Visit",
+    "target": "Vet",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "vet",
+    "sourceRole": "visits"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Vet": [
+   "Veterinarian"
+  ],
+  "Vet.licenceNumber": [
+   "licenseNumber"
+  ]
+ }
+}
