@@ -396,6 +396,25 @@ def execute_planned_operations(
             logger.info("⏸️ [PlannedOps] Web-app GUI built — asking the user to generate")
             emit_webapp_generate_prompt(session)
 
+    # "Make X required, then update the generated app": once the edit is
+    # applied, offer the Spec-Driven run the same message asked for.
+    if getattr(_uc, "then_generate", None) == "smart" and not failed_types:
+        _offer_app_update(session, request, _uc)
+
+
+def _offer_app_update(session: Session, request: AssistantRequest, verdict) -> None:
+    """Ask to run the Spec-Driven Agent on the edited model, as a generation
+    request for the app does (the run spends a key, so it is never started here)."""
+    from codegen.generation_handler import _build_smart_gen_confirmation
+
+    logger.info("⏸️ [PlannedOps] Model edited — offering the app update the message asked for")
+    reply_payload(session, _build_smart_gen_confirmation(
+        session,
+        verdict.refined_instructions or "",
+        getattr(verdict, "provider", None) or "anthropic",
+        user_message=request.message,
+    ))
+
 
 def _store_remaining_ops(
     session: Session, remaining: List[dict], request: AssistantRequest,

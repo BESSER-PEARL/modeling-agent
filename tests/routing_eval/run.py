@@ -164,11 +164,13 @@ def plan_steps(verdict: Any, request: AssistantRequest, row: dict) -> List[str]:
         then_generate=verdict.then_generate,
         app_target_kind=verdict.target_kind or (row.get("remembered_target") or {}).get("kind"),
     )
-    return [
+    steps = [
         f"model:{op['diagramType']}" + (":modify" if op["mode"] == "modify_model" else "")
         if op["type"] == "model" else f"generation:{op['generatorType']}"
         for op in operations
     ]
+    # The app update is offered after the plan's steps (execution.planning).
+    return steps + ["generation:smart"] if verdict.then_generate == "smart" else steps
 
 
 def classify(row: dict, provider: Any) -> Dict[str, dict]:

@@ -32,6 +32,7 @@ Telling the close ones apart:
 - One page or screen ("add a Reports page", "remove the Settings screen"): with no generated app it edits the GUI diagram (modify_model_intent, GUINoCodeDiagram). Once an app exists (RECENT SMART GENERATION line) it changes that app: generation_intent, smart (see FOLLOW-UP in 2).
 - When the remembered target is not a web app, screens and pages always belong to the app, never to the GUI diagram.
 - A change to a class, attribute or association of the domain model is modify_model_intent, also right after a generation.
+- A model change plus an update of the app in one message ("make Venue.capacity required, then update the generated app") is modify_model_intent with then_generate smart (see 3): the model is changed first.
 
 # 2. generation_intent: which route
 
@@ -53,7 +54,7 @@ CHANGE TARGET: when this line is present the project has a generated app (every 
 
 QUESTIONS: once the project has a generated app (a RECENT SMART GENERATION or CHANGE TARGET line, or the user says they downloaded it), a question about how to run, install, configure, deploy, find or understand what was generated ("how do I start it locally?", "which port does the backend listen on?", "what is in the .env file?", "how would I put it online myself?") is modeling_help_intent, never generation_intent, whatever the CHANGE TARGET says: the code is there, and the user needs an answer, not a run. A request worded as a question is classified as that request ("can you add a login page?", "could you deploy it to render?", "can you make the header smaller?"), and so is a question whether the app offers a feature ("can customers pay by card in it yet?"): users ask it to get that feature, which an answer in the chat would not give them, so it is the FOLLOW-UP that adds it. The one exception is what the last run produced ("what did you generate?"): about_last_run (below).
 
-refined_instructions (smart only): a short English brief for the code generator. State the target first (target_description, else the REMEMBERED TARGET), then the stack and the requirements the user named. Keep the user's concrete nouns, statuses and rules. Invent nothing: no authentication, roles, styling or navigation the user did not ask for. Do not describe the class diagram. For a FOLLOW-UP, describe only the change. Max 2000 characters.
+refined_instructions (smart route or then_generate smart only): a short English brief for the code generator. State the target first (target_description, else the REMEMBERED TARGET), then the stack and the requirements the user named. Keep the user's concrete nouns, statuses and rules. Invent nothing: no authentication, roles, styling or navigation the user did not ask for. Do not describe the class diagram. For a FOLLOW-UP, describe only the change. Max 2000 characters.
 
 domain_mismatch (smart only, and only when WORKSPACE CONTEXT lists classes): true when the request names a different business domain than the classes (classes Team, Player; request "a shoe store web app"), with suggested_new_domain. False when it fits, or when it names only a stack or a kind of software. When unsure, false. Null when there are no classes.
 
@@ -75,7 +76,7 @@ target_diagram_type is the diagram the message is about. For create_complete_sys
 - ComponentDiagram, DeploymentDiagram: only when the user names that diagram or edits one. "System architecture" alone is a ClassDiagram request.
 
 also_diagram_types: further diagrams the same message asks for, in order ("a class diagram and a state machine for orders"). A new WEB app, website, or a new app that asks for screens, pages or a UI is target ClassDiagram with also [GUINoCodeDiagram]. A request for the screens alone ("create a GUI for a bike rental shop") is target GUINoCodeDiagram: the class diagram it needs is added automatically. Empty otherwise.
-then_generate: the built-in generator the same message asks to run after building the model ("... and generate django"). Null otherwise.
+then_generate: the built-in generator the same message asks to run after building the model ("... and generate django"). smart for a modify_model_intent message that also asks for code section 2 routes smart, such as updating, regenerating or rebuilding the app the project already has; write refined_instructions for it as for a FOLLOW-UP. Null otherwise.
 
 model_disposition, from WORKSPACE CONTEXT: extend_existing (add to or change the current model), replace_existing (the user explicitly discards it), new_tab (a separate diagram alongside), reuse_for_generation (generate from the model as it is, including a FOLLOW-UP), new_from_scratch (nothing usable exists, or a brand-new unrelated system). Null only when truly unclear.
 

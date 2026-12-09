@@ -128,6 +128,9 @@ _PLAN_GENERATOR_TYPES = Literal[
     "django", "backend", "web_app", "sql", "sqlalchemy", "python", "java",
     "pydantic", "jsonschema", "smartdata", "agent", "qiskit", "rest_api", "rdf",
 ]
+# then_generate: a plan generator, or "smart" for a model edit that also asks
+# to update the app; the Spec-Driven run is offered once the edit is applied.
+_THEN_GENERATE_TYPES = Literal[_PLAN_GENERATOR_TYPES, "smart"]
 
 
 # Which diagram the user is talking about, for create_complete_system /
@@ -165,7 +168,7 @@ class UnifiedClassification(BaseModel):
         description="The built-in generator or action of a deterministic route; null when none is named.",
     )
     refined_instructions: Optional[str] = Field(
-        default=None, description="smart route only: the brief for the code generator (section 2).",
+        default=None, description="smart route or then_generate smart only: the brief for the code generator (section 2).",
     )
     provider: Literal["anthropic", "openai"] = Field(
         default="anthropic", description="Leave at the default.",
@@ -202,9 +205,12 @@ class UnifiedClassification(BaseModel):
         default_factory=list,
         description="Further diagrams the same message asks to build or edit, in order.",
     )
-    then_generate: Optional[_PLAN_GENERATOR_TYPES] = Field(
+    then_generate: Optional[_THEN_GENERATE_TYPES] = Field(
         default=None,
-        description="create / modify only: the built-in generator the same message asks to run afterwards.",
+        description=(
+            "create / modify only: the built-in generator the same message asks to run afterwards; "
+            "smart (modify only) when it also asks to update the app (section 3)."
+        ),
     )
     model_disposition: Optional[Literal[
         "extend_existing",
@@ -939,6 +945,11 @@ def _post_validate(result: UnifiedClassification, message: str = "") -> UnifiedC
     somewhere else. The verdict is final.
     """
     result = _normalize_target_fields(result)
+    if result.then_generate == "smart":
+        if result.intent != "modify_model_intent":
+            result.then_generate = None
+        elif not (result.refined_instructions or "").strip():
+            result.refined_instructions = (message or "").strip()
     if result.intent != "generation_intent":
         return result
     if result.generation_route is None:
