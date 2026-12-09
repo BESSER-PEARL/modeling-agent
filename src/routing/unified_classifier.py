@@ -43,7 +43,12 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from llm.byok_config import get_current
 from prompts.classifier import SYSTEM_PROMPT
 from protocol.types import AssistantRequest
-from routing.guards import auto_fix_verdict, frontend_event_verdict
+from routing.guards import (
+    auto_fix_verdict,
+    frontend_event_verdict,
+    generate_button_click_verdict,
+    is_generate_button_prompt,
+)
 from routing.generation_signals import (
     recent_smart_gen_for_project,
     repo_holds_app,
@@ -500,25 +505,34 @@ def get_or_classify(
         result = UnifiedClassification(**answer_verdict)
     else:
         _pending_flow = _pending_flow_context(session)
-        # Project-scoped: the SMART-GEN FOLLOW-UP rule is about the app in the
-        # project the user is looking at. LAST_SMART_GEN_AT alone survives a
-        # project switch (the BAF session is keyed on the per-browser user_id),
-        # so using it raw would tell the classifier "you just generated an app" in
-        # a brand-new project.
-        # A linked repo holding the app counts too: "add auth to it" days later is the same follow-up.
-        _recent_smart = recent_smart_gen_for_project(session, 15 * 60) or repo_holds_app(session)
         _project_id = request_project_id(request)
-        result = classify_message(
-            request, llm_provider, _recent_history(session, request),
-            recent_smart_gen=_recent_smart,
-            pending_flow=_pending_flow,
-            remembered_target=target_for_project(session, _project_id),
-            conversation_language=session.get(REPLY_LANGUAGE),
-            built_from_request=original_request_for_project(session, _project_id),
+        _built_from = original_request_for_project(session, _project_id)
+        button_click = generate_button_click_verdict(
+            request.message, session.get(LAST_SUGGESTED_PROMPTS),
+            built_from_request=bool(_built_from), question_open=_pending_flow is not None,
         )
-        result = _generate_button_guard(result, request, session)
-        _log_classification(request, result)
-        _remember_stated_target_and_language(session, request, result, _project_id)
+        if button_click is not None:
+            result = UnifiedClassification(**button_click)
+            logger.info("[classify] %s", result.reason)
+        else:
+            # Project-scoped: the SMART-GEN FOLLOW-UP rule is about the app in the
+            # project the user is looking at. LAST_SMART_GEN_AT alone survives a
+            # project switch (the BAF session is keyed on the per-browser user_id),
+            # so using it raw would tell the classifier "you just generated an app" in
+            # a brand-new project.
+            # A linked repo holding the app counts too: "add auth to it" days later is the same follow-up.
+            _recent_smart = recent_smart_gen_for_project(session, 15 * 60) or repo_holds_app(session)
+            result = classify_message(
+                request, llm_provider, _recent_history(session, request),
+                recent_smart_gen=_recent_smart,
+                pending_flow=_pending_flow,
+                remembered_target=target_for_project(session, _project_id),
+                conversation_language=session.get(REPLY_LANGUAGE),
+                built_from_request=_built_from,
+            )
+            result = _generate_button_guard(result, request, session)
+            _log_classification(request, result)
+            _remember_stated_target_and_language(session, request, result, _project_id)
     if event_id is not None:
         session.set(UNIFIED_CLASSIFICATION, result)
         session.set(UNIFIED_CLASSIFICATION_EVENT_ID, event_id)
@@ -585,18 +599,14 @@ def _log_classification(
 # (deterministic, generator_type=None) in 4 of 12 live runs; a rulebook rule
 # scoped to "right after a build" also moved the hand-drawn and no-model
 # readings of the same words, so the scope is checked here instead.
-_GENERATE_BUTTON_PROMPT = "generate the application"
-
-
 def _generate_button_guard(
     result: UnifiedClassification, request: AssistantRequest, session: Any
 ) -> UnifiedClassification:
     """Route the post-build button prompt to the Spec-Driven confirmation when
     the agent built this project's class diagram from the user's own request.
     Any other context keeps the classifier's verdict."""
-    message = re.sub(r"[\s.!]+$", "", (request.message or "").strip().lower())
     if (
-        message != _GENERATE_BUTTON_PROMPT
+        not is_generate_button_prompt(request.message)
         or result.intent != "generation_intent"
         or result.generation_route == "smart"
     ):

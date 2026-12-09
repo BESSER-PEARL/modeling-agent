@@ -107,10 +107,12 @@ WebSocket message
   `_post_validate()` is shape-only: it fills a missing `generation_route` or `refined_instructions` and drops
   malformed target and language values. The one rule after the call is `_generate_button_guard()`: the exact
   prompt of the post-build "Generate application" button goes to the smart route when this project's class
-  diagram was built by the agent from the user's request.
+  diagram was built by the agent from the user's request. A click on that button (the prompt is one of the
+  session's `LAST_SUGGESTED_PROMPTS`) with no question open gets the same verdict with no classifier call
+  (`guards.generate_button_click_verdict`); the same words typed still go to the classifier.
 - **Every deterministic routing rule outside the classifier lives in `routing/guards.py`**, as a pure function
   over the request or message (and the verdict where it depends on it): before the classifier,
-  `skips_classification`, `frontend_event_verdict` and `auto_fix_verdict`; after routing, in the receiving state,
+  `skips_classification`, `frontend_event_verdict`, `auto_fix_verdict` and `generate_button_click_verdict`; after routing, in the receiving state,
   `reconcile_intent`, `modeling_guard(message, intent_name)` (injection input, then a bare undo; first match
   wins), `quick_response_key` (a message with no verdict only), `trace_question_guard` and `generation_route`.
   Empty and contentless creates are the classifier's `needs_clarification`. They choose how the receiving state answers (a canned

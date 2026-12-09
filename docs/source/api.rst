@@ -226,8 +226,8 @@ Routing (``src/routing/``)
   The deterministic routing rules, pure functions over the request or message
   (see :doc:`intent_recognition`):
 
-  - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``
-    — before the classifier
+  - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``,
+    ``generate_button_click_verdict`` — before the classifier
   - ``reconcile_intent``, ``modeling_guard(message, intent_name)``,
     ``quick_response_key``, ``trace_question_guard``, ``generation_route`` — in the state that
     received the message; they choose its reply and never move the message

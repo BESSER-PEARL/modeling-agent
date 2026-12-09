@@ -10,6 +10,7 @@ Before the classifier (``unified_classifier``):
   skips_classification   reconnect replays and blank text are never classified
   frontend_event_verdict generator callbacks, routed by their ``action``
   auto_fix_verdict       the editor's ``[auto-fix]`` repair requests
+  generate_button_click_verdict  a click on the post-build "Generate application" button
 
 After routing, in the state that received the message:
   reconcile_intent       create vs modify: the verdict over the state default
@@ -67,6 +68,41 @@ def auto_fix_verdict(message: str) -> Optional[Dict[str, Any]]:
         "model_disposition": "extend_existing",
         "pending_flow_action": "new_request",
         "reason": "Editor validation repair ([auto-fix] marker) — deterministic modify route",
+    }
+
+
+# The prompt of the post-build "Generate application" button
+# (conversation.suggestions). The click verdict below and the classifier's
+# post-call guard (unified_classifier._generate_button_guard) read it.
+GENERATE_BUTTON_PROMPT = "generate the application"
+
+
+def is_generate_button_prompt(message: str) -> bool:
+    """Whether *message* is the button's prompt, give or take case and a final stop."""
+    return re.sub(r"[\s.!]+$", "", (message or "").strip().lower()) == GENERATE_BUTTON_PROMPT
+
+
+def generate_button_click_verdict(
+    message: str, suggested_prompts: Any, *, built_from_request: bool, question_open: bool,
+) -> Optional[Dict[str, Any]]:
+    """Verdict fields for a click on the post-build "Generate application"
+    button: the Spec-Driven route, with no classifier call. A click sends the
+    button's prompt, which the session remembers (``suggested_prompts``). Only
+    when the agent built this project's model from the user's request and no
+    question is open; the same words typed, or any other context, go to the
+    classifier."""
+    if question_open or not built_from_request:
+        return None
+    if (message or "").strip() not in (suggested_prompts or ()) or not is_generate_button_prompt(message):
+        return None
+    return {
+        "intent": "generation_intent",
+        "generation_route": "smart",
+        "model_disposition": "reuse_for_generation",
+        # The user's original request rides along separately
+        # (generation_handler._original_for_smart_generation).
+        "refined_instructions": "Build the application from the current class diagram.",
+        "reason": "Generate-button click: post-build 'generate the application' -> smart, no LLM call",
     }
 
 
