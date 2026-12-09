@@ -652,6 +652,21 @@ one INFO line, for example::
 
    [TokenTracker] totals since start: calls=412 prompt=1893120 (cached=1204480) completion=96210 est_cost=$0.8123
 
+Each call also logs one INFO line when its usage is recorded, with no prompt
+or reply text::
+
+   [LLM call] site=ClassDiagram.reasoning model=gpt-5-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+
+``site`` names the code that made the call (``llm.tracking.call_site``):
+``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),
+``<diagram>.structured``, ``<diagram>.text``, ``memory.summary``,
+``translation``, ``uml_rag``, else the provider operation (``complete``,
+``parse``, ``stream``, ``vision``). ``key`` is ``server`` or
+``user:<provider>``; ``in`` counts every input token and ``cached`` the part
+read from a prompt cache; ``seconds`` is the call's wall time (a stream's runs
+until its last chunk); an estimated call ends with ``estimated=1``. A call
+that fails returns no usage and logs no line.
+
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only
 the UML-spec answer of BAF's RAG engine, which returns no usage, is estimated

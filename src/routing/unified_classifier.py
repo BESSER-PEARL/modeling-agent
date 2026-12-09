@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Literal, Optional, get_args
 from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
 from llm.byok_config import get_current
+from llm.tracking import call_site
 from prompts.classifier import SYSTEM_PROMPT
 from protocol.types import AssistantRequest
 from routing.guards import (
@@ -360,12 +361,13 @@ def classify_message(
             # A user key sends this call to the user's model; size for that one.
             classifier_model = byok.resolve_model(cfg.provider, classifier_model, cfg.model)
         max_tokens = 800 if supports_custom_temperature(classifier_model) else 4000
-        result: UnifiedClassification = llm_provider.parse(
-            messages=messages,
-            schema=UnifiedClassification,
-            temperature=0.0,
-            max_tokens=max_tokens,
-        )
+        with call_site("classifier"):
+            result: UnifiedClassification = llm_provider.parse(
+                messages=messages,
+                schema=UnifiedClassification,
+                temperature=0.0,
+                max_tokens=max_tokens,
+            )
         if result is None:
             return _safe_fallback("LLM returned no result")
         return _post_validate(result, message)
