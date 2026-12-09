@@ -278,9 +278,6 @@ LLM call:
    * - ``refined_instructions``
      - The polished prompt handed to the Spec-Driven Agent when
        ``generation_route="smart"``
-   * - ``provider``
-     - Suggested LLM provider for a smart run (``anthropic`` / ``openai``);
-       the frontend's BYOK selection can override it
    * - ``domain_mismatch`` / ``suggested_new_domain``
      - Guards a smart run whose request describes a different domain than the
        existing class diagram

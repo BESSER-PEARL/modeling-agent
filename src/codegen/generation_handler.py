@@ -68,14 +68,13 @@ def _classification_to_legacy(cls_obj: UnifiedClassification):
     """Adapt a :class:`UnifiedClassification` to the
     :class:`GenerationClassification` shape the dispatch code below
     expects (attributes ``route / generator_type / refined_instructions /
-    provider / reason``). The route is :func:`routing.guards.generation_route`.
+    reason``). The route is :func:`routing.guards.generation_route`.
     """
     from codegen.smart_generation_handler import GenerationClassification
     return GenerationClassification(
         route=generation_route(cls_obj),
         generator_type=cls_obj.generator_type,
         refined_instructions=cls_obj.refined_instructions,
-        provider=cls_obj.provider,
         reason=cls_obj.reason,
     )
 
@@ -689,6 +688,19 @@ def _generation_key(session: Session) -> Dict[str, Any]:
     return {"tier": "own", "provider": None if cfg.base_url else cfg.provider, "model": cfg.model}
 
 
+# The providers a run's trigger may suggest; the editor's stored key wins over it.
+_SUGGESTED_PROVIDERS = ("anthropic", "openai")
+
+
+def _suggested_provider(session: Session) -> str:
+    """The provider the run's trigger suggests: the user's own key's when the
+    run takes it, else anthropic. Read from the session, never from the
+    classifier's verdict."""
+    key = _generation_key(session)
+    provider = key.get("provider") if key.get("tier") == "own" else None
+    return provider if provider in _SUGGESTED_PROVIDERS else "anthropic"
+
+
 def _key_note(session: Session, *, short: bool) -> str:
     """The confirmation's sentence about the key the run will use."""
     key = _generation_key(session)
@@ -741,7 +753,7 @@ def _build_mismatch_confirmation(
     * "Cancel"                  → clears all stashed state and stops.
     """
     refined = (classification.refined_instructions or "").strip()
-    provider = classification.provider or "anthropic"
+    provider = _suggested_provider(session)
     rebuild_prompt = f"create a class diagram for {suggested}"
     original = _original_for_smart_generation(session, user_message, replace=True)
     if original is None:
@@ -1870,7 +1882,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             return _build_smart_gen_confirmation(
                 session,
                 classification.refined_instructions or "",
-                classification.provider or "anthropic",
+                _suggested_provider(session),
                 user_message=getattr(request, "message", None),
             )
 

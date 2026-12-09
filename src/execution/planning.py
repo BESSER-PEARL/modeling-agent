@@ -405,13 +405,13 @@ def execute_planned_operations(
 def _offer_app_update(session: Session, request: AssistantRequest, verdict) -> None:
     """Ask to run the Spec-Driven Agent on the edited model, as a generation
     request for the app does (the run spends a key, so it is never started here)."""
-    from codegen.generation_handler import _build_smart_gen_confirmation
+    from codegen.generation_handler import _build_smart_gen_confirmation, _suggested_provider
 
     logger.info("⏸️ [PlannedOps] Model edited — offering the app update the message asked for")
     reply_payload(session, _build_smart_gen_confirmation(
         session,
         verdict.refined_instructions or "",
-        getattr(verdict, "provider", None) or "anthropic",
+        _suggested_provider(session),
         user_message=request.message,
     ))
 

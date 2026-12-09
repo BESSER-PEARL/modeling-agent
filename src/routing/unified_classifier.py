@@ -170,9 +170,6 @@ class UnifiedClassification(BaseModel):
     refined_instructions: Optional[str] = Field(
         default=None, description="smart route or then_generate smart only: the brief for the code generator (section 2).",
     )
-    provider: Literal["anthropic", "openai"] = Field(
-        default="anthropic", description="Leave at the default.",
-    )
     domain_mismatch: Optional[bool] = Field(
         default=None, description="smart route with classes in the workspace only (section 2).",
     )
@@ -281,7 +278,7 @@ class UnifiedClassification(BaseModel):
             return None
 
     @field_validator(
-        "start_over", "states_requirements", "needs_clarification", "provider", "also_diagram_types",
+        "start_over", "states_requirements", "needs_clarification", "also_diagram_types",
         "about_last_run",
         mode="before",
     )
