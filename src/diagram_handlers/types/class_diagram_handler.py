@@ -3883,10 +3883,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
 
-        # The workspace block already carries the open class diagram's summary.
+        # The workspace block leaves out the diagram being edited, so this is
+        # normally its only summary; it lists every class and member.
         context_block = ''
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'ClassDiagram')
+            summary = detailed_model_summary(current_model, 'ClassDiagram', every_class=True)
             if summary and summary not in user_request:
                 context_block = f"\n\n{summary}"
 

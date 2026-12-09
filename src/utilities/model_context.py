@@ -8,7 +8,7 @@ share the same logic.
 """
 
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .whole_part import whole_part_kind
 
@@ -188,8 +188,16 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
     return blocks
 
 
-def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, max_attrs: int = 10) -> List[str]:
-    """Summarize a ClassDiagram model: classes, attributes, methods, relationships."""
+def _more(items: List[Any], cap: Optional[int]) -> str:
+    """`` (+N more)`` when *cap* (None: no cap) leaves items out."""
+    return f" (+{len(items) - cap} more)" if cap is not None and len(items) > cap else ""
+
+
+def _summarize_class_diagram(
+    model: Dict[str, Any], *, max_classes: Optional[int] = 20, max_attrs: Optional[int] = 10,
+) -> List[str]:
+    """Summarize a ClassDiagram model: classes, attributes, methods, relationships.
+    ``None`` for a cap lists every class or member."""
     elements = model.get("elements")
     relationships = model.get("relationships")
     if not isinstance(elements, dict):
@@ -239,27 +247,21 @@ def _summarize_class_diagram(model: Dict[str, Any], *, max_classes: int = 20, ma
     _KIND_TAG = {"AbstractClass": " (abstract)", "Interface": " (interface)"}
     enum_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] == "Enumeration"]
     class_items = [(cid, cd) for cid, cd in class_data.items() if cd["kind"] != "Enumeration"]
-    names_preview = ", ".join(cd["name"] for _, cd in class_items[:max_classes])
-    if len(class_items) > max_classes:
-        names_preview += f" (+{len(class_items) - max_classes} more)"
+    names_preview = ", ".join(cd["name"] for _, cd in class_items[:max_classes]) + _more(class_items, max_classes)
     lines.append(f"Classes ({len(class_items)}): {names_preview}")
     for cid, cd in class_items[:max_classes]:
         parts = [f"  - {cd['name']}{_KIND_TAG.get(cd['kind'], '')}"]
         if cd["attrs"]:
-            attrs_str = ", ".join(cd["attrs"][:max_attrs])
-            if len(cd["attrs"]) > max_attrs:
-                attrs_str += f" (+{len(cd['attrs']) - max_attrs} more)"
+            attrs_str = ", ".join(cd["attrs"][:max_attrs]) + _more(cd["attrs"], max_attrs)
             parts.append(f"attributes: {attrs_str}")
         if cd["methods"]:
-            parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}")
+            parts.append(f"methods: {', '.join(cd['methods'][:max_attrs])}{_more(cd['methods'], max_attrs)}")
         lines.append(" | ".join(parts))
     if enum_items:
         enums = ", ".join(
             f"{cd['name']} {{{', '.join(cd['attrs'])}}}" if cd["attrs"] else cd["name"]
             for _, cd in enum_items[:max_classes]
-        )
-        if len(enum_items) > max_classes:
-            enums += f" (+{len(enum_items) - max_classes} more)"
+        ) + _more(enum_items, max_classes)
         lines.append(f"Enumerations ({len(enum_items)}): {enums}")
     names = {eid: cd["name"] for eid, cd in class_data.items()}
 
@@ -1348,7 +1350,7 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def detailed_model_summary(model_data: Any, diagram_type: str) -> str:
+def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: bool = False) -> str:
     """Return a multi-line structural summary of a diagram model for LLM context.
 
     Unlike ``compact_model_summary`` (which returns just counts), this function
@@ -1358,12 +1360,17 @@ def detailed_model_summary(model_data: Any, diagram_type: str) -> str:
 
     All diagram types are handled by a single entry point — no need for
     per-handler summarisation code.
+
+    *every_class* (ClassDiagram only) lists every class and member instead of
+    the first 20 classes and 10 members per class: for the class-edit call,
+    which cannot edit what it cannot see.
     """
     if not isinstance(model_data, dict):
         return f"{diagram_type}: no model data."
 
     if diagram_type == "ClassDiagram":
-        lines = _summarize_class_diagram(model_data)
+        caps = {"max_classes": None, "max_attrs": None} if every_class else {}
+        lines = _summarize_class_diagram(model_data, **caps)
         if lines:
             return "Current class diagram:\n- " + "\n- ".join(lines)
 
