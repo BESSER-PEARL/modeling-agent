@@ -132,14 +132,33 @@ def test_a_rejected_model_id_builds_no_stub_classes():
 
 
 def test_content_failure_still_uses_incremental_fallback():
-    # A response that never parses is a content failure: the fallback stays.
-    llm = _CountingLLM(response=json.dumps(["Book", "Member"]))
-    handler = ClassDiagramHandler(llm)
+    # A full diagram that never parses is a content failure: the fallback stays.
+    class _PerClassLLM(_CountingLLM):
+        def predict(self, prompt, **kwargs):
+            if "extract ONLY" in prompt:
+                return json.dumps(["Book", "Member"])
+            if "User Request: Create a " in prompt:
+                name = prompt.split("User Request: Create a ", 1)[1].split(" ", 1)[0]
+                return json.dumps({"className": name, "attributes": [], "methods": []})
+            return json.dumps(["not", "a", "diagram"])
+
+    handler = ClassDiagramHandler(_PerClassLLM())
 
     result = handler.generate_complete_system(REQUEST, raw_request=REQUEST)
 
     assert result["action"] == "inject_complete_system"
     assert {c["className"] for c in result["systemSpec"]["classes"]} == {"Book", "Member"}
+
+
+def test_a_fallback_that_builds_no_class_injects_no_stubs():
+    # Every reply is the same list: no class validates, so name-only stubs
+    # would be all there is. The reply says the diagram is unchanged instead.
+    llm = _CountingLLM(response=json.dumps(["Book", "Member"]))
+
+    result = ClassDiagramHandler(llm).generate_complete_system(REQUEST, raw_request=REQUEST)
+
+    assert result["action"] == "assistant_message"
+    assert "systemSpec" not in result
 
 
 @pytest.mark.parametrize("structured", [False, True], ids=["json_mode", "structured"])

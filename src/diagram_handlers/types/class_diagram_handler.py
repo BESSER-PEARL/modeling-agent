@@ -2463,6 +2463,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         re.IGNORECASE,
     )
 
+    # The per-class fallback's budget: one attempt per call, at most this many
+    # classes (1 + 6 calls, against up to 22 before), and a stop after two
+    # failed classes in a row (the model cannot answer this shape either). The
+    # user has already waited for the failed full call; this keeps the extra
+    # wait to about the same again.
+    _FALLBACK_MAX_CLASSES = 6
+    _FALLBACK_MAX_FAILURES_IN_A_ROW = 2
+
     @staticmethod
     def _singularize(word: str) -> str:
         """Naive plural -> singular normalization for class naming (Books -> Book)."""
@@ -2544,7 +2552,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         class_names: List[Any] = []
         try:
-            response = self.predict_with_retry(extraction_prompt, max_retries=1)
+            response = self.predict_with_retry(extraction_prompt, max_retries=0)
             cleaned = self.clean_json_response(response)
             import json as _json
             parsed_names = _json.loads(cleaned)
@@ -2571,18 +2579,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.warning("[ClassDiagram] Could not extract any class names")
             return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
 
-        # Generate each class individually
+        # Generate each class individually, within the budget above.
+        names = [name.strip() for name in class_names if isinstance(name, str) and name.strip()]
         classes: List[Dict[str, Any]] = []
-        for name in class_names[:10]:  # Cap at 10 to avoid excessive calls
-            if not isinstance(name, str) or not name.strip():
-                continue
+        built = failures_in_a_row = 0
+        for name in names[:self._FALLBACK_MAX_CLASSES]:
+            if failures_in_a_row >= self._FALLBACK_MAX_FAILURES_IN_A_ROW:
+                break
             try:
                 single_prompt = (
                     f"{self.get_system_prompt()}\n\n"
                     f"User Request: Create a {name} class with appropriate attributes "
                     f"for a system about: {user_request}"
                 )
-                resp = self.predict_with_retry(single_prompt, max_retries=1)
+                resp = self.predict_with_retry(single_prompt, max_retries=0)
                 spec = self.parse_and_validate(
                     resp,
                     required_keys=SINGLE_CLASS_REQUIRED,
@@ -2591,9 +2601,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 )
                 spec.pop("position", None)
                 classes.append(spec)
+                built += 1
+                failures_in_a_row = 0
                 logger.info(f"[ClassDiagram] Incremental: generated class {name}")
             except Exception as exc:
                 logger.warning(f"[ClassDiagram] Incremental: failed to generate {name}: {exc}")
+                failures_in_a_row += 1
                 classes.append({
                     "className": name,
                     "attributes": [
@@ -2602,8 +2615,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     "methods": [],
                 })
 
-        if not classes:
-            return self._error_response(self._SYSTEM_CRASH_MESSAGE, code=ErrorCode.GENERATION_ERROR.value)
+        if not built:
+            return self._error_response(
+                f"I couldn't build that diagram because {partial_result_reason(failure)}, and building it "
+                "one class at a time didn't work either, so your current diagram is unchanged. "
+                "Try asking for a smaller part of it first.",
+                code=ErrorCode.GENERATION_ERROR.value,
+            )
+        left_out = names[len(classes):]
         self._strip_surrogate_ids(classes, raw_request or user_request)
 
         system_spec = {
@@ -2615,22 +2634,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(
-            system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure),
+            system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure, left_out),
         )
 
     @staticmethod
-    def _partial_system_message(classes: List[Dict[str, Any]], failure: Optional[BaseException]) -> str:
+    def _partial_system_message(
+        classes: List[Dict[str, Any]], failure: Optional[BaseException], left_out: Sequence[str] = (),
+    ) -> str:
         """The reply of the per-class fallback: why it is partial, what it
-        built, and the offer to connect the classes."""
+        built, what it left out, and the offer to connect the classes."""
         names = ", ".join(f"**{c.get('className', '?')}**" for c in classes)
         if len(classes) == 1:
             built, offer = f"the class I could identify: {names}", "Want me to try the rest again?"
         else:
             built = f"the {len(classes)} classes I could identify, one by one: {names}"
             offer = "They aren't connected yet. Want me to connect them together?"
+        missing = ""
+        if left_out:
+            missing = f" I didn't get to {', '.join(f'**{name}**' for name in left_out)}: ask for them next."
         return (
             f"I couldn't build the whole diagram in one go because "
-            f"{partial_result_reason(failure)}, so I created {built}. {offer}"
+            f"{partial_result_reason(failure)}, so I created {built}.{missing} {offer}"
         )
 
     # ------------------------------------------------------------------
