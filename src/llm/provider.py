@@ -153,8 +153,6 @@ class LLMProvider:
     ) -> None:
         """Record a completion's real usage (best effort); *started* is the
         call's ``time.monotonic()`` start, for its duration."""
-        if usage is None:
-            return
         try:
             self.tracker.record_from_usage(
                 usage, model=model, finish_reason=finish_reason,

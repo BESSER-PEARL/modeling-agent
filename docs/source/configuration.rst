@@ -665,7 +665,8 @@ or reply text::
 ``user:<provider>``; ``in`` counts every input token and ``cached`` the part
 read from a prompt cache; ``seconds`` is the call's wall time (a stream's runs
 until its last chunk); an estimated call ends with ``estimated=1``. A call
-that fails returns no usage and logs no line.
+whose provider reports no usage logs ``?`` for the counts; a call that fails
+logs no line.
 
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only

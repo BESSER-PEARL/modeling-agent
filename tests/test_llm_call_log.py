@@ -155,3 +155,20 @@ def test_a_user_anthropic_key_logs_its_cache_reads(caplog, monkeypatch):
     [line] = _lines(caplog)
     assert "key=user:anthropic" in line
     assert "in=950" in line and "cached=900" in line and "out=5" in line and "finish=end_turn" in line
+
+
+def test_a_call_whose_provider_reports_no_usage_still_logs_its_line(caplog):
+    # Some OpenAI-compatible gateways and local servers send no usage block.
+    llm = _llm()
+    original = llm.client._create
+
+    def no_usage(**kwargs):
+        completion = original(**kwargs)
+        completion.usage = None
+        return completion
+
+    llm.client.chat.completions.create = no_usage
+    LLMProvider(llm).complete(SECRET)
+
+    [line] = _lines(caplog)
+    assert "in=? cached=? out=?" in line and "finish=stop" in line

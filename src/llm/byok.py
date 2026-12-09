@@ -584,8 +584,6 @@ class BYOKClient:
 
     @staticmethod
     def _track_openai(usage, model: str, seconds: Optional[float] = None, finish_reason: Optional[str] = None) -> None:
-        if usage is None:
-            return
         try:
             from llm.tracking import get_tracker
 
@@ -597,11 +595,13 @@ class BYOKClient:
     def _track_anthropic(
         usage, model: str, seconds: Optional[float] = None, finish_reason: Optional[str] = None,
     ) -> None:
-        if usage is None:
-            return
         try:
             from llm.tracking import get_tracker
+            from llm.tracking.token_tracker import log_call
 
+            if usage is None:
+                log_call(model, None, None, None, seconds=seconds, finish_reason=finish_reason)
+                return
             # input_tokens excludes the cache reads and writes, which bill separately.
             cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
             cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0

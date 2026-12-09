@@ -218,6 +218,30 @@ def _key_label(provider: Optional[str]) -> str:
     return f"user:{cfg.provider}" if cfg is not None and provider is None else "server"
 
 
+def log_call(
+    model: str,
+    prompt_tokens: Optional[int],
+    cached_tokens: Optional[int],
+    completion_tokens: Optional[int],
+    *,
+    provider: Optional[str] = None,
+    seconds: Optional[float] = None,
+    finish_reason: Optional[str] = None,
+    estimated: bool = False,
+) -> None:
+    """The call's one ``[LLM call]`` INFO line, named after the enclosing
+    :func:`call_site`; ``?`` for counts the provider did not report."""
+    def count(value: Optional[int]) -> str:
+        return "?" if value is None else str(value)
+
+    logger.info(
+        "[LLM call] site=%s model=%s key=%s in=%s cached=%s out=%s seconds=%s finish=%s%s",
+        _CALL_SITE.get() or "unnamed", model, _key_label(provider), count(prompt_tokens),
+        count(cached_tokens), count(completion_tokens), "-" if seconds is None else f"{seconds:.2f}",
+        finish_reason or "-", " estimated=1" if estimated else "",
+    )
+
+
 @dataclass
 class _UsageBucket:
     """Accumulates token counts and cost."""
@@ -270,11 +294,9 @@ class TokenTracker:
         ``seconds`` and ``finish_reason`` describe the call for the log line,
         which names it after the enclosing :func:`call_site`.
         """
-        logger.info(
-            "[LLM call] site=%s model=%s key=%s in=%d cached=%d out=%d seconds=%s finish=%s%s",
-            _CALL_SITE.get() or "unnamed", model, _key_label(provider), prompt_tokens,
-            cached_prompt_tokens, completion_tokens, "-" if seconds is None else f"{seconds:.2f}",
-            finish_reason or "-", " estimated=1" if estimated else "",
+        log_call(
+            model, prompt_tokens, cached_prompt_tokens, completion_tokens, provider=provider,
+            seconds=seconds, finish_reason=finish_reason, estimated=estimated,
         )
         total = prompt_tokens + completion_tokens
         cost_table = _cost_table_for(model)
@@ -368,6 +390,7 @@ class TokenTracker:
         """Record from an OpenAI ``CompletionUsage`` object (or any obj with
         ``prompt_tokens`` and ``completion_tokens`` attributes)."""
         if usage is None:
+            log_call(model, None, None, None, seconds=seconds, finish_reason=finish_reason)
             return
         details = getattr(usage, "prompt_tokens_details", None)
         self.record(
