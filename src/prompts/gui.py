@@ -56,13 +56,15 @@ def interactions_block(has_classes: bool) -> str:
         "INTERACTIONS — every link and button must DO something in the generated app:\n"
         "- Page links: <a href='/route'> where route is the target page's name lowercased "
         "with each run of spaces or punctuation as one hyphen (page 'Front Desk' -> "
-        "'/front-desk'). Never href='#' and never an external URL.\n"
+        "'/front-desk'). Never href='#' and never an external URL. A menu you "
+        "author lists the pages in the same order on every page.\n"
         "- Navigation buttons: <button data-page='Page Name'>."
         f"{method_rule}\n"
         "- Create / edit / delete buttons act through X's data table: 'Add X' / 'New X' "
         "opens the table's add dialog (on this page, or the page holding X's table); "
         "'Edit X' / 'Delete X' act on the row selected in X's table, so place them on a "
-        "page with that table. No data-page on these.\n"
+        "page with that table. No data-page on these. One control per action on a "
+        "page: never two buttons, or a button and a link, that open the same dialog.\n"
         f"{form_rule}"
         "- No action-less buttons (filters, sort toggles): use a styled span or badge."
     )
@@ -194,7 +196,7 @@ Each section is EXACTLY ONE of these two shapes:
    - Put a <!--WIDGET:kind--> comment inside the chrome where the widget belongs; the server splices the real, data-bound widget there.
    - The "html" chrome is OPTIONAL — omit it and the widget is card-wrapped automatically — but authoring chrome around it gives a far nicer result.
    - Whatever widget you place, populate it or it renders empty: a table needs "columns" + "rows" ("cells" aligned 1:1 to "columns"); a chart needs "sampleData" (name + numeric value; pie adds a "color" hex). {TABLE_COLUMNS_RULE}
-   - Give every widget a specific "title" (never 'Data Table' / 'Bar Chart'). With a class diagram, set a chart's "labelField" (category attribute) and its "aggregation": the chart groups records by labelField and shows per label the "count" of records (no valueField needed) or the "sum"/"avg"/"min"/"max" of "valueField" (numeric attribute) — e.g. count of books by genre, sum of amount by month; omit "aggregation" only to plot valueField of each record, labelled by a unique field. A metric_card shows the "count" of records (no valueField), or the "sum"/"avg"/"min"/"max" of its "valueField" — set its "aggregation" to match its title (e.g. 'Members' = count, 'Average fine' = avg of fine). A metric over only SOME records ('Active members', 'Open orders', 'Paid invoices') MUST carry a "filter": one attribute of its class compared with a fixed value — an enumeration literal, true/false, a number or an ISO date (status == active, paid == true, amount > 0); without it the card shows the figure for ALL records. When the condition cannot be written that way (it depends on today's date, on another class or on a calculation), leave that card out.
+   - Give every widget a specific "title" (never 'Data Table' / 'Bar Chart'). With a class diagram, set a chart's "labelField" (category attribute) and its "aggregation": the chart groups records by labelField and shows per label the "count" of records (no valueField needed) or the "sum"/"avg"/"min"/"max" of "valueField" (numeric attribute) — e.g. count of books by genre, sum of amount by month; omit "aggregation" only to plot valueField of each record, labelled by a unique field. A metric_card shows the "count" of records (no valueField), or the "sum"/"avg"/"min"/"max" of its "valueField" — set its "aggregation" to match its title (e.g. 'Members' = count, 'Average fine' = avg of fine). A metric over only SOME records ('Active members', 'Open orders', 'Paid invoices') MUST carry a "filter": one attribute of its class compared with a fixed value — an enumeration literal, true/false, a number or an ISO date (status == active, paid == true, amount > 0); without it the card shows the figure for ALL records. When the condition cannot be written that way (it depends on today's date, on another class or on a calculation), leave that card out: a period relative to today ('this year', 'this month') is such a condition, so never write the current year or date as the fixed value.
    - {TABLE_EDITABLE_RULE}
    - Pick the widget that fits the content: a table suits tabular records (orders, bookings, transactions, inventory); a card grid (below) usually reads better for listings of people / products / profiles / features. Use your judgment.
 

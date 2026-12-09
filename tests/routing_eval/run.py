@@ -78,6 +78,9 @@ def build_request(row: dict) -> AssistantRequest:
             {"name": f"Page {i + 1}", "frames": [{"component": {"components": [{"type": "text"}]}}]}
             for i in range(workspace["gui_pages"])
         ]}}]
+    change_target = workspace.get("change_target")
+    if change_target not in (None, "app", "model"):
+        raise SystemExit(f"{row['id']}: change_target must be 'app' or 'model', not {change_target!r}")
     return AssistantRequest(
         message=row["message"],
         recent_history=list(row.get("history") or []),
@@ -86,6 +89,7 @@ def build_request(row: dict) -> AssistantRequest:
             project_snapshot={"id": "eval-project", "name": "EvalProject", "diagrams": diagrams},
             github_repo={"full_name": "eval/app", "has_code": True} if workspace.get("github_has_code") else None,
             trace_digest={"counts": {"artifacts": 12, "outOfDateLinks": 1}} if workspace.get("trace") else None,
+            change_target=change_target,
         ),
     )
 
@@ -160,11 +164,13 @@ def plan_steps(verdict: Any, request: AssistantRequest, row: dict) -> List[str]:
         then_generate=verdict.then_generate,
         app_target_kind=verdict.target_kind or (row.get("remembered_target") or {}).get("kind"),
     )
-    return [
+    steps = [
         f"model:{op['diagramType']}" + (":modify" if op["mode"] == "modify_model" else "")
         if op["type"] == "model" else f"generation:{op['generatorType']}"
         for op in operations
     ]
+    # The app update is offered after the plan's steps (execution.planning).
+    return steps + ["generation:smart"] if verdict.then_generate == "smart" else steps
 
 
 def classify(row: dict, provider: Any) -> Dict[str, dict]:

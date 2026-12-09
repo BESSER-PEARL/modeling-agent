@@ -328,8 +328,9 @@ BESSER built-in.
      "message": "Starting the Spec-Driven Agent…"
    }
 
-An optional ``mode`` (``"generate"``) forces a rebuild; see
-:doc:`websocket_protocol`.
+An optional ``mode`` (``"generate"``) forces a rebuild, and the optional
+``primaryKindOverride`` / ``targetGeneratorOverride`` hand over the run's plan
+where facts settle it; see :doc:`websocket_protocol`.
 
 trigger_github_import
 ~~~~~~~~~~~~~~~~~~~~~
@@ -797,7 +798,7 @@ ClassDiagram Schemas
    * - ``SystemClassSpec``
      - Complete class diagram (list of ``SingleClassSpec`` + ``RelationshipSpec``)
    * - ``AttributeSpec``
-     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional
+     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId
    * - ``MethodSpec``
      - Method with name (max 50), returnType, parameters, visibility, implementationType, code
    * - ``RelationshipSpec``

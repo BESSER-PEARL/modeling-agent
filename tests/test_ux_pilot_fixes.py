@@ -271,9 +271,9 @@ def test_confirmation_fix_message_uses_fix_framing():
     assert "update your existing app" in msg
     assert "BESSER will generate your application" not in msg
     actions = payload["suggestedActions"]
-    # The label changes to "Fix it" but the confirm token is UNCHANGED so the
+    # The label changes to "Update the app" but the confirm token is UNCHANGED so the
     # existing confirm gate still fires.
-    assert actions[0]["label"] == "Fix it"
+    assert actions[0]["label"] == "Update the app"
     assert actions[0]["prompt"] == _CONFIRM_PROMPT
     # Clickable key link present in the fix branch too.
     assert "[set up your own API key](wme:add-key)" in msg
@@ -289,7 +289,7 @@ def test_confirmation_fix_framing_from_recent_run_signal():
         user_message="add a search bar",
     )
     actions = payload["suggestedActions"]
-    assert actions[0]["label"] == "Fix it"
+    assert actions[0]["label"] == "Update the app"
     assert actions[0]["prompt"] == _CONFIRM_PROMPT
 
 
@@ -313,9 +313,9 @@ def test_confirmation_rebuild_resume_stays_from_scratch():
 # The fix copy is PROJECT-scoped
 #
 # Failure sequence, all inside ONE brand-new project:
-#   1. "I want a todo app"                  → "I'll update your existing app…" [Fix it]
+#   1. "I want a todo app"                  → "I'll update your existing app…" [Update the app]
 #   2. "I want you to model a new todoapp"  → model built (no code generated)
-#   3. "generate the application"           → "I'll update your existing app…" [Fix it]
+#   3. "generate the application"           → "I'll update your existing app…" [Update the app]
 # Nothing in that project had ever been generated. The recency signal was
 # session-scoped (the BAF session survives a project switch) so a run in an
 # EARLIER project still satisfied it, and the vocabulary check also read the
@@ -366,7 +366,7 @@ def test_project_switch_after_recent_run_goes_back_to_from_scratch():
         back, "add a search bar to the list", "anthropic",
         user_message="add a search bar",
     )
-    assert payload_back["suggestedActions"][0]["label"] == "Fix it"
+    assert payload_back["suggestedActions"][0]["label"] == "Update the app"
 
 
 def test_recent_run_signal_expires_after_30_minutes():
@@ -390,7 +390,7 @@ def test_expired_run_plus_explicit_fix_words_stays_fix_framed():
         session, "repair the login page", "anthropic",
         user_message="the login page is broken, please fix it",
     )
-    assert payload["suggestedActions"][0]["label"] == "Fix it"
+    assert payload["suggestedActions"][0]["label"] == "Update the app"
 
 
 def test_fix_words_without_an_app_in_this_project_are_not_fix_framed():
@@ -475,7 +475,7 @@ def test_armed_project_is_recorded_and_promoted_on_success():
         follow_up, "add a search bar to the list", "anthropic",
         user_message="add a search bar",
     )
-    assert payload["suggestedActions"][0]["label"] == "Fix it"
+    assert payload["suggestedActions"][0]["label"] == "Update the app"
 
 
 def test_failed_run_does_not_mark_the_project_as_generated():
@@ -619,7 +619,7 @@ _ABSENT = object()
 # Branch -> (button label, a sentence only that branch writes, free-tier text).
 _BRANCHES = {
     "rebuild": ("Rebuild", "rebuild the app from scratch", _FREE_SHORT),
-    "fix": ("Fix it", "update your existing app", _FREE_SHORT),
+    "fix": ("Update the app", "update your existing app", _FREE_SHORT),
     "other": ("Continue", "no built-in generator", _FREE_LONG),
     "default": ("Continue", "BESSER will generate your application", _FREE_LONG),
 }
@@ -800,7 +800,7 @@ def test_a_repo_with_the_app_is_still_updated_after_the_download_expired():
         },
     })
     payload = _build_smart_gen_confirmation(session, "Add a search bar.", "anthropic", user_message="add a search bar")
-    assert payload["suggestedActions"][0]["label"] == "Fix it"
+    assert payload["suggestedActions"][0]["label"] == "Update the app"
     assert _EXPIRED_NOTE not in payload["message"]
 
 
@@ -856,14 +856,14 @@ def test_a_follow_up_on_a_result_the_editor_still_holds_is_an_update(message):
     payload = _follow_up_confirmation(message, _LIVE_RUN)
     assert "update your existing app" in payload["message"]
     assert "BESSER will generate your application" not in payload["message"]
-    assert payload["suggestedActions"][0]["label"] == "Fix it"
+    assert payload["suggestedActions"][0]["label"] == "Update the app"
 
 
 def test_a_model_update_resume_on_a_held_result_is_an_update():
     # Without an explicit mode the editor edits its last result here too.
     payload = _follow_up_confirmation("add a search bar", _LIVE_RUN, reason_prefix="Model rebuilt and ready.")
     assert payload["message"].startswith("Model rebuilt and ready.\n\nI'll update your existing app")
-    assert payload["suggestedActions"][0]["label"] == "Fix it"
+    assert payload["suggestedActions"][0]["label"] == "Update the app"
 
 
 @pytest.mark.parametrize("last_generation", [

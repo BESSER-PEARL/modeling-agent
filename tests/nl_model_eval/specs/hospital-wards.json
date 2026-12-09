@@ -1,0 +1,168 @@
+{
+ "id": "hospital-wards",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A hospital keeps track of its wards. A ward has a name and a floor, and contains beds that exist only as part of the ward; a bed has a number and whether it is occupied. A patient has a name, a date of birth and a blood type (A, B, AB or O). An admission has an admission date, a discharge date and a diagnosis; it is for one patient and assigns one bed. Nurses have a name and a staff number, and each nurse works on one ward.",
+ "reference": {
+  "systemName": "HospitalWards",
+  "classes": [
+   {
+    "className": "Ward",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "floor",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Bed",
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "occupied",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Patient",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "dateOfBirth",
+      "type": "Date"
+     },
+     {
+      "name": "bloodType",
+      "type": "BloodType"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "BloodType",
+    "attributes": [
+     {
+      "name": "A",
+      "type": null
+     },
+     {
+      "name": "B",
+      "type": null
+     },
+     {
+      "name": "AB",
+      "type": null
+     },
+     {
+      "name": "O",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Admission",
+    "attributes": [
+     {
+      "name": "admissionDate",
+      "type": "Date"
+     },
+     {
+      "name": "dischargeDate",
+      "type": "Date"
+     },
+     {
+      "name": "diagnosis",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Nurse",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "staffNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Composition",
+    "source": "Bed",
+    "target": "Ward",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "ward",
+    "sourceRole": "beds"
+   },
+   {
+    "type": "Association",
+    "source": "Admission",
+    "target": "Patient",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "patient",
+    "sourceRole": "admissions"
+   },
+   {
+    "type": "Association",
+    "source": "Admission",
+    "target": "Bed",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "bed",
+    "sourceRole": "admissions"
+   },
+   {
+    "type": "Association",
+    "source": "Nurse",
+    "target": "Ward",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "ward",
+    "sourceRole": "nurses"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Patient.dateOfBirth": [
+   "birthDate"
+  ]
+ }
+}

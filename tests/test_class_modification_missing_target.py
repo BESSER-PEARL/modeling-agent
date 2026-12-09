@@ -193,6 +193,29 @@ class TestGenerateModificationIntegration:
         assert "Applied 2 changes" not in message
         assert "isbn" not in message.split("\n\n")[0]
 
+    def test_a_refactoring_keeps_its_own_reply_when_another_op_is_dropped(self, handler):
+        """develop keeps the refactoring's reply; a rebuild called the enumeration a class."""
+        model = {
+            "elements": {
+                "c-book": {"id": "c-book", "name": "Book", "type": "Class", "owner": None},
+                "a-title": {"id": "a-title", "name": "title", "type": "ClassAttribute",
+                            "owner": "c-book"},
+            },
+            "relationships": {},
+        }
+        result = _modify(handler, [
+            {"action": "add_enum", "target": {"className": "Genre"},
+             "changes": {"className": "Genre", "attributes": [{"name": "Fiction"}, {"name": "Poetry"}]}},
+            {"action": "modify_attribute", "target": {"className": "Book", "attributeName": "isbn"},
+             "changes": {"isOptional": True}},
+        ], model)
+
+        assert _remaining_actions(result) == ["add_class"]
+        assert result["message"] == (
+            "Created enumeration **Genre** with values: `Fiction`, `Poetry`.\n\n"
+            "I couldn't find a **isbn** field to update."
+        )
+
 
 def _library_with_abstract_publication():
     return {
@@ -405,3 +428,79 @@ class TestEveryClassKindIsIndexed:
         spec = {"action": "modify_model", "modification": mod}
         assert handler._drop_phantom_target_ops(spec, self._model()) == []
         assert spec["modification"] is mod
+
+
+class TestConnectionTargets:
+    """BES-4 (new_year_resolution_tracker, 2026-12-02): the assistant replied
+    "Removed **Book**." for an edit it never made. A removal whose target is
+    not in the model must be reported as not found, and that includes a
+    connection between two classes that are not connected: the editor leaves
+    the model unchanged, so "Removed **Task → User**." was false."""
+
+    def _model(self):
+        return {
+            "elements": {
+                "c-task": {"id": "c-task", "name": "Task", "type": "Class", "owner": None},
+                "c-user": {"id": "c-user", "name": "User", "type": "Class", "owner": None},
+                "c-tag": {"id": "c-tag", "name": "Tag", "type": "Class", "owner": None},
+            },
+            "relationships": {
+                "r1": {"id": "r1", "type": "ClassBidirectional",
+                       "source": {"element": "c-task"}, "target": {"element": "c-tag"}},
+            },
+        }
+
+    def test_removing_a_connection_the_model_lacks_is_reported_not_found(self, handler):
+        result = _modify(handler, [
+            {"action": "remove_element", "target": {"sourceClass": "Task", "targetClass": "User"}},
+        ], self._model(), "remove the link between task and user")
+
+        assert result["action"] == "assistant_message"
+        assert result["message"] == "I couldn't find a connection between **Task** and **User** to remove."
+
+    def test_updating_a_connection_the_model_lacks_is_reported_not_found(self, handler):
+        result = _modify(handler, [
+            {"action": "modify_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"name": "labels"}},
+        ], self._model())
+
+        assert result["action"] == "assistant_message"
+        assert "couldn't find a connection between **User** and **Tag**" in result["message"]
+
+    @pytest.mark.parametrize("src, tgt", [("Task", "Tag"), ("Tag", "Task")])
+    def test_an_existing_connection_is_removed_whichever_way_it_is_named(self, handler, src, tgt):
+        result = _modify(handler, [
+            {"action": "remove_element", "target": {"sourceClass": src, "targetClass": tgt}},
+        ], self._model())
+
+        assert result["action"] == "modify_model"
+        assert result["message"] == f"Removed **{src} → {tgt}**."
+
+    def test_a_connection_of_a_class_renamed_in_the_same_batch_is_found(self, handler):
+        result = _modify(handler, [
+            {"action": "modify_class", "target": {"className": "Tag"}, "changes": {"name": "Label"}},
+            {"action": "remove_element", "target": {"sourceClass": "Task", "targetClass": "Label"}},
+        ], self._model())
+
+        assert _remaining_actions(result) == ["modify_class", "remove_element"]
+
+    def test_a_connection_added_earlier_in_the_batch_is_found(self, handler):
+        result = _modify(handler, [
+            {"action": "add_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"relationshipType": "Association"}},
+            {"action": "modify_relationship", "target": {"sourceClass": "User", "targetClass": "Tag"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], self._model())
+
+        assert _remaining_actions(result) == ["add_relationship", "modify_relationship"]
+
+    def test_the_link_a_merge_redirects_is_found(self, handler):
+        model = self._model()
+        model["elements"]["c-label"] = {"id": "c-label", "name": "Label", "type": "Class", "owner": None}
+        result = _modify(handler, [
+            {"action": "merge_classes", "target": {"className": "Tag"}, "changes": {"name": "Label"}},
+            {"action": "modify_relationship", "target": {"sourceClass": "Task", "targetClass": "Label"},
+             "changes": {"targetMultiplicity": "0..*"}},
+        ], model)
+
+        assert "modify_relationship" in _remaining_actions(result)

@@ -283,6 +283,153 @@ def _parse_llm_css(css: Any) -> List[Dict[str, Any]]:
     return rules
 
 
+_REPEAT_COLUMNS_RE = re.compile(r"^repeat\(\s*(\d+)\s*,")
+
+
+def _grid_column_count(value: Any) -> int:
+    """The columns a ``grid-template-columns`` value lays out: ``repeat(N, …)``
+    or one per track. 0 when the count depends on the width (auto-fill,
+    auto-fit) or there is no explicit grid."""
+    text = _clean_text(value)
+    match = _REPEAT_COLUMNS_RE.match(text)
+    if match:
+        return int(match.group(1))
+    if not text or "repeat(" in text or text == "none":
+        return 0
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+    while "(" in text:
+        stripped = re.sub(r"\([^()]*\)", "", text)
+        if stripped == text:
+            return 0
+        text = stripped
+    return len(text.split())
+
+
+def _rule_class_names(rule: Dict[str, Any]) -> List[str]:
+    """The classes a rule targets on their own: its class selectors, or the
+    ``.name`` parts of its raw selector list. A compound selector
+    (``.a .b``, ``.a.b``) names none."""
+    names = [s.get("name") if isinstance(s, dict) else s for s in rule.get("selectors") or []]
+    if not names:
+        parts = [p.strip() for p in str(rule.get("selectorsAdd") or "").split(",")]
+        names = [p[1:] for p in parts if re.fullmatch(r"\.[\w-]+", p)]
+    elif len(names) > 1:
+        return []
+    return [n for n in names if isinstance(n, str)]
+
+
+def _grid_columns_by_class(styles: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Columns of each class a plain (non-media) rule makes a grid, in source
+    order: a later rule overrides an earlier one."""
+    display: Dict[str, str] = {}
+    columns: Dict[str, int] = {}
+    for rule in styles:
+        if not isinstance(rule, dict) or rule.get("atRuleType") or rule.get("mediaText"):
+            continue
+        style = rule.get("style") if isinstance(rule.get("style"), dict) else {}
+        for name in _rule_class_names(rule):
+            if "display" in style:
+                display[name] = str(style["display"]).strip()
+            if "grid-template-columns" in style:
+                columns[name] = _grid_column_count(style["grid-template-columns"])
+    return {
+        name: count for name, count in columns.items()
+        if count and display.get(name) in ("grid", "inline-grid")
+    }
+
+
+def _fit_rules(source: str, name: str, count: int, styles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Rules of class *name*: *count* columns, then a copy of every media rule
+    that sets the columns of class *source*, in source order and capped at
+    *count*, so the narrow-screen layout of *source* still applies."""
+    fit = f"repeat({count}, minmax(0, 1fr))"
+    rules: List[Dict[str, Any]] = [
+        {"selectors": [{"name": name}], "style": {"grid-template-columns": fit}}]
+    for rule in styles:
+        style = rule.get("style") if isinstance(rule, dict) else None
+        if (not isinstance(style, dict) or not rule.get("mediaText")
+                or "grid-template-columns" not in style or source not in _rule_class_names(rule)):
+            continue
+        value = style["grid-template-columns"]
+        rules.append({
+            "selectors": [{"name": name}],
+            "atRuleType": rule.get("atRuleType") or "media",
+            "mediaText": rule["mediaText"],
+            "style": {"grid-template-columns": fit if _grid_column_count(value) > count else value},
+        })
+    return rules
+
+
+def _add_class(node: Dict[str, Any], name: str) -> None:
+    attrs = node.get("attributes")
+    if isinstance(attrs, dict) and isinstance(attrs.get("class"), str):
+        attrs["class"] = f"{attrs['class']} {name}".strip()
+    elif isinstance(node.get("classes"), list):
+        node["classes"].append(name)
+    else:
+        node["attributes"] = {**(attrs if isinstance(attrs, dict) else {}), "class": name}
+
+
+def _fit_nested_grids(pages: List[Dict[str, Any]], styles: List[Dict[str, Any]]) -> int:
+    """Give a multi-column grid placed in a cell of another multi-column grid
+    no more columns than it has children.
+
+    An N-column grid holding one card inside each column of another grid
+    squeezes the card to 1/N of a column (a 3-in-3 nesting leaves ~50 px, with
+    the text wrapping per word). A grid whose columns come from a class gets a
+    class ``<class>--fit-<k>`` with k columns, appended to *styles* with a copy
+    of that class's media rules, so it still falls back to the class's narrow
+    layout on a phone. A grid whose columns are its own inline style gets k
+    inline columns: nothing responsive applied to it before either.
+
+    Limits: columns set by a compound selector (``.a .b``) are not counted, so
+    such a grid is left alone, and a compound rule that sets them outranks the
+    fit class. Media rules of the grid's other classes are not copied.
+    Returns the number of grids changed."""
+    by_class = _grid_columns_by_class(styles)
+    added: set = set()
+    fitted = 0
+
+    def columns(node: Dict[str, Any]) -> tuple:
+        """(columns, the class they come from or None for the inline style)."""
+        style = node.get("style") if isinstance(node.get("style"), dict) else {}
+        source = max(_classes_of(node), key=lambda c: by_class.get(c, 0), default=None)
+        from_class = by_class.get(source, 0) if source else 0
+        display = str(style.get("display", "")).strip()
+        if display and display not in ("grid", "inline-grid"):
+            return 0, None
+        if style.get("grid-template-columns"):
+            return (_grid_column_count(style["grid-template-columns"]) if display or from_class else 0), None
+        return from_class, source
+
+    def walk(node: Any, parent_columns: int) -> None:
+        nonlocal fitted
+        if not isinstance(node, dict):
+            return
+        children = [c for c in node.get("components") or [] if isinstance(c, dict) and c.get("type") != "textnode"]
+        own, source = columns(node)
+        count = len(children)
+        if parent_columns >= 2 and own > count >= 1:
+            if source:
+                name = f"{source}--fit-{count}"
+                if name not in added:
+                    styles.extend(_fit_rules(source, name, count, styles))
+                    added.add(name)
+                _add_class(node, name)
+            else:
+                node["style"]["grid-template-columns"] = f"repeat({count}, minmax(0, 1fr))"
+            own = count
+            fitted += 1
+        for child in children:
+            walk(child, own)
+
+    for page in pages:
+        for frame in page.get("frames") or []:
+            if isinstance(frame, dict):
+                walk(frame.get("component"), 0)
+    return fitted
+
+
 def _default_wrapper_component(tokens: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     # The page canvas takes its ground from the THEME, not from constants —
     # a teal app must not sit on a foreign gray/Inter base.
@@ -3977,7 +4124,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         else:
             data_model_step = gui_prompts.DATA_MODEL_STEP
             chart_rule = gui_prompts.CHART_RULE
-        reasoning_prompt = gui_prompts.reasoning_prompt(user_request, data_model_step, chart_rule, domain)
+        # With class metadata, the reasoning pass reads the class model from
+        # data_model_step, not from the workspace block's summaries.
+        reasoning_request = kwargs.get("reasoning_request") if class_metadata else None
+        reasoning_prompt = gui_prompts.reasoning_prompt(
+            reasoning_request or user_request, data_model_step, chart_rule, domain,
+        )
         if images:
             reasoning_prompt += gui_prompts.MOCKUP_REASONING_ADDENDUM
 
@@ -3988,6 +4140,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             system_prompt=system_prompt,
             reasoning_prompt=reasoning_prompt,
             response_schema=AuthoredSystemGUISpec,
+            # The fast-path check reads the user's own words; a mockup keeps
+            # the reasoning pass, which reads the screens.
+            raw_request=None if images else kwargs.get("raw_request"),
             model=MODEL_GENERATION_GUI,
             reasoning_model=MODEL_REASONING,
             images=images,
@@ -4081,6 +4236,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "current screens are untouched. Try describing the app "
                 "again with a bit more detail."
             )
+        fitted = _fit_nested_grids(pages, styles)
+        if fitted:
+            logger.info("[GUINoCode] %d nested grid(s) fitted to their children", fitted)
 
         model = {
             "pages": pages,

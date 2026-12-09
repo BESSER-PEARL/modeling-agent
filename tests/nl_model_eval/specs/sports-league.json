@@ -1,0 +1,180 @@
+{
+ "id": "sports-league",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "An amateur football league. A league has a name and a season. Teams have a name and a home ground, and each team plays in one league. A player has a name, a date of birth and a position (goalkeeper, defender, midfielder or forward). A player can play for several teams over time and a team has many players; for each player in a team we store the shirt number and the date the player joined. A match has a date, the home score and the away score, is played in one league and involves exactly two teams.",
+ "reference": {
+  "systemName": "SportsLeague",
+  "classes": [
+   {
+    "className": "League",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "season",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Team",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "homeGround",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Player",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "dateOfBirth",
+      "type": "Date"
+     },
+     {
+      "name": "position",
+      "type": "Position"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Position",
+    "attributes": [
+     {
+      "name": "GOALKEEPER",
+      "type": null
+     },
+     {
+      "name": "DEFENDER",
+      "type": null
+     },
+     {
+      "name": "MIDFIELDER",
+      "type": null
+     },
+     {
+      "name": "FORWARD",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Membership",
+    "attributes": [
+     {
+      "name": "shirtNumber",
+      "type": "int"
+     },
+     {
+      "name": "joinedOn",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Match",
+    "attributes": [
+     {
+      "name": "date",
+      "type": "Date"
+     },
+     {
+      "name": "homeScore",
+      "type": "int"
+     },
+     {
+      "name": "awayScore",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Team",
+    "target": "League",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "league",
+    "sourceRole": "teams"
+   },
+   {
+    "type": "Association",
+    "source": "Player",
+    "target": "Team",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "teams",
+    "sourceRole": "players",
+    "associationClass": "Membership"
+   },
+   {
+    "type": "Association",
+    "source": "Match",
+    "target": "League",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "league",
+    "sourceRole": "matches"
+   },
+   {
+    "type": "Association",
+    "source": "Match",
+    "target": "Team",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "2",
+    "name": "teams",
+    "sourceRole": "matches"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Membership": [
+   "TeamMembership",
+   "Contract",
+   "Roster",
+   "RosterEntry",
+   "PlayerTeam",
+   "TeamPlayer",
+   "SquadMember"
+  ],
+  "Membership.joinedOn": [
+   "joinDate",
+   "joinedDate",
+   "dateJoined"
+  ]
+ }
+}

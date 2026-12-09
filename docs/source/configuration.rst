@@ -272,11 +272,82 @@ use.
      - unset (off)
      - Log full LLM prompts (``1``, ``true`` or ``yes``; at import). Leave
        off outside local debugging.
+   * - ``BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS``
+     - ``3600``
+     - The rolling window of the chat caps below (see :ref:`chat-caps`).
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION``
+     - ``1200`` / ``10``
+     - Server-key LLM calls and estimated USD one connection may spend per
+       window.
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS``
+     - ``6000`` / ``60``
+     - The same for all connections from one client address; applied only
+       when ``BESSER_TRUSTED_PROXIES`` is set.
+   * - ``BESSER_TRUSTED_PROXIES``
+     - unset
+     - Comma-separated IPs or CIDRs of the proxies in front of the agent,
+       whose ``X-Forwarded-For`` names the client (repeated headers read as
+       one list). One entry that is not an
+       address trusts none, with a warning.
    * - ``ANONYMIZED_TELEMETRY`` / ``CHROMA_TELEMETRY_ENABLED``
      - ``False``
      - Set defensively at startup by ``modeling_agent.py`` to disable
        Chroma telemetry.
 
+
+.. _chat-caps:
+
+Chat caps on the server key
+---------------------------
+
+**Location:** ``src/llm/tracking/usage_caps.py``, checked in
+``patches/websocket_platform.py`` and at the start of each turn in
+``src/app/state_bodies.py``.
+
+The chat runs on the server's key unless the user armed their own. Before a
+``user_message`` starts a turn, and before a ``user_voice`` message is
+transcribed, the platform checks the sender's accounts. Past a cap the sender
+gets an ``agent_error`` with ``errorCode: "usage_cap"`` and
+``retryAfterSeconds`` (see :doc:`websocket_protocol`), and no turn runs, so no
+model is called. A ``replay_last_response`` is always admitted: it calls no
+model.
+
+- **Accounts.** The connection is the platform's session key, the editor's
+  stable ``?user_id=``, so the count holds across reconnects. The client
+  chooses that id (``?user_id=``, a header, else the socket's own id), so a
+  client that changes it gets a new count: the per-connection cap, the only
+  one on by default, limits an honest editor and is not abuse protection. The
+  per-address cap is, once ``BESSER_TRUSTED_PROXIES`` turns it on. The address is
+  the socket's peer, or, when the peer is in ``BESSER_TRUSTED_PROXIES``, the
+  rightmost ``X-Forwarded-For`` hop that is not a trusted proxy; IPv6 counts
+  by /64, and a header from any other peer is ignored. Without trusted proxies
+  the per-address cap is off: behind the deployment's nginx every user shares
+  its address. Set ``BESSER_TRUSTED_PROXIES`` together with the
+  ``X-Forwarded-For`` line in :doc:`deployment`.
+- **What counts.** Every LLM call the token tracker records on the server key
+  during the turn, at the tracker's estimated price (see
+  :ref:`cost-and-model-routing`). Calls on the user's own key do not count;
+  server-key calls inside a BYOK turn (the RAG answer, an image the user's
+  provider cannot read) do. Whisper and the RAG query embedding record no
+  usage, so they do not count.
+- **A turn on the user's own key** is never refused, even when the accounts
+  are past a cap (a refused user who adds a key is served on the next
+  message). Past a cap, its server-key calls are not made: the UML answer
+  comes from the user's key without the knowledge base, and an image the
+  user's provider cannot read fails with a "try again later" reply.
+- **When.** When a message arrives, and again when its turn starts (before
+  its classification and before its state body): BAF queues turns on the
+  session's thread, so messages sent while earlier turns wait or run arrive
+  before those turns charge anything. A turn whose body has started finishes
+  even if it ends above a cap; the next one is refused.
+- **Defaults.** One message a minute for an hour, each a large
+  multi-diagram turn of 10 calls with a GUI generation every fifth turn,
+  is about 612 calls and $2.30; the per-connection defaults are twice and
+  four times that. ``0`` turns one cap off; a value that is not a number of
+  at least 0 reads as the default. The counts live in the process's memory: a
+  restart clears them, and two agent processes count separately.
 
 Bring Your Own Key (BYOK)
 --------------------------
@@ -501,9 +572,10 @@ Output caps, reasoning effort and the two-pass gate
   is at least ``_TWO_PASS_MIN_LENGTH`` (250) characters. The handler must pass
   ``raw_request`` to ``predict_two_pass_structured``; without it the gate
   measures the enriched prompt (history plus workspace context), which is
-  almost always longer, so the extra pass runs on trivial requests too. The
-  class diagram and state machine handlers pass it; the BPMN and GUI
-  handlers do not.
+  almost always longer, so the extra pass runs on trivial requests too. Every
+  two-pass handler passes it (class, state machine, architecture, BPMN, GUI),
+  and builds its reasoning prompt from it. A GUI request with a mockup image
+  always takes the reasoning pass, which reads the screens.
 
 Retries
 ~~~~~~~
@@ -580,6 +652,22 @@ one INFO line, for example::
 
    [TokenTracker] totals since start: calls=412 prompt=1893120 (cached=1204480) completion=96210 est_cost=$0.8123
 
+Each call also logs one INFO line when its usage is recorded, with no prompt
+or reply text::
+
+   [LLM call] site=ClassDiagram.reasoning model=gpt-5-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+
+``site`` names the code that made the call (``llm.tracking.call_site``):
+``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),
+``<diagram>.structured``, ``<diagram>.text``, ``memory.summary``,
+``translation``, ``uml_rag``, else the provider operation (``complete``,
+``parse``, ``stream``, ``vision``). ``key`` is ``server`` or
+``user:<provider>``; ``in`` counts every input token and ``cached`` the part
+read from a prompt cache; ``seconds`` is the call's wall time (a stream's runs
+until its last chunk); an estimated call ends with ``estimated=1``. A call
+whose provider reports no usage logs ``?`` for the counts; a call that fails
+logs no line.
+
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only
 the UML-spec answer of BAF's RAG engine, which returns no usage, is estimated
@@ -605,7 +693,7 @@ A call is priced, in order, from:
 A gateway's rates, and a new model, belong in the deployment's model catalog:
 an edit there and a restart, no release. Refresh the price file in BESSER and
 copy it here in the same change; with BESSER checked out next to this repo
-(or at ``BESSER_CHECKOUT``, where CI checks out its ``development`` branch),
+(or at ``BESSER_CHECKOUT``, where CI checks out the branch it tests against),
 ``tests/test_token_tracker.py`` fails while the two differ. An id that extends a listed id by a gateway
 prefix or a snapshot suffix (``claude-haiku-4-5-20251001``,
 ``us.anthropic.claude-opus-5-5``) is priced as that id, unless the file lists

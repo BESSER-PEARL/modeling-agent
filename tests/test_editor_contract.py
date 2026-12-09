@@ -1,15 +1,17 @@
 """Shared contract between the agent's structured output and the editor.
 
 ``tests/fixtures/contract/editor_tokens.json`` is a copy of the editor-side
-vocabulary (``bpmn/common/types.ts``, ``agentic-tokens.ts``,
-``component-tokens.ts``) and of the field
-names the assistant converters read. The spec / modification fixtures are
+vocabulary (the BPMN agentic types, ``agenticTokens.ts``, the governance
+policies) and of the field names the assistant converters read.
+``tests/editor_tokens_sync.py`` regenerates it, and the first test below checks
+it against the editor in ``EDITOR_CHECKOUT``. The spec / modification fixtures are
 payloads the editor accepts; the agent's schemas must accept them and must
 offer exactly the editor's literals — no more, no fewer.
 """
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,18 @@ def _load(name):
 
 
 TOKENS = _load("editor_tokens")
+
+
+def test_the_token_fixture_is_what_the_editor_says():
+    root = os.environ.get("EDITOR_CHECKOUT")
+    if not root or not (Path(root) / "packages").is_dir():
+        pytest.skip("no editor checkout (set EDITOR_CHECKOUT)")
+    from tests.editor_tokens_sync import extract
+
+    fresh = extract(root)
+    fresh.pop("_source")
+    assert fresh == {k: v for k, v in TOKENS.items() if k != "_source"}, \
+        "editor_tokens.json drifted from the editor: run python tests/editor_tokens_sync.py <editor checkout>"
 
 
 def _defs(model):
@@ -88,7 +102,11 @@ def test_agentic_bpmn_fixture_survives_the_handler_repair_pass():
     ]
     nodes = {node["id"]: node for node in refined["nodes"]}
     assert nodes["draft"]["reflectionReviewerLaneId"] == "supervisor"
-    assert nodes["merge"]["governanceDsl"] == "Policy: MajorityPolicy"
+    assert nodes["merge"]["governancePolicy"] == "MajorityPolicy"
+    # The production (v3) editor reads only governanceDsl: the generated document.
+    assert nodes["merge"]["governanceDsl"].splitlines()[2] == "Scopes:"
+    assert "MajorityPolicy MergeDecision_mergePolicy {" in nodes["merge"]["governanceDsl"]
+    assert not nodes["fan_out"].get("governanceDsl")
     assert nodes["review"]["owner"] == "reviewers"
 
 
@@ -121,6 +139,9 @@ class TestBPMNContract:
         assert _enum(node["gatewayRole"]) == self.bpmn["BPMNGatewayRole"]
         assert _enum(node["taskType"]) == self.bpmn["BPMNTaskType"]
         assert set(_enum(node["gatewayType"])) == set(self.bpmn["BPMNGatewayType"])
+        # The agent names a policy; the editor writes the Governance DSL from it.
+        assert _enum(node["governancePolicy"]) == self.bpmn["GovPolicyType"]
+        assert "governanceDsl" not in node
 
     def test_pool_and_flow_fields(self):
         _schema, defs = _defs(SystemBPMNSpec)
@@ -141,6 +162,8 @@ class TestBPMNContract:
         assert _enum(changes["reflectionMode"]) == self.bpmn["BPMNReflectionMode"]
         assert _enum(changes["gatewayRole"]) == self.bpmn["BPMNGatewayRole"]
         assert set(self.bpmn["taskFields"]) | set(self.bpmn["gatewayFields"]) <= set(changes)
+        assert _enum(changes["governancePolicy"]) == self.bpmn["GovPolicyType"]
+        assert "governanceDsl" not in changes
 
 
 class TestComponentContract:

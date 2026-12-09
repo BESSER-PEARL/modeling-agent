@@ -26,6 +26,7 @@ from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 
 from llm import byok_config
+from llm.tracking import call_site
 from conversation.reply_copy import SPEC_DRIVEN_NAME
 from prompts import reply_language as reply_prompts
 from common.session_keys import REPLY_LANGUAGE
@@ -177,7 +178,8 @@ def _translate_uncached(texts: List[str], code: str) -> List[str]:
     prompt = reply_prompts.translation_prompt(language_name(code)) + json.dumps(
         {"texts": sources}, ensure_ascii=False
     )
-    raw = predict(prompt)
+    with call_site("translation"):
+        raw = predict(prompt)
     out = json.loads(raw).get("texts") if raw else None
     if not isinstance(out, list) or len(out) != len(texts):
         raise ValueError("translation returned a different number of strings")
