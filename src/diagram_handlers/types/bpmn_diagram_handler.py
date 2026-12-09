@@ -170,13 +170,14 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         """``(agentic, system_prompt, request_prompt, reasoning_prompt)``."""
         # Detect on the user's own words: the enriched request also carries
         # conversation history and workspace context.
-        if self._is_agentic_bpmn_request(kwargs.get("raw_request") or user_request, existing_model):
+        own_words = kwargs.get("raw_request") or user_request
+        if self._is_agentic_bpmn_request(own_words, existing_model):
             # The base rules plus the agentic ones; same repair pass after.
             system_prompt = f"{self.get_system_prompt()}\n\n{bpmn_prompts.AGENTIC_DESIGN_RULES}"
             refs_block = format_agent_diagram_refs(kwargs.get("agent_diagram_refs") or {})
-            reasoning_prompt = bpmn_prompts.agentic_reasoning_prompt(user_request)
+            reasoning_prompt = bpmn_prompts.agentic_reasoning_prompt(own_words)
             return True, system_prompt, f"{user_request}\n\n{refs_block}", reasoning_prompt
-        return False, self.get_system_prompt(), user_request, bpmn_prompts.reasoning_prompt(user_request)
+        return False, self.get_system_prompt(), user_request, bpmn_prompts.reasoning_prompt(own_words)
 
     def _build_system(
         self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
@@ -187,6 +188,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             system_prompt=system_prompt,
             reasoning_prompt=reasoning_prompt,
             response_schema=SystemBPMNSpec,
+            raw_request=kwargs.get("raw_request"),
         )
         system_spec = parsed.model_dump()
         system_spec = self._validate_and_refine(system_spec)

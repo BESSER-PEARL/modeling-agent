@@ -572,9 +572,10 @@ Output caps, reasoning effort and the two-pass gate
   is at least ``_TWO_PASS_MIN_LENGTH`` (250) characters. The handler must pass
   ``raw_request`` to ``predict_two_pass_structured``; without it the gate
   measures the enriched prompt (history plus workspace context), which is
-  almost always longer, so the extra pass runs on trivial requests too. The
-  class diagram and state machine handlers pass it; the BPMN and GUI
-  handlers do not.
+  almost always longer, so the extra pass runs on trivial requests too. Every
+  two-pass handler passes it (class, state machine, architecture, BPMN, GUI),
+  and builds its reasoning prompt from it. A GUI request with a mockup image
+  always takes the reasoning pass, which reads the screens.
 
 Retries
 ~~~~~~~
