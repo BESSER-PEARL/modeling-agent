@@ -64,11 +64,13 @@ another intent or another diagram. A routing mistake is fixed in the rulebook
 Stage 1: Deterministic Short-Circuits
 --------------------------------------
 
-Two message shapes never reach the LLM at all. The rules are
-``frontend_event_verdict()`` and ``auto_fix_verdict()`` in
-``src/routing/guards.py``; ``get_or_classify()`` applies the first and
-``classify_message()`` the second (after its provider check, so with no LLM
-configured at all an ``[auto-fix]`` message still gets the error fallback).
+Three message shapes never reach the LLM at all. The rules are
+``frontend_event_verdict()``, ``generate_button_click_verdict()`` and
+``auto_fix_verdict()`` in ``src/routing/guards.py``; ``get_or_classify()``
+applies the first two and ``classify_message()`` the third (after its provider
+check, so with no LLM configured at all an ``[auto-fix]`` message still gets
+the error fallback). ``generate_button_click_verdict()`` takes a click on the
+post-build "Generate application" button (see `Rules around the call`_).
 
 frontend_event callbacks
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -278,9 +280,6 @@ LLM call:
    * - ``refined_instructions``
      - The polished prompt handed to the Spec-Driven Agent when
        ``generation_route="smart"``
-   * - ``provider``
-     - Suggested LLM provider for a smart run (``anthropic`` / ``openai``);
-       the frontend's BYOK selection can override it
    * - ``domain_mismatch`` / ``suggested_new_domain``
      - Guards a smart run whose request describes a different domain than the
        existing class diagram
@@ -357,7 +356,11 @@ classifier already sent to generation.
   application" button ("generate the application") goes to the ``smart``
   route when the agent built this project's class diagram from the user's
   request (``original_request_for_project``). Without that project-scoped
-  build record, the classifier's verdict stands.
+  build record, the classifier's verdict stands. A click on the button (its
+  prompt is one of the session's ``LAST_SUGGESTED_PROMPTS``) in that case,
+  with no question open, gets the same verdict without a classifier call
+  (``guards.generate_button_click_verdict()``); the guard covers the same
+  words typed.
 - Continue from GitHub: the classifier routes "continue from
   github.com/owner/repo" to ``generation_intent`` (route ``other``). The
   generation handler then reads owner, repo and branch with

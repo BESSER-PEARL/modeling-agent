@@ -4140,6 +4140,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             system_prompt=system_prompt,
             reasoning_prompt=reasoning_prompt,
             response_schema=AuthoredSystemGUISpec,
+            # The fast-path check reads the user's own words; a mockup keeps
+            # the reasoning pass, which reads the screens.
+            raw_request=None if images else kwargs.get("raw_request"),
             model=MODEL_GENERATION_GUI,
             reasoning_model=MODEL_REASONING,
             images=images,

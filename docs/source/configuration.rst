@@ -572,9 +572,10 @@ Output caps, reasoning effort and the two-pass gate
   is at least ``_TWO_PASS_MIN_LENGTH`` (250) characters. The handler must pass
   ``raw_request`` to ``predict_two_pass_structured``; without it the gate
   measures the enriched prompt (history plus workspace context), which is
-  almost always longer, so the extra pass runs on trivial requests too. The
-  class diagram and state machine handlers pass it; the BPMN and GUI
-  handlers do not.
+  almost always longer, so the extra pass runs on trivial requests too. Every
+  two-pass handler passes it (class, state machine, architecture, BPMN, GUI),
+  and builds its reasoning prompt from it. A GUI request with a mockup image
+  always takes the reasoning pass, which reads the screens.
 
 Retries
 ~~~~~~~
@@ -650,6 +651,22 @@ of every recorded call for the whole process since it started. Every
 one INFO line, for example::
 
    [TokenTracker] totals since start: calls=412 prompt=1893120 (cached=1204480) completion=96210 est_cost=$0.8123
+
+Each call also logs one INFO line when its usage is recorded, with no prompt
+or reply text::
+
+   [LLM call] site=ClassDiagram.reasoning model=gpt-5-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+
+``site`` names the code that made the call (``llm.tracking.call_site``):
+``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),
+``<diagram>.structured``, ``<diagram>.text``, ``memory.summary``,
+``translation``, ``uml_rag``, else the provider operation (``complete``,
+``parse``, ``stream``, ``vision``). ``key`` is ``server`` or
+``user:<provider>``; ``in`` counts every input token and ``cached`` the part
+read from a prompt cache; ``seconds`` is the call's wall time (a stream's runs
+until its last chunk); an estimated call ends with ``estimated=1``. A call
+whose provider reports no usage logs ``?`` for the counts; a call that fails
+logs no line.
 
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only

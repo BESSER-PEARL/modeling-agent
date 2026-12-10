@@ -24,6 +24,7 @@ from llm.byok import is_active as byok_is_active, user_key_fault
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
 from llm.retry import is_transient
+from llm.tracking import call_site
 from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
@@ -1009,10 +1010,11 @@ class BaseDiagramHandler(ABC):
                     f"(attempt {attempt + 1}/{total_attempts}, "
                     f"prompt_len={len(effective_prompt)})"
                 )
-                response = self._predict_raw(
-                    effective_prompt, model=model, max_tokens=max_tokens, images=images,
-                    system=system, json_mode=json_mode,
-                )
+                with call_site(f"{self.get_diagram_type()}.text"):
+                    response = self._predict_raw(
+                        effective_prompt, model=model, max_tokens=max_tokens, images=images,
+                        system=system, json_mode=json_mode,
+                    )
 
                 if response and response.strip():
                     return response
@@ -1130,10 +1132,11 @@ class BaseDiagramHandler(ABC):
                 f"[{self.get_diagram_type()}] Structured outputs unavailable, "
                 "falling back to predict_with_retry"
             )
-            return self._structured_fallback(
-                prompt, response_schema, system_prompt, max_retries, model=model,
-                images=images, max_tokens=max_tokens,
-            )
+            with call_site(f"{self.get_diagram_type()}.structured"):
+                return self._structured_fallback(
+                    prompt, response_schema, system_prompt, max_retries, model=model,
+                    images=images, max_tokens=max_tokens,
+                )
         effective_model = provider.model_for(model)[1]
 
         messages = []
@@ -1191,10 +1194,11 @@ class BaseDiagramHandler(ABC):
                         f"📝 [{self.get_diagram_type()}] Prompt msg[{i}] content:\n{content}"
                     )
                 try:
-                    parsed = provider.parse(
-                        messages, response_schema, temperature=temperature,
-                        max_tokens=max_tokens, model=model,
-                    )
+                    with call_site(f"{self.get_diagram_type()}.structured"):
+                        parsed = provider.parse(
+                            messages, response_schema, temperature=temperature,
+                            max_tokens=max_tokens, model=model,
+                        )
                 except OutputTruncated as exc:
                     if truncated or attempt + 1 >= total_attempts:
                         raise LLMPredictionError(str(exc)) from exc
@@ -1363,9 +1367,10 @@ class BaseDiagramHandler(ABC):
         # Pass 1: Design reasoning (free-text)
         logger.info(f"🧠 [{self.get_diagram_type()}] Two-pass structured: reasoning pass")
         try:
-            reasoning = self.predict_with_retry(
-                reasoning_prompt, max_retries=1, model=reasoning_model, images=images,
-            )
+            with call_site(f"{self.get_diagram_type()}.reasoning"):
+                reasoning = self.predict_with_retry(
+                    reasoning_prompt, max_retries=1, model=reasoning_model, images=images,
+                )
         except ModelRefusal:
             raise  # the single-pass fallback would only be declined again
         except Exception as exc:

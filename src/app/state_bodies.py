@@ -22,7 +22,7 @@ from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
-from llm.tracking import get_tracker, usage_caps
+from llm.tracking import call_site, get_tracker, usage_caps
 from llm.tracking.turn_usage import SERVER_PROVIDER
 from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest
@@ -1006,9 +1006,10 @@ def _record_rag_estimate(rag_message: RAGMessage, question: str) -> None:
     The query embedding is not counted. Best effort."""
     try:
         prompt = ctx.uml_rag.create_prompt(history=[], docs=rag_message.docs or [], question=question)
-        get_tracker().record_estimate(
-            prompt, rag_message.answer, model=rag_message.llm_name, provider=SERVER_PROVIDER,
-        )
+        with call_site("uml_rag"):
+            get_tracker().record_estimate(
+                prompt, rag_message.answer, model=rag_message.llm_name, provider=SERVER_PROVIDER,
+            )
     except Exception as exc:
         logger.debug(f"[UML_RAG] usage estimate skipped (best-effort): {exc}")
 

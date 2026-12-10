@@ -1189,7 +1189,9 @@ Built by ``build_trigger_smart_generator_payload()`` in
        the app", "continue") sends the earlier request unchanged. A "Starting
        point" section comes before the user's request.
    * - ``provider``
-     - Suggested provider. The frontend's BYOK selection can override it.
+     - Suggested provider: the provider of the user's own key when it is
+       ``anthropic`` or ``openai``, else ``anthropic``. The frontend's BYOK
+       selection overrides it.
    * - ``mode``
      - Optional. ``"generate"`` rebuilds instead of continuing from the
        existing app; sent when the user asks to start the app over

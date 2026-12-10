@@ -168,7 +168,10 @@ Features
   structured JSON.
 - **Validation Loop:** LLM self-critique to catch structural issues.
 - **Incremental Fallback:** If the model's answer for the full diagram is unusable, generates
-  class-by-class. A crash, a provider outage or a rejected request (4xx) applies nothing.
+  class-by-class: one attempt per call, at most ``_FALLBACK_MAX_CLASSES`` (6) classes, so
+  at most 7 calls, and a stop after two failed classes in a row. The reply names the classes
+  it did not get to. When no class comes back, or on a crash, a provider outage or a rejected
+  request (4xx), it applies nothing.
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.
