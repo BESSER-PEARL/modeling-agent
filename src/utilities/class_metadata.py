@@ -9,6 +9,8 @@ attribute IDs.
 import re
 from typing import Any, Dict, List, Optional
 
+from schemas.class_diagram import clean_value_range
+
 from .model_context import _clean_attr_name as _clean_attribute_name
 
 
@@ -17,6 +19,12 @@ _STRING_TYPES = {"str", "string", "text", "char", "varchar"}
 # Collected beside Class, as the editor's getClassMetadata does; an Interface is
 # left out (its realization links are not associations).
 _ABSTRACT_TYPES = {"AbstractClass"}
+
+
+def _value_range_of(source: Dict[str, Any], attr_type: str) -> Dict[str, Any]:
+    """``minValue`` / ``maxValue`` of an int or float attribute, only the ones that are set and fit its type."""
+    low, high = clean_value_range(attr_type, source.get("minValue"), source.get("maxValue"))
+    return {key: bound for key, bound in (("minValue", low), ("maxValue", high)) if bound is not None}
 
 
 def _parse_attribute_type(element: Dict[str, Any]) -> str:
@@ -177,6 +185,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
             "isOptional": bool(element.get("isOptional")),
             "isDerived": bool(element.get("isDerived")),
             "hasDefault": element.get("defaultValue") not in (None, ""),
+            **_value_range_of(element, attr_type),
         })
         if enum_literals.get(attr_type):
             classes[owner]["attributes"][-1]["enumLiterals"] = enum_literals[attr_type]
@@ -285,6 +294,7 @@ def added_class_metadata(modifications: Any) -> List[Dict[str, Any]]:
                 "isOptional": bool(attr.get("isOptional")),
                 "isDerived": bool(attr.get("isDerived")),
                 "hasDefault": attr.get("defaultValue") not in (None, ""),
+                **_value_range_of(attr, attr_type),
             })
         added.append({
             "id": name,

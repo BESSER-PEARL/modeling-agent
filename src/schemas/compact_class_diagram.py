@@ -47,7 +47,10 @@ class CompactClassSpec(BaseModel):
     a: List[str] = Field(description=(
         "Attributes, ONE string each: 'name: type'. Optional decorations: "
         "visibility prefix '+','-','#','~'; '/' prefix for derived; "
-        "'= default' suffix for a default value; '?' suffix if optional; "
+        "'= default' suffix for a default value; '[min..max]' suffix for the "
+        "inclusive value range of an int or float attribute ('age: int "
+        "[0..130]', '[18..]' lower bound only, '[..100]' upper bound only); "
+        "'?' suffix if optional; "
         "'!' suffix only if the user states or clearly implies that it "
         "identifies the object (e.g. 'roomNumber: str!' when every room is "
         "identified by its room number), none otherwise; usually ONE per "
@@ -123,7 +126,10 @@ COMPACT_ENCODING_RULES = (
     "- attribute string: 'name: type' (types: str, int, float, bool, "
     "datetime, date, time, or an enumeration name). Decorations when "
     "needed: visibility prefix '+'/'-'/'#'/'~', '/' prefix for derived, "
-    "'= value' suffix for defaults, '?' suffix for optional, '!' suffix for "
+    "'= value' suffix for defaults, '[min..max]' suffix for the value range of "
+    "an int or float attribute ('age: int [0..130]', '[18..]' for a lower bound "
+    "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
+    "int; no range on any other type), '?' suffix for optional, '!' suffix for "
     "the identifier the user states or clearly implies (isExternalId — "
     "'roomNumber: str!' when every room is identified by its room number; "
     "none when the user names none; usually one per class, as rule 13 says). Enumeration "
@@ -171,15 +177,38 @@ _REL_KIND = {
 
 _OCL_RE = re.compile(r"context\s+(\w+)\s+inv\s*(\w*)\s*:", re.IGNORECASE)
 
+# '[0..130]', '[18..]', '[..100]', '[-5..5]', '[0.5..2.5]' at the end of an attribute
+# string, optionally followed by the '?' / '!' markers.
+_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)"
+_RANGE_SUFFIX_RE = re.compile(
+    r"\[\s*(?P<lo>" + _NUM + r")?\s*\.\.\s*(?P<hi>" + _NUM + r")?\s*\]"
+    r"(?P<tail>\s*[?!]*)\s*$"
+)
+
+
+def _split_range(s: str):
+    """Cut a '[min..max]' suffix off an attribute string.
+
+    Returns ``(rest, minimum, maximum)``; the '?' / '!' markers that came after
+    the range stay on ``rest``. A bare ``[..]`` is cut off and gives no bound.
+    """
+    m = _RANGE_SUFFIX_RE.search(s)
+    if not m:
+        return s, None, None
+    low = float(m.group("lo")) if m.group("lo") is not None else None
+    high = float(m.group("hi")) if m.group("hi") is not None else None
+    return (s[:m.start()].rstrip() + m.group("tail").strip()), low, high
+
 
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type [= default] [?] [!]' → AttributeSpec. Never raises."""
+    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises."""
     s = (raw or "").strip()
     visibility = "public"
     derived = False
     optional = False
     external_id = False
     default = None
+    s, min_value, max_value = _split_range(s)
 
     if s[:1] in _VISIBILITY:
         visibility = _VISIBILITY[s[0]]
@@ -222,7 +251,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     return AttributeSpec(
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
-        isExternalId=external_id,
+        isExternalId=external_id, minValue=min_value, maxValue=max_value,
     )
 
 
