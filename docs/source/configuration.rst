@@ -127,7 +127,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
        instances, which is what BPMN and User Profile complete-system
        generation run on (those handlers pass no model override).
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5-mini``
+     - ``gpt-5.4-mini``
      - Complete-system generation for class, state machine, object, agent
        and quantum circuit diagrams, where output quality *is* the product
    * - ``MODEL_GENERATION_GUI``
@@ -139,7 +139,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
      - Single-element and modification structured calls,
        ``describe_model`` streaming, and the file-conversion text path
    * - ``MODEL_REASONING``
-     - ``gpt-5-mini``
+     - ``gpt-5.4-mini``
      - The free-text design-reasoning pass of two-pass generation
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -497,8 +497,8 @@ rates), else from the vendor price file (see
      - Runs on every message with a small, schema-constrained output, so it
        is the cheapest model that routes reliably.
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5-mini``
-     - 0.25 / 0.025 / 2.00
+     - ``gpt-5.4-mini``
+     - 0.75 / 0.075 / 4.50
      - Complete-system diagrams, where output quality is the product.
    * - ``MODEL_GENERATION_GUI``
      - ``gpt-6-sol``
@@ -511,8 +511,8 @@ rates), else from the vendor price file (see
      - Single-element and modification calls: latency-sensitive and
        schema-constrained.
    * - ``MODEL_REASONING``
-     - ``gpt-5-mini``
-     - 0.25 / 0.025 / 2.00
+     - ``gpt-5.4-mini``
+     - 0.75 / 0.075 / 4.50
      - The free-text design analysis of two-pass generation.
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -655,7 +655,7 @@ one INFO line, for example::
 Each call also logs one INFO line when its usage is recorded, with no prompt
 or reply text::
 
-   [LLM call] site=ClassDiagram.reasoning model=gpt-5-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+   [LLM call] site=ClassDiagram.reasoning model=gpt-5.4-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
 
 ``site`` names the code that made the call (``llm.tracking.call_site``):
 ``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),

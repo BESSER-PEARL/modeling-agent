@@ -271,6 +271,7 @@ class KeyFault(enum.Enum):
     REJECTED = "rejected"
     EXHAUSTED = "exhausted"
     RATE_LIMITED = "rate_limited"
+    MODEL_UNAVAILABLE = "model_unavailable"
 
 
 # Permanent codes (``llm.retry``) saying the account ran out, not that the key is wrong.
@@ -296,6 +297,8 @@ def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
         return KeyFault.REJECTED
     cause = non_recoverable_cause(error)
     kind = type(cause).__name__
+    if kind == "NotFoundError":
+        return KeyFault.MODEL_UNAVAILABLE
     if kind in {"RateLimitError", "BadRequestError"} and _account_exhausted(cause):
         return KeyFault.EXHAUSTED
     return KeyFault.RATE_LIMITED if kind == "RateLimitError" else None

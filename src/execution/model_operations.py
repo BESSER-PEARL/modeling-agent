@@ -1202,7 +1202,8 @@ def execute_model_operation(
         # fails, tell them to check it. errorCode (rate_limit / auth_error) is
         # carried so the frontend can offer "Add your API key".
         from common.errors import (
-            classify_error, ErrorCode, ran_on_server_key, SERVER_IMAGE_FALLBACK_MESSAGE,
+            classify_error, ErrorCode, ran_on_server_key, MODEL_UNAVAILABLE_MESSAGE,
+            SERVER_IMAGE_FALLBACK_MESSAGE,
         )
         try:
             _code = classify_error(exc)
@@ -1259,6 +1260,13 @@ def execute_model_operation(
                 "message": exc.user_message(),
                 "retryable": False,
                 "suggestedRecovery": "Rephrase the request or switch models",
+            })
+        elif _code == ErrorCode.MODEL_UNAVAILABLE:
+            reply_payload(session, {
+                "action": Action.AGENT_ERROR,
+                "errorCode": ErrorCode.MODEL_UNAVAILABLE.value,
+                "message": MODEL_UNAVAILABLE_MESSAGE,
+                "retryable": False,
             })
         elif _code == ErrorCode.AUTH_ERROR:
             reply_payload(session, {

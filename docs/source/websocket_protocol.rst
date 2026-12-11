@@ -1051,6 +1051,12 @@ flag that the caller may override.
      - The API key was rejected. The provider refusing the user's own key (401
        or 403) always arrives as ``agent_error``, not retryable, telling them to
        change the key; a refused server key is an outage and says so
+   * - ``model_unavailable``
+     - no
+     - The provider answered 404: the model is retired or misspelled. Always an
+       ``agent_error``. On the server key it says the server's model setting must
+       change (tell the administrators); on the user's own key it says to pick
+       another model with the key icon
    * - ``context_error``
      - —
      - Required workspace context was missing or unusable
