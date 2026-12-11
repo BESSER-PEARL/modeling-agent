@@ -145,17 +145,18 @@ def _image_model(
 
 def _tier_of(requested_model: Optional[str]) -> str:
     """Bucket a requested model into a BYOK tier by the ``model_config`` tier it
-    names. ``None``/empty is the instance default, the CLASSIFIER tier. A large
-    tier wins when two tiers share a model; a name that is no tier's falls back
-    to "large" for gpt-5+ / o-series reasoning models, else "small"."""
+    names. ``None``/empty is the instance default, the CLASSIFIER tier. The
+    small tier wins when two tiers share a model (the server runs both on the
+    cheap model, so the user's key does too); a name that is no tier's falls
+    back to "large" for gpt-5+ / o-series reasoning models, else "small"."""
     m = (requested_model or "").strip().lower()
     if not m:
+        return "small"
+    if m in {MODEL_GENERATION_SMALL.lower(), MODEL_CLASSIFIER.lower()}:
         return "small"
     large = (MODEL_GENERATION_LARGE, MODEL_GENERATION_GUI, MODEL_REASONING, MODEL_VISION)
     if m in {t.lower() for t in large}:
         return "large"
-    if m in {MODEL_GENERATION_SMALL.lower(), MODEL_CLASSIFIER.lower()}:
-        return "small"
     if is_openai_reasoning_model(m):
         return "large"
     return "small"
@@ -271,6 +272,7 @@ class KeyFault(enum.Enum):
     REJECTED = "rejected"
     EXHAUSTED = "exhausted"
     RATE_LIMITED = "rate_limited"
+    MODEL_UNAVAILABLE = "model_unavailable"
 
 
 # Permanent codes (``llm.retry``) saying the account ran out, not that the key is wrong.
@@ -296,6 +298,8 @@ def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
         return KeyFault.REJECTED
     cause = non_recoverable_cause(error)
     kind = type(cause).__name__
+    if kind == "NotFoundError":
+        return KeyFault.MODEL_UNAVAILABLE
     if kind in {"RateLimitError", "BadRequestError"} and _account_exhausted(cause):
         return KeyFault.EXHAUSTED
     return KeyFault.RATE_LIMITED if kind == "RateLimitError" else None

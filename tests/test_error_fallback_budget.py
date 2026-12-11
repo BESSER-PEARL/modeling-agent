@@ -117,17 +117,17 @@ def test_authentication_error_is_classified_as_auth_error():
 
 def test_a_rejected_model_id_builds_no_stub_classes():
     # A BYOK model id the provider does not know (404) fails every per-class
-    # call the same way: it fanned out into name-only stub classes.
+    # call the same way: it fanned out into name-only stub classes. It now goes
+    # up to the caller's model_unavailable reply (tests/test_model_unavailable.py).
     request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
     llm = _CountingLLM(error=openai.NotFoundError(
         "The model 'gpt-typo' does not exist", response=httpx.Response(404, request=request), body=None,
     ))
     handler = ClassDiagramHandler(llm)
 
-    result = handler.generate_complete_system(REQUEST, raw_request=REQUEST)
+    with pytest.raises(openai.NotFoundError):
+        handler.generate_complete_system(REQUEST, raw_request=REQUEST)
 
-    assert result["action"] == "assistant_message"
-    assert "systemSpec" not in result
     assert llm.calls <= 3
 
 

@@ -20,6 +20,7 @@ from protocol.adapters import parse_assistant_request
 from common.agent_config import STREAM_BUFFER_THRESHOLD
 from common.errors import (
     EXHAUSTED_KEY_MESSAGE, ErrorCode, ModelRefusal, RATE_LIMITED_KEY_MESSAGE, REJECTED_KEY_MESSAGE,
+    USER_MODEL_UNAVAILABLE_MESSAGE,
 )
 from llm import byok
 from llm import tracking
@@ -376,6 +377,12 @@ _USER_KEY_REPLIES: Dict[byok.KeyFault, Dict[str, Any]] = {
         "errorCode": ErrorCode.RATE_LIMIT.value,
         "message": RATE_LIMITED_KEY_MESSAGE,
         "retryable": True,
+    },
+    byok.KeyFault.MODEL_UNAVAILABLE: {
+        "errorCode": ErrorCode.MODEL_UNAVAILABLE.value,
+        "message": USER_MODEL_UNAVAILABLE_MESSAGE,
+        "retryable": False,
+        "suggestedRecovery": "Pick another model for your API key",
     },
 }
 
