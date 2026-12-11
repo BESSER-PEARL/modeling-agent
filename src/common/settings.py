@@ -71,14 +71,14 @@ class AgentSettings(BaseSettings):
     # -- Model tiers (read at import by llm.model_config; blank is the default) ---
     model_classifier: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
         "CLASSIFIER", "gpt-6-luna", "Unified classifier, planner, repair, summaries, help.")
-    model_generation_large: Annotated[str, _stripped_or("gpt-5.4-mini")] = _model(
-        "GENERATION_LARGE", "gpt-5.4-mini", "Complete-system generation of the larger diagram types.")
+    model_generation_large: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
+        "GENERATION_LARGE", "gpt-6-luna", "Complete-system generation of the larger diagram types.")
     model_generation_gui: Annotated[str, _stripped_or("gpt-6-sol")] = _model(
         "GENERATION_GUI", "gpt-6-sol", "GUI complete-system generation.")
     model_generation_small: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
         "GENERATION_SMALL", "gpt-6-luna", "Single-element and modification calls.")
-    model_reasoning: Annotated[str, _stripped_or("gpt-5.4-mini")] = _model(
-        "REASONING", "gpt-5.4-mini", "Free-text reasoning pass of two-pass generation.")
+    model_reasoning: Annotated[str, _stripped_or("gpt-6-luna")] = _model(
+        "REASONING", "gpt-6-luna", "Free-text reasoning pass of two-pass generation.")
     model_vision: Annotated[str, _stripped_or("gpt-4o")] = _model(
         "VISION", "gpt-4o", "File-conversion vision calls.")
     model_embeddings: Annotated[str, _stripped_or("text-embedding-3-small")] = _model(

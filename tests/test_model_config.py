@@ -34,10 +34,10 @@ def test_defaults_without_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     mod = importlib.reload(model_config)
     assert mod.MODEL_CLASSIFIER == "gpt-6-luna"
-    assert mod.MODEL_GENERATION_LARGE == "gpt-5.4-mini"
+    assert mod.MODEL_GENERATION_LARGE == "gpt-6-luna"
     assert mod.MODEL_GENERATION_GUI == "gpt-6-sol"
     assert mod.MODEL_GENERATION_SMALL == "gpt-6-luna"
-    assert mod.MODEL_REASONING == "gpt-5.4-mini"
+    assert mod.MODEL_REASONING == "gpt-6-luna"
     assert mod.MODEL_VISION == "gpt-4o"
     assert mod.MODEL_EMBEDDINGS == "text-embedding-3-small"
 

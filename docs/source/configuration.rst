@@ -127,7 +127,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
        instances, which is what BPMN and User Profile complete-system
        generation run on (those handlers pass no model override).
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5.4-mini``
+     - ``gpt-6-luna``
      - Complete-system generation for class, state machine, object, agent
        and quantum circuit diagrams, where output quality *is* the product
    * - ``MODEL_GENERATION_GUI``
@@ -139,7 +139,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
      - Single-element and modification structured calls,
        ``describe_model`` streaming, and the file-conversion text path
    * - ``MODEL_REASONING``
-     - ``gpt-5.4-mini``
+     - ``gpt-6-luna``
      - The free-text design-reasoning pass of two-pass generation
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -411,7 +411,11 @@ Because BYOK bypasses any gateway, the agent's per-call tiers are collapsed
 into two and mapped to each provider's equivalent (``_PROVIDER_TIER_MODELS``
 in ``src/llm/byok.py``). A model the user explicitly chose is used for every call;
 only without one does ``small`` use the provider's cheap sibling, so small
-edits, routing and repair calls stay inexpensive on the user's key. The
+edits, routing and repair calls stay inexpensive on the user's key. A server
+model that several tiers share counts as ``small`` (by default
+``MODEL_GENERATION_LARGE`` and ``MODEL_REASONING`` share ``gpt-6-luna`` with the
+classifier), so on a user's key those tiers follow the server onto the cheap
+sibling; ``MODEL_GENERATION_GUI`` stays ``large``. The
 mapping and its cost effect are in :ref:`cost-and-model-routing`.
 
 
@@ -497,8 +501,8 @@ rates), else from the vendor price file (see
      - Runs on every message with a small, schema-constrained output, so it
        is the cheapest model that routes reliably.
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5.4-mini``
-     - 0.75 / 0.075 / 4.50
+     - ``gpt-6-luna``
+     - 0.10 / 0.01 / 0.50
      - Complete-system diagrams, where output quality is the product.
    * - ``MODEL_GENERATION_GUI``
      - ``gpt-6-sol``
@@ -511,8 +515,8 @@ rates), else from the vendor price file (see
      - Single-element and modification calls: latency-sensitive and
        schema-constrained.
    * - ``MODEL_REASONING``
-     - ``gpt-5.4-mini``
-     - 0.75 / 0.075 / 4.50
+     - ``gpt-6-luna``
+     - 0.10 / 0.01 / 0.50
      - The free-text design analysis of two-pass generation.
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -655,7 +659,7 @@ one INFO line, for example::
 Each call also logs one INFO line when its usage is recorded, with no prompt
 or reply text::
 
-   [LLM call] site=ClassDiagram.reasoning model=gpt-5.4-mini key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+   [LLM call] site=ClassDiagram.reasoning model=gpt-6-luna key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
 
 ``site`` names the code that made the call (``llm.tracking.call_site``):
 ``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),
