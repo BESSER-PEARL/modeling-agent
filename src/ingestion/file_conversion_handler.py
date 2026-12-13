@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from common.errors import (
     ErrorCode,
     ImagesNotSupported,
+    MODEL_UNAVAILABLE_MESSAGE,
     ModelRefusal,
     OutputTruncated,
     SERVER_IMAGE_FALLBACK_MESSAGE,
@@ -522,6 +523,17 @@ def _vision_user_key_reply(error: Exception) -> Optional[Dict[str, Any]]:
     return user_key_reply(error) if byok.active_vision_model() else None
 
 
+def _model_unavailable_reply(error: Exception) -> Optional[Dict[str, Any]]:
+    """The reply for a model the provider no longer serves on the server key, else ``None``."""
+    if classify_error(error) != ErrorCode.MODEL_UNAVAILABLE:
+        return None
+    return {
+        **_error_response(MODEL_UNAVAILABLE_MESSAGE),
+        "errorCode": ErrorCode.MODEL_UNAVAILABLE.value,
+        "retryable": False,
+    }
+
+
 def _vision_error_reply(error: Exception, fallback_message: str) -> Dict[str, Any]:
     """Map a failed vision call in PDF/image conversion to a user-facing error."""
     if isinstance(error, usage_caps.RateLimitError):
@@ -534,7 +546,7 @@ def _vision_error_reply(error: Exception, fallback_message: str) -> Dict[str, An
         return user_reply
     if ran_on_server_key(error) and classify_error(error) in (ErrorCode.RATE_LIMIT, ErrorCode.AUTH_ERROR):
         return _error_response(SERVER_IMAGE_FALLBACK_MESSAGE)
-    return _error_response(fallback_message)
+    return _model_unavailable_reply(error) or _error_response(fallback_message)
 
 
 def _convert_image(
@@ -629,7 +641,7 @@ def _run_llm_conversion(
         return _too_large_response(f"{source_label} file")
     except Exception as e:
         logger.error(f"[FileConversion] LLM prediction failed for {source_label}: {e}")
-        return user_key_reply(e) or _error_response(
+        return user_key_reply(e) or _model_unavailable_reply(e) or _error_response(
             f"Failed to process the {source_label} file. The AI model encountered an error."
         )
     return _parse_llm_response(raw_response, filename, source_label, expected_type)

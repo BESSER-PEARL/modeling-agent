@@ -20,6 +20,7 @@ from conversation import agent_context as ctx
 from conversation.session_helpers import stream_llm_response
 from diagram_handlers.registry.factory import DiagramHandlerFactory, HANDLER_CLASSES
 from execution.model_operations import FAILED, execute_model_operation
+from ingestion import file_conversion_handler
 from llm import byok
 from protocol.adapters import parse_assistant_request
 from tests.conftest import FakeSession, make_session
@@ -125,3 +126,27 @@ def test_a_streamed_reply_names_the_missing_model_as_the_cause():
 
     assert "no longer available" in text
     assert "rephras" not in text.lower()
+
+
+def test_a_text_file_conversion_on_a_retired_server_model_is_model_unavailable():
+    def retired(prompt):
+        raise RETIRED_MODEL
+
+    reply = file_conversion_handler._run_llm_conversion("p", "a.puml", "PlantUML", "ClassDiagram", retired)
+
+    _assert_model_unavailable(reply)
+    assert "administrator" in reply["message"]
+
+
+def test_an_image_conversion_on_a_retired_server_model_is_model_unavailable():
+    reply = file_conversion_handler._vision_error_reply(RETIRED_MODEL, "Failed to process the image.")
+
+    _assert_model_unavailable(reply)
+    assert "administrator" in reply["message"]
+
+
+def test_another_failed_conversion_keeps_its_retryable_reply():
+    reply = file_conversion_handler._vision_error_reply(ValueError("boom"), "Failed to process the image.")
+
+    assert (reply["message"], reply["retryable"]) == ("Failed to process the image.", True)
+    assert "errorCode" not in reply

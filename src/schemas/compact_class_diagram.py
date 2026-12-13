@@ -177,9 +177,10 @@ _REL_KIND = {
 
 _OCL_RE = re.compile(r"context\s+(\w+)\s+inv\s*(\w*)\s*:", re.IGNORECASE)
 
-# '[0..130]', '[18..]', '[..100]', '[-5..5]', '[0.5..2.5]' at the end of an attribute
-# string, optionally followed by the '?' / '!' markers.
-_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)"
+# '[0..130]', '[18..]', '[..100]', '[-5..5]', '[0.5..2.5]', '[1e-05..1]', optionally
+# followed by the '?' / '!' markers, at the end of an attribute string or right
+# before its '= default'.
+_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 _RANGE_SUFFIX_RE = re.compile(
     r"\[\s*(?P<lo>" + _NUM + r")?\s*\.\.\s*(?P<hi>" + _NUM + r")?\s*\]"
     r"(?P<tail>\s*[?!]*)\s*$"
@@ -190,18 +191,27 @@ def _split_range(s: str):
     """Cut a '[min..max]' suffix off an attribute string.
 
     Returns ``(rest, minimum, maximum)``; the '?' / '!' markers that came after
-    the range stay on ``rest``. A bare ``[..]`` is cut off and gives no bound.
+    the range stay on ``rest``, and so does a default written after it. A bare
+    ``[..]`` is cut off and gives no bound.
     """
-    m = _RANGE_SUFFIX_RE.search(s)
+    head, equals, default = s.partition("=")
+    m = _RANGE_SUFFIX_RE.search(head) if equals else None
+    if m:
+        default = f" {equals}{default}"
+    else:
+        m, default = _RANGE_SUFFIX_RE.search(s), ""
     if not m:
         return s, None, None
     low = float(m.group("lo")) if m.group("lo") is not None else None
     high = float(m.group("hi")) if m.group("hi") is not None else None
-    return (s[:m.start()].rstrip() + m.group("tail").strip()), low, high
+    return (s[:m.start()].rstrip() + m.group("tail").strip() + default), low, high
 
 
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises."""
+    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+
+    The range is also read when it comes before the default ('age: int [0..130] = 18').
+    """
     s = (raw or "").strip()
     visibility = "public"
     derived = False

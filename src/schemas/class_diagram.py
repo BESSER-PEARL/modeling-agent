@@ -7,11 +7,15 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
+import logging
+import math
 import re
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from schemas.requirements import RealizationSpec
+
+logger = logging.getLogger(__name__)
 
 
 class MethodParameterSpec(BaseModel):
@@ -25,7 +29,7 @@ _FLOAT_TYPE_NAMES = {"float", "double", "decimal", "number", "bigdecimal", "real
 
 def numeric_kind(type_name: Optional[str]) -> Optional[str]:
     """'int' or 'float' for an attribute type that can carry a value range, else None."""
-    name = (type_name or "").strip().lower()
+    name = type_name.strip().lower() if isinstance(type_name, str) else ""
     if name in _INT_TYPE_NAMES:
         return "int"
     if name in _FLOAT_TYPE_NAMES:
@@ -33,13 +37,15 @@ def numeric_kind(type_name: Optional[str]) -> Optional[str]:
     return None
 
 
-def _as_number(bound: Optional[float]) -> Optional[float]:
-    """A whole number stays an int (130.0 -> 130); non-finite or missing -> None."""
-    if bound is None or isinstance(bound, bool):
+def _as_number(bound) -> Optional[float]:
+    """A whole number stays an int (130.0 -> 130); anything that is not a finite number -> None."""
+    if isinstance(bound, bool) or not isinstance(bound, (int, float)):
         return None
-    if bound != bound or bound in (float("inf"), float("-inf")):
+    if isinstance(bound, int):
+        return bound
+    if not math.isfinite(bound):
         return None
-    return int(bound) if float(bound).is_integer() else bound
+    return int(bound) if bound.is_integer() else bound
 
 
 def clean_value_range(type_name: Optional[str], minimum, maximum):
@@ -48,17 +54,20 @@ def clean_value_range(type_name: Optional[str], minimum, maximum):
     Only int and float attributes carry a range, an int takes whole-number
     bounds, and a minimum above the maximum is no range at all: a bound that
     does not fit is dropped (None) rather than sent on, because the editor's
-    backend refuses the whole model for it.
+    backend refuses the whole model for it. A dropped bound is logged.
     """
     kind = numeric_kind(type_name)
-    if kind is None:
-        return None, None
-    low, high = _as_number(minimum), _as_number(maximum)
+    low, high = (None, None) if kind is None else (_as_number(minimum), _as_number(maximum))
     if kind == "int":
         low = low if isinstance(low, int) else None
         high = high if isinstance(high, int) else None
     if low is not None and high is not None and low > high:
-        return None, None
+        low, high = None, None
+    if (minimum is not None and low is None) or (maximum is not None and high is None):
+        logger.warning(
+            "[ValueRange] dropped a bound that does not fit: type %r, minValue %r, maxValue %r -> [%s..%s]",
+            type_name, minimum, maximum, "" if low is None else low, "" if high is None else high,
+        )
     return low, high
 
 
@@ -185,7 +194,9 @@ class SystemClassSpec(BaseModel):
     constraints: List[OCLConstraintSpec] = Field(
         default_factory=list,
         description="OCL invariants for business rules the user EXPLICITLY stated "
-                    "(uniqueness, multiplicity-beyond-cardinality, value ranges). "
+                    "(uniqueness of a further attribute, multiplicity-beyond-cardinality, a comparison "
+                    "of two attributes). A plain bound on one int or float attribute is that "
+                    "attribute's minValue / maxValue, not a constraint. "
                     "Leave EMPTY when the user stated no such rule — never invent constraints.",
     )
     realizations: List[RealizationSpec] = Field(

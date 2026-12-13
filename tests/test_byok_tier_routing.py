@@ -32,8 +32,11 @@ def test_gui_generation_stays_on_the_strong_model(provider):
 @pytest.mark.parametrize("provider", sorted(STRONG))
 @pytest.mark.parametrize("tier", ["MODEL_GENERATION_LARGE", "MODEL_REASONING"])
 def test_a_large_tier_on_its_own_model_uses_the_strong_model(monkeypatch, provider, tier):
-    monkeypatch.setattr(byok, tier, "gpt-6-sol")
-    assert byok.resolve_model(provider, "gpt-6-sol", None) == STRONG[provider]
+    # A name no tier has by default: only the patched tier can make it large.
+    own_model = "large-only-model"
+    assert byok.resolve_model(provider, own_model, None) == CHEAP[provider]
+    monkeypatch.setattr(byok, tier, own_model)
+    assert byok.resolve_model(provider, own_model, None) == STRONG[provider]
 
 
 @pytest.mark.parametrize("provider", sorted(CHEAP))

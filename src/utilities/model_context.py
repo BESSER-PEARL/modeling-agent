@@ -10,6 +10,8 @@ share the same logic.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from schemas.class_diagram import clean_value_range
+
 from .whole_part import whole_part_kind
 
 # v3 class-like element types (abstract / interface / enum are stereotyped
@@ -194,19 +196,11 @@ def value_range_suffix(attribute: Dict[str, Any]) -> str:
     The same notation the compact class schema writes, so the model the LLM reads
     and the spec it answers with agree. Empty without a bound, and for any other type.
     """
-    if attribute.get("attributeType") not in ("int", "float"):
-        return ""
-    low, high = (_range_bound(attribute.get(key)) for key in ("minValue", "maxValue"))
+    low, high = clean_value_range(
+        attribute.get("attributeType"), attribute.get("minValue"), attribute.get("maxValue"))
     if low is None and high is None:
         return ""
     return f" [{'' if low is None else low}..{'' if high is None else high}]"
-
-
-def _range_bound(value: Any) -> Optional[Any]:
-    """A numeric bound as stored (a whole float shown as an int), else None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
-        return None
-    return int(value) if float(value).is_integer() else value
 
 
 def _more(items: List[Any], cap: Optional[int]) -> str:

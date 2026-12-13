@@ -210,9 +210,12 @@ Features
   constraint; OCL stays for the other rules. ``AttributeSpec`` and
   ``ClassModificationChanges`` drop a range the attribute's type cannot carry
   (anything but ``int`` / ``float``, a fractional bound on an ``int``, a
-  minimum above the maximum), the compact encoding writes it as a suffix
-  (``age: int [0..130]``, ``[18..]``, ``[..100]``), and the model description
-  the LLM reads shows it the same way. For ``add_attribute`` /
+  minimum above the maximum) and log a warning for it, the compact encoding
+  writes it as a suffix (``age: int [0..130]``, ``[18..]``, ``[..100]``; read
+  before or after a ``= default``), and the model description the LLM reads
+  shows it the same way, by the same rule (``clean_value_range``). A stored
+  bound that is not a number is ignored with a warning. Refactorings that move
+  an attribute carry its range. For ``add_attribute`` /
   ``modify_attribute`` the handler also checks the bounds against the attribute
   in the model (its stored type and its other bound): a bound that breaks a rule
   is removed from the op, an op left with no change is dropped, and the reply

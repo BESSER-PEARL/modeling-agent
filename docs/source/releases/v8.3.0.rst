@@ -19,5 +19,10 @@ Features
   OCL stays for every other rule: a comparison of two attributes, a bound
   that depends on a relationship, a strict bound on a ``float``. Only ``int``
   and ``float`` attributes carry a range and an ``int`` takes whole-number
-  bounds: a range the attribute's type cannot hold is dropped, and the reply
-  says so. See :doc:`../diagram_handlers`.
+  bounds: a range the attribute's type cannot hold is dropped. The reply says
+  so when ``add_attribute`` / ``modify_attribute`` is checked against the
+  attribute in the model; in a generated diagram, and in a change that names
+  the type itself, the bound is dropped with a warning in the agent's log
+  only. A refactoring that moves an attribute (``extract_class``,
+  ``split_class``, ``merge_classes``, a push-down to subclasses) moves its
+  range with it. See :doc:`../diagram_handlers`.
