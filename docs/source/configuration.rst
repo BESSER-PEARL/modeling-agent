@@ -591,13 +591,14 @@ Retries
   on top of the failed attempts' own duration). ``insufficient_quota``,
   ``invalid_api_key`` and other permanent codes fail on the first attempt.
 - **Handler retries**: ``predict_with_retry`` and ``predict_structured`` make
-  at most one more attempt, never for a rate-limit, authentication or
-  bad-request error. A 5xx that outlasts the transport retry can therefore
+  at most one more attempt, never for a rate-limit, authentication,
+  bad-request or model-not-found (404) error. A 5xx that outlasts the transport retry can therefore
   cost up to 8 HTTP requests for one logical call; it was 24 when the SDK
   retries were nested in.
 - **No fan-out on provider errors**: a rate-limit, authentication,
-  bad-request or repeated-truncation error reaches the user (for a rate limit
-  on the shared key, the reply offers adding an own API key). It does not
+  bad-request, model-not-found (404) or repeated-truncation error reaches the
+  user (for a rate limit on the shared key, the reply offers adding an own API
+  key; a 404 is the ``model_unavailable`` code). It does not
   trigger the two-pass single-pass fallback or the class diagram's per-class
   fallback, which used to repeat the failing call up to 11 more times.
 - **BYOK clients** are not wrapped: the SDK default of 2 retries applies, so a
@@ -607,7 +608,12 @@ BYOK cost behaviour
 ~~~~~~~~~~~~~~~~~~~
 
 With a user's key the user pays for every routed call. Without a chosen model
-the tiers map as follows; a chosen model is used for every call. A call with
+the tiers map as follows; a chosen model is used for every call. A tier whose
+server model is also the classifier's or the small-generation model counts as
+``small``: with the default settings that is GENERATION_LARGE and REASONING
+(all on ``gpt-6-luna``), so only GENERATION_GUI and VISION are ``large``. A
+host that sets GENERATION_LARGE or REASONING to a model of its own makes that
+tier ``large`` again. A call with
 images (file conversion, a GUI mockup) follows the ``vision`` column: "chosen
 model" keeps the pick (else the tier model), because every current OpenAI and
 Claude chat model reads images; a model name replaces the pick, which may be
@@ -618,8 +624,10 @@ text-only (Mistral's ``codestral``).
    :widths: 16 30 30 24
 
    * - Provider
-     - ``large``: GENERATION_LARGE, GENERATION_GUI, REASONING, VISION
-     - ``small``: GENERATION_SMALL, CLASSIFIER
+     - ``large``: GENERATION_GUI, VISION, and GENERATION_LARGE / REASONING when
+       set to a model of their own
+     - ``small``: GENERATION_SMALL, CLASSIFIER, and by default GENERATION_LARGE,
+       REASONING
      - ``vision``: calls with images
    * - ``openai``
      - ``gpt-6-sol``
@@ -642,9 +650,11 @@ The tier is read from the model the call site requests, not from whether
 that model is a reasoning model. A small edit on an OpenAI key therefore runs
 on ``gpt-6-luna`` ($0.10 / $0.50) rather than ``gpt-6-sol`` ($2 / $10), and on
 an Anthropic key on ``claude-haiku-5-5`` ($0.10 / $0.50) rather than
-``claude-sonnet-5-5`` ($2 / $10). BPMN
-and User Profile complete-system generation request the classifier tier, so
-they map to ``small``.
+``claude-sonnet-5-5`` ($2 / $10). With the default settings every
+complete-system generation except the GUI's, and the reasoning pass, also map
+to ``small``: on an Anthropic key they run on ``claude-haiku-5-5``, not
+``claude-sonnet-5-5``. BPMN and User Profile complete-system generation
+request the classifier tier, so they map to ``small`` under any setting.
 
 Where to see spend
 ~~~~~~~~~~~~~~~~~~

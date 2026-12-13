@@ -444,8 +444,8 @@ object this patch never touches; it has the same 300 s bound and 1 SDK retry.
 **Handler-level retry** (``base_handler.predict_with_retry``): jittered
 exponential backoff over ``1 + max_retries`` attempts (default 1 retry),
 then the graceful-degradation chain below. Rate-limit, authentication,
-bad-request and timeout errors are not retried here and skip the degradation
-chain, so the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
+bad-request, model-not-found (404) and timeout errors are not retried here and
+skip the degradation chain, so the user sees them. Worst cases are in :ref:`cost-and-model-routing`.
 
 **Parsed-Request Cache:** ``parse_assistant_request()`` caches its result
 per-event using ``id(session.event)`` as the key, avoiding redundant JSON
@@ -466,9 +466,10 @@ Every modeling operation follows a 4-level degradation chain:
 4. Error response with ``retryable: true``
 
 No exceptions propagate to the caller, except provider rate-limit,
-authentication, bad-request and repeated-truncation errors: those reach
-``execution/model_operations.py``, which replies with an ``agent_error``
-(``rate_limit`` on the shared key offers adding an own API key).
+authentication, bad-request, model-not-found (404) and repeated-truncation
+errors: those reach ``execution/model_operations.py``, which replies with an
+``agent_error`` (``rate_limit`` on the shared key offers adding an own API key;
+a 404 is ``model_unavailable``, not retryable).
 
 Design Patterns
 ---------------

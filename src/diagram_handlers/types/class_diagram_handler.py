@@ -3307,6 +3307,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                           "isOptional": attribute.get("isOptional"), "isDerived": attribute.get("isDerived"),
                           "defaultValue": attribute.get("defaultValue")}
                 kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
+                kept.update(self._stored_value_range(attribute, attribute.get("attributeType")))
                 ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
                 ops += [{"action": "add_attribute", "target": {"className": _name(c)},
                          "changes": {"name": member, **kept}}
@@ -4827,6 +4828,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     _VISIBILITY_SYMBOLS = {"+": "public", "-": "private", "#": "protected", "~": "package"}
 
+    @staticmethod
+    def _stored_value_range(attribute: Dict[str, Any], type_name: Optional[str]) -> Dict[str, Any]:
+        """The ``minValue`` / ``maxValue`` a stored attribute keeps when it moves to another class."""
+        low, high = clean_value_range(type_name, attribute.get("minValue"), attribute.get("maxValue"))
+        return {key: bound for key, bound in (("minValue", low), ("maxValue", high)) if bound is not None}
+
     def _class_members(
         self, class_name: str, current_model: Optional[Dict[str, Any]],
     ) -> tuple:
@@ -4891,5 +4898,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 for key in ("isOptional", "isDerived", "defaultValue"):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
+                spec.update(self._stored_value_range(el, spec["type"]))
                 attrs.append(spec)
         return attrs, methods, class_id

@@ -7,11 +7,13 @@ invariant: the schemas, the compact encoding, the model description, the class
 metadata and the handler's guard are pinned here.
 """
 
+import logging
+
 import pytest
 
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from prompts import class_diagram as class_prompts
-from schemas import AttributeSpec, ClassModificationChanges, ClassModificationResponse
+from schemas import AttributeSpec, ClassModificationChanges, ClassModificationResponse, SystemClassSpec
 from schemas.class_diagram import clean_value_range, numeric_kind
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
@@ -20,8 +22,9 @@ from schemas.compact_class_diagram import (
     _parse_attribute,
     expand_compact_spec,
 )
+from execution.model_operations import _elements_from_result
 from utilities.class_metadata import added_class_metadata, extract_class_metadata
-from utilities.model_context import _summarize_class_diagram, value_range_suffix
+from utilities.model_context import _summarize_class_diagram, detailed_model_summary, value_range_suffix
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +99,10 @@ class TestSchemas:
         assert numeric_kind("str") is None and numeric_kind(None) is None
         assert clean_value_range("int", 0.0, 130) == (0, 130)
         assert clean_value_range("bool", 0, 1) == (None, None)
+        assert numeric_kind(5) is None and numeric_kind(["int"]) is None
+        assert clean_value_range({"x": 1}, 0, 1) == (None, None)
         assert clean_value_range("float", float("nan"), float("inf")) == (None, None)
+        assert clean_value_range("int", 0, 10 ** 400) == (0, 10 ** 400)
 
 
 # ---------------------------------------------------------------------------
@@ -104,18 +110,61 @@ class TestSchemas:
 # ---------------------------------------------------------------------------
 
 class TestCompactEncoding:
-    @pytest.mark.parametrize("raw, low, high", [
-        ("age: int [0..130]", 0, 130),
-        ("age: int [18..]", 18, None),
-        ("age: int [..100]", None, 100),
-        ("balance: int [-5..5]", -5, 5),
-        ("+ age: int [0..130]", 0, 130),
-        ("age : int [ 0 .. 130 ]", 0, 130),
+    @pytest.mark.parametrize("raw, name, low, high", [
+        ("age: int [0..130]", "age", 0, 130),
+        ("age: int [18..]", "age", 18, None),
+        ("age: int [..100]", "age", None, 100),
+        ("balance: int [-5..5]", "balance", -5, 5),
+        ("+ age: int [0..130]", "age", 0, 130),
+        ("age : int [ 0 .. 130 ]", "age", 0, 130),
     ])
-    def test_the_range_suffix_is_read(self, raw, low, high):
+    def test_the_range_suffix_is_read(self, raw, name, low, high):
         attribute = _parse_attribute(raw, False)
-        assert (attribute.name, attribute.type) == ("age", "int") or attribute.name == "balance"
+        assert (attribute.name, attribute.type) == (name, "int")
         assert (attribute.minValue, attribute.maxValue) == (low, high)
+
+    @pytest.mark.parametrize("raw, default, optional", [
+        ("age: int = 5 [0..130]", "5", False),
+        ("age: int [0..130] = 5", "5", False),
+        ("age: int [0..130] = -5", "-5", False),
+        ("age: int [0..130] = 5 ?", "5", True),
+        ("age: int [0..130]? = 5", "5", True),
+    ])
+    def test_the_range_is_read_on_either_side_of_the_default(self, raw, default, optional):
+        attribute = _parse_attribute(raw, False)
+        assert (attribute.name, attribute.type, attribute.defaultValue) == ("age", "int", default)
+        assert (attribute.minValue, attribute.maxValue) == (0, 130)
+        assert attribute.isOptional is optional
+
+    def test_brackets_inside_a_default_are_not_a_range(self):
+        attribute = _parse_attribute("note: str = [1..5] stars", False)
+        assert (attribute.type, attribute.defaultValue) == ("str", "[1..5] stars")
+        attribute = _parse_attribute("level: int = 3 (of [1..5]) [1..5]", False)
+        assert (attribute.type, attribute.defaultValue) == ("int", "3 (of [1..5])")
+        assert (attribute.minValue, attribute.maxValue) == (1, 5)
+
+    @pytest.mark.parametrize("raw, low, high", [
+        ("ratio: float [1e-05..1]", 1e-05, 1),
+        ("ratio: float [-1E3..1.5e+3]", -1000, 1500),
+    ])
+    def test_a_bound_with_an_exponent_is_read(self, raw, low, high):
+        attribute = _parse_attribute(raw, False)
+        assert (attribute.name, attribute.type) == ("ratio", "float")
+        assert (attribute.minValue, attribute.maxValue) == (low, high)
+
+    def test_a_dropped_range_of_a_generated_attribute_is_logged(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="schemas.class_diagram"):
+            attribute = _parse_attribute("rating: int [1..5.5]", False)
+        assert (attribute.minValue, attribute.maxValue) == (1, None)
+        [record] = caplog.records
+        assert "5.5" in record.getMessage() and "int" in record.getMessage()
+
+    def test_a_kept_range_is_not_logged(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="schemas.class_diagram"):
+            _parse_attribute("age: int [0.0..130.0]", False)
+            _parse_attribute("name: str", False)
+            _parse_attribute("score: float [0.5..]", False)
+        assert caplog.records == []
 
     def test_a_float_range(self):
         attribute = _parse_attribute("rating: float [0.5..4.5]", False)
@@ -213,6 +262,35 @@ class TestModelDescription:
         assert value_range_suffix({"attributeType": "int", "minValue": True}) == ""
         assert value_range_suffix({"attributeType": "float", "minValue": 0.5, "maxValue": 2}) == " [0.5..2]"
 
+    @pytest.mark.parametrize("attribute, suffix", [
+        ({"attributeType": "Integer", "minValue": 0}, " [0..]"),
+        ({"attributeType": "double", "minValue": 0.5, "maxValue": 2}, " [0.5..2]"),
+        ({"attributeType": "int", "minValue": 5, "maxValue": 1}, ""),
+        ({"attributeType": "int", "minValue": 1.5}, ""),
+        ({"attributeType": "float", "minValue": float("inf")}, ""),
+        ({"attributeType": "int", "minValue": "abc", "maxValue": 9}, " [..9]"),
+    ])
+    def test_the_suffix_follows_the_schema_rule(self, attribute, suffix):
+        low, high = clean_value_range(
+            attribute["attributeType"], attribute.get("minValue"), attribute.get("maxValue"))
+        assert value_range_suffix(attribute) == suffix
+        assert (low is None and high is None) == (suffix == "")
+
+    @pytest.mark.parametrize("stored_type", [5, ["int"], {"x": 1}])
+    def test_a_stored_type_that_is_not_text_is_described_without_a_range(self, stored_type, handler):
+        model = _model(attributeType=stored_type, minValue=1)
+        assert value_range_suffix(model["elements"]["a1"]) == ""
+        assert f"age: {stored_type}" in detailed_model_summary(model, "ClassDiagram")
+        assert "name: str" in _summary(model)
+        attributes, _, _ = handler._class_members("Person", model)
+        assert {"name": "age", "visibility": "public", "type": stored_type} in attributes
+
+    def test_the_parser_reads_back_a_small_bound_as_printed(self):
+        stored = {"attributeType": "float", "minValue": 0.00001, "maxValue": 1}
+        attribute = _parse_attribute("ratio: float" + value_range_suffix(stored), False)
+        assert (attribute.name, attribute.type) == ("ratio", "float")
+        assert (attribute.minValue, attribute.maxValue) == (1e-05, 1)
+
 
 def _summary(model):
     return "\n".join(_summarize_class_diagram(model))
@@ -234,6 +312,33 @@ class TestClassMetadata:
         model["elements"]["a2"].update(minValue=1)
         name = extract_class_metadata(model)[0]["attributes"][1]
         assert "minValue" not in name
+
+    @pytest.mark.parametrize("bad", ["abc", "", "18", [1], {"v": 1}])
+    def test_a_stored_bound_that_is_not_a_number_is_dropped(self, bad, caplog):
+        with caplog.at_level(logging.WARNING, logger="schemas.class_diagram"):
+            [person] = extract_class_metadata(_model(minValue=bad, maxValue=130))
+        age = next(a for a in person["attributes"] if a["name"] == "age")
+        assert "minValue" not in age and age["maxValue"] == 130
+        assert len(caplog.records) == 1 and repr(bad) in caplog.records[0].getMessage()
+        assert _summary(_model(minValue=bad, maxValue=130)).count("age: int [..130]") == 1
+
+    def test_a_generated_class_becomes_elements_with_its_ranges(self):
+        elements = _elements_from_result({"systemSpec": {"classes": [{"className": "Room", "attributes": [
+            {"name": "capacity", "type": "int", "minValue": 0, "maxValue": 8},
+            {"name": "price", "type": "float", "minValue": 0.5},
+            {"name": "label", "type": "str", "minValue": 1, "maxValue": 5},
+            {"name": "floor", "type": "int", "minValue": 9, "maxValue": 1},
+            {"name": "beds", "type": "int"},
+        ]}]}})
+        ranges = {e["name"]: {k: e[k] for k in ("minValue", "maxValue") if k in e}
+                  for e in elements.values() if e["type"] == "ClassAttribute"}
+        assert ranges == {
+            "capacity": {"minValue": 0, "maxValue": 8},
+            "price": {"minValue": 0.5},
+            "label": {},
+            "floor": {},
+            "beds": {},
+        }
 
     def test_a_class_the_agent_adds_carries_its_ranges(self):
         added = added_class_metadata([{
@@ -257,9 +362,14 @@ class TestPrompts:
     def test_a_plain_bound_is_a_range_not_ocl(self):
         for prompt in (class_prompts.MODIFY_SYSTEM_PROMPT_CLASS, class_prompts.SYSTEM_GENERATION_PROMPT):
             assert "minValue" in prompt and "maxValue" in prompt
-            assert "NOT AN OCL" in prompt or "NOT AN OCL RULE" in prompt
+            assert "NOT AN OCL" in prompt
         assert "'age: int [18..]'" in class_prompts.SYSTEM_GENERATION_PROMPT
         assert "value range" in class_prompts.reasoning_prompt("a hotel")
+
+    def test_the_constraints_field_does_not_ask_for_a_range_as_ocl(self):
+        description = SystemClassSpec.model_fields["constraints"].description
+        assert "value ranges" not in description
+        assert "minValue / maxValue, not a constraint" in description
 
     def test_the_old_ocl_range_example_is_gone(self):
         assert "positiveBalance: self.balance >= 0" not in class_prompts.SYSTEM_GENERATION_PROMPT
@@ -376,3 +486,56 @@ class TestHandlerGuard:
         }], _people())
         assert "minValue" not in _changes(result)[0][1]
         assert "only int and float attributes have a value range" in result["message"]
+
+
+# ---------------------------------------------------------------------------
+# Refactorings that move an attribute
+# ---------------------------------------------------------------------------
+
+def _ranged(person_type="Class"):
+    """Person (age 0..130, score from 0.5, nickname) and its subclasses Guest and Staff."""
+    model = _people(minValue=0, maxValue=130)
+    elements = model["elements"]
+    elements["c-person"]["type"] = person_type
+    elements["a-score"]["minValue"] = 0.5
+    for cid, name in (("c-guest", "Guest"), ("c-staff", "Staff")):
+        elements[cid] = {"id": cid, "name": name, "type": "Class", "owner": None}
+        model["relationships"][f"g-{cid}"] = {
+            "id": f"g-{cid}", "type": "ClassInheritance",
+            "source": {"element": cid}, "target": {"element": "c-person"}}
+    return model
+
+
+def _range_of(attribute):
+    return {k: attribute[k] for k in ("minValue", "maxValue") if attribute.get(k) is not None}
+
+
+class TestRefactoringsKeepTheRange:
+    def test_extract_class_moves_the_range_with_the_attribute(self, handler):
+        result = _modify(handler, [{
+            "action": "extract_class",
+            "target": {"className": "Person", "attributeName": "age, score, nickname"},
+            "changes": {"className": "Profile"},
+        }], _people(minValue=0, maxValue=130), "extract age, score and nickname into Profile")
+        [added] = [m for m in _ops(result) if m["action"] == "add_class"]
+        assert {a["name"]: _range_of(a) for a in added["changes"]["attributes"]} == {
+            "age": {"minValue": 0, "maxValue": 130}, "score": {}, "nickname": {}}
+
+    def test_merge_classes_moves_the_range_with_the_attribute(self, handler):
+        model = _ranged()
+        result = _modify(handler, [{
+            "action": "merge_classes", "target": {"className": "Person"}, "changes": {"name": "Guest"},
+        }], model, "merge Person into Guest")
+        added = {m["changes"]["name"]: _range_of(m["changes"])
+                 for m in _ops(result) if m["action"] == "add_attribute"}
+        assert added == {"age": {"minValue": 0, "maxValue": 130}, "nickname": {}, "score": {"minValue": 0.5}}
+
+    def test_a_pushed_down_attribute_keeps_its_range(self, handler):
+        result = _modify(
+            handler, [{"action": "remove_element", "target": {"className": "Guest", "attributeName": "age"}}],
+            _ranged("AbstractClass"), "Guests no longer have an age. Remove the age attribute from Guest.")
+        ops = _ops(result)
+        assert [(m["action"], m["target"]["className"]) for m in ops] == [
+            ("remove_element", "Person"), ("add_attribute", "Staff")]
+        assert ops[1]["changes"]["type"] == "int"
+        assert _range_of(ops[1]["changes"]) == {"minValue": 0, "maxValue": 130}

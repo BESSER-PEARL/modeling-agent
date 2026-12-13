@@ -1058,10 +1058,14 @@ flag that the caller may override.
        change the key; a refused server key is an outage and says so
    * - ``model_unavailable``
      - no
-     - The provider answered 404: the model is retired or misspelled. Always an
-       ``agent_error``. On the server key it says the server's model setting must
-       change (tell the administrators); on the user's own key it says to pick
-       another model with the key icon
+     - The provider answered 404: the model is retired or misspelled. On the
+       user's own key it always arrives as ``agent_error`` and says to pick
+       another model with the key icon. On the server key the message says the
+       server's model setting must change (tell the administrators): a modeling
+       operation and a file conversion send it as ``agent_error`` (the file
+       conversion reply also carries ``code: file_conversion_error``), while a
+       streamed reply and a UML answer carry the same text as an ordinary reply
+       (``stream_chunk`` / ``assistant_message``) with no ``errorCode``
    * - ``context_error``
      - —
      - Required workspace context was missing or unusable

@@ -98,9 +98,10 @@ class BYOKError(RuntimeError):
 # Tier -> per-provider canonical model mapping
 # ---------------------------------------------------------------------------
 # Each call site requests its ``model_config`` tier model. BYOK collapses the
-# tiers into two and maps each to the chosen provider's model: "large"
-# (GENERATION_LARGE, GENERATION_GUI, REASONING, VISION) and "small"
-# (GENERATION_SMALL edits and the CLASSIFIER tier).
+# tiers into two and maps each to the chosen provider's model: "small"
+# (GENERATION_SMALL edits, the CLASSIFIER tier and any tier that shares their
+# model: by default GENERATION_LARGE and REASONING) and "large" (GENERATION_GUI,
+# VISION, and GENERATION_LARGE / REASONING on a model of their own).
 #
 # A model the user explicitly chose (``user_api_model``) is used for every call,
 # both tiers. Without one, ``small`` uses the provider's cheap sibling to keep
