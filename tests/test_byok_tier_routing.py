@@ -11,9 +11,7 @@ from llm import byok
 from llm.model_config import (
     MODEL_CLASSIFIER,
     MODEL_GENERATION_GUI,
-    MODEL_GENERATION_LARGE,
     MODEL_GENERATION_SMALL,
-    MODEL_REASONING,
 )
 
 CHEAP = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5", "mistral": "mistral-small-latest"}
@@ -27,9 +25,25 @@ def test_small_edits_and_classifier_calls_use_the_cheap_sibling(provider, reques
 
 
 @pytest.mark.parametrize("provider", sorted(STRONG))
-@pytest.mark.parametrize("requested", [MODEL_GENERATION_LARGE, MODEL_GENERATION_GUI, MODEL_REASONING])
-def test_complete_system_generation_stays_on_the_strong_model(provider, requested):
-    assert byok.resolve_model(provider, requested, None) == STRONG[provider]
+def test_gui_generation_stays_on_the_strong_model(provider):
+    assert byok.resolve_model(provider, MODEL_GENERATION_GUI, None) == STRONG[provider]
+
+
+@pytest.mark.parametrize("provider", sorted(STRONG))
+@pytest.mark.parametrize("tier", ["MODEL_GENERATION_LARGE", "MODEL_REASONING"])
+def test_a_large_tier_on_its_own_model_uses_the_strong_model(monkeypatch, provider, tier):
+    monkeypatch.setattr(byok, tier, "gpt-6-sol")
+    assert byok.resolve_model(provider, "gpt-6-sol", None) == STRONG[provider]
+
+
+@pytest.mark.parametrize("provider", sorted(CHEAP))
+def test_a_model_shared_with_the_classifier_tier_counts_as_small(monkeypatch, provider):
+    # 2026-12-11: the hosts moved GENERATION_LARGE and REASONING onto the
+    # classifier's gpt-6-luna; "large wins" sent every classifier call and
+    # small edit on a user's key to their strong model.
+    monkeypatch.setattr(byok, "MODEL_GENERATION_LARGE", MODEL_CLASSIFIER)
+    monkeypatch.setattr(byok, "MODEL_REASONING", MODEL_CLASSIFIER)
+    assert byok.resolve_model(provider, MODEL_CLASSIFIER, None) == CHEAP[provider]
 
 
 def test_a_chosen_model_still_wins_for_small_edits():

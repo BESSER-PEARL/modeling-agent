@@ -98,6 +98,8 @@ def raise_if_openai_refusal(choice: Any) -> None:
 _NON_RECOVERABLE_ERRORS = frozenset({
     "RateLimitError", "AuthenticationError", "PermissionDeniedError",
     "BadRequestError", "LengthFinishReasonError", "APITimeoutError",
+    # A 404 from a model API: the model is retired or misspelled.
+    "NotFoundError",
 })
 
 
@@ -146,6 +148,16 @@ RATE_LIMITED_KEY_MESSAGE = (
     "Your API key hit its rate limit at the AI provider. Wait a minute and send your "
     "message again, or open the key icon in the assistant to use a different key."
 )
+MODEL_UNAVAILABLE_MESSAGE = (
+    "The AI model this assistant is set up to use is no longer available from the "
+    "provider, so it can't build anything until the server is updated. Your request "
+    "is not the cause: please tell the site's administrators."
+)
+USER_MODEL_UNAVAILABLE_MESSAGE = (
+    "Your AI provider doesn't offer the model chosen for your API key (it may have "
+    "been retired). Open the key icon in the assistant to pick another model, then "
+    "send your message again."
+)
 EXHAUSTED_KEY_MESSAGE = (
     "Your API key has run out of credit or reached its spending limit at the AI "
     "provider. Add credit in your provider account, or open the key icon in the "
@@ -172,6 +184,7 @@ class ErrorCode(str, Enum):
     OUTPUT_TRUNCATED = "output_truncated"
     INPUT_TOO_LONG = "input_too_long"
     USAGE_CAP = "usage_cap"
+    MODEL_UNAVAILABLE = "model_unavailable"
     UNKNOWN = "unknown"
 
 
@@ -270,6 +283,11 @@ _RECOVERY_HINTS: Dict[str, Dict[str, Any]] = {
         "recovery": "wait and try again later",
         "retryable": True,
     },
+    "model_unavailable": {
+        "message": "The AI model this assistant is set up to use is no longer available from the provider.",
+        "recovery": "tell the site's administrators, as the server's model setting has to change",
+        "retryable": False,
+    },
     "unknown": {
         "message": "Something went wrong.",
         "recovery": "try rephrasing your request",
@@ -299,6 +317,8 @@ def _provider_error_code(error: Optional[BaseException]) -> Optional[ErrorCode]:
             return ErrorCode.OUTPUT_TRUNCATED
         if name == "APITimeoutError":
             return ErrorCode.TIMEOUT
+        if name == "NotFoundError":
+            return ErrorCode.MODEL_UNAVAILABLE
         status = getattr(error, "status_code", None)
         if name in {"APIConnectionError", "InternalServerError"} or (isinstance(status, int) and status >= 500):
             return ErrorCode.LLM_FAILURE

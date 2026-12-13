@@ -122,14 +122,14 @@ _CONCISE_RETRY_NOTE = (
 
 
 def _raise_if_provider_fault(error: Exception) -> None:
-    """A refused or limited key (the user's or the shared one) is no case for
-    "please rephrase" or a fallback diagram: hand the provider's error to the
-    caller, which says what to do."""
+    """A refused or limited key (the user's or the shared one), or a model the
+    provider no longer serves, is no case for "please rephrase" or a fallback
+    diagram: hand the provider's error to the caller, which says what to do."""
     cause = non_recoverable_cause(error)
     if (
         user_key_fault(error) is not None
         or is_key_rejection(error)
-        or type(cause).__name__ == "RateLimitError"
+        or type(cause).__name__ in {"RateLimitError", "NotFoundError"}
     ):
         raise cause from None
 
