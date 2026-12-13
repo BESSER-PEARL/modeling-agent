@@ -188,6 +188,27 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
     return blocks
 
 
+def value_range_suffix(attribute: Dict[str, Any]) -> str:
+    """`` [0..130]`` (``[18..]`` / ``[..100]`` with one bound) for an int / float attribute with a range.
+
+    The same notation the compact class schema writes, so the model the LLM reads
+    and the spec it answers with agree. Empty without a bound, and for any other type.
+    """
+    if attribute.get("attributeType") not in ("int", "float"):
+        return ""
+    low, high = (_range_bound(attribute.get(key)) for key in ("minValue", "maxValue"))
+    if low is None and high is None:
+        return ""
+    return f" [{'' if low is None else low}..{'' if high is None else high}]"
+
+
+def _range_bound(value: Any) -> Optional[Any]:
+    """A numeric bound as stored (a whole float shown as an int), else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return None
+    return int(value) if float(value).is_integer() else value
+
+
 def _more(items: List[Any], cap: Optional[int]) -> str:
     """`` (+N more)`` when *cap* (None: no cap) leaves items out."""
     return f" (+{len(items) - cap} more)" if cap is not None and len(items) > cap else ""
@@ -236,7 +257,7 @@ def _summarize_class_diagram(
             if not attr_type and ":" in raw_name:
                 attr_type = raw_name.rsplit(":", 1)[1].strip()
             type_str = f": {attr_type}" if attr_type else ""
-            class_data[owner]["attrs"].append(f"{clean}{type_str}")
+            class_data[owner]["attrs"].append(f"{clean}{type_str}{value_range_suffix(el)}")
         elif el_type == "ClassMethod":
             clean = _clean_attr_name(raw_name)
             class_data[owner]["methods"].append(clean)

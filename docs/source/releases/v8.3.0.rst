@@ -1,0 +1,23 @@
+Version 8.3.0 (unreleased)
+==========================
+
+This release goes with BESSER v8.12.0. The new fields are optional: an editor
+that does not send or read them gets the behavior of v8.2.0.
+
+Features
+--------
+
+* **Value ranges on numeric attributes.** An ``int`` or ``float`` attribute
+  can have an inclusive range (``age`` in ``0..130``), which BESSER's B-UML
+  ``Property`` and the web editor now carry as ``minValue`` / ``maxValue``.
+  The agent shows a range in the model it reads (``age: int [0..130]``) and
+  sets one instead of writing a plain bound as an OCL invariant: "age must be
+  at least 18" or "a rating is between 1 and 5" becomes ``minValue`` /
+  ``maxValue`` on that attribute, in a generated diagram (the compact encoding
+  takes a suffix: ``age: int [18..]``, ``rating: int [1..5]``,
+  ``capacity: int [..8]``) and in ``add_attribute`` / ``modify_attribute``.
+  OCL stays for every other rule: a comparison of two attributes, a bound
+  that depends on a relationship, a strict bound on a ``float``. Only ``int``
+  and ``float`` attributes carry a range and an ``int`` takes whole-number
+  bounds: a range the attribute's type cannot hold is dropped, and the reply
+  says so. See :doc:`../diagram_handlers`.

@@ -390,6 +390,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   ``changes.isExternalId`` (``true`` sets the mark, ``false`` removes it), and
   a class attribute may carry ``isId``. The v4 editor applies them; an editor
   without that fix ignores them, so the reply confirms a change it did not make.
+  They also carry ``changes.minValue`` and ``changes.maxValue``, the optional
+  inclusive range of an ``int`` or ``float`` attribute (``null``: not given), and
+  a class attribute may carry ``minValue`` / ``maxValue``. The editor stores them
+  as the ``minValue`` / ``maxValue`` of the attribute row and ignores a bound on
+  any other type; the model the agent receives shows a row's bounds the same way.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

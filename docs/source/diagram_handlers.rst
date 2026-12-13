@@ -202,6 +202,22 @@ Features
   attribute made an identifier also gets ``isOptional: false``, and making an
   attribute the primary key (``isId``) clears the class's previous one with an
   added ``modify_attribute``; the reply names both repairs.
+- **Value Ranges:** an ``int`` or ``float`` attribute can carry an inclusive
+  range, ``minValue`` and/or ``maxValue`` (both optional, either one alone).
+  The prompts tell the model that a plain lower or upper bound on one such
+  attribute ("age must be at least 18", "a rating is between 1 and 5") is a
+  range of that attribute, not an OCL invariant, even when the user calls it a
+  constraint; OCL stays for the other rules. ``AttributeSpec`` and
+  ``ClassModificationChanges`` drop a range the attribute's type cannot carry
+  (anything but ``int`` / ``float``, a fractional bound on an ``int``, a
+  minimum above the maximum), the compact encoding writes it as a suffix
+  (``age: int [0..130]``, ``[18..]``, ``[..100]``), and the model description
+  the LLM reads shows it the same way. For ``add_attribute`` /
+  ``modify_attribute`` the handler also checks the bounds against the attribute
+  in the model (its stored type and its other bound): a bound that breaks a rule
+  is removed from the op, an op left with no change is dropped, and the reply
+  says why. ``null`` leaves a bound as it is; removing a range is not an
+  assistant action.
 - **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
   values the attribute already has, is dropped and the reply says nothing
   changed, instead of confirming it.

@@ -56,6 +56,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_TIMESTAMP,
 )
 from protocol.actions import Action, assistant_message
+from schemas.class_diagram import clean_value_range
 
 logger = logging.getLogger(__name__)
 
@@ -271,6 +272,11 @@ def _elements_from_result(
                                 element[flag] = True
                         if attr.get("defaultValue") is not None:
                             element["defaultValue"] = attr["defaultValue"]
+                        low, high = clean_value_range(attr.get("type"), attr.get("minValue"), attr.get("maxValue"))
+                        if low is not None:
+                            element["minValue"] = low
+                        if high is not None:
+                            element["maxValue"] = high
                         elements[attr_id] = element
                 for j, method in enumerate(cls.get("methods") or []):
                     if isinstance(method, dict) and method.get("name"):

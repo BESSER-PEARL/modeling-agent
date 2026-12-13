@@ -27,7 +27,7 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec
+from schemas.class_diagram import RecoveredEnumerationsSpec, clean_value_range, numeric_kind
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
@@ -495,6 +495,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "isOptional": False,
                         "isExternalId": False,
                         "isId": False,
+                        "minValue": None,
+                        "maxValue": None,
                     })
                 rewritten += 1
                 logger.info(
@@ -1788,7 +1790,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "attributes": [
                     {"name": literal, "type": None, "visibility": "public",
                      "isDerived": False, "defaultValue": None,
-                     "isOptional": False, "isExternalId": False, "isId": False}
+                     "isOptional": False, "isExternalId": False, "isId": False,
+                     "minValue": None, "maxValue": None}
                     for literal in literals
                 ],
                 "methods": [],
@@ -3076,6 +3079,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         "defaultValue": ("defaultValue", ""),
         "isId": ("isId", False),
         "isExternalId": ("isExternalId", False),
+        # No stored bound is the absent value: a request is "the same" only when it sets what is there.
+        "minValue": ("minValue", None),
+        "maxValue": ("maxValue", None),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -4026,6 +4032,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec = handler._prepare_modification_spec(spec, current_model)
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
+            guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
             if guard_notes and not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
             # A new class gets no surrogate id, as in a generated diagram.
@@ -4397,6 +4404,83 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     changed = True
                     notes.append(f"**{other_name}** is no longer the primary key of **{owner}**: "
                                  "a class has one.")
+        if changed and kept:
+            self._replace_ops(spec, kept)
+        elif changed:
+            spec.pop("modification", None)
+            spec.pop("modifications", None)
+        return notes
+
+    def _keep_value_ranges_valid(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        """Keep the value-range rules in the ``add_attribute`` / ``modify_attribute`` ops of *spec*.
+
+        Only an int or float attribute has a range, an int takes whole-number
+        bounds, and the minimum is not above the maximum (the attribute's stored
+        other bound counts). A bound that breaks a rule is removed from the op
+        (an op left with no change is dropped) and the reply says so: the
+        editor's backend would otherwise refuse the whole model. Returns one note
+        per repair; mutates *spec*.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        elements = elements if isinstance(elements, dict) else {}
+        classes = self._existing_classes(current_model) if elements else {}
+        class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
+            for el in elements.values()
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute"
+        }
+        mods = spec.get("modifications")
+        mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")])
+                if isinstance(m, dict)]
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        changed = False
+        for mod in mods:
+            changes = mod.get("changes")
+            if (mod.get("action") not in ("add_attribute", "modify_attribute") or not isinstance(changes, dict)
+                    or (changes.get("minValue") is None and changes.get("maxValue") is None)):
+                kept.append(mod)
+                continue
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            owner_name = str(target.get("className") or "").strip()
+            attr_name = self._clean_member_name(
+                changes.get("name") if mod["action"] == "add_attribute" else target.get("attributeName"))
+            stored = (attributes.get((class_ids.get(owner_name.lower()), attr_name.lower()))
+                      if mod["action"] == "modify_attribute" else None) or {}
+            # An added attribute without a type is a str; an edited one the model does not hold is not judged.
+            type_name = changes.get("type") or (
+                "str" if mod["action"] == "add_attribute" else stored.get("attributeType"))
+            requested = {k: changes[k] for k in ("minValue", "maxValue") if changes.get(k) is not None}
+            where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            reason = None
+            if type_name is not None and numeric_kind(type_name) is None:
+                reason = (f"{where} is `{type_name}`: only int and float attributes have a value range, "
+                          "so I did not set one.")
+            elif type_name is not None:
+                low, high = (changes.get("minValue"), changes.get("maxValue"))
+                if clean_value_range(type_name, low, high) != (low, high):
+                    # clean_value_range drops fractional int bounds and a crossed pair
+                    reason = (f"The range of {where} was not set: an int attribute takes whole-number "
+                              "bounds, and the minimum cannot be above the maximum.")
+                else:
+                    low = low if low is not None else stored.get("minValue")
+                    high = high if high is not None else stored.get("maxValue")
+                    if (isinstance(low, (int, float)) and isinstance(high, (int, float))
+                            and not isinstance(low, bool) and not isinstance(high, bool) and low > high):
+                        reason = (f"The range of {where} was not set: the minimum would be above "
+                                  "the maximum it already has.")
+            if reason is None:
+                kept.append(mod)
+                continue
+            for key in requested:
+                changes.pop(key, None)
+            changed = True
+            notes.append(reason)
+            if mod["action"] == "add_attribute" or any(v not in (None, "", []) for v in changes.values()):
+                kept.append(mod)
         if changed and kept:
             self._replace_ops(spec, kept)
         elif changed:
