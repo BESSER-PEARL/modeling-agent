@@ -143,6 +143,17 @@ class TestCompactEncoding:
         assert (attribute.type, attribute.defaultValue) == ("int", "3 (of [1..5])")
         assert (attribute.minValue, attribute.maxValue) == (1, 5)
 
+    @pytest.mark.parametrize("raw, default", [
+        ("tags: str = [1..5]", "[1..5]"),
+        ("span: str = from [1..]", "from [1..]"),
+        ("items: list = [..]", "[..]"),
+        ("note: str = [..5] ?", "[..5]"),
+    ])
+    def test_a_default_that_ends_in_brackets_stays_whole_on_a_type_without_a_range(self, raw, default):
+        attribute = _parse_attribute(raw, False)
+        assert attribute.defaultValue == default
+        assert (attribute.minValue, attribute.maxValue) == (None, None)
+
     @pytest.mark.parametrize("raw, low, high", [
         ("ratio: float [1e-05..1]", 1e-05, 1),
         ("ratio: float [-1E3..1.5e+3]", -1000, 1500),
@@ -449,6 +460,15 @@ class TestHandlerGuard:
         result = _modify(handler, [_op("modify_attribute", "age", minValue=50)], _people(maxValue=10))
         assert result["action"] == "assistant_message"
         assert "above the maximum it already has" in result["message"]
+
+    @pytest.mark.parametrize("stored", [{"maxValue": True}, {"maxValue": 1.5}, {"maxValue": float("-inf")}])
+    def test_a_stored_bound_that_is_not_usable_does_not_refuse_a_range(self, handler, stored):
+        result = _modify(handler, [_op("modify_attribute", "age", minValue=50)], _people(**stored))
+        assert _changes(result) == [("age", {"minValue": 50})]
+
+    def test_a_bound_is_not_the_same_as_a_stored_flag(self, handler):
+        result = _modify(handler, [_op("modify_attribute", "age", minValue=1)], _people(minValue=True))
+        assert _changes(result) == [("age", {"minValue": 1})]
 
     def test_a_minimum_below_the_stored_maximum_is_applied(self, handler):
         result = _modify(handler, [_op("modify_attribute", "age", minValue=5)], _people(maxValue=10))

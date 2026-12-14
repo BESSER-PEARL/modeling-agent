@@ -33,6 +33,7 @@ from schemas.class_diagram import (
     RelationshipSpec,
     SingleClassSpec,
     SystemClassSpec,
+    numeric_kind,
 )
 from schemas.requirements import RealizationSpec
 
@@ -198,6 +199,9 @@ def _split_range(s: str):
     m = _RANGE_SUFFIX_RE.search(head) if equals else None
     if m:
         default = f" {equals}{default}"
+    elif equals and numeric_kind(head.rpartition(":")[2].strip(" ?!")) is None:
+        # Brackets that end the default of a type without a range are part of the default.
+        return s, None, None
     else:
         m, default = _RANGE_SUFFIX_RE.search(s), ""
     if not m:
