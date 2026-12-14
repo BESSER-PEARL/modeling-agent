@@ -154,6 +154,11 @@ class TestCompactEncoding:
         assert attribute.defaultValue == default
         assert (attribute.minValue, attribute.maxValue) == (None, None)
 
+    @pytest.mark.parametrize("raw", ["stock: BigInteger = 5 [0..9]", "stock: int?\t= 5 [0..9]", "stock: int!\n= 5 [0..9]"])
+    def test_a_range_after_the_default_is_read_for_every_spelling_of_a_numeric_type(self, raw):
+        attribute = _parse_attribute(raw, False)
+        assert (attribute.defaultValue, attribute.minValue, attribute.maxValue) == ("5", 0, 9)
+
     @pytest.mark.parametrize("raw, low, high", [
         ("ratio: float [1e-05..1]", 1e-05, 1),
         ("ratio: float [-1E3..1.5e+3]", -1000, 1500),
