@@ -3128,7 +3128,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 same = self._EDITOR_TYPE_ALIASES.get(value.strip(), value.strip()) == stored_type
             else:
                 key, absent = self._ATTRIBUTE_CHANGE_FIELDS[field]
-                stored = attribute.get(key)
+                stored = (self._stored_value_range(attribute, stored_type).get(key)
+                          if key in ("minValue", "maxValue") else attribute.get(key))
                 same = value == (absent if stored is None else stored)
             if not same:
                 return None
@@ -4467,8 +4468,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     reason = (f"The range of {where} was not set: an int attribute takes whole-number "
                               "bounds, and the minimum cannot be above the maximum.")
                 else:
-                    low = low if low is not None else stored.get("minValue")
-                    high = high if high is not None else stored.get("maxValue")
+                    kept_range = self._stored_value_range(stored, type_name)
+                    low = low if low is not None else kept_range.get("minValue")
+                    high = high if high is not None else kept_range.get("maxValue")
                     if (isinstance(low, (int, float)) and isinstance(high, (int, float))
                             and not isinstance(low, bool) and not isinstance(high, bool) and low > high):
                         reason = (f"The range of {where} was not set: the minimum would be above "
