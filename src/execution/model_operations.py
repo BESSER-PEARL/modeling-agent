@@ -155,6 +155,18 @@ def _non_web_target_label(session, request):
     return None
 
 
+def _has_non_web_target(session, request) -> bool:
+    """True when this message states, or the project remembers, a non-web platform."""
+    return (current_target(session, request) or {}).get("kind") == "other"
+
+
+def _verdict_plans_screens(session) -> bool:
+    """True when this turn's verdict names the GUI diagram (main or further target)."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    named = [getattr(verdict, "target_diagram_type", None), *(getattr(verdict, "also_diagram_types", None) or [])]
+    return "GUINoCodeDiagram" in named
+
+
 def _paused_generator(session, operation) -> Optional[str]:
     """The generator this request asked for and its plan paused, or None.
 
@@ -1347,6 +1359,8 @@ def execute_model_operation(
         available_diagrams=available_diagrams,
         model_summary=model_summary,
         client_mode=request.client_mode,
+        non_web_target=_has_non_web_target(session, request),
+        screens_planned=_verdict_plans_screens(session),
     )
     if suggestions:
         result["suggestedActions"] = suggestions
