@@ -27,7 +27,7 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec, clean_value_range, numeric_kind
+from schemas.class_diagram import RecoveredEnumerationsSpec, clean_value_range
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
@@ -4458,17 +4458,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
             requested = {k: changes[k] for k in ("minValue", "maxValue") if changes.get(k) is not None}
             where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
             reason = None
-            if type_name is not None and numeric_kind(type_name) is None:
+            # The editor keeps a range only on a type it stores as int or float.
+            stored_as = (self._EDITOR_TYPE_ALIASES.get(type_name.strip(), type_name.strip())
+                         if isinstance(type_name, str) else type_name)
+            if type_name is not None and stored_as not in ("int", "float"):
                 reason = (f"{where} is `{type_name}`: only int and float attributes have a value range, "
                           "so I did not set one.")
             elif type_name is not None:
                 low, high = (changes.get("minValue"), changes.get("maxValue"))
-                if clean_value_range(type_name, low, high) != (low, high):
+                if clean_value_range(stored_as, low, high) != (low, high):
                     # clean_value_range drops fractional int bounds and a crossed pair
                     reason = (f"The range of {where} was not set: an int attribute takes whole-number "
                               "bounds, and the minimum cannot be above the maximum.")
                 else:
-                    kept_range = self._stored_value_range(stored, type_name)
+                    kept_range = self._stored_value_range(stored, stored_as)
                     low = low if low is not None else kept_range.get("minValue")
                     high = high if high is not None else kept_range.get("maxValue")
                     if (isinstance(low, (int, float)) and isinstance(high, (int, float))

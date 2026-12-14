@@ -159,6 +159,9 @@ class TestCompactEncoding:
         attribute = _parse_attribute(raw, False)
         assert (attribute.defaultValue, attribute.minValue, attribute.maxValue) == ("5", 0, 9)
 
+    def test_a_marker_before_the_type_does_not_keep_the_range_in_the_default(self):
+        assert _parse_attribute("x: !int = 5 [0..9]", False).defaultValue == "5"
+
     @pytest.mark.parametrize("raw, low, high", [
         ("ratio: float [1e-05..1]", 1e-05, 1),
         ("ratio: float [-1E3..1.5e+3]", -1000, 1500),
@@ -474,6 +477,21 @@ class TestHandlerGuard:
     def test_a_bound_is_not_the_same_as_a_stored_flag(self, handler):
         result = _modify(handler, [_op("modify_attribute", "age", minValue=1)], _people(minValue=True))
         assert _changes(result) == [("age", {"minValue": 1})]
+
+    @pytest.mark.parametrize("type_name", ["BigInteger", "INT", "real"])
+    def test_a_range_on_a_type_the_editor_does_not_store_as_int_or_float_is_not_set(self, handler, type_name):
+        op = {"action": "add_attribute", "target": {"className": "Person"},
+              "changes": {"name": "stock", "type": type_name, "minValue": 0, "maxValue": 9}}
+        result = _modify(handler, [op], _people())
+        assert "only int and float attributes have a value range" in result["message"]
+        assert all("minValue" not in (m.get("changes") or {}) for m in _ops(result))
+
+    @pytest.mark.parametrize("type_name", ["Integer", "long", "Double", "BigDecimal"])
+    def test_a_range_on_a_type_the_editor_stores_as_int_or_float_is_applied(self, handler, type_name):
+        op = {"action": "add_attribute", "target": {"className": "Person"},
+              "changes": {"name": "stock", "type": type_name, "minValue": 0, "maxValue": 9}}
+        changes = _ops(_modify(handler, [op], _people()))[0]["changes"]
+        assert (changes["minValue"], changes["maxValue"]) == (0, 9)
 
     def test_a_minimum_below_the_stored_maximum_is_applied(self, handler):
         result = _modify(handler, [_op("modify_attribute", "age", minValue=5)], _people(maxValue=10))
