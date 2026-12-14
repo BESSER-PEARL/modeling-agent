@@ -23,7 +23,7 @@ class MethodParameterSpec(BaseModel):
     type: str = Field(default="String", description="Parameter type: String, int, boolean, float, Date, or a custom class name")
 
 
-_INT_TYPE_NAMES = {"int", "integer", "long", "short", "byte"}
+_INT_TYPE_NAMES = {"int", "integer", "long", "short", "byte", "biginteger"}
 _FLOAT_TYPE_NAMES = {"float", "double", "decimal", "number", "bigdecimal", "real"}
 
 
