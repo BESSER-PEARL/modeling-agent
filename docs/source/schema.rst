@@ -98,7 +98,7 @@ WorkspaceContext
        "name": "MyProject",
        "diagrams": {
          "ClassDiagram": [
-           { "id": "diag-1", "title": "Main", "model": { "elements": {}, "relationships": {} } }
+           { "id": "diag-1", "title": "Main", "model": { "version": "4.0.0", "nodes": [], "edges": [] } }
          ],
          "StateMachineDiagram": []
        }
@@ -163,10 +163,10 @@ Response Schemas
 
 .. important::
 
-   The agent emits its own **simple** spec format, not the editor's Apollon
-   element/relationship maps. The frontend's ``ConverterFactory`` translates
-   between them — it generates UUIDs, bounds and Apollon type names. Nothing
-   below carries editor UUIDs or bounds.
+   The agent emits its own **simple** spec format, not the editor's v4
+   ``nodes`` and ``edges``. The frontend's ``ConverterFactory`` translates
+   between them — it generates UUIDs, positions and node types. Nothing
+   below carries editor UUIDs or positions.
 
 inject_element
 ~~~~~~~~~~~~~~
