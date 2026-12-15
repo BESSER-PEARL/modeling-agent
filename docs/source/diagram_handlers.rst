@@ -35,7 +35,7 @@ Handler Class Hierarchy
    the **WME storage-bucket token**, which is what the protocol, the factory
    and ``SUPPORTED_DIAGRAM_TYPES`` all key on. Two of them do not follow the
    ``<Name>Diagram`` convention: BPMN's token is ``"BPMN"`` (the editor's
-   converter sets the Apollon ``model.type`` to ``"BPMNDiagram"`` itself),
+   converter sets ``model.type`` to ``"BPMNDiagram"`` itself),
    and the User Profile handler's token is ``"UserDiagram"``.
 
 BaseDiagramHandler

@@ -4,7 +4,7 @@ End-to-End Flow
 This page explains the full request lifecycle in the
 `BESSER Web Modeling Editor <https://editor.besser-pearl.org>`_ — from user
 message through the BESSER Modeling Agent backend, LLM, frontend converter,
-Redux store, and finally the Apollon editor rendering.
+Redux store, and finally the diagram editor rendering.
 
 .. contents:: On this page
    :local:
@@ -20,7 +20,7 @@ The system has three parts:
    graph LR
        subgraph FE["FRONTEND (browser)"]
            ChatUI["Chat UI"]
-           Editor["Editor (Apollon)"]
+           Editor["Diagram editor (React Flow)"]
            Redux["Redux Store"]
        end
 
@@ -37,8 +37,8 @@ Frontend (browser)
 ~~~~~~~~~~~~~~~~~~
 
 - **Chat UI**: The chat panel where the user types requests and sees responses.
-- **Editor (Apollon)**: The visual diagram editor rendering boxes, arrows, and
-  classes. This is a third-party library — we do not control its internals.
+- **Diagram editor**: The canvas that draws boxes, arrows, and classes
+  (``@besser/wme``, built on React Flow).
 - **Redux Store**: A JavaScript object in memory holding all project data (every
   diagram, every tab, every model). When anything changes, the UI updates
   automatically.
@@ -98,7 +98,7 @@ over WebSocket:
        "activeDiagramId": "654bfb6f-...",
        "projectSnapshot": {
          "diagrams": {
-           "ClassDiagram": [{ "model": { "elements": {}, "relationships": {} } }]
+           "ClassDiagram": [{ "model": { "version": "4.0.0", "nodes": [], "edges": [] } }]
          }
        }
      }
@@ -203,28 +203,28 @@ Step 11–12: Frontend converter
 
 The frontend receives the WebSocket message and detects it is an injection
 command. The **ConverterFactory** transforms the backend's simple format into the
-Apollon editor's detailed format:
+editor's detailed v4 format:
 
 .. code-block:: text
 
-   Backend format (simple):              Apollon format (detailed):
+   Backend format (simple):              Editor format (v4):
    {                                     {
-     classes: [                            elements: {
-       { className: "Shoe",       -->        "uuid-1": {
-         attributes: [...] }                   type: "Class",
-     ]                                         name: "Shoe",
-   }                                           bounds: { x: 0, y: 0, w: 220, h: 150 },
-                                               attributes: ["uuid-2"],
-                                               methods: ["uuid-3"]
-                                             },
-                                             "uuid-2": {
-                                               type: "ClassAttribute",
-                                               name: "shoeId",
-                                               visibility: "private",
-                                               attributeType: "str"
-                                             }
-                                           },
-                                           relationships: { ... }
+     classes: [                            nodes: [
+       { className: "Shoe",       -->        { id: "uuid-1",
+         attributes: [...] }                   type: "class",
+     ]                                         position: { x: 0, y: 0 },
+   }                                           data: {
+                                                 name: "Shoe",
+                                                 attributes: [
+                                                   { id: "uuid-2",
+                                                     name: "shoeId",
+                                                     visibility: "private",
+                                                     attributeType: "str" }
+                                                 ],
+                                                 methods: [...]
+                                               } }
+                                           ],
+                                           edges: [...]
                                          }
 
 The converter generates UUIDs, calculates positions using a grid layout, maps
@@ -246,7 +246,7 @@ Then the editor revision counter is bumped:
 
    dispatch(bumpEditorRevision())
 
-The Apollon editor watches this counter. When it changes, the editor destroys
+The diagram editor watches this counter. When it changes, the editor destroys
 itself and re-creates with the new model from Redux. The user sees the diagram.
 
 Modification Flow
@@ -387,7 +387,7 @@ When the frontend receives an injection payload, it processes it as follows:
        CONV2 --> S5
        S5 --> S6["6. dispatch(bumpEditorRevision)"]
        S6 --> S7["7. Show success message in chat"]
-       S7 --> RENDER["Apollon editor re-renders from Redux"]
+       S7 --> RENDER["Diagram editor re-renders from Redux"]
 
 Key Architecture Insight
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -437,6 +437,6 @@ Component Responsibilities
    * - **Redux Store**
      - Hold the project data (single source of truth)
      - The serving counter
-   * - **Apollon Editor**
+   * - **Diagram editor**
      - Render the diagram visually
      - The plate the customer eats from

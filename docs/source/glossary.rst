@@ -18,19 +18,21 @@ Glossary
       `BESSER Agentic Framework documentation <https://besser-agentic-framework.readthedocs.io/latest/>`_.
 
    Apollon
-      The third-party diagram editor library the Web Modeling Editor renders
-      with. Its model format uses UUID-keyed ``elements`` and ``relationships``
-      maps with explicit bounds — quite unlike the agent's simple
-      :term:`SystemSpec`, which is why a :term:`Converter` sits between them.
+      The diagram library the Web Modeling Editor used before version 9.0.0. Its
+      v3 model format has UUID-keyed ``elements`` and ``relationships`` maps. The
+      editor now draws with React Flow and stores v4 ``nodes`` and ``edges``; the
+      agent still reads both (see :doc:`websocket_protocol`). Either format is
+      quite unlike the agent's simple :term:`SystemSpec`, which is why a
+      :term:`Converter` sits between them.
 
    BPMN
       Business Process Model and Notation. The agent's storage-bucket token for
       this diagram type is ``BPMN``, not ``BPMNDiagram`` — the editor's
-      converter sets the Apollon ``model.type`` itself.
+      converter sets ``model.type`` itself.
 
    BUML
       BESSER UML — the internal metamodel representation used by BESSER generators.
-      The backend converts Apollon JSON to BUML for code generation and export.
+      The backend converts the editor's JSON to BUML for code generation and export.
 
    BYOK
       Bring Your Own Key. A user-supplied OpenAI, Anthropic or Mistral API key,
@@ -40,8 +42,8 @@ Glossary
 
    Converter
       A frontend component that transforms the Modeling Agent's simple spec format
-      (e.g., ``{ classes: [...], relationships: [...] }``) into the detailed Apollon
-      model format (with UUIDs, positions, bounds). Pure function, no editor needed.
+      (e.g., ``{ classes: [...], relationships: [...] }``) into the editor's
+      detailed v4 model format (with UUIDs and positions). Pure function, no editor needed.
 
    GrapesJS
       The open-source web builder framework used for GUI NoCode diagrams. The
@@ -75,7 +77,7 @@ Glossary
 
    Modifier
       A frontend component that applies modifications (add, rename, remove) to an
-      existing Apollon model. Pure function — reads current model, returns updated
+      existing model. Pure function — reads current model, returns updated
       model.
 
    Orchestrator
