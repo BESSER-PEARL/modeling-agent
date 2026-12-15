@@ -57,6 +57,55 @@ class TestClassDiagramCompleteSytem:
 
 
 # ------------------------------------------------------------------
+# 2. "Create the screens" after a class diagram built without them (#129)
+# ------------------------------------------------------------------
+
+_CREATE_SCREENS = {"label": "Create the screens", "prompt": "create the screens for my model"}
+
+
+class TestCreateTheScreens:
+    @pytest.mark.parametrize("summary", [None, {"element_names": ["Task", "Project"], "element_count": 2,
+                                                "relationship_count": 1}])
+    @pytest.mark.parametrize("client_mode", ["workspace", "widget", None])
+    def test_offered_when_the_project_has_no_gui_diagram(self, summary, client_mode):
+        # An unclear "is this a web app?" request built only the class diagram:
+        # the screens are one click away instead of built on a guess.
+        actions = get_suggested_actions("ClassDiagram", "complete_system", available_diagrams=["ClassDiagram"],
+                                        model_summary=summary, client_mode=client_mode)
+        assert _CREATE_SCREENS in actions
+        assert len(actions) <= 4
+        _assert_valid_actions(actions)
+
+    def test_the_drawer_still_puts_generate_the_code_first(self):
+        actions = get_suggested_actions("ClassDiagram", "complete_system", client_mode="workspace")
+        assert actions[0]["label"] == "Generate the code"
+        assert _CREATE_SCREENS in actions
+
+    def test_not_offered_when_the_project_has_a_gui_diagram(self):
+        actions = get_suggested_actions("ClassDiagram", "complete_system",
+                                        available_diagrams=["ClassDiagram", "GUINoCodeDiagram"])
+        assert _CREATE_SCREENS not in actions
+
+    def test_not_offered_for_a_non_web_target(self):
+        # The GUI editor designs web pages: a native or desktop app gets none.
+        actions = get_suggested_actions("ClassDiagram", "complete_system", non_web_target=True)
+        assert _CREATE_SCREENS not in actions
+
+    def test_not_offered_when_this_plan_builds_the_screens(self):
+        actions = get_suggested_actions("ClassDiagram", "complete_system", screens_planned=True)
+        assert _CREATE_SCREENS not in actions
+
+    @pytest.mark.parametrize("diagram_type, mode", [("ClassDiagram", "modify_model"),
+                                                    ("StateMachineDiagram", "complete_system")])
+    def test_only_after_a_complete_class_diagram(self, diagram_type, mode):
+        assert _CREATE_SCREENS not in get_suggested_actions(diagram_type, mode)
+
+    def test_not_after_a_generation(self):
+        actions = get_suggested_actions("ClassDiagram", "complete_system", generator_type="python")
+        assert _CREATE_SCREENS not in actions
+
+
+# ------------------------------------------------------------------
 # 3. ClassDiagram modify_model
 # ------------------------------------------------------------------
 
