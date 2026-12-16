@@ -30,7 +30,7 @@ or the Spec-Driven Agent on the BESSER backend and reports the outcome back as a
          replies, resumes open dialogs (app.confirmation, common.pending_dialogs), hands
          attachments to file ingestion and records the turn in conversation memory. Create
          and modify go to the request planner (orchestrator), the execution engine and the
-         diagram handlers (registry, per-type handlers, layout engine); generation goes to
+         diagram handlers (registry, per-type handlers); generation goes to
          codegen, which emits trigger actions for the editor; help, describe, trace and UML
          questions are answered by streamed LLM replies or the BAF RAG over the UML
          specification. All replies pass through conversation.session_helpers back to the
@@ -117,8 +117,8 @@ The system is organized into these layers, processed in order for each request:
 6. **Diagram Handler System** (``src/diagram_handlers/``): Ten specialized
    handlers that generate diagram JSON via LLM calls. See :doc:`diagram_handlers`.
 
-7. **Utility Layer** (``src/utilities/``): Model resolution, context building,
-   metadata extraction, and layout helpers.
+7. **Utility Layer** (``src/utilities/``): Model resolution, context building
+   and metadata extraction.
 
 8. **LLM Abstraction** (``src/llm/``): ``llm.provider.LLMProvider`` is the
    only code that calls the model SDKs: free text and JSON (``complete()``),
@@ -489,5 +489,5 @@ are inherited. See :doc:`diagram_handlers` for the full checklist.
 LLM objects. It lives in a ``contextvars.ContextVar`` set and reset at the
 WebSocket request boundary, so concurrent sessions can never cross keys.
 
-**Deterministic Layout:** LLMs never emit positions. The layout engine runs
-after every generation, ensuring collision-free visual presentation.
+**No Positions:** neither the LLM nor the handlers place elements. The editor
+arranges a generated diagram with its own auto-layout.

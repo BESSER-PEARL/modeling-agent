@@ -521,8 +521,8 @@ ObjectDiagram Elements
 AgentDiagram Elements
 ~~~~~~~~~~~~~~~~~~~~~
 
-The agent handler emits specs (not editor JSON). States and the initial node
-get canvas positions from the layout engine; intents and the other components
+The agent handler emits specs (not editor JSON), without positions: the editor
+arranges the states and the initial node. Intents and the other components
 (LLMs, RAG databases, tools, skills, workspaces, GUIs) go to the editor's
 ``components`` section without bounds.
 

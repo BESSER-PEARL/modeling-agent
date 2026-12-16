@@ -59,7 +59,7 @@ Abstract Methods (must override)
    * - ``get_system_prompt() -> str``
      - Return the LLM system prompt for this handler
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
-     - LLM call, repair, layout and reply envelope for a complete diagram
+     - LLM call, repair and reply envelope for a complete diagram
    * - ``_build_modification(request, model, *, prepared, **kw) -> dict``
      - LLM call, validation and ``modify_model`` envelope for an edit
 
@@ -69,7 +69,7 @@ Template Methods
 The public entry points are template methods on the base class. Each runs
 the handler's ``_prepare_*`` hook (everything before the LLM call: prompts,
 model normalisation) and then its ``_build_*`` hook (LLM call, repair,
-layout, reply), and turns the failures of ``_build_*`` into replies, so a
+reply), and turns the failures of ``_build_*`` into replies, so a
 handler only writes the part that differs. An exception raised by
 ``_prepare_*`` is not caught: it propagates to ``model_operations``, whose
 error reply answers it. ``_prepare_*`` returns what ``_build_*`` needs, which
@@ -134,8 +134,6 @@ Shared Concrete Methods
      - Two-pass generation: free-text reasoning, then a structured pass.
        Skips the reasoning pass for raw requests shorter than
        ``_TWO_PASS_MIN_LENGTH`` (250 chars).
-   * - ``apply_system_layout()``
-     - Layout positioning for complete systems
    * - ``_error_response()``
      - Standard error format with ``retryable`` flag
 
@@ -400,9 +398,7 @@ Elements
    ``agentComponents`` map; all three are merged when reading
    (``agent_model_elements()`` in ``src/utilities/model_context.py``, in the
    order ``elements``, ``agentComponents``, ``components``; later sections win
-   on duplicate ids). The layout engine reserves an
-   intent row on the canvas only for old-format models that already have
-   ``AgentIntent`` elements.
+   on duplicate ids).
 
 Reply Types
 ~~~~~~~~~~~
@@ -862,60 +858,12 @@ Features
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
 
-Layout Engine
--------------
+Positions
+---------
 
-**Location:** ``src/diagram_handlers/core/layout_engine.py``
-
-Deterministic canvas positioning engine. LLMs never emit element positions —
-the layout engine runs after every generation.
-
-Algorithm
-~~~~~~~~~
-
-1. Collect existing element positions from the model
-2. Compute dynamic canvas bounds (expand for large diagrams)
-3. Calculate ideal grid shape (approximately square)
-4. Assign grid positions, snapped to 20px grid
-5. Check collision against all previously placed rectangles
-6. Fall back to extending grid if no free position found
-
-Parameters
-~~~~~~~~~~
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 30 40
-
-   * - Parameter
-     - Default Value
-     - Description
-   * - Canvas X range
-     - -900 to 900
-     - Horizontal bounds (expanded dynamically by element count)
-   * - Canvas Y range
-     - -500 to 500
-     - Vertical bounds (expanded dynamically by element count)
-   * - ``H_GAP``
-     - 100px
-     - Horizontal gap between elements
-   * - ``V_GAP``
-     - 80px
-     - Vertical gap between elements
-   * - ``MARGIN``
-     - 40px
-     - Minimum clearance from any occupied rectangle
-   * - ``GRID_SNAP``
-     - 20px
-     - Coordinates snap to multiples of this value
-
-Class diagrams get a dedicated layered layout rather than a plain grid:
-``layout_class_system()`` runs a Sugiyama pipeline (build graph → remove
-cycles → assign layers → minimize crossings → assign coordinates) so
-inheritance and association structure is legible. Per-type entry points
-exist for each handler — ``layout_class_system``, ``layout_object_system``,
-``layout_state_system``, ``layout_agent_system``, ``layout_user_system`` —
-dispatched by the public ``apply_layout()``.
+Specs carry no positions. The LLM is told not to produce any, the handlers drop
+those it makes up, and the editor arranges a generated diagram with its own
+auto-layout (the one behind its auto-layout button).
 
 DiagramHandlerFactory
 ---------------------

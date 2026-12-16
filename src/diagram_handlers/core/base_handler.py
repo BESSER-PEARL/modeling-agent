@@ -2,9 +2,8 @@
 Base Diagram Handler
 Provides common functionality for all diagram type handlers.
 
-Positions are computed **after** the LLM returns semantic content by the
-deterministic :pymod:`layout_engine` – the LLM is never asked to produce
-pixel coordinates.
+Specs carry no positions: the LLM is never asked for pixel coordinates, and
+the editor arranges a generated diagram with its own auto-layout.
 """
 
 import copy
@@ -25,7 +24,6 @@ from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
 from llm.retry import is_transient
 from llm.tracking import call_site
-from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
     is_key_rejection, non_recoverable_cause, _RECOVERY_HINTS,
@@ -930,16 +928,6 @@ class BaseDiagramHandler(ABC):
                 "Please check the name and try again.",
             )
         return result
-
-    # ------------------------------------------------------------------
-    # Layout helpers – deterministic positioning after LLM generation
-    # ------------------------------------------------------------------
-
-    def apply_system_layout(
-        self, system_spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """Apply the deterministic layout engine to a complete-system spec."""
-        return apply_layout(system_spec, self.get_diagram_type(), existing_model=existing_model)
 
     # ------------------------------------------------------------------
     # LLM call with retry

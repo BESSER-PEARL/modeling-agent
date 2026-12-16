@@ -678,7 +678,6 @@ class UserProfileDiagramHandler(BaseDiagramHandler):
 
         for profile in system_spec.get("profiles", []):
             profile.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(system_spec, DIAGRAM_TYPE, self._build_system_message(system_spec))
 

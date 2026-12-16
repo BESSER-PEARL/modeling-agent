@@ -6,7 +6,6 @@ This package is organized in three layers:
   - `base_handler.py`: abstract base class (template methods `generate_complete_system` /
     `generate_modification` over the `_prepare_*` / `_build_*` hooks), JSON parsing,
     validation helpers.
-  - `layout_engine.py`: deterministic post-generation layout logic.
 - `types/`: concrete handler implementations per diagram type.
   - `class_diagram_handler.py`
   - `object_diagram_handler.py`

@@ -82,7 +82,7 @@ Project Structure
    │   ├── memory/                # Conversation memory (sliding window + summarization)
    │   │
    │   ├── diagram_handlers/      # Diagram-specific handlers
-   │   │   ├── core/              #   BaseDiagramHandler, layout engine, shared logic
+   │   │   ├── core/              #   BaseDiagramHandler, shared logic
    │   │   ├── types/             #   ClassDiagramHandler, StateMachineHandler, etc.
    │   │   └── registry/          #   DiagramHandlerFactory, metadata
    │   │
