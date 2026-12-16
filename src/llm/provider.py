@@ -26,9 +26,11 @@ Usage::
 """
 
 import contextlib
+import functools
 import json
 import logging
 import threading
+import time
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Type
 
 from openai import LengthFinishReasonError
@@ -55,6 +57,7 @@ from llm.model_config import (
     sampling_params,
     supports_custom_temperature,
 )
+from llm.tracking import call_site, current_call_site, usage_caps
 from utilities.image_inputs import openai_content
 from utilities.json_repair import validate_llm_json
 
@@ -92,14 +95,30 @@ def _on_server_key(in_place_of_user_key: bool):
     if not in_place_of_user_key:
         yield
         return
+    # Charged to the turn's chat-cap accounts, so not made past a cap.
+    cap_refusal = usage_caps.fallback_refusal()
     token = current_byok.set(None)
     try:
+        if cap_refusal is not None:
+            raise usage_caps.RateLimitError(cap_refusal["message"])
         yield
     except Exception as exc:
         exc.server_key_fallback = True
         raise
     finally:
         current_byok.reset(token)
+
+
+def _named(operation: str):
+    """Log a method's LLM calls as *operation* unless the caller named them
+    (``llm.tracking.call_site``)."""
+    def decorate(method):
+        @functools.wraps(method)
+        def named(*args, **kwargs):
+            with call_site(operation):
+                return method(*args, **kwargs)
+        return named
+    return decorate
 
 
 def _rejects_images(exc: Exception) -> bool:
@@ -129,24 +148,30 @@ class LLMProvider:
     def model_name(self) -> str:
         return self._model
 
-    def _record(self, usage: Any, model: str) -> None:
-        """Record a completion's real usage (best effort)."""
-        if usage is None:
-            return
+    def _record(
+        self, usage: Any, model: str, started: Optional[float] = None, finish_reason: Optional[str] = None,
+    ) -> None:
+        """Record a completion's real usage (best effort); *started* is the
+        call's ``time.monotonic()`` start, for its duration."""
         try:
-            self.tracker.record_from_usage(usage, model=model)
+            self.tracker.record_from_usage(
+                usage, model=model, finish_reason=finish_reason,
+                seconds=None if started is None else time.monotonic() - started,
+            )
         except Exception as exc:
             logger.debug(f"Token tracking failed (best-effort): {exc}")
 
     def _create(self, client: Any, kwargs: Dict[str, Any]) -> str:
         """One ``chat.completions.create`` call: track, check refusal, return the text.
         Raises ``OutputTruncated`` when a JSON-mode reply stopped at the token cap."""
+        started = time.monotonic()
         completion = client.chat.completions.create(**kwargs)
-        self._record(getattr(completion, "usage", None), kwargs["model"])
+        finish_reason = getattr(completion.choices[0], "finish_reason", None) if completion.choices else None
+        self._record(getattr(completion, "usage", None), kwargs["model"], started, finish_reason)
         if not completion.choices:
             return ""
         raise_if_openai_refusal(completion.choices[0])
-        if "response_format" in kwargs and getattr(completion.choices[0], "finish_reason", None) == "length":
+        if "response_format" in kwargs and finish_reason == "length":
             raise OutputTruncated(f"JSON reply truncated at the completion cap ({kwargs['model']})")
         return completion.choices[0].message.content or ""
 
@@ -157,10 +182,12 @@ class LLMProvider:
     def _predict(self, prompt: str, **kwargs) -> str:
         """``predict`` of an instance without a client (a test double); it
         exposes no usage, so the tokens are estimated."""
+        started = time.monotonic()
         response = self._llm.predict(prompt, **kwargs)
-        self.tracker.record_estimate(prompt, response, model=self._model)
+        self.tracker.record_estimate(prompt, response, model=self._model, seconds=time.monotonic() - started)
         return response
 
+    @_named("complete")
     def complete(
         self,
         prompt: str,
@@ -215,6 +242,7 @@ class LLMProvider:
                 prompt = f"{system}\n\n{prompt}"
             return self._predict(prompt)
 
+    @_named("vision")
     def vision(self, prompt: str, images: Sequence[str], *, timeout: float) -> str:
         """The file-conversion vision call (JSON mode).
 
@@ -275,6 +303,7 @@ class LLMProvider:
             return "openai", requested
         return cfg.provider, byok.resolve_model(cfg.provider, requested, cfg.model)
 
+    @_named("parse")
     def parse(
         self,
         messages: List[Dict[str, Any]],
@@ -329,24 +358,20 @@ class LLMProvider:
             "max_completion_tokens": max_tokens,
             **sampling_params(effective_model, temperature),
         }
+        started = time.monotonic()
         try:
             completion = client.beta.chat.completions.parse(**parse_kwargs)
         except LengthFinishReasonError as exc:
             # A truncated parse is still billed.
-            self._record(exc.completion.usage, effective_model)
+            self._record(exc.completion.usage, effective_model, started, "length")
             raise OutputTruncated(
                 f"Structured output truncated at max_tokens={max_tokens}"
             ) from exc
 
-        usage = getattr(completion, 'usage', None)
-        self._record(usage, effective_model)
-        if usage is not None:
-            logger.info(
-                "Structured call usage: model=%s prompt=%s completion=%s total=%s finish_reason=%s",
-                effective_model, getattr(usage, "prompt_tokens", None),
-                getattr(usage, "completion_tokens", None), getattr(usage, "total_tokens", None),
-                completion.choices[0].finish_reason if completion.choices else None,
-            )
+        self._record(
+            getattr(completion, 'usage', None), effective_model, started,
+            completion.choices[0].finish_reason if completion.choices else None,
+        )
 
         if not completion.choices:
             raise ValueError("LLM returned no choices (possible content filter)")
@@ -377,26 +402,31 @@ class LLMProvider:
         shape) and a client-less instance come as one chunk. Iteration raises
         ``ModelRefusal`` at the end when the model declined.
         """
+        # Named now: the usage is recorded when the caller finishes reading.
+        site = current_call_site() or "stream"
+        started = time.monotonic()
         byok_client = byok.get_active_client()
         if byok_client is not None:
-            streamed = byok_client.stream(
-                f"{system_prompt}\n\n{prompt}" if system_prompt else prompt,
-                model=model, temperature=temperature, max_tokens=max_tokens,
-            )
-            if streamed is not None:
-                return self._stream_chunks(*streamed)
-            text = byok_client.predict_raw(
-                prompt,
-                model=model,
-                json_mode=False,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                system=system_prompt or None,
-            )
+            with call_site(site):
+                streamed = byok_client.stream(
+                    f"{system_prompt}\n\n{prompt}" if system_prompt else prompt,
+                    model=model, temperature=temperature, max_tokens=max_tokens,
+                )
+                if streamed is not None:
+                    return self._stream_chunks(*streamed, site=site, started=started)
+                text = byok_client.predict_raw(
+                    prompt,
+                    model=model,
+                    json_mode=False,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    system=system_prompt or None,
+                )
             return iter([text] if text else [])
         client = self.client
         if client is None or not hasattr(client, 'chat'):
-            response = self._predict(prompt)
+            with call_site(site):
+                response = self._predict(prompt)
             return iter([response if isinstance(response, str) else str(response)])
 
         effective_model = model or self._model
@@ -412,9 +442,9 @@ class LLMProvider:
             stream_options={"include_usage": True},
             **sampling_params(effective_model, temperature),
         )
-        return self._stream_chunks(events, effective_model)
+        return self._stream_chunks(events, effective_model, site=site, started=started)
 
-    def _stream_chunks(self, events: Any, model: str) -> Iterator[str]:
+    def _stream_chunks(self, events: Any, model: str, *, site: str, started: float) -> Iterator[str]:
         usage = None
         refusal = ""
         finish_reason = None
@@ -435,7 +465,8 @@ class LLMProvider:
                     produced = True
                     yield content
         finally:
-            self._record(usage, model)
+            with call_site(site):
+                self._record(usage, model, started, finish_reason)
         if not produced:
             raise_if_openai_refusal({"message": {"refusal": refusal}, "finish_reason": finish_reason})
 

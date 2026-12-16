@@ -1,0 +1,164 @@
+{
+ "id": "music-streaming",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A music streaming service. Artists have a name and a country. An album has a title and a release year and is by one artist. An album is made up of tracks that exist only as part of it; a track has a title, a duration in seconds and a track number. Users have a username and a subscription plan (free, premium or family). A user can create playlists with a name and whether they are public; a playlist contains many tracks, and a track can be in many playlists.",
+ "reference": {
+  "systemName": "MusicStreaming",
+  "classes": [
+   {
+    "className": "Artist",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "country",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Album",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "releaseYear",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Track",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "durationSeconds",
+      "type": "int"
+     },
+     {
+      "name": "trackNumber",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "User",
+    "attributes": [
+     {
+      "name": "username",
+      "type": "String"
+     },
+     {
+      "name": "plan",
+      "type": "SubscriptionPlan"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "SubscriptionPlan",
+    "attributes": [
+     {
+      "name": "FREE",
+      "type": null
+     },
+     {
+      "name": "PREMIUM",
+      "type": null
+     },
+     {
+      "name": "FAMILY",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Playlist",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "isPublic",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Album",
+    "target": "Artist",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "artist",
+    "sourceRole": "albums"
+   },
+   {
+    "type": "Composition",
+    "source": "Track",
+    "target": "Album",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "album",
+    "sourceRole": "tracks"
+   },
+   {
+    "type": "Association",
+    "source": "Playlist",
+    "target": "User",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "owner",
+    "sourceRole": "playlists"
+   },
+   {
+    "type": "Association",
+    "source": "Playlist",
+    "target": "Track",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "tracks",
+    "sourceRole": "playlists"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "User.plan": [
+   "subscriptionPlan",
+   "subscription"
+  ],
+  "Track.durationSeconds": [
+   "duration"
+  ]
+ }
+}

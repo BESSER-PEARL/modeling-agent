@@ -1,0 +1,182 @@
+{
+ "id": "airline-flights",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "An airline booking system. An airport has a three-letter code, a name and a city. A flight has a flight number, a departure time, an arrival time and the destination city, and departs from one airport. Each flight is operated with one aircraft, which has a registration, a model and a seat count. Passengers have a name and a passport number. A booking has a booking reference, a seat number and a travel class (economy, business or first); it is made for one passenger on one flight.",
+ "reference": {
+  "systemName": "AirlineFlights",
+  "classes": [
+   {
+    "className": "Airport",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "city",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Flight",
+    "attributes": [
+     {
+      "name": "flightNumber",
+      "type": "String"
+     },
+     {
+      "name": "departureTime",
+      "type": "datetime"
+     },
+     {
+      "name": "arrivalTime",
+      "type": "datetime"
+     },
+     {
+      "name": "destinationCity",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Aircraft",
+    "attributes": [
+     {
+      "name": "registration",
+      "type": "String"
+     },
+     {
+      "name": "model",
+      "type": "String"
+     },
+     {
+      "name": "seatCount",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Passenger",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "passportNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Booking",
+    "attributes": [
+     {
+      "name": "reference",
+      "type": "String"
+     },
+     {
+      "name": "seatNumber",
+      "type": "String"
+     },
+     {
+      "name": "travelClass",
+      "type": "TravelClass"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "TravelClass",
+    "attributes": [
+     {
+      "name": "ECONOMY",
+      "type": null
+     },
+     {
+      "name": "BUSINESS",
+      "type": null
+     },
+     {
+      "name": "FIRST",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Flight",
+    "target": "Airport",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "origin",
+    "sourceRole": "departures"
+   },
+   {
+    "type": "Association",
+    "source": "Flight",
+    "target": "Aircraft",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "aircraft",
+    "sourceRole": "flights"
+   },
+   {
+    "type": "Association",
+    "source": "Booking",
+    "target": "Passenger",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "passenger",
+    "sourceRole": "bookings"
+   },
+   {
+    "type": "Association",
+    "source": "Booking",
+    "target": "Flight",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "flight",
+    "sourceRole": "bookings"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Airport.code": [
+   "iataCode",
+   "airportCode"
+  ],
+  "Aircraft.seatCount": [
+   "seats",
+   "capacity",
+   "numberOfSeats"
+  ]
+ }
+}

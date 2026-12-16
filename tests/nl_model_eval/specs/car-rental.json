@@ -1,0 +1,155 @@
+{
+ "id": "car-rental",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "A car rental company rents out vehicles from its branches. Every vehicle has a plate number, a model name and a daily rate. A vehicle is either a car, which has a number of seats, or a van, which has a cargo volume in cubic metres. Each vehicle is based at one branch; a branch has a city and an address. A customer, with a name and a driving licence number, makes rentals. A rental has a pickup date and a return date, is for exactly one vehicle and is made by one customer.",
+ "reference": {
+  "systemName": "CarRental",
+  "classes": [
+   {
+    "className": "Vehicle",
+    "attributes": [
+     {
+      "name": "plateNumber",
+      "type": "String"
+     },
+     {
+      "name": "modelName",
+      "type": "String"
+     },
+     {
+      "name": "dailyRate",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "Car",
+    "attributes": [
+     {
+      "name": "seats",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Van",
+    "attributes": [
+     {
+      "name": "cargoVolume",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Branch",
+    "attributes": [
+     {
+      "name": "city",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Customer",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "licenceNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Rental",
+    "attributes": [
+     {
+      "name": "pickupDate",
+      "type": "Date"
+     },
+     {
+      "name": "returnDate",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "Car",
+    "target": "Vehicle"
+   },
+   {
+    "type": "Inheritance",
+    "source": "Van",
+    "target": "Vehicle"
+   },
+   {
+    "type": "Association",
+    "source": "Vehicle",
+    "target": "Branch",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "branch",
+    "sourceRole": "vehicles"
+   },
+   {
+    "type": "Association",
+    "source": "Rental",
+    "target": "Vehicle",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "vehicle",
+    "sourceRole": "rentals"
+   },
+   {
+    "type": "Association",
+    "source": "Rental",
+    "target": "Customer",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "customer",
+    "sourceRole": "rentals"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Customer.licenceNumber": [
+   "licenseNumber",
+   "drivingLicenseNumber",
+   "driversLicenseNumber"
+  ],
+  "Car.seats": [
+   "seatCount",
+   "numberOfSeats"
+  ]
+ }
+}

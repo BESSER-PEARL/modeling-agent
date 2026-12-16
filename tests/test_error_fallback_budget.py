@@ -117,29 +117,48 @@ def test_authentication_error_is_classified_as_auth_error():
 
 def test_a_rejected_model_id_builds_no_stub_classes():
     # A BYOK model id the provider does not know (404) fails every per-class
-    # call the same way: it fanned out into name-only stub classes.
+    # call the same way: it fanned out into name-only stub classes. It now goes
+    # up to the caller's model_unavailable reply (tests/test_model_unavailable.py).
     request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
     llm = _CountingLLM(error=openai.NotFoundError(
         "The model 'gpt-typo' does not exist", response=httpx.Response(404, request=request), body=None,
     ))
     handler = ClassDiagramHandler(llm)
 
-    result = handler.generate_complete_system(REQUEST, raw_request=REQUEST)
+    with pytest.raises(openai.NotFoundError):
+        handler.generate_complete_system(REQUEST, raw_request=REQUEST)
 
-    assert result["action"] == "assistant_message"
-    assert "systemSpec" not in result
     assert llm.calls <= 3
 
 
 def test_content_failure_still_uses_incremental_fallback():
-    # A response that never parses is a content failure: the fallback stays.
-    llm = _CountingLLM(response=json.dumps(["Book", "Member"]))
-    handler = ClassDiagramHandler(llm)
+    # A full diagram that never parses is a content failure: the fallback stays.
+    class _PerClassLLM(_CountingLLM):
+        def predict(self, prompt, **kwargs):
+            if "extract ONLY" in prompt:
+                return json.dumps(["Book", "Member"])
+            if "User Request: Create a " in prompt:
+                name = prompt.split("User Request: Create a ", 1)[1].split(" ", 1)[0]
+                return json.dumps({"className": name, "attributes": [], "methods": []})
+            return json.dumps(["not", "a", "diagram"])
+
+    handler = ClassDiagramHandler(_PerClassLLM())
 
     result = handler.generate_complete_system(REQUEST, raw_request=REQUEST)
 
     assert result["action"] == "inject_complete_system"
     assert {c["className"] for c in result["systemSpec"]["classes"]} == {"Book", "Member"}
+
+
+def test_a_fallback_that_builds_no_class_injects_no_stubs():
+    # Every reply is the same list: no class validates, so name-only stubs
+    # would be all there is. The reply says the diagram is unchanged instead.
+    llm = _CountingLLM(response=json.dumps(["Book", "Member"]))
+
+    result = ClassDiagramHandler(llm).generate_complete_system(REQUEST, raw_request=REQUEST)
+
+    assert result["action"] == "assistant_message"
+    assert "systemSpec" not in result
 
 
 @pytest.mark.parametrize("structured", [False, True], ids=["json_mode", "structured"])

@@ -43,6 +43,7 @@ from __future__ import annotations
 import contextvars
 import enum
 import logging
+import time
 from typing import Optional, Sequence
 
 from common.agent_config import (
@@ -97,9 +98,10 @@ class BYOKError(RuntimeError):
 # Tier -> per-provider canonical model mapping
 # ---------------------------------------------------------------------------
 # Each call site requests its ``model_config`` tier model. BYOK collapses the
-# tiers into two and maps each to the chosen provider's model: "large"
-# (GENERATION_LARGE, GENERATION_GUI, REASONING, VISION) and "small"
-# (GENERATION_SMALL edits and the CLASSIFIER tier).
+# tiers into two and maps each to the chosen provider's model: "small"
+# (GENERATION_SMALL edits, the CLASSIFIER tier and any tier that shares their
+# model: by default GENERATION_LARGE and REASONING) and "large" (GENERATION_GUI,
+# VISION, and GENERATION_LARGE / REASONING on a model of their own).
 #
 # A model the user explicitly chose (``user_api_model``) is used for every call,
 # both tiers. Without one, ``small`` uses the provider's cheap sibling to keep
@@ -144,17 +146,18 @@ def _image_model(
 
 def _tier_of(requested_model: Optional[str]) -> str:
     """Bucket a requested model into a BYOK tier by the ``model_config`` tier it
-    names. ``None``/empty is the instance default, the CLASSIFIER tier. A large
-    tier wins when two tiers share a model; a name that is no tier's falls back
-    to "large" for gpt-5+ / o-series reasoning models, else "small"."""
+    names. ``None``/empty is the instance default, the CLASSIFIER tier. The
+    small tier wins when two tiers share a model (the server runs both on the
+    cheap model, so the user's key does too); a name that is no tier's falls
+    back to "large" for gpt-5+ / o-series reasoning models, else "small"."""
     m = (requested_model or "").strip().lower()
     if not m:
+        return "small"
+    if m in {MODEL_GENERATION_SMALL.lower(), MODEL_CLASSIFIER.lower()}:
         return "small"
     large = (MODEL_GENERATION_LARGE, MODEL_GENERATION_GUI, MODEL_REASONING, MODEL_VISION)
     if m in {t.lower() for t in large}:
         return "large"
-    if m in {MODEL_GENERATION_SMALL.lower(), MODEL_CLASSIFIER.lower()}:
-        return "small"
     if is_openai_reasoning_model(m):
         return "large"
     return "small"
@@ -270,6 +273,7 @@ class KeyFault(enum.Enum):
     REJECTED = "rejected"
     EXHAUSTED = "exhausted"
     RATE_LIMITED = "rate_limited"
+    MODEL_UNAVAILABLE = "model_unavailable"
 
 
 # Permanent codes (``llm.retry``) saying the account ran out, not that the key is wrong.
@@ -295,6 +299,8 @@ def user_key_fault(error: Optional[BaseException]) -> Optional[KeyFault]:
         return KeyFault.REJECTED
     cause = non_recoverable_cause(error)
     kind = type(cause).__name__
+    if kind == "NotFoundError":
+        return KeyFault.MODEL_UNAVAILABLE
     if kind in {"RateLimitError", "BadRequestError"} and _account_exhausted(cause):
         return KeyFault.EXHAUSTED
     return KeyFault.RATE_LIMITED if kind == "RateLimitError" else None
@@ -516,13 +522,15 @@ class BYOKClient:
         kwargs = self._openai_kwargs(
             prompt, model, json_mode, temperature, reasoning_effort, max_tokens, images, timeout,
         )
+        started = time.monotonic()
         completion = self._client.chat.completions.create(**kwargs)
-        self._track_openai(getattr(completion, "usage", None), model)
+        finish_reason = getattr(completion.choices[0], "finish_reason", None) if completion.choices else None
+        self._track_openai(getattr(completion, "usage", None), model, time.monotonic() - started, finish_reason)
         if not completion.choices:
             return ""
         from common.errors import raise_if_openai_refusal
         raise_if_openai_refusal(completion.choices[0])
-        if json_mode and getattr(completion.choices[0], "finish_reason", None) == "length":
+        if json_mode and finish_reason == "length":
             raise OutputTruncated(f"JSON reply truncated at max_tokens={max_tokens} ({model})")
         return completion.choices[0].message.content or ""
 
@@ -559,8 +567,11 @@ class BYOKClient:
         if anthropic_effort(model):
             # Sonnet 5 & co. reject sampling params; cap adaptive thinking instead.
             kwargs["extra_body"] = {"output_config": {"effort": anthropic_effort(model)}}
+        started = time.monotonic()
         message = self._client.messages.create(**kwargs)
-        self._track_anthropic(getattr(message, "usage", None), model)
+        self._track_anthropic(
+            getattr(message, "usage", None), model, time.monotonic() - started, getattr(message, "stop_reason", None),
+        )
         from common.errors import raise_if_anthropic_refusal
         raise_if_anthropic_refusal(message)
         if json_mode and getattr(message, "stop_reason", None) == "max_tokens":
@@ -577,23 +588,25 @@ class BYOKClient:
     # -- best-effort token tracking ----------------------------------------
 
     @staticmethod
-    def _track_openai(usage, model: str) -> None:
-        if usage is None:
-            return
+    def _track_openai(usage, model: str, seconds: Optional[float] = None, finish_reason: Optional[str] = None) -> None:
         try:
             from llm.tracking import get_tracker
 
-            get_tracker().record_from_usage(usage, model=model)
+            get_tracker().record_from_usage(usage, model=model, seconds=seconds, finish_reason=finish_reason)
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("BYOK token tracking failed (best-effort): %s", exc)
 
     @staticmethod
-    def _track_anthropic(usage, model: str) -> None:
-        if usage is None:
-            return
+    def _track_anthropic(
+        usage, model: str, seconds: Optional[float] = None, finish_reason: Optional[str] = None,
+    ) -> None:
         try:
             from llm.tracking import get_tracker
+            from llm.tracking.token_tracker import log_call
 
+            if usage is None:
+                log_call(model, None, None, None, seconds=seconds, finish_reason=finish_reason)
+                return
             # input_tokens excludes the cache reads and writes, which bill separately.
             cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
             cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
@@ -603,6 +616,8 @@ class BYOKClient:
                 model=model,
                 cached_prompt_tokens=cache_read,
                 cache_write_tokens=cache_write,
+                seconds=seconds,
+                finish_reason=finish_reason,
             )
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("BYOK token tracking failed (best-effort): %s", exc)

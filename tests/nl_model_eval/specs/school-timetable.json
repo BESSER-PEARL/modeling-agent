@@ -1,0 +1,167 @@
+{
+ "id": "school-timetable",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A school timetable. Teachers have a name and the subjects they are qualified to teach. A subject has a name and a weekly number of hours. A class group has a name, such as 5B, and a number of pupils. A lesson takes place on a weekday (Monday to Friday), in a period numbered from 1 to 8 and in a room given by its number; each lesson is for one class group, covers one subject and is given by one teacher.",
+ "reference": {
+  "systemName": "SchoolTimetable",
+  "classes": [
+   {
+    "className": "Teacher",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Subject",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "weeklyHours",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ClassGroup",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "pupils",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Lesson",
+    "attributes": [
+     {
+      "name": "weekday",
+      "type": "Weekday"
+     },
+     {
+      "name": "period",
+      "type": "int"
+     },
+     {
+      "name": "roomNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Weekday",
+    "attributes": [
+     {
+      "name": "MONDAY",
+      "type": null
+     },
+     {
+      "name": "TUESDAY",
+      "type": null
+     },
+     {
+      "name": "WEDNESDAY",
+      "type": null
+     },
+     {
+      "name": "THURSDAY",
+      "type": null
+     },
+     {
+      "name": "FRIDAY",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Teacher",
+    "target": "Subject",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "subjects",
+    "sourceRole": "teachers"
+   },
+   {
+    "type": "Association",
+    "source": "Lesson",
+    "target": "ClassGroup",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "classGroup",
+    "sourceRole": "lessons"
+   },
+   {
+    "type": "Association",
+    "source": "Lesson",
+    "target": "Subject",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "subject",
+    "sourceRole": "lessons"
+   },
+   {
+    "type": "Association",
+    "source": "Lesson",
+    "target": "Teacher",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "teacher",
+    "sourceRole": "lessons"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "ClassGroup": [
+   "SchoolClass",
+   "Group",
+   "Form",
+   "Class"
+  ],
+  "ClassGroup.pupils": [
+   "numberOfPupils",
+   "pupilCount",
+   "size",
+   "studentCount"
+  ],
+  "Lesson.roomNumber": [
+   "room"
+  ],
+  "Weekday": [
+   "DayOfWeek",
+   "Day"
+  ],
+  "Subject.weeklyHours": [
+   "hoursPerWeek"
+  ]
+ }
+}

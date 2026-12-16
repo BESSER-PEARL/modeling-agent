@@ -7,6 +7,7 @@ values, so a change to a variable's name, default or parsing fails here.
 """
 
 import importlib
+import math
 import os
 import sys
 
@@ -26,6 +27,16 @@ def _old_model(tier, default):
 
 def _model(field):
     return lambda s: getattr(s, field)
+
+
+def _cap_reading(variable, default):
+    def read():
+        try:
+            number = float(os.environ.get(variable, str(default)).strip())
+        except ValueError:
+            return default
+        return number if math.isfinite(number) and number >= 0 else default
+    return read
 
 
 def _current_route(_settings):
@@ -63,14 +74,14 @@ ROWS = [
      lambda s: s.ws_origin_alt),
     ("model_classifier", "BESSER_AGENT_MODEL_CLASSIFIER", "gpt-6-luna",
      _old_model("CLASSIFIER", "gpt-6-luna"), _model("model_classifier")),
-    ("model_generation_large", "BESSER_AGENT_MODEL_GENERATION_LARGE", "gpt-5-mini",
-     _old_model("GENERATION_LARGE", "gpt-5-mini"), _model("model_generation_large")),
+    ("model_generation_large", "BESSER_AGENT_MODEL_GENERATION_LARGE", "gpt-6-luna",
+     _old_model("GENERATION_LARGE", "gpt-6-luna"), _model("model_generation_large")),
     ("model_generation_gui", "BESSER_AGENT_MODEL_GENERATION_GUI", "gpt-6-sol",
      _old_model("GENERATION_GUI", "gpt-6-sol"), _model("model_generation_gui")),
     ("model_generation_small", "BESSER_AGENT_MODEL_GENERATION_SMALL", "gpt-6-luna",
      _old_model("GENERATION_SMALL", "gpt-6-luna"), _model("model_generation_small")),
-    ("model_reasoning", "BESSER_AGENT_MODEL_REASONING", "gpt-5-mini",
-     _old_model("REASONING", "gpt-5-mini"), _model("model_reasoning")),
+    ("model_reasoning", "BESSER_AGENT_MODEL_REASONING", "gpt-6-luna",
+     _old_model("REASONING", "gpt-6-luna"), _model("model_reasoning")),
     ("model_vision", "BESSER_AGENT_MODEL_VISION", "gpt-4o",
      _old_model("VISION", "gpt-4o"), _model("model_vision")),
     ("model_embeddings", "BESSER_AGENT_MODEL_EMBEDDINGS", "text-embedding-3-small",
@@ -93,6 +104,16 @@ ROWS = [
      lambda: os.environ.get("BESSER_BACKEND_URL", "http://localhost:3001").rstrip("/"), _telemetry_base),
     ("log_prompts", "LOG_PROMPTS", False,
      lambda: os.getenv("LOG_PROMPTS", "").strip().lower() in {"1", "true", "yes"}, lambda s: s.log_prompts),
+    # New with the chat caps (S54): the documented reading, a number of at least 0 or the default.
+    *[(field, variable, default, _cap_reading(variable, default), _model(field)) for field, variable, default in (
+        ("chat_cap_window_seconds", "BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS", 3600.0),
+        ("chat_cap_calls_per_connection", "BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION", 1200.0),
+        ("chat_cap_usd_per_connection", "BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION", 10.0),
+        ("chat_cap_calls_per_address", "BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS", 6000.0),
+        ("chat_cap_usd_per_address", "BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS", 60.0),
+    )],
+    ("trusted_proxies", "BESSER_TRUSTED_PROXIES", "",
+     lambda: os.getenv("BESSER_TRUSTED_PROXIES", ""), lambda s: s.trusted_proxies),
 ]
 
 EDGE_VALUES = [

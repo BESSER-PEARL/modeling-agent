@@ -33,6 +33,7 @@ from schemas.class_diagram import (
     RelationshipSpec,
     SingleClassSpec,
     SystemClassSpec,
+    numeric_kind,
 )
 from schemas.requirements import RealizationSpec
 
@@ -47,9 +48,14 @@ class CompactClassSpec(BaseModel):
     a: List[str] = Field(description=(
         "Attributes, ONE string each: 'name: type'. Optional decorations: "
         "visibility prefix '+','-','#','~'; '/' prefix for derived; "
-        "'= default' suffix for a default value; '?' suffix if optional; "
-        "'!' suffix if it is the natural/external identifier the user says "
-        "identifies the object (unique — e.g. 'roomNumber: str!'). "
+        "'= default' suffix for a default value; '[min..max]' suffix for the "
+        "inclusive value range of an int or float attribute ('age: int "
+        "[0..130]', '[18..]' lower bound only, '[..100]' upper bound only); "
+        "'?' suffix if optional; "
+        "'!' suffix only if the user states or clearly implies that it "
+        "identifies the object (e.g. 'roomNumber: str!' when every room is "
+        "identified by its room number), none otherwise; usually ONE per "
+        "class, as the '!' attributes of a class together form its key. "
         "For an enumeration class the entries are BARE literal names "
         "(UPPER_CASE, no type)."))
     m: List[str] = Field(description=(
@@ -121,9 +127,13 @@ COMPACT_ENCODING_RULES = (
     "- attribute string: 'name: type' (types: str, int, float, bool, "
     "datetime, date, time, or an enumeration name). Decorations when "
     "needed: visibility prefix '+'/'-'/'#'/'~', '/' prefix for derived, "
-    "'= value' suffix for defaults, '?' suffix for optional, '!' suffix for "
-    "a natural/external identifier (isExternalId — 'roomNumber: str!' when "
-    "every room is identified by its room number). Enumeration "
+    "'= value' suffix for defaults, '[min..max]' suffix for the value range of "
+    "an int or float attribute ('age: int [0..130]', '[18..]' for a lower bound "
+    "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
+    "int; no range on any other type), '?' suffix for optional, '!' suffix for "
+    "the identifier the user states or clearly implies (isExternalId — "
+    "'roomNumber: str!' when every room is identified by its room number; "
+    "none when the user names none; usually one per class, as rule 13 says). Enumeration "
     "classes list BARE literal names in a (UPPER_CASE, no type).\n"
     "- method string: 'name(param: type, ...) -> returnType' — omit "
     "'-> ...' when it returns nothing; '()' for no parameters. Parameter "
@@ -168,15 +178,51 @@ _REL_KIND = {
 
 _OCL_RE = re.compile(r"context\s+(\w+)\s+inv\s*(\w*)\s*:", re.IGNORECASE)
 
+# '[0..130]', '[18..]', '[..100]', '[-5..5]', '[0.5..2.5]', '[1e-05..1]', optionally
+# followed by the '?' / '!' markers, at the end of an attribute string or right
+# before its '= default'.
+_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+_RANGE_SUFFIX_RE = re.compile(
+    r"\[\s*(?P<lo>" + _NUM + r")?\s*\.\.\s*(?P<hi>" + _NUM + r")?\s*\]"
+    r"(?P<tail>\s*[?!]*)\s*$"
+)
+
+
+def _split_range(s: str):
+    """Cut a '[min..max]' suffix off an attribute string.
+
+    Returns ``(rest, minimum, maximum)``; the '?' / '!' markers that came after
+    the range stay on ``rest``, and so does a default written after it. A bare
+    ``[..]`` is cut off and gives no bound.
+    """
+    head, equals, default = s.partition("=")
+    m = _RANGE_SUFFIX_RE.search(head) if equals else None
+    if m:
+        default = f" {equals}{default}"
+    elif equals and numeric_kind(re.sub(r"^[\s?!]+|[\s?!]+$", "", head.rpartition(":")[2])) is None:
+        # Brackets that end the default of a type without a range are part of the default.
+        return s, None, None
+    else:
+        m, default = _RANGE_SUFFIX_RE.search(s), ""
+    if not m:
+        return s, None, None
+    low = float(m.group("lo")) if m.group("lo") is not None else None
+    high = float(m.group("hi")) if m.group("hi") is not None else None
+    return (s[:m.start()].rstrip() + m.group("tail").strip() + default), low, high
+
 
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type [= default] [?] [!]' → AttributeSpec. Never raises."""
+    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+
+    The range is also read when it comes before the default ('age: int [0..130] = 18').
+    """
     s = (raw or "").strip()
     visibility = "public"
     derived = False
     optional = False
     external_id = False
     default = None
+    s, min_value, max_value = _split_range(s)
 
     if s[:1] in _VISIBILITY:
         visibility = _VISIBILITY[s[0]]
@@ -219,7 +265,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     return AttributeSpec(
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
-        isExternalId=external_id,
+        isExternalId=external_id, minValue=min_value, maxValue=max_value,
     )
 
 

@@ -204,6 +204,10 @@ def _maybe_emit_webapp_prompt(session: Session) -> None:
     the prompt. Idempotent: the flag is cleared on the first emit, so calling this
     from both the resume tail and the GUI-choice tail is safe.
     """
+    # A follow-up op just asked a new question (the screen-mode choice, or
+    # replace/keep): the screens don't exist yet. Keep the flag for later.
+    if pending_dialogs.get(session, PENDING_GUI_CHOICE) or pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM):
+        return
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
         pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         emit_webapp_generate_prompt(session)
@@ -343,6 +347,8 @@ def handle_pending_gui_choice(session: Session) -> bool:
         # Note: _maybe_emit_webapp_prompt is intentionally NOT called here.
         # The artifact-aware follow-up is already embedded in the auto_generate_gui
         # message above, so a separate prompt would be premature and redundant.
+        # Consume the flag so a later turn doesn't announce the screens again.
+        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         return True
 
     # LLM-driven path

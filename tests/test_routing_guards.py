@@ -86,6 +86,27 @@ def test_auto_fix_keeps_the_provider_unavailable_fallback():
     assert result.intent == "fallback_intent"
 
 
+_BUTTON = "generate the application"
+
+
+@pytest.mark.parametrize("message,suggested,built,question_open,routed", [
+    (_BUTTON, [_BUTTON], True, False, True),
+    ("Generate the application.", ["Generate the application."], True, False, True),
+    (_BUTTON, [], True, False, False),                 # typed, not a click
+    (_BUTTON, None, True, False, False),
+    (_BUTTON, [_BUTTON], False, False, False),         # a model the user drew
+    (_BUTTON, [_BUTTON], True, True, False),           # a question is open
+    ("generate it in django", ["generate it in django"], True, False, False),
+])
+def test_generate_button_click_verdict(message, suggested, built, question_open, routed):
+    verdict = guards.generate_button_click_verdict(
+        message, suggested, built_from_request=built, question_open=question_open,
+    )
+    assert (verdict is not None) is routed
+    if routed:
+        assert (verdict["intent"], verdict["generation_route"]) == ("generation_intent", "smart")
+
+
 # ---------------------------------------------------------------------------
 # Create / modify states: modeling_guard, first match wins
 # ---------------------------------------------------------------------------

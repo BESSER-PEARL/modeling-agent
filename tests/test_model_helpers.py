@@ -316,7 +316,7 @@ class TestDetailedModelSummaryClassDiagram:
         }
         result = detailed_model_summary(model, "ClassDiagram")
         assert "Classes (3): Publication, Book, Lendable" in result
-        assert "Publication | attributes: title: str" in result
+        assert "Publication (abstract) | attributes: title: str" in result
         assert "Enumerations (1): Genre" in result
         assert "  - Lendable (interface)" in result
         assert "Book extends Publication" in result

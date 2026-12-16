@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from common.session_store import sessions
+from llm.tracking import call_site
 from prompts import conversation_memory as memory_prompts
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,8 @@ class ConversationMemory:
         """
         try:
             prompt = memory_prompts.summary_prompt(text_to_summarize[:3000])
-            new_summary = self._summarizer(prompt)[:_DEFAULT_MAX_SUMMARY_LEN]
+            with call_site("memory.summary"):
+                new_summary = self._summarizer(prompt)[:_DEFAULT_MAX_SUMMARY_LEN]
         except Exception as exc:
             logger.warning(f"[Memory:{self.session_id}] Summarization failed: {exc}")
             # Summarization failed. Don't pass the raw transcript off as a real

@@ -1,0 +1,163 @@
+{
+ "id": "real-estate-listings",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A real estate agency lists properties. Every property has an address, a surface in square metres and an asking price. A property is either a house, which has a garden size and a number of floors, or an apartment, which has a floor number and whether it has a lift. Agents have a name and a phone number. A listing has a publication date and a status (active, under offer or sold); each listing is for one property and is managed by one agent. A property can be listed several times over the years.",
+ "reference": {
+  "systemName": "RealEstateListings",
+  "classes": [
+   {
+    "className": "Property",
+    "attributes": [
+     {
+      "name": "address",
+      "type": "String"
+     },
+     {
+      "name": "surface",
+      "type": "float"
+     },
+     {
+      "name": "askingPrice",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "House",
+    "attributes": [
+     {
+      "name": "gardenSize",
+      "type": "float"
+     },
+     {
+      "name": "floors",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Apartment",
+    "attributes": [
+     {
+      "name": "floorNumber",
+      "type": "int"
+     },
+     {
+      "name": "hasLift",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Agent",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Listing",
+    "attributes": [
+     {
+      "name": "publicationDate",
+      "type": "Date"
+     },
+     {
+      "name": "status",
+      "type": "ListingStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ListingStatus",
+    "attributes": [
+     {
+      "name": "ACTIVE",
+      "type": null
+     },
+     {
+      "name": "UNDER_OFFER",
+      "type": null
+     },
+     {
+      "name": "SOLD",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "House",
+    "target": "Property"
+   },
+   {
+    "type": "Inheritance",
+    "source": "Apartment",
+    "target": "Property"
+   },
+   {
+    "type": "Association",
+    "source": "Listing",
+    "target": "Property",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "property",
+    "sourceRole": "listings"
+   },
+   {
+    "type": "Association",
+    "source": "Listing",
+    "target": "Agent",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "agent",
+    "sourceRole": "listings"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "House.floors": [
+   "numberOfFloors",
+   "floorCount"
+  ],
+  "Apartment.hasLift": [
+   "lift",
+   "elevator",
+   "hasElevator"
+  ],
+  "Property.surface": [
+   "area",
+   "surfaceArea",
+   "size"
+  ]
+ }
+}

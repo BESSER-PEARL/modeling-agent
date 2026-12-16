@@ -68,14 +68,13 @@ def _classification_to_legacy(cls_obj: UnifiedClassification):
     """Adapt a :class:`UnifiedClassification` to the
     :class:`GenerationClassification` shape the dispatch code below
     expects (attributes ``route / generator_type / refined_instructions /
-    provider / reason``). The route is :func:`routing.guards.generation_route`.
+    reason``). The route is :func:`routing.guards.generation_route`.
     """
     from codegen.smart_generation_handler import GenerationClassification
     return GenerationClassification(
         route=generation_route(cls_obj),
         generator_type=cls_obj.generator_type,
         refined_instructions=cls_obj.refined_instructions,
-        provider=cls_obj.provider,
         reason=cls_obj.reason,
     )
 
@@ -486,7 +485,7 @@ def _build_smart_gen_confirmation(
 
     The copy is CONTEXT-AWARE: a first build gets from-scratch wording +
     a "Continue" button; a fix / modify of an already-generated app gets
-    fix-framing + a "Fix it" button (from-scratch wording reads wrong when
+    fix-framing + an "Update the app" button (from-scratch wording reads wrong when
     the user only wants a fix). Both branches keep the
     same confirm token so the confirm gate fires identically, and each says
     which key the run will use (``_key_note``). The fix branch is taken when the
@@ -564,7 +563,7 @@ def _build_smart_gen_confirmation(
             f"{_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
-        confirm_label = "Fix it"
+        confirm_label = "Update the app"
     elif target.get("kind") == "other" and target.get("description"):
         message = (
             f"{prefix}I'll build a **{target['description']}** from your "
@@ -593,7 +592,7 @@ def _build_smart_gen_confirmation(
         # only Run; the user can simply not click it (or type another request)
         # to not proceed. The confirm PROMPT is identical in both branches so
         # the existing confirm gate (``_SMART_GEN_CONFIRM_PHRASES``) fires the
-        # same way whether the button says "Continue" or "Fix it".
+        # same way whether the button says "Continue" or "Update the app".
         "suggestedActions": [
             {
                 "label": confirm_label,
@@ -646,6 +645,24 @@ def _run_starts_from_the_model(session: Session) -> bool:
     return _previous_result_gone(session) and not linked_repo_name(session)
 
 
+def _run_plan(session: Session) -> Tuple[Optional[str], Optional[str]]:
+    """The primary model kind and the BESSER generator of the run, where facts
+    settle them; None leaves the choice to BESSER.
+
+    The run is driven by the class diagram when the project has one. BESSER's
+    web-app generator is named only for a web-app target (stated or remembered)
+    with no architecture asked for, in a project holding the class and GUI
+    models it needs: BESSER then skips its own generator choice.
+    """
+    context = _request_context(session)
+    if context is None or not _project_has_diagram_model(context, "ClassDiagram"):
+        return None, None
+    target = _request_target(session)
+    web_app = (target.get("kind") == "web_app" and not target.get("architecture")
+               and not _missing_generator_prerequisites(context, "web_app"))
+    return "class", "generate_web_app" if web_app else None
+
+
 # A model value that is not shown: markup, a URL, or what looks like a key.
 _HIDDEN_MODEL_RE = re.compile(r"[`\s]|://|^(?:sk|rk|gsk|xai|hf)[-_]|^AIza", re.IGNORECASE)
 _MAX_SHOWN_MODEL_CHARS = 80
@@ -669,6 +686,19 @@ def _generation_key(session: Session) -> Dict[str, Any]:
         return {"tier": "free"}
     # An endpoint of its own (a gateway or a local server) is not the vendor.
     return {"tier": "own", "provider": None if cfg.base_url else cfg.provider, "model": cfg.model}
+
+
+# The providers a run's trigger may suggest; the editor's stored key wins over it.
+_SUGGESTED_PROVIDERS = ("anthropic", "openai")
+
+
+def _suggested_provider(session: Session) -> str:
+    """The provider the run's trigger suggests: the user's own key's when the
+    run takes it, else anthropic. Read from the session, never from the
+    classifier's verdict."""
+    key = _generation_key(session)
+    provider = key.get("provider") if key.get("tier") == "own" else None
+    return provider if provider in _SUGGESTED_PROVIDERS else "anthropic"
 
 
 def _key_note(session: Session, *, short: bool) -> str:
@@ -723,7 +753,7 @@ def _build_mismatch_confirmation(
     * "Cancel"                  → clears all stashed state and stops.
     """
     refined = (classification.refined_instructions or "").strip()
-    provider = classification.provider or "anthropic"
+    provider = _suggested_provider(session)
     rebuild_prompt = f"create a class diagram for {suggested}"
     original = _original_for_smart_generation(session, user_message, replace=True)
     if original is None:
@@ -1057,6 +1087,9 @@ def _drop_pending_smart_gen(session: Session) -> None:
     _clear_pending_smart_gen(session)
 
 
+_MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
+
+
 def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     """True when the verdict calls the message a new request, other than an
     off-topic interjection or the mismatch card's "Update model + generate"
@@ -1118,6 +1151,7 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     if not stashed_instructions.strip():
         return None
     session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
+    primary_kind, target_generator = _run_plan(session)
     return build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart",
@@ -1129,6 +1163,8 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         mode=stashed_mode,
         previous_result_gone=_run_starts_from_the_model(session),
         remember_newest=stashed_remember_newest,
+        primary_kind=primary_kind,
+        target_generator=target_generator,
     )
 
 
@@ -1162,7 +1198,12 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
         _drop_pending_smart_gen(session)
         return False
     if _abandons_prepared_run(session, request.message):
-        _clear_pending_smart_gen(session)
+        # A model edit or rebuild leaves the run unused: its request must not
+        # resurface on a later "continue" (an injected one included).
+        if getattr(session.get(UNIFIED_CLASSIFICATION), "intent", None) in _MODEL_CHANGING_INTENTS:
+            _drop_pending_smart_gen(session)
+        else:
+            _clear_pending_smart_gen(session)
     return False
 
 
@@ -1841,7 +1882,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             return _build_smart_gen_confirmation(
                 session,
                 classification.refined_instructions or "",
-                classification.provider or "anthropic",
+                _suggested_provider(session),
                 user_message=getattr(request, "message", None),
             )
 

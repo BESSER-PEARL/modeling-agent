@@ -1,0 +1,167 @@
+{
+ "id": "parking-garage",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A parking garage system. A garage has a name and an address and is divided into levels, which exist only within their garage; a level has a number. Each level consists of parking spots, each with a code and a type (standard, compact or electric). A vehicle has a licence plate. A parking session has an entry time, an exit time and the fee paid; it is for one vehicle and uses one spot.",
+ "reference": {
+  "systemName": "ParkingGarage",
+  "classes": [
+   {
+    "className": "Garage",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Level",
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Spot",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "spotType",
+      "type": "SpotType"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "SpotType",
+    "attributes": [
+     {
+      "name": "STANDARD",
+      "type": null
+     },
+     {
+      "name": "COMPACT",
+      "type": null
+     },
+     {
+      "name": "ELECTRIC",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Vehicle",
+    "attributes": [
+     {
+      "name": "licencePlate",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ParkingSession",
+    "attributes": [
+     {
+      "name": "entryTime",
+      "type": "datetime"
+     },
+     {
+      "name": "exitTime",
+      "type": "datetime"
+     },
+     {
+      "name": "fee",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Composition",
+    "source": "Level",
+    "target": "Garage",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "garage",
+    "sourceRole": "levels"
+   },
+   {
+    "type": "Composition",
+    "source": "Spot",
+    "target": "Level",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "level",
+    "sourceRole": "spots"
+   },
+   {
+    "type": "Association",
+    "source": "ParkingSession",
+    "target": "Vehicle",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "vehicle",
+    "sourceRole": "sessions"
+   },
+   {
+    "type": "Association",
+    "source": "ParkingSession",
+    "target": "Spot",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "spot",
+    "sourceRole": "sessions"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Spot": [
+   "ParkingSpot"
+  ],
+  "Level": [
+   "Floor"
+  ],
+  "Spot.spotType": [
+   "type",
+   "kind"
+  ],
+  "Vehicle.licencePlate": [
+   "licensePlate",
+   "plate",
+   "plateNumber"
+  ],
+  "SpotType": [
+   "SpotKind"
+  ]
+ }
+}

@@ -1,0 +1,141 @@
+{
+ "id": "warehouse-inventory",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A warehouse inventory system. A warehouse has a code and a city. Each warehouse has storage bins, which exist only within their warehouse; a bin has a label and a maximum weight. A product has a SKU, a name and a unit price. A product can be stored in many bins and a bin can hold many products; for each product in a bin we record the quantity on hand. Each product comes from one supplier, which has a name and a contact email.",
+ "reference": {
+  "systemName": "WarehouseInventory",
+  "classes": [
+   {
+    "className": "Warehouse",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "city",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Bin",
+    "attributes": [
+     {
+      "name": "label",
+      "type": "String"
+     },
+     {
+      "name": "maxWeight",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Product",
+    "attributes": [
+     {
+      "name": "sku",
+      "type": "String"
+     },
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "unitPrice",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "StockItem",
+    "attributes": [
+     {
+      "name": "quantity",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Supplier",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "contactEmail",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Composition",
+    "source": "Bin",
+    "target": "Warehouse",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "warehouse",
+    "sourceRole": "bins"
+   },
+   {
+    "type": "Association",
+    "source": "Product",
+    "target": "Bin",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "bins",
+    "sourceRole": "products",
+    "associationClass": "StockItem"
+   },
+   {
+    "type": "Association",
+    "source": "Product",
+    "target": "Supplier",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "supplier",
+    "sourceRole": "products"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Bin": [
+   "StorageBin"
+  ],
+  "StockItem": [
+   "Stock",
+   "BinStock",
+   "Inventory",
+   "InventoryItem",
+   "StockLevel",
+   "ProductBin",
+   "BinProduct",
+   "BinItem"
+  ],
+  "StockItem.quantity": [
+   "quantityOnHand"
+  ]
+ }
+}

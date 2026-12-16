@@ -127,7 +127,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
        instances, which is what BPMN and User Profile complete-system
        generation run on (those handlers pass no model override).
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5-mini``
+     - ``gpt-6-luna``
      - Complete-system generation for class, state machine, object, agent
        and quantum circuit diagrams, where output quality *is* the product
    * - ``MODEL_GENERATION_GUI``
@@ -139,7 +139,7 @@ variable name is the tier name prefixed with ``BESSER_AGENT_MODEL_``.
      - Single-element and modification structured calls,
        ``describe_model`` streaming, and the file-conversion text path
    * - ``MODEL_REASONING``
-     - ``gpt-5-mini``
+     - ``gpt-6-luna``
      - The free-text design-reasoning pass of two-pass generation
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -272,11 +272,82 @@ use.
      - unset (off)
      - Log full LLM prompts (``1``, ``true`` or ``yes``; at import). Leave
        off outside local debugging.
+   * - ``BESSER_AGENT_CHAT_CAP_WINDOW_SECONDS``
+     - ``3600``
+     - The rolling window of the chat caps below (see :ref:`chat-caps`).
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_CONNECTION`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_CONNECTION``
+     - ``1200`` / ``10``
+     - Server-key LLM calls and estimated USD one connection may spend per
+       window.
+   * - ``BESSER_AGENT_CHAT_CAP_CALLS_PER_ADDRESS`` /
+       ``BESSER_AGENT_CHAT_CAP_USD_PER_ADDRESS``
+     - ``6000`` / ``60``
+     - The same for all connections from one client address; applied only
+       when ``BESSER_TRUSTED_PROXIES`` is set.
+   * - ``BESSER_TRUSTED_PROXIES``
+     - unset
+     - Comma-separated IPs or CIDRs of the proxies in front of the agent,
+       whose ``X-Forwarded-For`` names the client (repeated headers read as
+       one list). One entry that is not an
+       address trusts none, with a warning.
    * - ``ANONYMIZED_TELEMETRY`` / ``CHROMA_TELEMETRY_ENABLED``
      - ``False``
      - Set defensively at startup by ``modeling_agent.py`` to disable
        Chroma telemetry.
 
+
+.. _chat-caps:
+
+Chat caps on the server key
+---------------------------
+
+**Location:** ``src/llm/tracking/usage_caps.py``, checked in
+``patches/websocket_platform.py`` and at the start of each turn in
+``src/app/state_bodies.py``.
+
+The chat runs on the server's key unless the user armed their own. Before a
+``user_message`` starts a turn, and before a ``user_voice`` message is
+transcribed, the platform checks the sender's accounts. Past a cap the sender
+gets an ``agent_error`` with ``errorCode: "usage_cap"`` and
+``retryAfterSeconds`` (see :doc:`websocket_protocol`), and no turn runs, so no
+model is called. A ``replay_last_response`` is always admitted: it calls no
+model.
+
+- **Accounts.** The connection is the platform's session key, the editor's
+  stable ``?user_id=``, so the count holds across reconnects. The client
+  chooses that id (``?user_id=``, a header, else the socket's own id), so a
+  client that changes it gets a new count: the per-connection cap, the only
+  one on by default, limits an honest editor and is not abuse protection. The
+  per-address cap is, once ``BESSER_TRUSTED_PROXIES`` turns it on. The address is
+  the socket's peer, or, when the peer is in ``BESSER_TRUSTED_PROXIES``, the
+  rightmost ``X-Forwarded-For`` hop that is not a trusted proxy; IPv6 counts
+  by /64, and a header from any other peer is ignored. Without trusted proxies
+  the per-address cap is off: behind the deployment's nginx every user shares
+  its address. Set ``BESSER_TRUSTED_PROXIES`` together with the
+  ``X-Forwarded-For`` line in :doc:`deployment`.
+- **What counts.** Every LLM call the token tracker records on the server key
+  during the turn, at the tracker's estimated price (see
+  :ref:`cost-and-model-routing`). Calls on the user's own key do not count;
+  server-key calls inside a BYOK turn (the RAG answer, an image the user's
+  provider cannot read) do. Whisper and the RAG query embedding record no
+  usage, so they do not count.
+- **A turn on the user's own key** is never refused, even when the accounts
+  are past a cap (a refused user who adds a key is served on the next
+  message). Past a cap, its server-key calls are not made: the UML answer
+  comes from the user's key without the knowledge base, and an image the
+  user's provider cannot read fails with a "try again later" reply.
+- **When.** When a message arrives, and again when its turn starts (before
+  its classification and before its state body): BAF queues turns on the
+  session's thread, so messages sent while earlier turns wait or run arrive
+  before those turns charge anything. A turn whose body has started finishes
+  even if it ends above a cap; the next one is refused.
+- **Defaults.** One message a minute for an hour, each a large
+  multi-diagram turn of 10 calls with a GUI generation every fifth turn,
+  is about 612 calls and $2.30; the per-connection defaults are twice and
+  four times that. ``0`` turns one cap off; a value that is not a number of
+  at least 0 reads as the default. The counts live in the process's memory: a
+  restart clears them, and two agent processes count separately.
 
 Bring Your Own Key (BYOK)
 --------------------------
@@ -340,7 +411,11 @@ Because BYOK bypasses any gateway, the agent's per-call tiers are collapsed
 into two and mapped to each provider's equivalent (``_PROVIDER_TIER_MODELS``
 in ``src/llm/byok.py``). A model the user explicitly chose is used for every call;
 only without one does ``small`` use the provider's cheap sibling, so small
-edits, routing and repair calls stay inexpensive on the user's key. The
+edits, routing and repair calls stay inexpensive on the user's key. A server
+model that several tiers share counts as ``small`` (by default
+``MODEL_GENERATION_LARGE`` and ``MODEL_REASONING`` share ``gpt-6-luna`` with the
+classifier), so on a user's key those tiers follow the server onto the cheap
+sibling; ``MODEL_GENERATION_GUI`` stays ``large``. The
 mapping and its cost effect are in :ref:`cost-and-model-routing`.
 
 
@@ -426,8 +501,8 @@ rates), else from the vendor price file (see
      - Runs on every message with a small, schema-constrained output, so it
        is the cheapest model that routes reliably.
    * - ``MODEL_GENERATION_LARGE``
-     - ``gpt-5-mini``
-     - 0.25 / 0.025 / 2.00
+     - ``gpt-6-luna``
+     - 0.10 / 0.01 / 0.50
      - Complete-system diagrams, where output quality is the product.
    * - ``MODEL_GENERATION_GUI``
      - ``gpt-6-sol``
@@ -440,8 +515,8 @@ rates), else from the vendor price file (see
      - Single-element and modification calls: latency-sensitive and
        schema-constrained.
    * - ``MODEL_REASONING``
-     - ``gpt-5-mini``
-     - 0.25 / 0.025 / 2.00
+     - ``gpt-6-luna``
+     - 0.10 / 0.01 / 0.50
      - The free-text design analysis of two-pass generation.
    * - ``MODEL_VISION``
      - ``gpt-4o``
@@ -501,9 +576,10 @@ Output caps, reasoning effort and the two-pass gate
   is at least ``_TWO_PASS_MIN_LENGTH`` (250) characters. The handler must pass
   ``raw_request`` to ``predict_two_pass_structured``; without it the gate
   measures the enriched prompt (history plus workspace context), which is
-  almost always longer, so the extra pass runs on trivial requests too. The
-  class diagram and state machine handlers pass it; the BPMN and GUI
-  handlers do not.
+  almost always longer, so the extra pass runs on trivial requests too. Every
+  two-pass handler passes it (class, state machine, architecture, BPMN, GUI),
+  and builds its reasoning prompt from it. A GUI request with a mockup image
+  always takes the reasoning pass, which reads the screens.
 
 Retries
 ~~~~~~~
@@ -515,13 +591,14 @@ Retries
   on top of the failed attempts' own duration). ``insufficient_quota``,
   ``invalid_api_key`` and other permanent codes fail on the first attempt.
 - **Handler retries**: ``predict_with_retry`` and ``predict_structured`` make
-  at most one more attempt, never for a rate-limit, authentication or
-  bad-request error. A 5xx that outlasts the transport retry can therefore
+  at most one more attempt, never for a rate-limit, authentication,
+  bad-request or model-not-found (404) error. A 5xx that outlasts the transport retry can therefore
   cost up to 8 HTTP requests for one logical call; it was 24 when the SDK
   retries were nested in.
 - **No fan-out on provider errors**: a rate-limit, authentication,
-  bad-request or repeated-truncation error reaches the user (for a rate limit
-  on the shared key, the reply offers adding an own API key). It does not
+  bad-request, model-not-found (404) or repeated-truncation error reaches the
+  user (for a rate limit on the shared key, the reply offers adding an own API
+  key; a 404 is the ``model_unavailable`` code). It does not
   trigger the two-pass single-pass fallback or the class diagram's per-class
   fallback, which used to repeat the failing call up to 11 more times.
 - **BYOK clients** are not wrapped: the SDK default of 2 retries applies, so a
@@ -531,7 +608,12 @@ BYOK cost behaviour
 ~~~~~~~~~~~~~~~~~~~
 
 With a user's key the user pays for every routed call. Without a chosen model
-the tiers map as follows; a chosen model is used for every call. A call with
+the tiers map as follows; a chosen model is used for every call. A tier whose
+server model is also the classifier's or the small-generation model counts as
+``small``: with the default settings that is GENERATION_LARGE and REASONING
+(all on ``gpt-6-luna``), so only GENERATION_GUI and VISION are ``large``. A
+host that sets GENERATION_LARGE or REASONING to a model of its own makes that
+tier ``large`` again. A call with
 images (file conversion, a GUI mockup) follows the ``vision`` column: "chosen
 model" keeps the pick (else the tier model), because every current OpenAI and
 Claude chat model reads images; a model name replaces the pick, which may be
@@ -542,8 +624,10 @@ text-only (Mistral's ``codestral``).
    :widths: 16 30 30 24
 
    * - Provider
-     - ``large``: GENERATION_LARGE, GENERATION_GUI, REASONING, VISION
-     - ``small``: GENERATION_SMALL, CLASSIFIER
+     - ``large``: GENERATION_GUI, VISION, and GENERATION_LARGE / REASONING when
+       set to a model of their own
+     - ``small``: GENERATION_SMALL, CLASSIFIER, and by default GENERATION_LARGE,
+       REASONING
      - ``vision``: calls with images
    * - ``openai``
      - ``gpt-6-sol``
@@ -566,9 +650,11 @@ The tier is read from the model the call site requests, not from whether
 that model is a reasoning model. A small edit on an OpenAI key therefore runs
 on ``gpt-6-luna`` ($0.10 / $0.50) rather than ``gpt-6-sol`` ($2 / $10), and on
 an Anthropic key on ``claude-haiku-5-5`` ($0.10 / $0.50) rather than
-``claude-sonnet-5-5`` ($2 / $10). BPMN
-and User Profile complete-system generation request the classifier tier, so
-they map to ``small``.
+``claude-sonnet-5-5`` ($2 / $10). With the default settings every
+complete-system generation except the GUI's, and the reasoning pass, also map
+to ``small``: on an Anthropic key they run on ``claude-haiku-5-5``, not
+``claude-sonnet-5-5``. BPMN and User Profile complete-system generation
+request the classifier tier, so they map to ``small`` under any setting.
 
 Where to see spend
 ~~~~~~~~~~~~~~~~~~
@@ -579,6 +665,22 @@ of every recorded call for the whole process since it started. Every
 one INFO line, for example::
 
    [TokenTracker] totals since start: calls=412 prompt=1893120 (cached=1204480) completion=96210 est_cost=$0.8123
+
+Each call also logs one INFO line when its usage is recorded, with no prompt
+or reply text::
+
+   [LLM call] site=ClassDiagram.reasoning model=gpt-6-luna key=server in=612 cached=0 out=2210 seconds=21.30 finish=stop
+
+``site`` names the code that made the call (``llm.tracking.call_site``):
+``classifier``, ``<diagram>.reasoning`` (the two-pass reasoning pass),
+``<diagram>.structured``, ``<diagram>.text``, ``memory.summary``,
+``translation``, ``uml_rag``, else the provider operation (``complete``,
+``parse``, ``stream``, ``vision``). ``key`` is ``server`` or
+``user:<provider>``; ``in`` counts every input token and ``cached`` the part
+read from a prompt cache; ``seconds`` is the call's wall time (a stream's runs
+until its last chunk); an estimated call ends with ``estimated=1``. A call
+whose provider reports no usage logs ``?`` for the counts; a call that fails
+logs no line.
 
 Real provider usage is recorded wherever the SDK returns it, cached prompt
 tokens are priced at the cached rate, and a truncated call is counted. Only
@@ -605,7 +707,7 @@ A call is priced, in order, from:
 A gateway's rates, and a new model, belong in the deployment's model catalog:
 an edit there and a restart, no release. Refresh the price file in BESSER and
 copy it here in the same change; with BESSER checked out next to this repo
-(or at ``BESSER_CHECKOUT``, where CI checks out its ``development`` branch),
+(or at ``BESSER_CHECKOUT``, where CI checks out the branch it tests against),
 ``tests/test_token_tracker.py`` fails while the two differ. An id that extends a listed id by a gateway
 prefix or a snapshot suffix (``claude-haiku-4-5-20251001``,
 ``us.anthropic.claude-opus-5-5``) is priced as that id, unless the file lists

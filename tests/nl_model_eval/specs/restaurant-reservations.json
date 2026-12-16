@@ -1,0 +1,129 @@
+{
+ "id": "restaurant-reservations",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "A restaurant booking app. A restaurant has a name, an address and its opening hours as text. Each restaurant has tables, which exist only within their restaurant; a table has a number and a number of seats. Guests, with a name and a phone number, make reservations. A reservation has a date and time and a party size, is made by one guest and is for one table.",
+ "reference": {
+  "systemName": "RestaurantReservations",
+  "classes": [
+   {
+    "className": "Restaurant",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     },
+     {
+      "name": "openingHours",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Table",
+    "attributes": [
+     {
+      "name": "number",
+      "type": "int"
+     },
+     {
+      "name": "seats",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Guest",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Reservation",
+    "attributes": [
+     {
+      "name": "dateTime",
+      "type": "datetime"
+     },
+     {
+      "name": "partySize",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Composition",
+    "source": "Table",
+    "target": "Restaurant",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "restaurant",
+    "sourceRole": "tables"
+   },
+   {
+    "type": "Association",
+    "source": "Reservation",
+    "target": "Guest",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "guest",
+    "sourceRole": "reservations"
+   },
+   {
+    "type": "Association",
+    "source": "Reservation",
+    "target": "Table",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "table",
+    "sourceRole": "reservations"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Table": [
+   "DiningTable",
+   "RestaurantTable"
+  ],
+  "Table.number": [
+   "tableNumber"
+  ],
+  "Table.seats": [
+   "seatCount",
+   "capacity",
+   "numberOfSeats"
+  ],
+  "Reservation.dateTime": [
+   "reservationTime",
+   "reservationDateTime",
+   "startTime"
+  ]
+ }
+}

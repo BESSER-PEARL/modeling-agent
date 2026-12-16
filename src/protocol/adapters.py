@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from baf.core.session import Session
 
 from .types import AssistantRequest, FileAttachment, WorkspaceContext, SUPPORTED_DIAGRAM_TYPES
+from .v4_to_v3 import normalize_project_snapshot
 from common import agent_config
 from common.session_keys import PARSED_ASSISTANT_REQUEST, PARSED_REQUEST_EVENT_ID, VOICE_CONTEXT
 from .message_limits import validate_message_length
@@ -270,6 +271,15 @@ def _parse_last_generation(context_payload: Dict[str, Any]) -> Optional[Dict[str
     }
 
 
+_CHANGE_TARGETS = ("app", "model")
+
+
+def _parse_change_target(context_payload: Dict[str, Any]) -> Optional[str]:
+    """The optional ``context.changeTarget``: "app" or "model", else None."""
+    value = context_payload.get("changeTarget")
+    return value if value in _CHANGE_TARGETS else None
+
+
 def safe_json_loads(value: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(value, str):
         return None
@@ -397,6 +407,33 @@ def _derive_diagram_summaries_from_snapshot(project_snapshot: Any) -> list[Dict[
     return summaries
 
 
+def _normalize_context_models(raw_payload: Dict[str, Any], active_diagram_type: str) -> Dict[str, Any]:
+    """Convert v4 (React Flow) diagram models in ``context.projectSnapshot`` to the v3 shape.
+
+    This is the single inbound boundary for the diagram-model format: every
+    consumer downstream (summaries, handlers, layout, resolution) reads the v3
+    ``elements`` / ``relationships`` shape. v3 models and GUI / Quantum models
+    pass through untouched. The active tab (``active_diagram_type`` at its
+    ``currentDiagramIndices`` entry) raises ``ModelConversionError`` if it
+    cannot be converted; see ``normalize_project_snapshot``. Returns
+    *raw_payload* itself when nothing changed, otherwise a shallow copy with a
+    new ``context`` (the input is not mutated).
+    """
+    context_payload = raw_payload.get("context")
+    if not isinstance(context_payload, dict):
+        return raw_payload
+    snapshot = context_payload.get("projectSnapshot")
+    if not isinstance(snapshot, dict):
+        return raw_payload
+
+    raw_indices = context_payload.get("currentDiagramIndices")
+    active_index = raw_indices.get(active_diagram_type, 0) if isinstance(raw_indices, dict) else 0
+    normalized = normalize_project_snapshot(snapshot, active_diagram_type, active_index)
+    if normalized is snapshot:
+        return raw_payload
+    return {**raw_payload, "context": {**context_payload, "projectSnapshot": normalized}}
+
+
 def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "ClassDiagram") -> AssistantRequest:
     raw_payload = _unwrap_v2_envelope(raw_payload)
 
@@ -426,10 +463,11 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         payload_diagram_type,
         default=default_diagram_type,
     )
-    # NOTE: ``activeModel`` used to be read from the payload here, but as of
-    # PR 6.2 the frontend no longer sends it separately.  The model is now
-    # always resolved from ``projectSnapshot``.  We intentionally ignore the
-    # field if it still arrives from older frontends.
+    # The current model is resolved from ``projectSnapshot``; a legacy
+    # ``activeModel`` field, if sent, is ignored.
+    raw_payload = _normalize_context_models(raw_payload, active_diagram_type)
+    context_payload = raw_payload.get("context")
+    context_payload = context_payload if isinstance(context_payload, dict) else {}
 
     project_snapshot = (
         context_payload.get("projectSnapshot")
@@ -489,6 +527,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         traceability_enabled=context_payload.get("traceabilityEnabled") is True,
         generation_key=_parse_generation_key(context_payload),
         last_generation=_parse_last_generation(context_payload),
+        change_target=_parse_change_target(context_payload),
     )
 
     # ── Parse file attachments ──

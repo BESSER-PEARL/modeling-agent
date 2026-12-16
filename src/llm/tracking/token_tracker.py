@@ -14,6 +14,8 @@ Usage::
     print(tracker.summary())  # totals since start
 """
 
+import contextlib
+import contextvars
 import json
 import logging
 import re
@@ -22,12 +24,13 @@ import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from common.settings import AgentSettings
 from llm.byok_config import get_current
 from llm.model_catalog import load_model_catalog
-from llm.tracking.turn_usage import record_call
+from llm.tracking import usage_caps
+from llm.tracking.turn_usage import SERVER_PROVIDER, record_call
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +189,59 @@ def _warn_unknown_model(model: str) -> None:
     )
 
 
+# The name of the code that makes an LLM call, for its usage log line.
+_CALL_SITE: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("llm_call_site", default=None)
+
+
+@contextlib.contextmanager
+def call_site(name: str) -> Iterator[None]:
+    """Name the LLM calls made inside the block in their ``[LLM call]`` log
+    line. An enclosing block's name wins, so a caller names the calls of the
+    helpers it uses (the reasoning pass over the text call it makes)."""
+    if _CALL_SITE.get() is not None:
+        yield
+        return
+    token = _CALL_SITE.set(name)
+    try:
+        yield
+    finally:
+        _CALL_SITE.reset(token)
+
+
+def current_call_site() -> Optional[str]:
+    return _CALL_SITE.get()
+
+
+def _key_label(provider: Optional[str]) -> str:
+    """``server``, or ``user:<provider>`` for a call on the request's own key."""
+    cfg = get_current()
+    return f"user:{cfg.provider}" if cfg is not None and provider is None else "server"
+
+
+def log_call(
+    model: str,
+    prompt_tokens: Optional[int],
+    cached_tokens: Optional[int],
+    completion_tokens: Optional[int],
+    *,
+    provider: Optional[str] = None,
+    seconds: Optional[float] = None,
+    finish_reason: Optional[str] = None,
+    estimated: bool = False,
+) -> None:
+    """The call's one ``[LLM call]`` INFO line, named after the enclosing
+    :func:`call_site`; ``?`` for counts the provider did not report."""
+    def count(value: Optional[int]) -> str:
+        return "?" if value is None else str(value)
+
+    logger.info(
+        "[LLM call] site=%s model=%s key=%s in=%s cached=%s out=%s seconds=%s finish=%s%s",
+        _CALL_SITE.get() or "unnamed", model, _key_label(provider), count(prompt_tokens),
+        count(cached_tokens), count(completion_tokens), "-" if seconds is None else f"{seconds:.2f}",
+        finish_reason or "-", " estimated=1" if estimated else "",
+    )
+
+
 @dataclass
 class _UsageBucket:
     """Accumulates token counts and cost."""
@@ -224,15 +280,24 @@ class TokenTracker:
         cached_prompt_tokens: int = 0,
         cache_write_tokens: int = 0,
         provider: Optional[str] = None,
+        seconds: Optional[float] = None,
+        finish_reason: Optional[str] = None,
+        estimated: bool = False,
     ) -> None:
-        """Record a single LLM call's token usage.
+        """Record a single LLM call's token usage, and log it in one line.
 
         ``prompt_tokens`` counts every input token; ``cached_prompt_tokens`` and
         ``cache_write_tokens`` are the parts of it read from / written to a
         prompt cache, billed at the cached and cache-write rates. ``provider``
         names the provider the call ran on for the turn's totals when it is
         not the request's (a server-key call during a BYOK request).
+        ``seconds`` and ``finish_reason`` describe the call for the log line,
+        which names it after the enclosing :func:`call_site`.
         """
+        log_call(
+            model, prompt_tokens, cached_prompt_tokens, completion_tokens, provider=provider,
+            seconds=seconds, finish_reason=finish_reason, estimated=estimated,
+        )
         total = prompt_tokens + completion_tokens
         cost_table = _cost_table_for(model)
         priced = cost_table is not None
@@ -256,6 +321,10 @@ class TokenTracker:
                         cached_tokens=cached_prompt_tokens, cost_usd=cost if priced else None)
         except Exception as exc:  # pragma: no cover - tracking is best effort
             logger.debug("Turn usage tracking failed (best-effort): %s", exc)
+
+        # The chat caps count server-key calls only.
+        if usage_caps.on_server_key(provider):
+            usage_caps.charge(cost)
 
         with self._lock:
             # Global bucket
@@ -295,6 +364,7 @@ class TokenTracker:
         *,
         model: str,
         provider: Optional[str] = None,
+        seconds: Optional[float] = None,
     ) -> None:
         """Record an ESTIMATE of a call whose provider reports no usage (BAF's
         own ``predict``, its RAG engine): about four characters per token of
@@ -305,16 +375,22 @@ class TokenTracker:
             completion_tokens=len(response or "") // _ESTIMATED_CHARS_PER_TOKEN,
             model=model,
             provider=provider,
+            seconds=seconds,
+            estimated=True,
         )
 
     def record_from_usage(
         self,
         usage,
         model: str,
+        *,
+        seconds: Optional[float] = None,
+        finish_reason: Optional[str] = None,
     ) -> None:
         """Record from an OpenAI ``CompletionUsage`` object (or any obj with
         ``prompt_tokens`` and ``completion_tokens`` attributes)."""
         if usage is None:
+            log_call(model, None, None, None, seconds=seconds, finish_reason=finish_reason)
             return
         details = getattr(usage, "prompt_tokens_details", None)
         self.record(
@@ -322,6 +398,8 @@ class TokenTracker:
             completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
             model=model,
             cached_prompt_tokens=getattr(details, "cached_tokens", 0) or 0,
+            seconds=seconds,
+            finish_reason=finish_reason,
         )
 
     # ------------------------------------------------------------------

@@ -19,16 +19,17 @@ stdout: ``{"skip": reason}`` when this BESSER cannot answer, else
         ``{"validate": ..., "ocl_warnings": [...], "constraints": [...],
         "classes": {name: {"kind": ..., "ends": {end: [type, min, max]}}}}``.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import tempfile
 
 if len(sys.argv) > 1:
     sys.path.insert(0, sys.argv[1])
+
+import editor_bridge  # noqa: E402  (this folder is on the path as the script's own)
 
 try:
     from besser.BUML.metamodel.structural import DomainModel
@@ -95,28 +96,20 @@ def editor_json(system_spec):
     }
 
 
+NO_EDITOR = ("the editor's converter needs Node and an editor checkout with installed esbuild "
+             "(EDITOR_CHECKOUT)")
+
+
 def real_editor_json(system_spec):
     """Use the production TS converter, not the simplified contract-only shim."""
-    frontend = Path(__file__).resolve().parents[2] / "BESSER/besser/utilities/web_modeling_editor/frontend"
-    if not shutil.which("node") or not (frontend / "node_modules/esbuild").is_dir():
-        return None
-    converter = frontend / "packages/webapp/src/main/features/assistant/services/converters/ClassDiagramConverter.ts"
-    script = """
-const { buildSync } = require('esbuild');
-const fs = require('fs');
-const bundle = buildSync({entryPoints: [process.argv[1]], bundle: true,
-  platform: 'node', format: 'cjs', write: false}).outputFiles[0].text;
-const loaded = {exports: {}};
-new Function('module', 'exports', 'require', bundle)(loaded, loaded.exports, require);
-const spec = JSON.parse(fs.readFileSync(0, 'utf8'));
-process.stdout.write(JSON.stringify(new loaded.exports.ClassDiagramConverter().convertCompleteSystem(spec)));
-"""
-    result = subprocess.run(
-        ["node", "-e", script, str(converter)], cwd=frontend,
-        input=json.dumps(system_spec), capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    return {"title": system_spec["systemName"], "model": json.loads(result.stdout)}
+    model = editor_bridge.convert("ClassDiagramConverter", system_spec)
+    return None if model is None else {"title": system_spec["systemName"], "model": model}
+
+
+def backend_reads_v4():
+    """BESSER 9 reads only the editor's v4 shape (its legacy-format guard exists)."""
+    return importlib.util.find_spec(
+        "besser.utilities.web_modeling_editor.backend.services.validators.legacy_format") is not None
 
 
 def native_http_report(model):
@@ -180,13 +173,20 @@ def native_http_report(model):
 
 def main():
     payload = json.load(sys.stdin)
-    if payload["kind"] in ("native", "real"):
+    if payload["kind"] in ("native", "real") or (payload["kind"] == "spec" and backend_reads_v4()):
         diagram = real_editor_json(payload["data"])
         if diagram is None:
-            print(json.dumps({"skip": "native round-trip needs Node and the sibling frontend's installed esbuild"}))
+            print(json.dumps({"skip": NO_EDITOR}))
             return
     else:
         diagram = payload["data"] if payload["kind"] == "diagram" else editor_json(payload["data"])
+        if payload["kind"] == "diagram" and backend_reads_v4() and diagram["model"].get("version") != "4.0.0":
+            # A saved v3 diagram: the editor upgrades it on open, so the probe does the same.
+            migrated = editor_bridge.migrate_class_diagram(diagram)
+            if migrated is None:
+                print(json.dumps({"skip": NO_EDITOR}))
+                return
+            diagram = {**diagram, "model": migrated}
     out, sys.stdout = sys.stdout, sys.stderr  # BESSER chatters on stdout while converting
     model = process_class_diagram(diagram)
     report = {

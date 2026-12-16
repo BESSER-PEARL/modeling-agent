@@ -1,0 +1,157 @@
+{
+ "id": "bike-sharing",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A city bike-sharing scheme. A station has a name, a location and a number of docks. A bike has a serial number and a type (classic or electric), and is docked at no more than one station at a time. Riders have a name, an email and a credit balance. A trip has a start time, an end time and a price; it is made by one rider on one bike and starts at one station.",
+ "reference": {
+  "systemName": "BikeSharing",
+  "classes": [
+   {
+    "className": "Station",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "location",
+      "type": "String"
+     },
+     {
+      "name": "docks",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Bike",
+    "attributes": [
+     {
+      "name": "serialNumber",
+      "type": "String"
+     },
+     {
+      "name": "bikeType",
+      "type": "BikeType"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "BikeType",
+    "attributes": [
+     {
+      "name": "CLASSIC",
+      "type": null
+     },
+     {
+      "name": "ELECTRIC",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Rider",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     },
+     {
+      "name": "balance",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Trip",
+    "attributes": [
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "endTime",
+      "type": "datetime"
+     },
+     {
+      "name": "price",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Bike",
+    "target": "Station",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..1",
+    "name": "station",
+    "sourceRole": "bikes"
+   },
+   {
+    "type": "Association",
+    "source": "Trip",
+    "target": "Rider",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "rider",
+    "sourceRole": "trips"
+   },
+   {
+    "type": "Association",
+    "source": "Trip",
+    "target": "Bike",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "bike",
+    "sourceRole": "trips"
+   },
+   {
+    "type": "Association",
+    "source": "Trip",
+    "target": "Station",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "startStation",
+    "sourceRole": "departures"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Station.docks": [
+   "dockCount",
+   "numberOfDocks",
+   "capacity"
+  ],
+  "Bike.bikeType": [
+   "type",
+   "kind"
+  ],
+  "BikeType": [
+   "BikeKind"
+  ]
+ }
+}

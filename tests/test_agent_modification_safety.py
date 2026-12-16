@@ -78,7 +78,7 @@ class TestIndexModel:
 
     def test_empty_on_missing_model(self):
         idx = AgentDiagramHandler._index_existing_agent_model({})
-        assert idx == {"states": set(), "intents": set(), "rag": set(), "components": {}}
+        assert idx == {"states": set(), "reasoning": set(), "intents": set(), "rag": set(), "components": {}}
 
 
 # ---------------------------------------------------------------------------

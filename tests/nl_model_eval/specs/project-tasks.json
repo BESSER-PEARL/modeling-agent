@@ -1,0 +1,168 @@
+{
+ "id": "project-tasks",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "A team tracks its work in projects. A project has a name, a deadline and a budget. A task has a title, a description, an estimated number of hours (it can be fractional), a priority (low, medium or high) and a status (to do, in progress or done). Each task belongs to one project and can be assigned to at most one employee. Employees have a name and an email address, and each employee works in one department, which has a name.",
+ "reference": {
+  "systemName": "ProjectTasks",
+  "classes": [
+   {
+    "className": "Project",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "deadline",
+      "type": "Date"
+     },
+     {
+      "name": "budget",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Task",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "description",
+      "type": "String"
+     },
+     {
+      "name": "estimatedHours",
+      "type": "float"
+     },
+     {
+      "name": "priority",
+      "type": "Priority"
+     },
+     {
+      "name": "status",
+      "type": "TaskStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Priority",
+    "attributes": [
+     {
+      "name": "LOW",
+      "type": null
+     },
+     {
+      "name": "MEDIUM",
+      "type": null
+     },
+     {
+      "name": "HIGH",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "TaskStatus",
+    "attributes": [
+     {
+      "name": "TO_DO",
+      "type": null
+     },
+     {
+      "name": "IN_PROGRESS",
+      "type": null
+     },
+     {
+      "name": "DONE",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "Employee",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Department",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Task",
+    "target": "Project",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "project",
+    "sourceRole": "tasks"
+   },
+   {
+    "type": "Association",
+    "source": "Task",
+    "target": "Employee",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..1",
+    "name": "assignee",
+    "sourceRole": "tasks"
+   },
+   {
+    "type": "Association",
+    "source": "Employee",
+    "target": "Department",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "department",
+    "sourceRole": "employees"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Task.estimatedHours": [
+   "estimate",
+   "estimateHours",
+   "hours"
+  ],
+  "Priority": [
+   "TaskPriority"
+  ]
+ }
+}

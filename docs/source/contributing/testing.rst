@@ -121,6 +121,32 @@ neighbours that must not move. The row format and labelling rules are in
 ``tests/routing_eval/README.md``.
 
 
+NL-to-Model Scoreboard
+----------------------
+
+``tests/nl_model_eval/`` scores the class diagram the agent builds from a
+written description against a hand model of the same description: 30
+specifications (``specs/*.json``; a first cut of 10, then 20 more of which 19
+are held out from tuning), a structural scorer (class, attribute,
+association, generalization and enumeration F1, attribute-type and
+association-end accuracy) and its calibration. ``run.py`` calls
+``ClassDiagramHandler.generate_complete_system`` directly, without the
+classifier.
+
+.. code-block:: bash
+
+   python -m tests.nl_model_eval.run --dry-run          # every hand model is a valid class diagram, no LLM call
+   python -m tests.nl_model_eval.run --calibrate        # reference 1.0, perturbations lower, replay, ceilings, no LLM call
+   python -m tests.nl_model_eval.run --live --max-usd 10 --out nl-round.jsonl   # the real model (paid calls)
+   python -m tests.nl_model_eval.run --rescore nl-round.jsonl
+
+``tests/test_nl_model_eval.py`` runs the calibration in ``pytest``: each
+hand model scores 1.0, each seeded defect scores lower, a rewrite that changes
+nothing keeps 1.0, and each hand model sent through the handler with a canned
+model, in the compact and the canonical encoding, still scores 1.0. The scoring rules and the row format are in
+``tests/nl_model_eval/README.md``.
+
+
 Test Infrastructure
 -------------------
 

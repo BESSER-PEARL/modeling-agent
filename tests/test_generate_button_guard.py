@@ -129,3 +129,59 @@ def test_a_model_the_user_drew_or_another_project_carries_no_build_line():
         provider = _Recording(_MENU)
         get_or_classify(session, _request("can you generate the app", project_id=project), provider)
         assert "MODEL BUILT FROM" not in provider.user_block
+
+
+# -- the click itself makes no classifier call -------------------------------
+# Experimental 2026-12-09 15:19:15: the button's "generate the application" paid a
+# 3.4 s classifier call, and the guard above then decided from facts anyway.
+
+class _Counting(_Provider):
+    calls = 0
+
+    def parse(self, *, messages, schema, temperature, max_tokens):
+        self.calls += 1
+        return self.decision
+
+
+def _clicked(session, prompts=("generate the application", "Add a class")):
+    from common.session_keys import LAST_SUGGESTED_PROMPTS
+    session.set(LAST_SUGGESTED_PROMPTS, list(prompts))
+    return session
+
+
+def test_a_click_on_the_post_build_button_needs_no_classifier_call():
+    provider = _Counting(_MENU)
+    result = get_or_classify(_clicked(_agent_built_session()), _request(), provider)
+
+    assert provider.calls == 0
+    assert (result.intent, result.generation_route) == ("generation_intent", "smart")
+    assert result.generator_type is None
+    assert result.model_disposition == "reuse_for_generation"
+    assert result.refined_instructions
+
+
+def test_the_same_words_typed_still_go_to_the_classifier():
+    provider = _Counting(_MENU)
+    result = get_or_classify(_clicked(_agent_built_session(), prompts=("Add a class",)), _request(), provider)
+
+    assert provider.calls == 1
+    assert result.generation_route == "smart"  # the guard after the call
+
+
+def test_a_click_with_a_question_open_goes_to_the_classifier():
+    from common import pending_dialogs
+    session = _clicked(_agent_built_session())
+    pending_dialogs.put(session, pending_dialogs.PENDING_GENERATOR_TYPE, "django")
+    provider = _Counting(_MENU)
+
+    get_or_classify(session, _request(), provider)
+
+    assert provider.calls == 1
+
+
+def test_a_click_on_a_model_the_user_drew_goes_to_the_classifier():
+    provider = _Counting(_WEB_APP)
+    result = get_or_classify(_clicked(FakeSession()), _request(), provider)
+
+    assert provider.calls == 1
+    assert result.generator_type == "web_app"

@@ -133,7 +133,7 @@ Code Generation (``src/codegen/``)
   - ``GenerationClassification`` — a generation verdict in the shape the
     dispatch code reads (built from the unified verdict; no LLM fills it)
   - ``build_trigger_smart_generator_payload(classification, original_request,
-    mode, previous_result_gone, remember_newest)``
+    mode, previous_result_gone, remember_newest, primary_kind, target_generator)``
 
 Orchestration (``src/orchestrator/``)
 -------------------------------------
@@ -226,8 +226,8 @@ Routing (``src/routing/``)
   The deterministic routing rules, pure functions over the request or message
   (see :doc:`intent_recognition`):
 
-  - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``
-    — before the classifier
+  - ``skips_classification``, ``frontend_event_verdict``, ``auto_fix_verdict``,
+    ``generate_button_click_verdict`` — before the classifier
   - ``reconcile_intent``, ``modeling_guard(message, intent_name)``,
     ``quick_response_key``, ``trace_question_guard``, ``generation_route`` — in the state that
     received the message; they choose its reply and never move the message
@@ -349,7 +349,7 @@ Diagram Handlers
 ``src/diagram_handlers/types/bpmn_diagram_handler.py``
   - ``BPMNDiagramHandler(llm)`` — diagram type ``"BPMN"``
   - ``_validate_and_refine`` / ``_connect_orphaned_nodes`` /
-    ``_normalize_pool_refs`` / ``_infer_missing_lane_owners`` — deterministic
+    ``_normalize_pool_refs`` / ``_place_nodes_in_pools`` — deterministic
     post-generation repair
   - ``_validate_mod_refs`` — rejects modifications naming a nonexistent node
 

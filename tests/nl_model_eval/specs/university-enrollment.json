@@ -1,0 +1,241 @@
+{
+ "id": "university-enrollment",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: written for this corpus",
+ "prose": "A university keeps track of students and courses. Students and professors are both people with a name and an email address. A student also has a student number, and a professor has an office. A course has a code, a title and a number of credits, and is taught by exactly one professor; a professor can teach several courses. Students enroll in courses, and for each enrollment the university records the semester and the grade obtained, as a number.",
+ "reference": {
+  "systemName": "UniversityEnrollment",
+  "classes": [
+   {
+    "className": "Person",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "Student",
+    "attributes": [
+     {
+      "name": "studentNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Professor",
+    "attributes": [
+     {
+      "name": "office",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Course",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "credits",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Enrollment",
+    "attributes": [
+     {
+      "name": "semester",
+      "type": "String"
+     },
+     {
+      "name": "grade",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "Student",
+    "target": "Person"
+   },
+   {
+    "type": "Inheritance",
+    "source": "Professor",
+    "target": "Person"
+   },
+   {
+    "type": "Association",
+    "source": "Course",
+    "target": "Professor",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "professor",
+    "sourceRole": "courses"
+   },
+   {
+    "type": "Association",
+    "source": "Student",
+    "target": "Course",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "courses",
+    "sourceRole": "students",
+    "associationClass": "Enrollment"
+   }
+  ],
+  "constraints": []
+ },
+ "alternate": {
+  "systemName": "UniversityEnrollment",
+  "classes": [
+   {
+    "className": "Person",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "Student",
+    "attributes": [
+     {
+      "name": "studentNumber",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Professor",
+    "attributes": [
+     {
+      "name": "office",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Course",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "credits",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Enrollment",
+    "attributes": [
+     {
+      "name": "semester",
+      "type": "String"
+     },
+     {
+      "name": "grade",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "Student",
+    "target": "Person"
+   },
+   {
+    "type": "Inheritance",
+    "source": "Professor",
+    "target": "Person"
+   },
+   {
+    "type": "Association",
+    "source": "Course",
+    "target": "Professor",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "professor",
+    "sourceRole": "courses"
+   },
+   {
+    "type": "Association",
+    "source": "Enrollment",
+    "target": "Student",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "student",
+    "sourceRole": "enrollments"
+   },
+   {
+    "type": "Association",
+    "source": "Enrollment",
+    "target": "Course",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "course",
+    "sourceRole": "enrollments"
+   }
+  ],
+  "constraints": []
+ }
+}

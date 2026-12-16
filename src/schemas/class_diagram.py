@@ -7,16 +7,68 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
+import logging
+import math
 import re
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from schemas.requirements import RealizationSpec
 
+logger = logging.getLogger(__name__)
+
 
 class MethodParameterSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Parameter name in camelCase")
     type: str = Field(default="String", description="Parameter type: String, int, boolean, float, Date, or a custom class name")
+
+
+_INT_TYPE_NAMES = {"int", "integer", "long", "short", "byte", "biginteger"}
+_FLOAT_TYPE_NAMES = {"float", "double", "decimal", "number", "bigdecimal", "real"}
+
+
+def numeric_kind(type_name: Optional[str]) -> Optional[str]:
+    """'int' or 'float' for an attribute type that can carry a value range, else None."""
+    name = type_name.strip().lower() if isinstance(type_name, str) else ""
+    if name in _INT_TYPE_NAMES:
+        return "int"
+    if name in _FLOAT_TYPE_NAMES:
+        return "float"
+    return None
+
+
+def _as_number(bound) -> Optional[float]:
+    """A whole number stays an int (130.0 -> 130); anything that is not a finite number -> None."""
+    if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+        return None
+    if isinstance(bound, int):
+        return bound
+    if not math.isfinite(bound):
+        return None
+    return int(bound) if bound.is_integer() else bound
+
+
+def clean_value_range(type_name: Optional[str], minimum, maximum):
+    """The bounds the metamodel accepts for an attribute of ``type_name``.
+
+    Only int and float attributes carry a range, an int takes whole-number
+    bounds, and a minimum above the maximum is no range at all: a bound that
+    does not fit is dropped (None) rather than sent on, because the editor's
+    backend refuses the whole model for it. A dropped bound is logged.
+    """
+    kind = numeric_kind(type_name)
+    low, high = (None, None) if kind is None else (_as_number(minimum), _as_number(maximum))
+    if kind == "int":
+        low = low if isinstance(low, int) else None
+        high = high if isinstance(high, int) else None
+    if low is not None and high is not None and low > high:
+        low, high = None, None
+    if (minimum is not None and low is None) or (maximum is not None and high is None):
+        logger.warning(
+            "[ValueRange] dropped a bound that does not fit: type %r, minValue %r, maxValue %r -> [%s..%s]",
+            type_name, minimum, maximum, "" if low is None else low, "" if high is None else high,
+        )
+    return low, high
 
 
 class AttributeSpec(BaseModel):
@@ -26,7 +78,16 @@ class AttributeSpec(BaseModel):
     isDerived: bool = Field(default=False, description="Whether this is a derived/computed attribute.")
     defaultValue: Optional[str] = Field(default=None, description="Default value for the attribute.")
     isOptional: bool = Field(default=False, description="Whether this attribute is optional/nullable.")
-    isExternalId: bool = Field(default=False, description="Whether this attribute is the natural/external identifier the user says identifies the object (room number, email, ISBN) — its value must be unique.")
+    isExternalId: bool = Field(default=False, description="True only when the user states or clearly implies that this attribute identifies the object (says it identifies it, is unique or is used to look it up, or names it as the thing's own code, number or reference: room number, ISBN). False when the user said nothing of the kind. Usually ONE per class: the flagged attributes of a class together form its key, so two flags make the values unique only as a pair.")
+    isId: bool = Field(default=False, description="True only when the user explicitly asks for this attribute to be the primary key (the id). At most ONE per class. False otherwise; a natural identifier the user names (room number, ISBN) is isExternalId, not isId.")
+    minValue: Optional[float] = Field(default=None, description="Inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Null when the user states none, and always null for any other type. Whole number on an int attribute.")
+    maxValue: Optional[float] = Field(default=None, description="Inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Null when the user states none, and always null for any other type. Whole number on an int attribute.")
+
+    @model_validator(mode='after')
+    def _keep_valid_value_range(self) -> 'AttributeSpec':
+        """Drop a range the attribute's type cannot carry (see ``clean_value_range``)."""
+        self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
+        return self
 
 
 class MethodSpec(BaseModel):
@@ -133,7 +194,9 @@ class SystemClassSpec(BaseModel):
     constraints: List[OCLConstraintSpec] = Field(
         default_factory=list,
         description="OCL invariants for business rules the user EXPLICITLY stated "
-                    "(uniqueness, multiplicity-beyond-cardinality, value ranges). "
+                    "(uniqueness of a further attribute, multiplicity-beyond-cardinality, a comparison "
+                    "of two attributes). A plain bound on one int or float attribute is that "
+                    "attribute's minValue / maxValue, not a constraint. "
                     "Leave EMPTY when the user stated no such rule — never invent constraints.",
     )
     realizations: List[RealizationSpec] = Field(
@@ -286,6 +349,10 @@ class ClassModificationChanges(BaseModel):
     isDerived: Optional[bool] = Field(default=None, description="Set derived status for attribute")
     defaultValue: Optional[str] = Field(default=None, description="Set default value for attribute")
     isOptional: Optional[bool] = Field(default=None, description="Set optional status for attribute")
+    isId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true makes the attribute the primary key of its class (at most one per class), false removes that mark. Null leaves it as it is.")
+    isExternalId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true marks the attribute as an identifier the user names (natural key: room number, ISBN), false removes that mark. Null leaves it as it is.")
+    minValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Whole number on an int attribute. Null leaves it as it is.")
+    maxValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Whole number on an int attribute. Null leaves it as it is.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")
@@ -317,6 +384,13 @@ class ClassModificationChanges(BaseModel):
         """
         self.name = _clean_name(self.name)
         self.className = _clean_name(self.className)
+        # A range is checked against a type only when the change names one; for
+        # a change that keeps the attribute's type, the handler checks the
+        # bounds against the attribute in the model.
+        if self.type is not None and (self.minValue is not None or self.maxValue is not None):
+            self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
+        else:
+            self.minValue, self.maxValue = _as_number(self.minValue), _as_number(self.maxValue)
         if self.attributes:
             self.attributes = [a for a in self.attributes if not _is_placeholder(a.name)]
         if self.methods:

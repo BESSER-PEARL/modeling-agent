@@ -228,6 +228,6 @@ def test_a_change_to_the_app_leaves_the_mode_to_the_editor():
     asked = generation._build_smart_gen_confirmation(session, "Add a search bar.", "openai",
                                                      user_message="add a search bar")
 
-    assert asked["suggestedActions"][0]["label"] == "Fix it"
+    assert asked["suggestedActions"][0]["label"] == "Update the app"
     run = generation.handle_generation_request(session, AssistantRequest(message="continue with the generation"))
     assert "mode" not in run

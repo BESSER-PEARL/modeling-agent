@@ -1,0 +1,162 @@
+{
+ "id": "film-festival",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A film festival programme. A film has a title, a director's name, a running time in minutes and a release year. A cinema has a name and a number of seats. A screening shows one film in one cinema at a given date and time, and has a ticket price. Jury members have a name and a nationality. An award has a name and a year; each award goes to at most one film, and a film can win several awards. Every jury member votes on many awards, and each award is decided by several jury members.",
+ "reference": {
+  "systemName": "FilmFestival",
+  "classes": [
+   {
+    "className": "Film",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "director",
+      "type": "String"
+     },
+     {
+      "name": "runningTime",
+      "type": "int"
+     },
+     {
+      "name": "releaseYear",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Cinema",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "seats",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Screening",
+    "attributes": [
+     {
+      "name": "dateTime",
+      "type": "datetime"
+     },
+     {
+      "name": "ticketPrice",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "JuryMember",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "nationality",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Award",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "year",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Screening",
+    "target": "Film",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "film",
+    "sourceRole": "screenings"
+   },
+   {
+    "type": "Association",
+    "source": "Screening",
+    "target": "Cinema",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "cinema",
+    "sourceRole": "screenings"
+   },
+   {
+    "type": "Association",
+    "source": "Award",
+    "target": "Film",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..1",
+    "name": "winner",
+    "sourceRole": "awards"
+   },
+   {
+    "type": "Association",
+    "source": "JuryMember",
+    "target": "Award",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "0..*",
+    "name": "awards",
+    "sourceRole": "jury"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Film.runningTime": [
+   "runtime",
+   "duration",
+   "durationMinutes"
+  ],
+  "Cinema.seats": [
+   "capacity",
+   "seatCount",
+   "numberOfSeats"
+  ],
+  "Cinema": [
+   "Venue",
+   "Theater",
+   "Theatre",
+   "Hall"
+  ],
+  "Screening.dateTime": [
+   "startTime",
+   "screeningTime",
+   "showTime"
+  ]
+ }
+}

@@ -1,0 +1,208 @@
+{
+ "id": "crm-pipeline",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: the CRM benchmark's domain, reduced",
+ "prose": "A simple CRM for a sales team. Companies have a name, an industry and a website. Contacts have a first name, a last name, an email and a phone number, and each contact works for one company. A deal has a title, an amount and a stage: lead, qualified, proposal, won or lost. Each deal is with one company and is owned by one sales rep, who has a name and a region. Activities record a kind (call, email or meeting), a date and notes, and each activity is about one deal.",
+ "reference": {
+  "systemName": "CrmPipeline",
+  "classes": [
+   {
+    "className": "Company",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "industry",
+      "type": "String"
+     },
+     {
+      "name": "website",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Contact",
+    "attributes": [
+     {
+      "name": "firstName",
+      "type": "String"
+     },
+     {
+      "name": "lastName",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Deal",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "amount",
+      "type": "float"
+     },
+     {
+      "name": "stage",
+      "type": "DealStage"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "DealStage",
+    "attributes": [
+     {
+      "name": "LEAD",
+      "type": null
+     },
+     {
+      "name": "QUALIFIED",
+      "type": null
+     },
+     {
+      "name": "PROPOSAL",
+      "type": null
+     },
+     {
+      "name": "WON",
+      "type": null
+     },
+     {
+      "name": "LOST",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "SalesRep",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "region",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Activity",
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "ActivityKind"
+     },
+     {
+      "name": "date",
+      "type": "Date"
+     },
+     {
+      "name": "notes",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "ActivityKind",
+    "attributes": [
+     {
+      "name": "CALL",
+      "type": null
+     },
+     {
+      "name": "EMAIL",
+      "type": null
+     },
+     {
+      "name": "MEETING",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Contact",
+    "target": "Company",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "company",
+    "sourceRole": "contacts"
+   },
+   {
+    "type": "Association",
+    "source": "Deal",
+    "target": "Company",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "company",
+    "sourceRole": "deals"
+   },
+   {
+    "type": "Association",
+    "source": "Deal",
+    "target": "SalesRep",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "owner",
+    "sourceRole": "deals"
+   },
+   {
+    "type": "Association",
+    "source": "Activity",
+    "target": "Deal",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "deal",
+    "sourceRole": "activities"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "ActivityKind": [
+   "ActivityType"
+  ],
+  "Activity.kind": [
+   "type",
+   "activityType"
+  ]
+ }
+}

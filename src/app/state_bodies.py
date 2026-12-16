@@ -22,11 +22,12 @@ from common.errors import ModelRefusal, classify_error, get_recovery_hint
 from conversation import agent_context as ctx
 from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider
-from llm.tracking import get_tracker
+from llm.tracking import call_site, get_tracker, usage_caps
 from llm.tracking.turn_usage import SERVER_PROVIDER
 from protocol.adapters import parse_assistant_request
 from protocol.types import AssistantRequest
 from protocol.message_limits import UserMessageTooLong
+from protocol.v4_to_v3 import ModelConversionError
 from memory import get_memory, memory_session_key
 from routing.generation_signals import remember_repo_recap
 from conversation.session_helpers import (
@@ -73,6 +74,7 @@ from conversation.reply_copy import (
     DECLINE_ACK as _DECLINE_ACK,
     META_ANSWER as _META_ANSWER,
     OUT_OF_SCOPE_REDIRECT as _OUT_OF_SCOPE_REDIRECT,
+    unsupported_editor_reply,
     TRACE_NOT_AVAILABLE as _TRACE_NOT_AVAILABLE,
     TRACE_NOTHING_RECORDED as _TRACE_NOTHING_RECORDED,
     TRACE_QUESTION_EMPTY as _TRACE_QUESTION_EMPTY,
@@ -127,8 +129,9 @@ def _conversation_memory(session: Session, request: AssistantRequest):
 def _ensure_unified_classification(session: Session) -> bool:
     """Priority-0 transition hook: populates the per-message classifier cache.
 
-    Normally returns False. Oversized messages return True to enter the
-    current state's preamble, which reports the rejection without an LLM call.
+    Normally returns False. Oversized messages, and messages whose turn starts
+    past a chat cap on the server key, return True to enter the current
+    state's preamble, which reports the rejection without an LLM call.
     The normal purpose is the side effect: one LLM call
     per message that sets ``session[UNIFIED_CLASSIFICATION]``, so the
     subsequent ``json_intent_matches`` transitions read our classifier's
@@ -155,6 +158,8 @@ def _ensure_unified_classification(session: Session) -> bool:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
             return False
+        if getattr(request, "action", None) != Action.FRONTEND_EVENT and usage_caps.turn_refusal() is not None:
+            return True
         provider = _get_llm_provider() if _get_llm_provider else None
         classification = get_or_classify(
             session, request, provider, dialog_answer_verdict(session, request.message))
@@ -165,7 +170,7 @@ def _ensure_unified_classification(session: Session) -> bool:
             classification.generator_type,
             classification.reason,
         )
-    except UserMessageTooLong:
+    except (UserMessageTooLong, ModelConversionError):
         return True
     except Exception:
         logger.exception("unified classifier hook failed; this message has no verdict")
@@ -189,7 +194,7 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
     # and stop — never re-run generation or consume a pending flow.
     try:
         _replay_req = parse_assistant_request(session)
-    except UserMessageTooLong as error:
+    except (UserMessageTooLong, ModelConversionError) as error:
         # reply_message parses the request again; use the wire envelope here
         # so rejection itself cannot recurse into the same parsing error.
         session.reply(json.dumps({"action": Action.ASSISTANT_MESSAGE, "message": str(error), "isError": True}))
@@ -197,6 +202,14 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
     if getattr(_replay_req, "action", None) == Action.REPLAY_LAST_RESPONSE:
         replay_last_reply(session, _replay_req)
         return None
+    # The platform checked the chat caps when the message arrived; a turn that
+    # waited behind others is checked again now, before its body calls a model.
+    # Frontend-event callbacks make no model call and must not be dropped.
+    if getattr(_replay_req, "action", None) != Action.FRONTEND_EVENT:
+        cap_refusal = usage_caps.turn_refusal()
+        if cap_refusal is not None:
+            reply_payload(session, cap_refusal)
+            return None
     follow_conversation(session, _replay_req)
     remember_repo_recap(session)
 
@@ -215,7 +228,7 @@ def _common_preamble(session: Session) -> Optional[AssistantRequest]:
 
     request = parse_assistant_request(session)
 
-    if handle_file_attachments(session, request):
+    if getattr(request, "action", None) != Action.FRONTEND_EVENT and handle_file_attachments(session, request):
         return None
 
     # Record user message in conversation memory. Keyed on the stable
@@ -961,7 +974,9 @@ def uml_rag_body(session: Session):
         reply_message(session, "Please ask a question about UML — for example *'What is an association class?'*.")
         return
 
-    if ctx.uml_rag is None:
+    # The RAG engine answers on the server key: a turn on the user's key whose
+    # accounts are past a chat cap gets the answer from their key instead.
+    if ctx.uml_rag is None or usage_caps.fallback_refusal() is not None:
         logger.info("[UML_RAG] RAG unavailable — falling back to standard LLM")
         _uml_llm_reply(
             session,
@@ -991,9 +1006,10 @@ def _record_rag_estimate(rag_message: RAGMessage, question: str) -> None:
     The query embedding is not counted. Best effort."""
     try:
         prompt = ctx.uml_rag.create_prompt(history=[], docs=rag_message.docs or [], question=question)
-        get_tracker().record_estimate(
-            prompt, rag_message.answer, model=rag_message.llm_name, provider=SERVER_PROVIDER,
-        )
+        with call_site("uml_rag"):
+            get_tracker().record_estimate(
+                prompt, rag_message.answer, model=rag_message.llm_name, provider=SERVER_PROVIDER,
+            )
     except Exception as exc:
         logger.debug(f"[UML_RAG] usage estimate skipped (best-effort): {exc}")
 
@@ -1045,7 +1061,11 @@ def out_of_scope_body(session: Session):
     request = _common_preamble(session)
     if request is None:
         return
-    reply_message(session, _OUT_OF_SCOPE_REDIRECT)
+    # In an editor the assistant can't model yet (e.g. the NN editor) the
+    # request is in scope for BESSER, just not for the assistant: say so.
+    _raw_context = (request.raw_payload or {}).get("context")
+    _raw_active = _raw_context.get("activeDiagramType") if isinstance(_raw_context, dict) else None
+    reply_message(session, unsupported_editor_reply(_raw_active) or _OUT_OF_SCOPE_REDIRECT)
 
 
 def meta_question_body(session: Session):

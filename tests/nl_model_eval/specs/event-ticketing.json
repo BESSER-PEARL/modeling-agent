@@ -1,0 +1,174 @@
+{
+ "id": "event-ticketing",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "We sell tickets for events. A venue has a name, an address and a capacity. An event has a title, a date and a description, and takes place at one venue. Each event offers ticket categories, which exist only as part of their event; a category has a name, a price and the number of tickets available. An attendee has a name and an email. A ticket has a unique code and a status (reserved, paid or used); it belongs to one category and is bought by one attendee.",
+ "reference": {
+  "systemName": "EventTicketing",
+  "classes": [
+   {
+    "className": "Venue",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "address",
+      "type": "String"
+     },
+     {
+      "name": "capacity",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Event",
+    "attributes": [
+     {
+      "name": "title",
+      "type": "String"
+     },
+     {
+      "name": "date",
+      "type": "Date"
+     },
+     {
+      "name": "description",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "TicketCategory",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "price",
+      "type": "float"
+     },
+     {
+      "name": "availableTickets",
+      "type": "int"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Attendee",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Ticket",
+    "attributes": [
+     {
+      "name": "code",
+      "type": "String"
+     },
+     {
+      "name": "status",
+      "type": "TicketStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "TicketStatus",
+    "attributes": [
+     {
+      "name": "RESERVED",
+      "type": null
+     },
+     {
+      "name": "PAID",
+      "type": null
+     },
+     {
+      "name": "USED",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Event",
+    "target": "Venue",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "venue",
+    "sourceRole": "events"
+   },
+   {
+    "type": "Composition",
+    "source": "TicketCategory",
+    "target": "Event",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "event",
+    "sourceRole": "categories"
+   },
+   {
+    "type": "Association",
+    "source": "Ticket",
+    "target": "TicketCategory",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "category",
+    "sourceRole": "tickets"
+   },
+   {
+    "type": "Association",
+    "source": "Ticket",
+    "target": "Attendee",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "attendee",
+    "sourceRole": "tickets"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "TicketCategory": [
+   "Category",
+   "TicketType"
+  ],
+  "TicketCategory.availableTickets": [
+   "ticketsAvailable",
+   "quantityAvailable",
+   "available"
+  ]
+ }
+}

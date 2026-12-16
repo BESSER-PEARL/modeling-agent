@@ -25,10 +25,11 @@ Two calibration targets:
 
 The native case also exercises both wire schemas, the REAL TypeScript editor
 converter, BUML conversion, and SQLite/FastAPI HTTP creation. It requires the
-sibling frontend checkout with its installed Node dependencies.
+editor checkout (``EDITOR_CHECKOUT``) with its installed Node dependencies.
 
 The BESSER side runs in ``besser_contract_probe.py`` (its own interpreter, the
-workspace sibling ``../BESSER`` first on the path when present); the probe
+checkout in ``BESSER_CHECKOUT`` or else the workspace sibling ``../BESSER`` first
+on the path; the editor's converters come from ``EDITOR_CHECKOUT``); the probe
 skips these tests when the BESSER it finds lacks the checks.
 """
 import json
@@ -43,7 +44,7 @@ from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PROBE = os.path.join(_HERE, "besser_contract_probe.py")
-_WORKSPACE_BESSER = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "BESSER")
+_WORKSPACE_BESSER = os.environ.get("BESSER_CHECKOUT") or os.path.join(os.path.dirname(os.path.dirname(_HERE)), "BESSER")
 _FIXTURE = os.path.join(_HERE, "fixtures", "hotel_booking_reference_model.json")
 
 _PROSE = (
@@ -100,7 +101,7 @@ class _CannedLLM:
 
 
 def _besser_report(kind, data):
-    args = [sys.executable, _PROBE]
+    args = [os.environ.get("BESSER_PYTHON") or sys.executable, _PROBE]
     if os.path.isdir(os.path.join(_WORKSPACE_BESSER, "besser")):
         args.append(_WORKSPACE_BESSER)
     proc = subprocess.run(

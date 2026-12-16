@@ -1,0 +1,143 @@
+{
+ "id": "payroll",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A payroll system. Every employee has an employee number, a name and a hire date. An employee is either salaried, with an annual salary, or hourly, with an hourly rate and the hours worked this month. Each employee belongs to one department, which has a name and a cost centre code. A payslip has a pay date, a gross amount, a tax amount and a net amount; each payslip is for one employee, and an employee receives many payslips.",
+ "reference": {
+  "systemName": "Payroll",
+  "classes": [
+   {
+    "className": "Employee",
+    "attributes": [
+     {
+      "name": "employeeNumber",
+      "type": "String"
+     },
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "hireDate",
+      "type": "Date"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "SalariedEmployee",
+    "attributes": [
+     {
+      "name": "annualSalary",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "HourlyEmployee",
+    "attributes": [
+     {
+      "name": "hourlyRate",
+      "type": "float"
+     },
+     {
+      "name": "hoursWorked",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Department",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "costCentre",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Payslip",
+    "attributes": [
+     {
+      "name": "payDate",
+      "type": "Date"
+     },
+     {
+      "name": "grossAmount",
+      "type": "float"
+     },
+     {
+      "name": "taxAmount",
+      "type": "float"
+     },
+     {
+      "name": "netAmount",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "SalariedEmployee",
+    "target": "Employee"
+   },
+   {
+    "type": "Inheritance",
+    "source": "HourlyEmployee",
+    "target": "Employee"
+   },
+   {
+    "type": "Association",
+    "source": "Employee",
+    "target": "Department",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "department",
+    "sourceRole": "employees"
+   },
+   {
+    "type": "Association",
+    "source": "Payslip",
+    "target": "Employee",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "employee",
+    "sourceRole": "payslips"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "Department.costCentre": [
+   "costCenter"
+  ],
+  "Payslip": [
+   "Paycheck"
+  ],
+  "HourlyEmployee.hoursWorked": [
+   "hoursThisMonth",
+   "monthlyHours"
+  ]
+ }
+}

@@ -299,7 +299,7 @@ def gui_op(monkeypatch):
         monkeypatch.setattr(modeling, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(modeling, "resolve_target_model", lambda *args: None)
     monkeypatch.setattr(modeling, "resolve_class_diagram", lambda request: MINIMAL_CLASS_MODEL)
-    monkeypatch.setattr(modeling, "build_workspace_context_block", lambda *args: "")
+    monkeypatch.setattr(modeling, "build_workspace_context_block", lambda *args, **kwargs: "")
 
     def run(operation):
         session = FakeSession()

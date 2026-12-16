@@ -1,0 +1,152 @@
+{
+ "id": "coworking-space",
+ "set": "s55",
+ "held_out": true,
+ "source": "new: written for this corpus",
+ "prose": "A coworking space rents out workspaces. Every workspace has a name and a price per hour. A workspace is either a desk, which can be fixed or flexible, or a meeting room, which has a capacity and whether it has a screen. Members have a name, an email and a company name. A booking has a start time and an end time; each booking is made by one member for one workspace.",
+ "reference": {
+  "systemName": "CoworkingSpace",
+  "classes": [
+   {
+    "className": "Workspace",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "pricePerHour",
+      "type": "float"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "Desk",
+    "attributes": [
+     {
+      "name": "kind",
+      "type": "DeskKind"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "DeskKind",
+    "attributes": [
+     {
+      "name": "FIXED",
+      "type": null
+     },
+     {
+      "name": "FLEXIBLE",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   },
+   {
+    "className": "MeetingRoom",
+    "attributes": [
+     {
+      "name": "capacity",
+      "type": "int"
+     },
+     {
+      "name": "hasScreen",
+      "type": "bool"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Member",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "email",
+      "type": "String"
+     },
+     {
+      "name": "company",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Booking",
+    "attributes": [
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "endTime",
+      "type": "datetime"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "Desk",
+    "target": "Workspace"
+   },
+   {
+    "type": "Inheritance",
+    "source": "MeetingRoom",
+    "target": "Workspace"
+   },
+   {
+    "type": "Association",
+    "source": "Booking",
+    "target": "Member",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "member",
+    "sourceRole": "bookings"
+   },
+   {
+    "type": "Association",
+    "source": "Booking",
+    "target": "Workspace",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "workspace",
+    "sourceRole": "bookings"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "DeskKind": [
+   "DeskType"
+  ],
+  "Desk.kind": [
+   "type",
+   "deskType"
+  ],
+  "Workspace.pricePerHour": [
+   "hourlyPrice",
+   "hourlyRate"
+  ]
+ }
+}

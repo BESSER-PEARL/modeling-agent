@@ -1,0 +1,233 @@
+{
+ "id": "clinic-appointments",
+ "set": "s45",
+ "held_out": false,
+ "source": "new: the Clinic benchmark's domain, reduced",
+ "prose": "A clinic needs to manage appointments. A doctor has a name and a specialty. A patient has a name, a date of birth and a phone number. An appointment has a start time, an end time and a status: scheduled, completed or cancelled. Each appointment is with exactly one doctor and one patient, and doctors and patients can have many appointments.",
+ "reference": {
+  "systemName": "ClinicAppointments",
+  "classes": [
+   {
+    "className": "Doctor",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "specialty",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Patient",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     },
+     {
+      "name": "dateOfBirth",
+      "type": "Date"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Appointment",
+    "attributes": [
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "endTime",
+      "type": "datetime"
+     },
+     {
+      "name": "status",
+      "type": "AppointmentStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "AppointmentStatus",
+    "attributes": [
+     {
+      "name": "SCHEDULED",
+      "type": null
+     },
+     {
+      "name": "COMPLETED",
+      "type": null
+     },
+     {
+      "name": "CANCELLED",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Association",
+    "source": "Appointment",
+    "target": "Doctor",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "doctor",
+    "sourceRole": "appointments"
+   },
+   {
+    "type": "Association",
+    "source": "Appointment",
+    "target": "Patient",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "patient",
+    "sourceRole": "appointments"
+   }
+  ],
+  "constraints": []
+ },
+ "aliases": {
+  "AppointmentStatus": [
+   "Status"
+  ],
+  "Patient.dateOfBirth": [
+   "birthDate"
+  ]
+ },
+ "alternate": {
+  "systemName": "ClinicAppointments",
+  "classes": [
+   {
+    "className": "Person",
+    "attributes": [
+     {
+      "name": "name",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": true,
+    "isEnumeration": false
+   },
+   {
+    "className": "Doctor",
+    "attributes": [
+     {
+      "name": "specialty",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Patient",
+    "attributes": [
+     {
+      "name": "dateOfBirth",
+      "type": "Date"
+     },
+     {
+      "name": "phone",
+      "type": "String"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "Appointment",
+    "attributes": [
+     {
+      "name": "startTime",
+      "type": "datetime"
+     },
+     {
+      "name": "endTime",
+      "type": "datetime"
+     },
+     {
+      "name": "status",
+      "type": "AppointmentStatus"
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": false
+   },
+   {
+    "className": "AppointmentStatus",
+    "attributes": [
+     {
+      "name": "SCHEDULED",
+      "type": null
+     },
+     {
+      "name": "COMPLETED",
+      "type": null
+     },
+     {
+      "name": "CANCELLED",
+      "type": null
+     }
+    ],
+    "methods": [],
+    "isAbstract": false,
+    "isEnumeration": true
+   }
+  ],
+  "relationships": [
+   {
+    "type": "Inheritance",
+    "source": "Doctor",
+    "target": "Person"
+   },
+   {
+    "type": "Inheritance",
+    "source": "Patient",
+    "target": "Person"
+   },
+   {
+    "type": "Association",
+    "source": "Appointment",
+    "target": "Doctor",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "doctor",
+    "sourceRole": "appointments"
+   },
+   {
+    "type": "Association",
+    "source": "Appointment",
+    "target": "Patient",
+    "sourceMultiplicity": "0..*",
+    "targetMultiplicity": "1",
+    "name": "patient",
+    "sourceRole": "appointments"
+   }
+  ],
+  "constraints": []
+ }
+}
