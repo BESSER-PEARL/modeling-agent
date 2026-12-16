@@ -360,3 +360,12 @@ def test_complete_system_message_without_components_has_no_suffix(monkeypatch):
     spec = _system_spec()
     monkeypatch.setattr(h, "predict_structured", lambda *a, **k: SimpleNamespace(model_dump=lambda: spec))
     assert "components:" not in h.generate_complete_system("build a bot")["message"]
+
+
+def test_a_long_reply_does_not_stretch_its_state():
+    from diagram_handlers.core.layout_engine import AGENT_NODE_MAX_WIDTH, estimate_agent_element_size
+
+    long_reply = "Tell me the title of the book that you want to buy. " * 4
+    for spec in ({"replies": [long_reply]}, {"replies": ["Hi"], "fallbackBodies": [long_reply]}):
+        assert estimate_agent_element_size(spec)[0] == AGENT_NODE_MAX_WIDTH
+    assert estimate_agent_element_size({"replies": ["Hi"]})[0] == 210

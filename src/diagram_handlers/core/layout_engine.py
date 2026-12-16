@@ -53,6 +53,7 @@ STATE_ACTION_ROW = 20
 
 AGENT_STATE_WIDTH = 210
 AGENT_INTENT_WIDTH = 230
+AGENT_NODE_MAX_WIDTH = 320  # same cap as the editor's estimateAgentNodeWidth
 AGENT_NODE_MIN_HEIGHT = 80
 AGENT_REPLY_ROW = 20
 AGENT_PHRASE_ROW = 18
@@ -162,14 +163,15 @@ def _estimate_text_width(texts: List[Any], base_width: int, char_px: int = 11, p
 
     The frontend auto-sizes elements based on content.  This heuristic
     uses ~char_px pixels per character + padding to approximate the
-    rendered width so the layout engine can avoid overlaps.
+    rendered width so the layout engine can avoid overlaps. Capped: the
+    editor cuts a longer line with an ellipsis.
     """
     max_w = base_width
     for text in texts:
         if isinstance(text, str) and text:
             estimated = len(text) * char_px + padding
             max_w = max(max_w, estimated)
-    return max_w
+    return min(max_w, AGENT_NODE_MAX_WIDTH)
 
 
 def estimate_agent_element_size(spec: Dict[str, Any]) -> Tuple[int, int]:
