@@ -27,7 +27,7 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec, clean_value_range
+from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
@@ -497,6 +497,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "isId": False,
                         "minValue": None,
                         "maxValue": None,
+                        "maxLength": None,
                     })
                 rewritten += 1
                 logger.info(
@@ -1791,7 +1792,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     {"name": literal, "type": None, "visibility": "public",
                      "isDerived": False, "defaultValue": None,
                      "isOptional": False, "isExternalId": False, "isId": False,
-                     "minValue": None, "maxValue": None}
+                     "minValue": None, "maxValue": None, "maxLength": None}
                     for literal in literals
                 ],
                 "methods": [],
@@ -3082,6 +3083,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # No stored bound is the absent value: a request is "the same" only when it sets what is there.
         "minValue": ("minValue", None),
         "maxValue": ("maxValue", None),
+        # Likewise no stored length is the absent value.
+        "maxLength": ("maxLength", None),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -3309,6 +3312,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                           "defaultValue": attribute.get("defaultValue")}
                 kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
                 kept.update(self._stored_value_range(attribute, attribute.get("attributeType")))
+                kept.update(self._stored_max_length(attribute, attribute.get("attributeType")))
                 ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
                 ops += [{"action": "add_attribute", "target": {"className": _name(c)},
                          "changes": {"name": member, **kept}}
@@ -4035,6 +4039,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
+            guard_notes.extend(handler._keep_max_lengths_valid(spec, current_model))
             if guard_notes and not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
             # A new class gets no surrogate id, as in a generated diagram.
@@ -4494,6 +4499,72 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec.pop("modifications", None)
         return notes
 
+    def _keep_max_lengths_valid(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        """Keep the maximum-length rule in the ``add_attribute`` / ``modify_attribute`` ops of *spec*.
+
+        Only a str attribute has a maximum length, and it is a whole number of at
+        least 1. A length that breaks the rule is removed from the op (an op left
+        with no change is dropped) and the reply says so: the editor's backend
+        would otherwise refuse the whole model. Returns one note per repair;
+        mutates *spec*.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        elements = elements if isinstance(elements, dict) else {}
+        classes = self._existing_classes(current_model) if elements else {}
+        class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
+            for el in elements.values()
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute"
+        }
+        mods = spec.get("modifications")
+        mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")])
+                if isinstance(m, dict)]
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        changed = False
+        for mod in mods:
+            changes = mod.get("changes")
+            if (mod.get("action") not in ("add_attribute", "modify_attribute") or not isinstance(changes, dict)
+                    or changes.get("maxLength") is None):
+                kept.append(mod)
+                continue
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            owner_name = str(target.get("className") or "").strip()
+            attr_name = self._clean_member_name(
+                changes.get("name") if mod["action"] == "add_attribute" else target.get("attributeName"))
+            stored = (attributes.get((class_ids.get(owner_name.lower()), attr_name.lower()))
+                      if mod["action"] == "modify_attribute" else None) or {}
+            # An added attribute without a type is a str; an edited one the model does not hold is not judged.
+            type_name = changes.get("type") or (
+                "str" if mod["action"] == "add_attribute" else stored.get("attributeType"))
+            where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            stored_as = (self._EDITOR_TYPE_ALIASES.get(type_name.strip(), type_name.strip())
+                         if isinstance(type_name, str) else type_name)
+            reason = None
+            if type_name is not None and not is_text_type(stored_as):
+                reason = (f"{where} is `{type_name}`: only str attributes have a maximum length, "
+                          "so I did not set one.")
+            elif clean_max_length("str", changes.get("maxLength")) is None:
+                reason = (f"The maximum length of {where} was not set: it must be a whole number "
+                          "of at least 1.")
+            if reason is None:
+                kept.append(mod)
+                continue
+            changes.pop("maxLength", None)
+            changed = True
+            notes.append(reason)
+            if mod["action"] == "add_attribute" or any(v not in (None, "", []) for v in changes.values()):
+                kept.append(mod)
+        if changed and kept:
+            self._replace_ops(spec, kept)
+        elif changed:
+            spec.pop("modification", None)
+            spec.pop("modifications", None)
+        return notes
+
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -4839,6 +4910,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         low, high = clean_value_range(type_name, attribute.get("minValue"), attribute.get("maxValue"))
         return {key: bound for key, bound in (("minValue", low), ("maxValue", high)) if bound is not None}
 
+    @staticmethod
+    def _stored_max_length(attribute: Dict[str, Any], type_name: Optional[str]) -> Dict[str, Any]:
+        """The ``maxLength`` a stored attribute keeps when it moves to another class."""
+        length = clean_max_length(type_name, attribute.get("maxLength"))
+        return {} if length is None else {"maxLength": length}
+
     def _class_members(
         self, class_name: str, current_model: Optional[Dict[str, Any]],
     ) -> tuple:
@@ -4904,5 +4981,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))
+                spec.update(self._stored_max_length(el, spec["type"]))
                 attrs.append(spec)
         return attrs, methods, class_id

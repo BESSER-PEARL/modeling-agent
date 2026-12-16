@@ -4,6 +4,7 @@ Release Notes
 .. toctree::
    :maxdepth: 1
 
+   releases/v8.4.0
    releases/v8.3.0
    releases/v8.2.0
    releases/v8.1.5
