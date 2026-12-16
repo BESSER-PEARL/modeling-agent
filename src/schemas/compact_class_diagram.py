@@ -33,6 +33,7 @@ from schemas.class_diagram import (
     RelationshipSpec,
     SingleClassSpec,
     SystemClassSpec,
+    is_text_type,
     numeric_kind,
 )
 from schemas.requirements import RealizationSpec
@@ -130,7 +131,9 @@ COMPACT_ENCODING_RULES = (
     "'= value' suffix for defaults, '[min..max]' suffix for the value range of "
     "an int or float attribute ('age: int [0..130]', '[18..]' for a lower bound "
     "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
-    "int; no range on any other type), '?' suffix for optional, '!' suffix for "
+    "int; no range on any other type), '(n)' after 'str' for the maximum "
+    "number of characters of a str attribute ('name: str(50)'; no length on any "
+    "other type, none when the user states none), '?' suffix for optional, '!' suffix for "
     "the identifier the user states or clearly implies (isExternalId — "
     "'roomNumber: str!' when every room is identified by its room number; "
     "none when the user names none; usually one per class, as rule 13 says). Enumeration "
@@ -211,10 +214,22 @@ def _split_range(s: str):
     return (s[:m.start()].rstrip() + m.group("tail").strip() + default), low, high
 
 
-def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+_LENGTH_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z_]\w*)\s*\(\s*(?P<length>\d+)\s*\)$")
 
-    The range is also read when it comes before the default ('age: int [0..130] = 18').
+
+def _split_length(type_):
+    """Cut a '(n)' length off a str type: 'str(50)' -> ('str', 50). Any other type is kept as it is."""
+    m = _LENGTH_TYPE_RE.match(type_ or "")
+    if not m or not is_text_type(m.group("base")):
+        return type_, None
+    return m.group("base"), int(m.group("length"))
+
+
+def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
+    """'[vis][/]name: type[(n)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+
+    The range is also read when it comes before the default ('age: int [0..130] = 18'); the
+    length of a str attribute is the '(n)' after its type ('name: str(50)').
     """
     s = (raw or "").strip()
     visibility = "public"
@@ -257,6 +272,8 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         # Bare name — an enum literal, or an untyped attribute.
         name, type_ = s, None
 
+    type_, max_length = _split_length(type_)
+
     if not name:
         name = "attribute"
     if is_enum_class:
@@ -266,6 +283,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
         isExternalId=external_id, minValue=min_value, maxValue=max_value,
+        maxLength=max_length,
     )
 
 

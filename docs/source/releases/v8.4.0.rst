@@ -1,0 +1,19 @@
+Version 8.4.0 (unreleased)
+==========================
+
+This release goes with the BESSER and web editor changes that add a maximum
+length to ``str`` attributes. Every new field is optional: an editor that does
+not send or read ``maxLength`` gets the behavior of v8.3.0.
+
+Features
+--------
+
+* **Maximum length on str attributes.** A ``str`` attribute can have a maximum
+  number of characters (``name`` at most 50), which BESSER's B-UML ``Property``
+  and the web editor carry as ``max_length`` / ``maxLength``. The agent shows a
+  length in the model it reads (``name: str(50)``) and sets one instead of
+  writing a character limit as an OCL invariant: "a name is at most 50
+  characters" becomes ``changes.maxLength`` on that attribute. Only a ``str``
+  attribute carries one, and it is a whole number of at least 1; a length that
+  does not fit is dropped with a warning, and the reply says so. See
+  :doc:`../diagram_handlers`.
