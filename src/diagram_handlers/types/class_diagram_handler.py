@@ -350,10 +350,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
             f"{len(system_spec.get('relationships', []))} relationships"
         )
 
-        # Strip any LLM-hallucinated positions, then apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for cls in system_spec.get("classes", []):
             cls.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         message = self._build_system_message(
             system_spec, relaxations, renamed=renamed_ends, mismatched=mismatched)
@@ -2633,8 +2632,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "classes": classes,
             "relationships": [],
         }
-
-        self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(
             system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure, left_out),

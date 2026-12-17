@@ -10,7 +10,6 @@ Brand", the opposite of what the canvas showed.
 """
 import pytest
 
-from diagram_handlers.core.layout_engine import _sugiyama_build_graph
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from ingestion.file_conversion_handler import _validate_class_diagram_spec
 from prompts import class_diagram as class_prompts
@@ -269,17 +268,8 @@ class TestFileConversion:
 
 
 # ---------------------------------------------------------------------------
-# Layout and prompts follow the same convention
+# Prompts follow the same convention
 # ---------------------------------------------------------------------------
-
-def test_layout_places_the_whole_above_its_part():
-    classes = {"Brand": {}, "BrandURL": {}}
-    _succ, pred, _parents, owner_of, _adj, edges = _sugiyama_build_graph(
-        classes, [{"type": "Composition", "source": "BrandURL", "target": "Brand"}])
-    assert owner_of == {"BrandURL": "Brand"}
-    assert pred["BrandURL"] == {"Brand"}
-    assert edges == [("Brand", "BrandURL", 1)]
-
 
 def test_every_prompt_states_the_direction():
     rule_text = "the SOURCE is the PART and the TARGET is the WHOLE"

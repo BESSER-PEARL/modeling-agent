@@ -95,7 +95,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         normalized_system = self._normalize_system_spec(system_spec)
 
-        # Strip any hallucinated positions and apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for s in normalized_system.get("states", []):
             s.pop("position", None)
         for i in normalized_system.get("intents", []):
@@ -106,7 +106,6 @@ class AgentDiagramHandler(BaseDiagramHandler):
         initial_node = normalized_system.get("initialNode")
         if isinstance(initial_node, dict):
             initial_node.pop("position", None)
-        self.apply_system_layout(normalized_system, existing_model)
 
         states = normalized_system.get('states', [])
         intents = normalized_system.get('intents', [])
