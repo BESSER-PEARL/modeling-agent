@@ -232,9 +232,7 @@
 <text x="312" y="1230" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">a handler per type (10)</text>
 <text x="312" y="1248" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">core.base_handler:</text>
 <text x="312" y="1266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">structured output</text>
-<text x="312" y="1284" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">core.layout_engine:</text>
-<text x="312" y="1302" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">places the elements</text>
-<text x="312" y="1320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">prompts.*, schemas.*</text>
+<text x="312" y="1284" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#3B4252" text-anchor="start">prompts.*, schemas.*</text>
 <path d="M 393 1100 L 393 1146" fill="none" stroke="#4A5160" stroke-width="1.6" marker-end="url(#ah)"/>
 <text x="401" y="1128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#1E2430" text-anchor="start">operation</text>
 <rect x="300" y="1380" width="592" height="76" rx="8" fill="#FBEEF2" stroke="#B04268" stroke-width="1.5"/>

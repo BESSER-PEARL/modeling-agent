@@ -577,9 +577,8 @@ _CHILD_SCOPE_TARGET_KEYS = (
     "transitionName", "transitionId",
 )
 
-# Element "type" values that are always children of another element
-# (mirrors the convention used by the layout engine's occupied-rect
-# extraction) -- these never count as a top-level element when tallying
+# Element "type" values that are always children of another element:
+# these never count as a top-level element when tallying
 # the EXISTING model either.
 _CHILD_ELEMENT_TYPES = {
     "ClassAttribute", "ClassMethod",

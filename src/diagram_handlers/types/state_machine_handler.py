@@ -184,10 +184,9 @@ class StateMachineHandler(BaseDiagramHandler):
         # --- Validation-feedback loop for state machine quality ---
         system_spec = self._validate_and_refine_state_machine(system_spec, user_request)
 
-        # Strip any hallucinated positions and apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for s in system_spec.get("states", []):
             s.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(
             system_spec,
@@ -221,8 +220,7 @@ class StateMachineHandler(BaseDiagramHandler):
         state_names = {s.get("stateName") for s in states}
 
         # Validate transition endpoints: a transition referencing a state that
-        # doesn't exist is dropped; otherwise it could appear as a phantom node
-        # when the layout engine builds the graph.
+        # doesn't exist is dropped.
         valid_transitions = []
         for t in transitions:
             src = t.get("source")

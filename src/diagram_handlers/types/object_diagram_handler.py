@@ -488,10 +488,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 system_spec, classes, class_relationships, enum_literals,
             )
             
-        # Strip any hallucinated positions and apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for obj in system_spec.get("objects", []):
             obj.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
             
         mode_note = " from structural model" if classes else ""
         return inject_complete_system(
