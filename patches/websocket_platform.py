@@ -6,6 +6,7 @@ import json
 import os
 import time
 import traceback
+import uuid
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
@@ -73,6 +74,7 @@ def _set_request_byok(socket_byok):
             socket_byok.get("user_api_key"),
             socket_byok.get("user_api_model"),
             socket_byok.get("user_api_base"),
+            session_id=socket_byok.setdefault("session_id", uuid.uuid4().hex),
         )
     except Exception as exc:  # never let BYOK wiring break message handling
         logger.warning(f"BYOK: could not set per-request key: {exc}")

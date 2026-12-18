@@ -383,7 +383,7 @@ LLM (``src/llm/``)
 ``src/llm/byok.py``
   Per-request bring-your-own-key routing:
 
-  - ``set_current(provider, api_key, model, base_url)`` / ``reset_current(token)``
+  - ``set_current(provider, api_key, model, base_url, session_id)`` / ``reset_current(token)``
   - ``get_active_client()`` — the per-request client, or ``None``
   - ``active_vision_model()`` — the model the active key reads images with, or ``None``
     when vision runs on the server key
