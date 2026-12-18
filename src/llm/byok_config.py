@@ -8,7 +8,8 @@ sites and by ``tracking`` (cost per route). ``byok`` records usage into
 from __future__ import annotations
 
 import contextvars
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from typing import Optional
 
 
@@ -17,12 +18,14 @@ class BYOKConfig:
     """The user's key/provider for a single request. ``model`` is the user's
     explicitly chosen model (used for every call), if any. ``base_url``
     is set for an OpenAI-compatible endpoint: the 'local' provider's (it
-    arrives as provider='openai' + this URL), or a catalog gateway's."""
+    arrives as provider='openai' + this URL), or a catalog gateway's.
+    ``session_id`` names the conversation to a gateway that asks for one."""
 
     provider: str
     api_key: str
     model: Optional[str] = None
     base_url: Optional[str] = None
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex, compare=False)
 
     def redacted(self) -> str:
         """A log-safe description that never reveals the key."""
