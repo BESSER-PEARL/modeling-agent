@@ -164,3 +164,12 @@ def test_a_heartbeat_keeps_the_tabs_conversation_in_use(platform):
         assert get_memory(key) is mem
     finally:
         forget_memory(key)
+
+
+def test_the_turns_of_a_socket_share_one_gateway_session_id(platform):
+    """A client is built per call, so the id has to come from the socket."""
+    _run_socket(platform, _set_variable(ARM), USER_MESSAGE, USER_MESSAGE)
+    _run_socket(platform, _set_variable(ARM), USER_MESSAGE)
+
+    first, second, other_socket = (turn.session_id for turn in platform._agent.turns)
+    assert first and first == second != other_socket
