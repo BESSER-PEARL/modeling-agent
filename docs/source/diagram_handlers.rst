@@ -556,9 +556,13 @@ their fields in ``changes``.
 
 ``_validate_modifications`` checks a batch in the order the editor applies it:
 new states and intents first, transitions last. An operation may use a name that
-an earlier one adds or renames, and an old name is replaced by the new one. The
-reply names every operation that was left out, for example a transition to a
-state that does not exist.
+an earlier one adds or renames. A name means the element that has it at that
+moment; an old name that no element has any more is replaced by the new one. A
+new state or intent may take a name that the same batch frees by a rename or a
+removal, and is then added after that operation. The reply names every operation
+that was left out, for example a transition to a state that does not exist. The
+one exception is an ``add_state`` or ``add_intent`` that repeats an existing
+element without content.
 
 The model summary sent to the LLM (``_summarize_agent_diagram()`` in
 ``src/utilities/model_context.py``) lists states, every component type, and

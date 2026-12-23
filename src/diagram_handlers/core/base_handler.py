@@ -93,6 +93,18 @@ def validate_spec(
 SKIPPED_PARTS_NOTE = "\n\nNote: I skipped"
 
 
+def record_rename(renames: Dict[str, str], old: str, new: str) -> None:
+    """Add the rename of *old* to *new* to *renames* (lowercased old name -> current name).
+
+    A name taken again means its new holder, so it is no longer an old name.
+    """
+    for earlier, current in renames.items():
+        if current.lower() == old.lower():
+            renames[earlier] = new
+    renames.pop(new.lower(), None)
+    renames[old.lower()] = new
+
+
 # Reusable required-key dicts for the most common specs -----------------
 
 SINGLE_CLASS_REQUIRED = {"className": str}

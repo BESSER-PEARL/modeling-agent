@@ -75,6 +75,102 @@ def test_a_renamed_state_keeps_the_count_of_its_transitions(modify):
     assert kept[1]["changes"]["condition"] == "when_no_intent_matched"
 
 
+_NAMES = ("stateName", "sourceStateName", "targetStateName", "intentName")
+
+
+def _targets(kept):
+    return [(m["action"], *(m["target"][k] for k in _NAMES if m["target"].get(k))) for m in kept]
+
+
+@pytest.mark.parametrize("op, expected", [
+    (_connect("other", "question"), ("add_transition", "other", "question")),
+    ({"action": "remove_transition", "target": {"sourceStateName": "other", "targetStateName": "end"}},
+     ("remove_transition", "other", "end")),
+    ({"action": "add_state_body", "target": {"stateName": "other"}, "changes": {"text": "Hi", "replyType": "text"}},
+     ("add_state_body", "other")),
+    ({"action": "remove_element", "target": {"stateName": "other"}}, ("remove_element", "other")),
+], ids=lambda value: value["action"] if isinstance(value, dict) else "")
+def test_a_name_taken_over_by_another_state_means_that_state(modify, op, expected):
+    """After "other" became "end" and "question" became "other", an operation on "other" went to
+    "end": a transition and a reply landed on the wrong state and the reply reported success."""
+    kept, message = modify([_rename("end", "bye"), _rename("other", "end"), _rename("question", "other"),
+                            _rename("bye", "question"), op])
+    assert _targets(kept)[-1] == expected
+    assert "skipped" not in message
+
+
+def test_a_name_taken_over_by_another_intent_means_that_intent(modify):
+    """With No renamed to Never and Yes to No, a transition on No was made to wait for Never."""
+    model = _model()
+    model["elements"]["i2"] = {"id": "i2", "name": "No", "type": "AgentIntent"}
+    kept, _ = modify([
+        {"action": "modify_intent", "target": {"intentName": "No"}, "changes": {"name": "Never"}},
+        {"action": "modify_intent", "target": {"intentName": "Yes"}, "changes": {"name": "No"}},
+        _connect("other", "end", condition="when_intent_matched", intentName="No"),
+    ], model)
+    assert kept[-1]["changes"]["intentName"] == "No"
+
+
+def test_a_state_renamed_twice_is_found_by_its_first_name(modify):
+    """The first name was replaced by the second one, which no state had any more."""
+    kept, _ = modify([_rename("other", "help"), _rename("help", "support"), _connect("other", "end")])
+    assert _targets(kept)[-1] == ("add_transition", "support", "end")
+
+
+@pytest.mark.parametrize("mods", [
+    [_rename("end", "goodbye"), {"action": "add_state", "target": {"stateName": "end"}, "changes": {}}],
+    [{"action": "add_state", "target": {"stateName": "end"}, "changes": {}}, _rename("end", "goodbye")],
+], ids=["renamed first", "added first"])
+def test_a_new_state_can_take_the_name_a_rename_freed(modify, mods):
+    """The new "end" was dropped as a duplicate and goodbye was connected to itself."""
+    kept, message = modify([*mods, _connect("goodbye", "end", condition=None)], _model([("s1", "s2")]))
+    assert _targets(kept) == [
+        ("modify_state", "end"), ("add_state", "end"), ("add_transition", "goodbye", "end")]
+    assert kept[-1]["changes"]["condition"] == "auto"
+    assert "skipped" not in message
+
+
+def test_a_new_state_does_not_inherit_the_transitions_of_the_renamed_one(modify):
+    """BAF counts the transitions of a state: the one of "help" does not belong to the new "other"."""
+    kept, _ = modify([
+        _rename("other", "help"),
+        {"action": "add_state", "target": {"stateName": "other"}, "changes": {}},
+        _connect("other", "end", condition=None),
+        _connect("help", "end", condition=None),
+    ], _model([("s3", "s1")]))
+    assert [m["changes"]["condition"] for m in kept[-2:]] == ["auto", "when_no_intent_matched"]
+
+
+def test_a_regular_state_can_take_the_name_of_a_renamed_reasoning_state(modify):
+    kept, message = modify([
+        _rename("think", "ponder"),
+        {"action": "add_state", "target": {"stateName": "think"}, "changes": {}},
+        {"action": "add_state_body", "target": {"stateName": "think"}, "changes": {"text": "Hi", "replyType": "text"}},
+        _connect("other", "think"),
+    ])
+    assert [m["action"] for m in kept] == ["modify_state", "add_state", "add_state_body", "add_transition"]
+    assert "skipped" not in message
+
+
+@pytest.mark.parametrize("kind, name", [("state", "end"), ("intent", "Yes")])
+def test_a_removed_element_can_be_added_again(modify, kind, name):
+    """"Replace end with a new one" removed it and dropped the new one as a duplicate."""
+    target = {f"{kind}Name": name}
+    kept, _ = modify([{"action": "remove_element", "target": target},
+                      {"action": f"add_{kind}", "target": target, "changes": {}}])
+    assert _targets(kept) == [("remove_element", name), (f"add_{kind}", name)]
+
+
+def test_a_new_state_whose_freed_name_went_to_another_one_is_reported(modify):
+    """The dropped state came without replies, so the reply did not mention it."""
+    kept, message = modify([
+        _rename("end", "bye"), _rename("other", "end"),
+        {"action": "add_state", "target": {"stateName": "end"}, "changes": {}},
+    ])
+    assert [m["action"] for m in kept] == ["modify_state", "modify_state"]
+    assert "I skipped 1 addition(s) that already exist: **end**." in message
+
+
 def test_an_added_element_takes_the_parts_added_to_it(modify):
     kept, message = modify([
         {"action": "add_state_body", "target": {"stateName": "faq"}, "changes": {"text": "FAQ!", "replyType": "text"}},
