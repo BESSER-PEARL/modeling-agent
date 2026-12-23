@@ -380,8 +380,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   In a process with pools every flow node carries a ``poolId``, and a ``laneId``
   when its pool has lanes; a node outside the pools lands in another BPMN
   process and every sequence flow to it fails validation. In a process with
-  lanes, ``add_task`` / ``add_gateway`` / ``add_event`` name their lane id in
-  ``changes.owner``, which both editors resolve.
+  pools or lanes, ``add_task`` / ``add_gateway`` / ``add_event`` /
+  ``add_data_object`` name in ``changes.owner`` their lane, or the pool when it
+  has no lanes, by id or name. An editor that only looks for a lane refuses a
+  pool there ("Lane 'Shop' not found"), so the editor is deployed before the
+  agent.
   Both editors turn a flow between pools into a message flow, so a flow that
   cannot be one (a gateway end, a start event sending, an end event
   receiving) is kept inside one pool: its stray end moves, or the two pools
