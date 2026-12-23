@@ -195,6 +195,24 @@ def _class(action, target, changes=None):
 
 
 class TestClassDiagram:
+    @pytest.mark.parametrize("kind, fields, wanted, goes", [
+        ("ClassInheritance", {}, "owner", False),
+        ("ClassInheritance", {}, "extends", True),
+        ("ClassBidirectional", {}, "inheritance", False),
+        ("ClassBidirectional", {}, "association", True),
+        ("ClassBidirectional", {}, "owner", True),  # it has no name, so the LLM made one up
+        ("ClassBidirectional", {"role": "customer"}, "seller", False),
+        ("ClassBidirectional", {"role": "customer"}, "customer", True),
+    ])
+    def test_the_only_relationship_without_a_name(self, kind, fields, wanted, goes):
+        model = _model("ClassDiagram", [("order", "Class", "Order"), ("person", "Class", "Person")],
+                       [("r", kind, "order", "person", {"name": ""})])
+        model["relationships"]["r"]["target"].update(fields)
+        ends = {"sourceClass": "Order", "targetClass": "Person", "relationshipName": wanted}
+        spec, mods = _modify(ClassDiagramHandler, ClassModificationResponse, model,
+                             [{"action": "remove_element", "target": ends}])
+        assert [m["target"]["relationshipId"] for m in mods] == ["r"] if goes else "The only relationship" in spec["message"]
+
     @pytest.mark.parametrize("action, changes", [
         ("modify_relationship", {"targetMultiplicity": "0..1"}), ("remove_element", None),
     ])
@@ -527,6 +545,17 @@ class TestOneBatch:
     def test_the_new_name_does_not_choose_between_two_transitions(self):
         spec, _ = _sm([_edit("send", trigger="send")])
         assert "**approve**" in spec["message"] and "**reject**" in spec["message"]
+
+    def test_a_wrong_name_repeated_in_an_edit_is_asked_about(self):
+        ends = {"sourceState": "Draft", "targetState": "Review", "transitionName": "send"}
+        spec, _ = _sm([{"action": "modify_transition", "changes": {"trigger": "send", "guard": "late"}, "target": ends}])
+        assert "is **submit**" in spec["message"]
+
+    def test_remove_all_keeps_the_link_the_same_request_adds(self):
+        add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "finish"}}
+        everything = {"action": "remove_element", "target": {**_review_to_done(), "removeAll": True}}
+        ids, _ = self._ids([add, everything])
+        assert ids == [None, "t-approve", "t-reject"]
 
     def test_a_link_added_and_renamed_can_be_removed(self):
         add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "later"}}

@@ -4206,15 +4206,22 @@ class ClassDiagramHandler(BaseDiagramHandler):
             name = rel.get("name") or kind
             ends = [classes[link_end(rel, end)]["name"] for end in ("source", "target")]
             roles = [rel[end]["role"] for end in ("source", "target") if rel[end].get("role")]
+            full = f"{name} ({' → '.join(ends)})"
             others = [name, kind, f"{name} ({kind})", *_KIND_ALIASES.get(kind, ()), *roles]
-            return others if len(given) == 2 else [f"{name} ({' → '.join(ends)})", *others, " → ".join(ends)]
+            return [*others, full] if len(given) == 2 else [full, *others, " → ".join(ends)]
+
+        def goes_by_nothing(rel: Dict[str, Any]) -> bool:
+            has_role = any(rel[end].get("role") for end in ("source", "target"))
+            return not rel.get("name") and not has_role and relationship_kind(rel) != "inheritance"
+
+        asks_for_a_kind = link_key(wanted) in {link_key(k) for kind, more in _KIND_ALIASES.items() for k in (kind, *more)}
 
         return ExistingLinks(
             "relationship",
             ("in the diagram", "of **{}**", "between **{}** and **{}**")[len(given)].format(*given),
             {rid: names(rel) for rid, rel in links.items()}, wanted=wanted,
             ends=given if len(given) == 2 else (), either_way=True,
-            unnamed=[rid for rid, rel in links.items() if not rel.get("name")],
+            unnamed=[rid for rid, rel in links.items() if goes_by_nothing(rel) and not asks_for_a_kind],
         )
 
     def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:

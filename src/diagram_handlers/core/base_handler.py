@@ -872,7 +872,8 @@ class BaseDiagramHandler(ABC):
             candidates = {**links.names, **{i: names for i, names in new.items() if names}}
             links = replace(links, names={i: names + renamed.get(i, []) for i, names in candidates.items()})
             matches = links.matches()
-            left = [i for i in matches if i not in removed]
+            # "Add one and delete all the others" keeps the new one.
+            left = [i for i in matches if i not in removed and not (remove_all and i in new)]
             if is_removal(mod):
                 if matches and not left:
                     continue
@@ -884,10 +885,14 @@ class BaseDiagramHandler(ABC):
                     chosen = []
             else:
                 changes = mod.get("changes") or {}
-                if not matches and links.ends and len(links.names) == 1 and link_key(links.wanted) in (
-                    link_key(changes[k]) for k in ("trigger", "name") if changes.get(k)
+                changed = [k for k, value in changes.items() if value is not None]
+                if (
+                    not matches and links.ends and len(links.names) == 1
+                    and changed in (["trigger"], ["name"])
+                    and link_key(links.wanted) == link_key(changes[changed[0]])
                 ):
-                    left = [i for i in links.names if i not in removed]  # the LLM repeats the new name as the old one
+                    # A plain rename in which the LLM repeats the new name as the old one.
+                    left = [i for i in links.names if i not in removed]
                 chosen = left if len(left) == 1 else []
             if not chosen:
                 if matches and not left:
