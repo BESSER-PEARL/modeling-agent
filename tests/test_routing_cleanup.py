@@ -507,12 +507,13 @@ class TestSettingsQuestionAfterAnotherRequest:
             pending_flow_action="new_request", reason="stub"))
 
     @pytest.mark.parametrize("generator", ["sql", None])  # its settings, the generator menu
-    def test_another_request_closes_the_question(self, generator):
+    @pytest.mark.parametrize("intent", ["modify_model_intent", "hello_intent"])
+    def test_another_request_closes_the_question(self, generator, intent):
         session = FakeSession()
         self._generate(session, generator)
         assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
 
-        self._turn(session, "add an isbn to Book", _uc("modify_model_intent", "new_request"))
+        self._turn(session, "add an isbn to Book", _uc(intent, "new_request"))
 
         assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
 
@@ -544,13 +545,34 @@ class TestSettingsQuestionAfterAnotherRequest:
 
     @pytest.mark.parametrize("verdict", [
         _uc("hello_intent"), _uc("fallback_intent", "answer", "other_answer"),
-        _uc("out_of_scope_intent", "new_request"),
+        _uc("out_of_scope_intent", "new_request"), _uc("describe_model_intent", "new_request"),
     ])
     def test_an_aside_keeps_the_question(self, verdict):
         session = FakeSession()
         self._generate(session)
         self._turn(session, "draw me a cat", verdict)
         assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+
+    @pytest.mark.parametrize("intent", ["generation_intent", "fallback_intent"])
+    def test_a_question_about_the_settings_keeps_them_open(self, intent):
+        """'which one should I pick?' closed the dialect question: the answer
+        'postgresql' then got the generator menu, or a chat reply."""
+        from codegen.generation_handler import handle_generation_request, should_route_to_generation
+
+        session = FakeSession()
+        for _ in range(3):  # asked again after each question, never answered with defaults
+            assert "SQL dialect" in self._generate(session)["message"]
+            self._turn(session, "which one should I pick for a small shop?",
+                       _uc("modeling_help_intent", "new_request"))
+
+        result = self._turn(session, "postgresql", _uc(intent))
+        if result is None:
+            request = confirmation.parse_assistant_request(session)
+            assert should_route_to_generation(session, request)
+            result = handle_generation_request(session, request)
+        assert (result["action"], result["generatorType"]) == ("trigger_generator", "sql")
+        assert result["config"] == {"dialect": "postgresql"}
 
 
 class TestPendingStashInterjections:

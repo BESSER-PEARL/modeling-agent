@@ -292,7 +292,8 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
      - Continue with the paused generator? (exact yes/ok/generate/no only,
        because the classifier has stamped a bare "ok" as ``decline_intent``.) A
        new request routed outside generation closes it, and an open generator
-       menu or settings question too (an off-topic aside leaves those two open)
+       menu or settings question too (a question or an off-topic aside leaves
+       those two open)
      - ``handle_pending_plan_generation_confirmation``
 
 A handler returns ``True`` when it consumed the message and ``False`` when the

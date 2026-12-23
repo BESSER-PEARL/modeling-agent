@@ -1137,6 +1137,11 @@ def _drop_pending_smart_gen(session: Session) -> None:
 
 
 _MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
+# Answered in the chat, off-topic asides included: the user has not moved on to other work.
+_CHAT_ANSWER_INTENTS = frozenset({
+    "modeling_help_intent", "describe_model_intent", "uml_spec_intent", "meta_question_intent",
+    "traceability_question_intent", "out_of_scope_intent",
+})
 
 
 def _is_mismatch_rebuild(session: Session, message: Optional[str]) -> bool:
@@ -1290,8 +1295,8 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
 def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     """The generator dialog before intent routing (mirrors
     :func:`handle_pending_smart_gen_confirmation`): consume an exact answer to
-    the plan-pause question, and close the dialog (menu, settings or pause)
-    when the message is another request.
+    the plan-pause question, and close the dialog when the message is another
+    request (at the menu and settings, not for a question or an aside).
 
     A mixed "design X and generate Y" plan pauses with the generator stashed
     under ``PLAN_GENERATION_CONFIRM_FLAG``. The intent classifier misreads
@@ -1316,14 +1321,16 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
         return False
     if not plan_paused or _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
         verdict = session.get(UNIFIED_CLASSIFICATION)
-        keeps = {"generation_intent", "decline_intent"}
-        if not plan_paused:
-            # An off-topic aside. Not at the pause, where the next bare "ok" runs the generator.
-            keeps.add("out_of_scope_intent")
+        intent = getattr(verdict, "intent", None)
         if (getattr(verdict, "pending_flow_action", None) == "new_request"
-                and getattr(verdict, "intent", None) not in keeps):
+                and intent not in ("generation_intent", "decline_intent")):
             # Routed elsewhere, it never reaches handle_generation_request.
-            _clear_pending_state(session)
+            if plan_paused or intent not in _CHAT_ANSWER_INTENTS:
+                _clear_pending_state(session)
+            else:
+                # A question or an aside keeps the menu and settings open, but is no
+                # failed answer. Not at the pause, where the next bare "ok" runs the generator.
+                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the
