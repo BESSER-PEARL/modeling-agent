@@ -386,3 +386,62 @@ def test_the_edit_sees_the_settings_and_where_the_user_is(model):
     assert 'The user has the page "Orders" open and selected the p "Good shop." in its section "Reviews (1)".' in seen["prompt"]
     assert "columns: Number, Status, Customer; " in seen["prompt"]
     assert seen["prompt"].index("## Orders /") < seen["prompt"].index("## Home /")
+
+
+# -- a menu that no longer says the page names ------------------------------
+
+def _menu_routes(model, page):
+    nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
+    return [n["attributes"]["href"] for n in _nodes_of(nav) if n.get("type") == "link" or n.get("tagName") == "a"]
+
+
+def _nodes_of(node):
+    return [node] + [n for child in node.get("components") or [] for n in _nodes_of(child)]
+
+
+TRANSLATE_MENU = {"operation": "set_texts", "texts": [
+    {"current": "Home", "new": "Accueil"}, {"current": "Orders", "new": "Commandes"},
+    {"current": "Customers", "new": "Clients"}]}
+
+
+@pytest.fixture(params=["the assistant's menu", "a menu of the design", "the default screens"])
+def translated(request, model):
+    """The shop with a translated menu: the class names of the menu are the assistant's, none, or the editor's."""
+    model = _edit(model, TRANSLATE_MENU)["model"]
+    names = {"the assistant's menu": None, "a menu of the design": "menu", "the default screens": "screen-links"}
+    name = names[request.param]
+    for node in _nodes(model) if name else []:
+        if "assistant-nav-links" in _classes_of(node):
+            node["classes"] = [name]
+    return model
+
+
+def test_a_translated_menu_gets_the_new_page(translated):
+    result = _edit(translated, {"operation": "add_page", "newPageName": "Reports",
+                                "section": {"html": "<section><h2>Reports</h2></section>"}})["model"]
+    for page in ("Home", "Reports"):
+        assert _menu_routes(result, page) == ["/home", "/orders", "/customers", "/reports"]
+
+
+def test_a_translated_menu_loses_the_removed_page(translated):
+    result = _edit(translated, {"operation": "remove_page", "pageName": "Orders"})["model"]
+    assert _menu_routes(result, "Home") == ["/home", "/customers"]
+
+
+def test_a_translated_menu_follows_the_page_order(translated):
+    result = _edit(translated, {"operation": "reorder_page", "pageName": "Customers", "position": "first"})["model"]
+    assert _menu_routes(result, "Home") == ["/customers", "/home", "/orders"]
+
+
+def test_a_menu_link_set_in_the_editor_is_known_by_its_page(model):
+    """The editor names the page of a link by its id, whatever the address says."""
+    links = [n for n in _nodes(model) if n.get("type") == "link" and "data-navigate-to" in n["attributes"]]
+    for link in links:
+        page = next(p for p in model["pages"] if p["route_path"] == link["attributes"]["href"])
+        link["attributes"].update({"data-navigate-to": f"page:{page['id']}", "href": "/old"})
+    result = _edit(model, {"operation": "add_page", "newPageName": "Reports",
+                           "section": {"html": "<section><h2>Reports</h2></section>"}})["model"]
+    added = [n for n in _nodes(result, "Home") if n.get("type") == "link" and n["attributes"]["href"] == "/reports"]
+    assert [n["attributes"]["data-navigate-to"] for n in added] == [f"page:{_page(result, 'Reports')['id']}"]
+    gone = _edit(model, {"operation": "remove_page", "pageName": "Orders"})["model"]
+    assert not [n for n in _nodes(gone, "Home") if n.get("content") == "Orders"]

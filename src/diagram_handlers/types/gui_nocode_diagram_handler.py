@@ -3203,6 +3203,15 @@ def _route_table(model: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
     return list(zip(pages, _model_page_routes(pages)))
 
 
+def _pages_by_route(table: List[Tuple[Dict[str, Any], str]]) -> Dict[str, Dict[str, str]]:
+    """What a link can open: route -> name, id, record class and route of each page of a route *table*."""
+    return {
+        route: {"name": _clean_text(page.get("name")), "id": page.get("id"), "record_class": page.get("record_class"),
+                "route": route}
+        for page, route in table
+    }
+
+
 def _slug(text: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
 
@@ -3974,12 +3983,21 @@ def _is_link(node: Any) -> bool:
     return isinstance(node, dict) and (node.get("tagName") == "a" or node.get("type") == "link")
 
 
+def _link_route(link: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -> str:
+    """The route of the page *link* opens, else ``""``. The editor names that page
+    in ``data-navigate-to``, as ``page:<id>``, which wins over the address."""
+    attrs = link.get("attributes") if isinstance(link.get("attributes"), dict) else {}
+    ref = _clean_text(attrs.get("data-navigate-to")).removeprefix("page:").strip("/")
+    named = next((route for route, page in routes.items() if ref and ref in (page.get("id"), route.strip("/"))), "")
+    return named or (attrs["href"] if attrs.get("href") in routes else "")
+
+
 def _point_link(link: Dict[str, Any], page: Dict[str, str], relabel: bool = True) -> None:
     """Aim *link* at *page*; with *relabel*, its first text becomes the page name."""
     attrs = link.setdefault("attributes", {})
     attrs["href"] = page["route"]
     if "data-navigate-to" in attrs:
-        attrs["data-navigate-to"] = page["route"].strip("/")
+        attrs["data-navigate-to"] = f"page:{page['id']}" if page.get("id") else page["route"].strip("/")
     if not relabel:
         return
 
@@ -4011,8 +4029,8 @@ def _single_link(node: Any) -> Optional[Dict[str, Any]]:
 
 
 def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
-    """``(entry, parent list, link)`` for each page link in *nav*; the entry is
-    the link or its single-child wrapper."""
+    """``(entry, parent list, link, route)`` for each page link in *nav*; the
+    entry is the link or its single-child wrapper."""
     found: List[tuple] = []
 
     def _walk(items: Any) -> None:
@@ -4020,8 +4038,9 @@ def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
             if not isinstance(item, dict):
                 continue
             link = _single_link(item)
-            if link is not None and (link.get("attributes") or {}).get("href") in routes:
-                found.append((item, items, link))
+            route = _link_route(link, routes) if link is not None else ""
+            if route:
+                found.append((item, items, link, route))
             elif not _is_link(item):
                 _walk(item.get("components"))
 
@@ -4038,19 +4057,25 @@ def _navs(node: Any) -> List[Dict[str, Any]]:
     return [n for child in node.get("components") or [] for n in _navs(child)]
 
 
+# The page menus of the assistant and of the editor's default screens
+_MENU_CLASSES = {"assistant-nav-links", "screen-links"}
+
+
 def _page_list_entries(nav: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -> List[tuple]:
     """The nav's page entries when it lists pages, else ``[]``.
 
-    A page list names 2+ pages by their names; a nav of task links ("Manage
-    booking", "Staff sign in") that happen to open pages is not one.
+    A page list is a menu made by the assistant or the editor, names 2+ pages by
+    their names, or (its labels may be translated) links to every page. A nav of
+    task links ("Manage booking", "Staff sign in") that happen to open pages is not one.
     """
     entries = _nav_entries(nav, routes)
-    named = {
-        href for _, _, link in entries
-        for href in [link["attributes"]["href"]]
-        if _node_text(link).lower() == routes[href]["name"].lower()
-    }
-    return entries if len(named) >= 2 else []
+    named = {route for _, _, link, route in entries if _node_text(link).lower() == routes[route]["name"].lower()}
+    pages = {route for route, page in routes.items() if not page.get("record_class")}
+    listed = (
+        len(named) >= 2 or (len(pages) >= 2 and pages <= {route for *_, route in entries})
+        or any(_MENU_CLASSES & set(_classes_of(node)) for node in _walk_nodes(nav))
+    )
+    return entries if listed else []
 
 
 def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
@@ -4082,15 +4107,13 @@ def _list_pages(
     """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
     nav of the page at *current_route*, when it lists pages and lacks it. With
     *model*, the nav is in the model and the entry gets its own ids."""
-    entries = _page_list_entries(nav, routes)
+    added = {page["route"] for page in new_pages}
+    entries = _page_list_entries(nav, {route: page for route, page in routes.items() if route not in added})
     if not entries:
         return
-    listed = {link["attributes"]["href"] for _, _, link in entries}
+    listed = {route for *_, route in _nav_entries(nav, routes)}
     # Copy an entry for another page so the active look stays put.
-    item, parent, _ = next(
-        (e for e in reversed(entries) if e[2]["attributes"]["href"] != current_route),
-        entries[-1],
-    )
+    item, parent, *_ = next((e for e in reversed(entries) if e[3] != current_route), entries[-1])
     pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
     for page in new_pages:
         if page["route"] in listed:
@@ -4145,7 +4168,7 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
     """A copy of *src* for another page: the look of the entry of its own page
     (the active one) moves to the entry of the page it goes to."""
     twin = copy.deepcopy(src)
-    links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
+    links = {route: link for _, _, link, route in _nav_entries(twin, routes)}
     if src_route in links and dst_route in links:
         a, b = links[src_route], links[dst_route]
         _swap_look(a, b)
@@ -4333,14 +4356,14 @@ def _drop_nav_entries(
 ) -> None:
     """Remove the entries of the deleted page *gone* from every nav that lists
     pages; *before* is the route table of the model before the deletion."""
-    routes = {route: {"name": _clean_text(page.get("name"))} for page, route in before}
+    routes = _pages_by_route(before)
     route = next(route for page, route in before if page is gone)
     for page in model.get("pages") or []:
         if not isinstance(page, dict):
             continue
         for nav in _navs(_ensure_page_wrapper(page)):
-            for item, parent, link in _page_list_entries(nav, routes):
-                if link["attributes"]["href"] == route:
+            for item, parent, _link, opened in _page_list_entries(nav, routes):
+                if opened == route:
                     parent.remove(item)
 
 
@@ -4355,6 +4378,7 @@ def _retarget_links(
     the *renamed* page labelled with its *old_name*, like a nav entry, takes
     the new name."""
     after = {id(page): route for page, route in _route_table(model)}
+    routes = _pages_by_route(before)
     moved = {
         route: page for page, route in before
         if id(page) in after and (after[id(page)] != route or page is renamed)
@@ -4363,10 +4387,9 @@ def _retarget_links(
     def _walk(node: Any) -> None:
         if not isinstance(node, dict):
             return
-        attrs = node.get("attributes")
-        if isinstance(attrs, dict) and attrs.get("href") in moved:
-            page = moved[attrs["href"]]
-            _point_link(node, {"name": _clean_text(page.get("name")), "route": after[id(page)]},
+        page = moved.get(_link_route(node, routes)) if _is_link(node) else None
+        if page:
+            _point_link(node, {"name": _clean_text(page.get("name")), "id": page.get("id"), "route": after[id(page)]},
                         relabel=page is renamed and _node_text(node) == old_name)
             return
         for child in node.get("components") or []:
@@ -4893,7 +4916,7 @@ def _move_page(model: Dict[str, Any], page: Dict[str, Any], position: str, ancho
     """Move *page* in the page order and in every menu that lists pages."""
     pages = [p for p in model["pages"] if isinstance(p, dict)]
     start = _start_page(pages)
-    routes = {route: {"name": _clean_text(p.get("name"))} for p, route in _route_table(model)}
+    routes = _pages_by_route(_route_table(model))
     route_of = {id(p): route for p, route in _route_table(model)}
 
     def moved(items: List[Any], item: Any, first: int, last: int, at: Optional[int]) -> None:
@@ -4913,14 +4936,14 @@ def _move_page(model: Dict[str, Any], page: Dict[str, Any], position: str, ancho
     for other in pages:
         for nav in _navs(_ensure_page_wrapper(other)):
             entries = _page_list_entries(nav, routes)
-            mine = next((e for e in entries if e[2]["attributes"]["href"] == route_of[id(page)]), None)
+            mine = next((e for e in entries if e[3] == route_of[id(page)]), None)
             if mine is None:
                 continue
-            item, parent, _link = mine
+            item, parent, *_ = mine
             spots = [i for i, x in enumerate(parent) if any(x is e[0] for e in entries)]
             beside = next((
                 i for i, x in enumerate(parent) for e in entries
-                if anchor is not None and x is e[0] and e[2]["attributes"]["href"] == route_of[id(anchor)]
+                if anchor is not None and x is e[0] and e[3] == route_of[id(anchor)]
             ), None)
             moved(parent, item, spots[0], spots[-1], beside)
 
@@ -6151,7 +6174,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         at = next((i for i, c in enumerate(src_top) if c is src), None)
         above_main = at is not None and any(_is_main(c) for c in src_top[at + 1:])
 
-        routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
+        routes = _pages_by_route(table)
         copied: List[str] = []
         replaced: List[str] = []
         for page, route in targets:
@@ -6160,7 +6183,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # out) gets an entry, so the active look has one to move to.
             seed = copy.deepcopy(src)
             for nav in _navs(seed):
-                _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+                _list_pages(nav, routes, src_route, [routes[route]])
             twin = _band_copy(seed, routes, src_route, route)
             old = _page_band(wrapper, kind) if kind else next(
                 ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)
