@@ -266,7 +266,7 @@ Imagery (use it where it strengthens the design — heroes, profile/product card
 Design judgment — build what THIS request actually needs; do not pad or force a fixed skeleton:
 1. Pages: let the request set the count. A multi-screen app / platform / dashboard naturally spans several pages (an overview/home plus a screen per major feature); a "landing page" or single-"page" request is one focused page. Each page a coherent set of ordered sections.
 2. Lead each page with the section that fits its purpose — a marketing ds-hero for a landing page; a data screen with a heading + KPIs or a ds-notice. Don't default to a hero for a data app.
-3. Full-width sections (ds-hero, ds-footer, ds-nav) span the page; other sections sit in cards inside a centered container.
+3. Full-width sections (ds-hero, ds-footer, ds-nav) span the page, with their content in one <div class='ds-container'> so it lines up with the rest; other sections sit in cards inside a centered container.
 4. Close with a ds-footer when it suits the page (most marketing/landing pages); an app/data screen may not need one.
 5. Populate every widget you place, and give each page enough real copy to read as finished — but include only what the request calls for, not filler.
 6. VISUAL HIERARCHY: open every page with a page-header moment (title + one-line subtitle + the page's primary action). Vary the rhythm — full-width bands, grids, cards, accent moments — generous whitespace; NEVER a monotone stack of identical white cards. Commit ONE signature visual moment per page (a gradient band, an oversized stat, a colored panel) — safe-but-flat everywhere is a failure.
@@ -397,7 +397,7 @@ For append_section / edit_section / add_page, author "section" in the app's desi
    - Root element carries a stable class; use ONLY .ds-* classes + semantic tags (h1-h6, p, span, a, ul, li, button, details, dl, svg, plain tables). No scripts/styles/external URLs. Real copy, never placeholders.
   DATA — a live bound widget: {{"bind": {{"kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard", "className": "Entity from the class diagram", "title": "...", "columns": [...], "rows": [{{"cells": [...]}}], "sampleData": [{{"name": "...", "value": 42}}]}}, "html": "<section class='ds-section'><h3 class='ds-heading'>Title</h3><!--WIDGET:kind--></section>"}}
    - Populate the widget (columns+rows for tables, sampleData for charts) or it renders empty. {TABLE_COLUMNS_RULE}{editable_rule}
-Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer.
+Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer. The content of a ds-hero or ds-footer goes into one <div class='ds-container'>, so it lines up with the rest.
 
 {interactions_block(bool(class_metadata))}
 

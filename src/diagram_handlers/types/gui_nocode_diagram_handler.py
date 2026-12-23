@@ -2621,7 +2621,7 @@ def _nav_rules(tokens: Dict[str, Any]) -> List[Dict[str, Any]]:
     rules = {
         "assistant-nav-header": {
             "background-color": theme("surface"),
-            "padding": "0 32px",
+            "padding": "8px 32px",
             "min-height": "64px",
             "display": "flex",
             "flex-wrap": "wrap",
