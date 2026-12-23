@@ -628,13 +628,14 @@ def test_a_crash_while_applying_the_answer_keeps_the_question_open(monkeypatch, 
 # A plan the user cancels leaves no generator armed
 # ---------------------------------------------------------------------------
 
-def _answer_plan_question(message, *, intent="create_complete_system_intent", flow_answer="cancel", **pending):
+def _answer_plan_question(message, *, intent="create_complete_system_intent", flow_action="answer",
+                          flow_answer="cancel", **pending):
     """Answer the open question of a 'design X and generate django' plan."""
     from app import confirmation
 
     session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": message,
                            "context": {"activeDiagramType": "ClassDiagram"}})
-    _cache_verdict(session, intent, flow_action="answer", flow_answer=flow_answer)
+    _cache_verdict(session, intent, flow_action=flow_action, flow_answer=flow_answer)
     _arm_paused_generation(session, "django")
     pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
         "message": "design a shop", "operation": _model_op("ClassDiagram"), **pending})
@@ -662,6 +663,12 @@ class TestCancelledPlan:
         session = _answer_plan_question(
             "add a Member class", intent="modify_model_intent", flow_answer="keep", diagram_type="ClassDiagram")
         assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    @pytest.mark.parametrize("intent, armed", [("out_of_scope_intent", False), ("generation_intent", True)])
+    def test_another_request_at_the_replace_question(self, intent, armed):
+        """Only a generation request may still want the paused generator."""
+        session = _answer_plan_question("x", intent=intent, flow_action="new_request", diagram_type="ClassDiagram")
+        assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR) is armed
 
     def test_cancelling_a_question_drops_the_steps_queued_behind_it(self):
         """The class step waited behind the state machine's question: Django has

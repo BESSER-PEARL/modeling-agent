@@ -1055,8 +1055,8 @@ def _set_pending_state(session: Session, generator_type: str, config: Dict[str, 
 
 
 def _clear_pending_state(session: Session) -> None:
-    """Clear pending generation state."""
-    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG)
+    """Clear pending generation state, with the count of its unanswered prompts."""
+    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG, CONFIG_PROMPT_ATTEMPTS)
 
 
 def _clear_pending_smart_gen(session: Session) -> None:
@@ -1230,8 +1230,10 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
 
 
 def handle_pending_plan_generation_confirmation(session: Session) -> bool:
-    """Intercept an exact answer to the plan-pause question before intent
-    routing (mirrors :func:`handle_pending_smart_gen_confirmation`).
+    """The generator dialog before intent routing (mirrors
+    :func:`handle_pending_smart_gen_confirmation`): consume an exact answer to
+    the plan-pause question, and close the dialog (menu, settings or pause)
+    when the message is another request.
 
     A mixed "design X and generate Y" plan pauses with the generator stashed
     under ``PLAN_GENERATION_CONFIRM_FLAG``. The intent classifier misreads
@@ -1245,26 +1247,25 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     Returns ``True`` when the answer was handled (caller must return).
     """
     pending_generator, pending_config = _get_pending_state(session)
-    if not (
-        pending_generator
-        and pending_generator != _AWAITING_SELECTION
-        and isinstance(pending_config, dict)
-        and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
-    ):
+    if not pending_generator:
         return False
+    plan_paused = pending_generator != _AWAITING_SELECTION and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
 
     from protocol.adapters import parse_assistant_request
 
     request = parse_assistant_request(session)
     if getattr(request, "action", None) == Action.FRONTEND_EVENT:
         return False
-    if _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
+    if not plan_paused or _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
         verdict = session.get(UNIFIED_CLASSIFICATION)
+        keeps = {"generation_intent", "decline_intent"}
+        if not plan_paused:
+            # An off-topic aside. Not at the pause, where the next bare "ok" runs the generator.
+            keeps.add("out_of_scope_intent")
         if (getattr(verdict, "pending_flow_action", None) == "new_request"
-                and getattr(verdict, "intent", None) not in ("generation_intent", "decline_intent")):
-            # Routed elsewhere, it never reaches the pause gate in handle_generation_request.
+                and getattr(verdict, "intent", None) not in keeps):
+            # Routed elsewhere, it never reaches handle_generation_request.
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the
@@ -1767,7 +1768,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if _decision == "cancel":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
@@ -1793,7 +1793,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "is not a confirmation", pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             _use_pending = False
 
     # When a config-collection flow is pending (e.g. we asked for the Django
@@ -1830,7 +1829,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": "Cancelled — no code was generated. Your model is unchanged.",
@@ -1859,7 +1857,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                     pending_generator, _fresh.route, _fresh.generator_type,
                 )
                 _clear_pending_state(session)
-                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
                 _use_pending = False
                 classification = _fresh  # reuse below; avoids a second lookup
 
@@ -1885,7 +1882,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if classification.route == "smart":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
 
             # Domain-mismatch guard: when the user's request describes a
             # different domain than their existing class diagram, refuse
@@ -1991,7 +1987,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     )
     if missing_prerequisites:
         _clear_pending_state(session)
-        pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         labels = {
             "ClassDiagram": "Class Diagram",
             "GUINoCodeDiagram": "GUI Diagram",
@@ -2069,7 +2064,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     config = _normalize_defaults(generator_type, request, config)
 
     _clear_pending_state(session)
-    pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
     # ------------------------------------------------------------------
     # Special actions: export & deploy
     # ------------------------------------------------------------------

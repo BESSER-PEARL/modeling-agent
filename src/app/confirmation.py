@@ -444,7 +444,11 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Classifier: message is a NEW REQUEST — "
             "abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        if getattr(_uc, "intent", None) == "generation_intent":
+            # It may ask for the paused generator: handle_generation_request decides.
+            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        else:
+            _abandon_plan(session, pending)
         return False  # Let normal routing handle the new request
 
     if pending.get('destructive_modify'):
@@ -834,10 +838,11 @@ def _resume_remaining_ops(
 # The generator dialog's handler takes only an EXACT yes/ok/generate/no to the
 # plan-pause question, so it fires (or cancels) the stashed generator whichever
 # state the classifier routed it to (a bare "ok" is often stamped
-# decline_intent). Menu and settings answers, and every other reply while a
-# generator or Spec-Driven run is pending, reach handle_generation_request
-# through routing instead: the pending gate in json_intent_matches,
-# should_route_to_generation and decline_body's handoff.
+# decline_intent), and closes the dialog on another request. Menu and settings
+# answers, and every other reply while a generator or Spec-Driven run is
+# pending, reach handle_generation_request through routing instead: the pending
+# gate in json_intent_matches, should_route_to_generation and decline_body's
+# handoff.
 RESUME_HANDLERS = {
     pending_dialogs.GUI_CHOICE: handle_pending_gui_choice,
     pending_dialogs.SYSTEM_CONFIRMATION: handle_pending_system_confirmation,

@@ -482,6 +482,77 @@ class TestConfigFlowCancel:
         assert "cancelled" not in (result.get("message") or "").lower()
 
 
+class TestSettingsQuestionAfterAnotherRequest:
+    """'generate sql' asked for the dialect, the user edited the model instead, and
+    a later 'great, thanks' got the dialect question again, then SQL for sqlite."""
+
+    _MODEL = {"elements": {"c1": {"type": "Class", "name": "Book"}}, "relationships": {}}
+
+    def _turn(self, session, message, verdict):
+        """The turn's preamble, then the generation state for a generation request."""
+        from codegen.generation_handler import handle_generation_request
+        from tests.conftest import _FakeEvent
+        session.event = _FakeEvent({
+            "action": "user_message", "protocolVersion": "2.0", "message": message,
+            "context": {"activeDiagramType": "ClassDiagram", "activeModel": self._MODEL,
+                        "projectSnapshot": {"diagrams": {"ClassDiagram": [{"model": self._MODEL}]}}}})
+        session.set(UNIFIED_CLASSIFICATION, verdict)
+        if not confirmation.resume_pending(session) and verdict.intent == "generation_intent":
+            return handle_generation_request(session, confirmation.parse_assistant_request(session))
+        return None
+
+    def _generate(self, session, generator="sql"):
+        return self._turn(session, f"generate {generator or 'some code'}", UnifiedClassification(
+            intent="generation_intent", generation_route="deterministic", generator_type=generator,
+            pending_flow_action="new_request", reason="stub"))
+
+    @pytest.mark.parametrize("generator", ["sql", None])  # its settings, the generator menu
+    def test_another_request_closes_the_question(self, generator):
+        session = FakeSession()
+        self._generate(session, generator)
+        assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+        self._turn(session, "add an isbn to Book", _uc("modify_model_intent", "new_request"))
+
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_the_question_is_not_answered_with_defaults_after_other_requests(self):
+        """The count of unanswered prompts ran on across the edits: the third
+        'generate sql' ran with sqlite without asking."""
+        session = FakeSession()
+        for _ in range(3):
+            result = self._generate(session)
+            assert "SQL dialect" in result["message"]
+            self._turn(session, "add an isbn to Book", _uc("modify_model_intent", "new_request"))
+
+    def test_an_aside_at_the_plan_pause_drops_the_paused_generator(self):
+        """There a bare "ok" fires the generator, also when it answers the aside."""
+        session = FakeSession()
+        pending_dialogs.put(session, PENDING_GENERATOR_TYPE, "django")
+        pending_dialogs.put(session, pending_dialogs.PENDING_GENERATOR_CONFIG,
+                            {pending_dialogs.PLAN_GENERATION_CONFIRM_FLAG: True})
+        self._turn(session, "draw me a cat", _uc("out_of_scope_intent", "new_request"))
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_the_mode_is_not_read_from_the_domain_at_the_menu(self):
+        session = FakeSession()
+        self._generate(session, None)
+        result = self._turn(session, "a json schema for my smart home", UnifiedClassification(
+            intent="generation_intent", generation_route="deterministic", generator_type="jsonschema",
+            pending_flow_action="answer", pending_flow_answer="other_answer", reason="stub"))
+        assert "JSON Schema mode" in result["message"]
+
+    @pytest.mark.parametrize("verdict", [
+        _uc("hello_intent"), _uc("fallback_intent", "answer", "other_answer"),
+        _uc("out_of_scope_intent", "new_request"),
+    ])
+    def test_an_aside_keeps_the_question(self, verdict):
+        session = FakeSession()
+        self._generate(session)
+        self._turn(session, "draw me a cat", verdict)
+        assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+
 class TestPendingStashInterjections:
     """Interjections at the smart-gen confirmation ("Do you want to
     continue?") must not silently kill the prepared run with a wrong reply."""
