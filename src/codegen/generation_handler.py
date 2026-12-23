@@ -859,23 +859,48 @@ _DIALECT_ALIASES: Dict[str, str] = {
     "psql": "postgresql",
     "sql server": "mssql",
     "sqlserver": "mssql",
-    "maria": "mariadb",
+    "maria db": "mariadb",
 }
 
 
-def _resolve_dialect(lower_message: str) -> Optional[str]:
+def _names(word: str, lower_message: str) -> bool:
+    """Whether *lower_message* contains *word* as a whole word."""
+    return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
+
+
+def _resolve_dialect(lower_message: str, answering: bool) -> Optional[str]:
     """Return the canonical DIALECT_VALUES name mentioned in *lower_message*.
 
-    Checks exact ``DIALECT_VALUES`` first, then the common aliases above
-    (word-boundary matched so e.g. "psql" doesn't match inside an
-    unrelated word). Returns ``None`` when no dialect/DBMS is named.
+    Checks exact ``DIALECT_VALUES`` first, then the common aliases above.
+    "maria" alone is also a first name, so it counts only in an answer to the
+    dialect question. Returns ``None`` when no dialect/DBMS is named.
     """
     for dialect in DIALECT_VALUES:
-        if re.search(r"\b" + re.escape(dialect) + r"\b", lower_message):
+        if _names(dialect, lower_message):
             return dialect
     for alias, canonical in _DIALECT_ALIASES.items():
-        if re.search(r"\b" + re.escape(alias) + r"\b", lower_message):
+        if _names(alias, lower_message):
             return canonical
+    return "mariadb" if answering and _names("maria", lower_message) else None
+
+
+def _resolve_schema_mode(lower_message: str, answering: bool) -> Optional[str]:
+    """Return the MODE_VALUES name *lower_message* asks for, or ``None``.
+
+    "smart" and "regular" are also words of the user's domain ("smart home",
+    "regular customers"): alone they count only in an answer to the mode question.
+    """
+    if re.search(r"\bsmart[\s_-]?data\b", lower_message):
+        return "smart_data"
+    for word, mode in (("smart", "smart_data"), ("regular", "regular")):
+        if answering and _names(word, lower_message):
+            return mode
+        if re.search(
+            rf"\b{word}[\s-]mode\b|\bmode\s*[:=]?\s*{word}\b|\b{word}\s+json[\s_-]?schema\b"
+            rf"|\bjson[\s_-]?schema,?\s+{word}\s*(?:$|[.,;!?])",
+            lower_message,
+        ):
+            return mode
     return None
 
 
@@ -914,7 +939,13 @@ def parse_inline_generator_config(
     message: str,
     request: AssistantRequest,
     existing_config: Optional[Dict[str, Any]] = None,
+    *,
+    answering: bool = False,
 ) -> Dict[str, Any]:
+    """*existing_config* completed with the settings *message* names.
+
+    ``answering``: the message answers this generator's open settings question,
+    so a bare "smart" is the setting and not a word of the user's domain."""
     config = dict(existing_config or {})
     lower = (message or "").lower()
 
@@ -933,42 +964,41 @@ def parse_inline_generator_config(
                 config["containerization"] = match_container.group(1) in ("true", "yes")
             elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
                 config["containerization"] = False
-            elif "docker" in lower or "container" in lower:
+            elif re.search(r"\bdocker|\bcontaineri[sz]|\b(?:in|with)\s+(?:a\s+)?containers?\b", lower):
                 config["containerization"] = True
 
     elif generator_type == "sql":
-        dialect = _resolve_dialect(lower)
+        dialect = _resolve_dialect(lower, answering)
         if dialect:
             config["dialect"] = dialect
 
     elif generator_type == "sqlalchemy":
-        dbms = _resolve_dialect(lower)
+        dbms = _resolve_dialect(lower, answering)
         if dbms:
             config["dbms"] = dbms
 
     elif generator_type == "jsonschema":
-        if "smart" in lower:
-            config["mode"] = "smart_data"
-        elif "regular" in lower:
-            config["mode"] = "regular"
+        mode = _resolve_schema_mode(lower, answering)
+        if mode:
+            config["mode"] = mode
 
     elif generator_type == "backend":
         # Backend generator: optional framework preference
         for fw in ["fastapi", "flask", "django"]:
-            if fw in lower:
+            if _names(fw, lower):
                 config["framework"] = fw
                 break
 
     elif generator_type == "smartdata":
         # SmartData generator: optional output format
-        if "json" in lower:
+        if _names("json", lower):
             config["output_format"] = "json"
-        elif "rdf" in lower:
+        elif _names("rdf", lower):
             config["output_format"] = "rdf"
 
     elif generator_type == "qiskit":
         for backend in QISKIT_BACKENDS:
-            if backend in lower:
+            if _names(backend, lower):
                 config["backend"] = backend
                 break
         shots_match = re.search(r"shots?\s*[:=]?\s*(\d+)", lower)
@@ -977,7 +1007,7 @@ def parse_inline_generator_config(
 
     elif generator_type == "export":
         for fmt in EXPORT_FORMATS:
-            if fmt in lower:
+            if _names(fmt, lower):
                 config["format"] = fmt
                 break
 
@@ -2023,6 +2053,9 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         message=request.message,
         request=request,
         existing_config=pending_config,
+        # A request repeated or changed at the open question is no answer to it.
+        answering=_use_pending and not _plan_confirm_pending and getattr(
+            session.get(UNIFIED_CLASSIFICATION), "pending_flow_action", None) != "new_request",
     )
 
     # Validate config enum values early
