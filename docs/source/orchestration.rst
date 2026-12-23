@@ -56,6 +56,10 @@ What the planner adds
   classifier's ``_PLAN_GENERATOR_TYPES``).
   ``export``, ``deploy`` and ``github`` are never a plan step. The step
   pauses for the user's go-ahead after the model is built.
+- **The app update.** ``then_generate="smart"`` (modify only) is not a plan
+  step: once the whole edit is applied, the turn ends on the Spec-Driven
+  Agent's card. When a step asks for a confirmation first, the card follows
+  the confirmed edit; a cancel or a failed step drops it.
 - **Prerequisites** (``_with_prerequisites()``): a diagram a step needs and
   neither the workspace nor the plan has. A generator needs its
   ``GENERATOR_PREREQUISITES``; a new GUI needs a class diagram, since screens

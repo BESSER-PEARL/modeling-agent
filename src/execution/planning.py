@@ -236,6 +236,7 @@ def execute_planned_operations(
     step_counter = 0
     screens_built = False  # a GUINoCodeDiagram step of this plan produced its diagram
     failed_types = set()  # diagram types this plan failed to build
+    asks_app_update = getattr(_uc, "then_generate", None) == "smart"
 
     def _step_failed(operation: dict) -> None:
         failed_types.add(operation.get("diagramType"))
@@ -341,6 +342,7 @@ def execute_planned_operations(
             _store_remaining_ops(
                 session, queued, request,
                 slots=(plan_dialog.slot,) if plan_dialog.slot else None,
+                app_update=_uc if asks_app_update and not failed_types else None,
             )
             logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
             return
@@ -366,7 +368,10 @@ def execute_planned_operations(
                     continue
                 if executed_target is None:
                     remaining = [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
-                    _store_remaining_ops(session, remaining, request)
+                    _store_remaining_ops(
+                        session, remaining, request,
+                        app_update=_uc if asks_app_update and not failed_types else None,
+                    )
                     logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
                     return
                 if isinstance(executed_target, str) and executed_target:
@@ -398,32 +403,44 @@ def execute_planned_operations(
 
     # "Make X required, then update the generated app": once the edit is
     # applied, offer the Spec-Driven run the same message asked for.
-    if getattr(_uc, "then_generate", None) == "smart" and not failed_types:
-        _offer_app_update(session, request, _uc)
+    if asks_app_update and not failed_types:
+        _offer_app_update(session, request.message, _uc)
 
 
-def _offer_app_update(session: Session, request: AssistantRequest, verdict) -> None:
+def _offer_app_update(session: Session, message: str, verdict) -> None:
     """Ask to run the Spec-Driven Agent on the edited model, as a generation
-    request for the app does (the run spends a key, so it is never started here)."""
+    request for the app does (the run spends a key, so it is never started here).
+
+    *message* and its *verdict* asked for the update; the edit may have waited
+    for a confirmation, so they can be an earlier turn's."""
     from codegen.generation_handler import _build_smart_gen_confirmation, _suggested_provider
+    from common.session_keys import UNIFIED_CLASSIFICATION
 
     logger.info("⏸️ [PlannedOps] Model edited — offering the app update the message asked for")
-    reply_payload(session, _build_smart_gen_confirmation(
-        session,
-        verdict.refined_instructions or "",
-        _suggested_provider(session),
-        user_message=request.message,
-    ))
+    # The card reads the session's verdict (start over, target, requirements).
+    turn_verdict = session.get(UNIFIED_CLASSIFICATION)
+    session.set(UNIFIED_CLASSIFICATION, verdict)
+    try:
+        payload = _build_smart_gen_confirmation(
+            session,
+            verdict.refined_instructions or "",
+            _suggested_provider(session),
+            user_message=message,
+        )
+    finally:
+        session.set(UNIFIED_CLASSIFICATION, turn_verdict)
+    reply_payload(session, payload)
 
 
 def _store_remaining_ops(
     session: Session, remaining: List[dict], request: AssistantRequest,
-    slots: Optional[Tuple[str, ...]] = None,
+    slots: Optional[Tuple[str, ...]] = None, app_update=None,
 ) -> None:
     """Persist remaining operations alongside a pending confirmation (the
-    dialog in *slots*, by default whichever is open)."""
+    dialog in *slots*, by default whichever is open). *app_update* is the
+    verdict of a message that also asks to update the app."""
     remaining = [op for op in remaining if isinstance(op, dict)]
-    if not remaining:
+    if not remaining and app_update is None:
         return
 
     for key in slots or (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
@@ -431,6 +448,7 @@ def _store_remaining_ops(
         if isinstance(pending, dict):
             pending['remaining_operations'] = remaining
             pending['original_message'] = request.message
+            pending['app_update'] = app_update
             pending_dialogs.put(session, key, pending)
             logger.info(
                 f"[PlannedOps] Stored {len(remaining)} remaining operation(s) "

@@ -41,7 +41,7 @@ from execution.model_operations import (
     gui_choice_from_label,
     reoffer_gui_choice,
 )
-from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation
+from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation, _offer_app_update
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
@@ -689,18 +689,21 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
         # One step of a larger plan (execution/planning.py stashes
         # 'remaining_operations' on the pending dict): resume the rest.
         remaining_ops = pending.get('remaining_operations')
+        stored_message = pending.get('original_message', request.message)
+        all_built = isinstance(stored_payload, dict)
         if isinstance(remaining_ops, list) and remaining_ops:
             stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
-            stored_message = pending.get('original_message', request.message)
             working_request = replace(request, message=stored_message)
             logger.info(
                 f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
                 "after destructive-modify confirmation"
             )
-            _resume_remaining_ops(
+            all_built = _resume_remaining_ops(
                 session, remaining_ops, working_request,
                 stored_diagram_type, 'modify_model', stored_message, pending,
-            )
+            ) and all_built
+        if all_built and pending.get('app_update') is not None:
+            _offer_app_update(session, stored_message, pending['app_update'])
         return True
 
     # A yes that is not bare stays open: cancelling would contradict the user.
@@ -737,9 +740,11 @@ def _resume_remaining_ops(
     stored_message: str,
     pending: dict,
     failed_types: frozenset = frozenset(),
-) -> None:
+) -> bool:
     """Execute remaining operations that were queued behind a pending confirmation.
-    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped."""
+    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped.
+    Returns whether every step was built; a step that asks a question takes over the
+    steps after it and the plan's app update."""
     from orchestrator.request_builders import build_request_for_target
 
     # Rebuild the working request so subsequent operations see the
@@ -776,6 +781,7 @@ def _resume_remaining_ops(
                     _clear_paused_plan_generation(session, op_diagram)
                     continue
                 if result is None:
+                    app_update = pending.get('app_update') if all_built else None
                     all_built = False
                     # This operation stored a new pending confirmation.
                     # Save the rest of the remaining ops so they can be
@@ -784,7 +790,7 @@ def _resume_remaining_ops(
                         op for op in remaining_ops[op_idx + 1:]
                         if isinstance(op, dict)
                     ]
-                    if leftover:
+                    if leftover or app_update is not None:
                         # Check both pending types — the operation may have
                         # stored either a system confirmation or a GUI choice.
                         for key in (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
@@ -794,6 +800,7 @@ def _resume_remaining_ops(
                                 new_pending['original_message'] = (
                                     pending.get('original_message', stored_message)
                                 )
+                                new_pending['app_update'] = app_update
                                 pending_dialogs.put(session, key, new_pending)
                                 logger.info(
                                     f"[PendingConfirm] Nested pending stored in {key} with "
@@ -824,6 +831,7 @@ def _resume_remaining_ops(
     # step that asked its question or failed has built no screens yet.
     if all_built:
         _maybe_emit_webapp_prompt(session)
+    return all_built
 
 
 # ------------------------------------------------------------------
