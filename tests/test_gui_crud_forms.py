@@ -336,6 +336,21 @@ def test_modification_wires_record_buttons_and_forms_once():
     assert again == model
 
 
+def test_an_edit_keeps_the_forms_and_outside_links_made_in_the_editor():
+    """The editor stores its form as a type without a tag. Any chat edit turned its submit button
+    into a "create" button, and a link to another site into one to a page of the app."""
+    model = _modify(_generate([CATALOG]), [{"operation": "add_page", "pageName": "Help", "newPageName": "Help"}])
+    submit = {"tagName": "button", "attributes": {"type": "submit"},
+              "components": [{"type": "textnode", "content": "Add member"}]}
+    links = [{"type": "link", "attributes": {"href": href}, "components": [{"type": "textnode", "content": "Help"}]}
+             for href in ("https://example.org/help", "mailto:help@example.org")]
+    made = [{"type": "gui-form", "attributes": {"data-gui-type": "Form", "data-source": "cls-member"},
+             "components": [submit]}, *links]
+    model["pages"][0]["frames"][0]["component"]["components"].extend(copy.deepcopy(made))
+    _wire_model_actions(model, META)
+    assert model["pages"][0]["frames"][0]["component"]["components"][-3:] == made
+
+
 # -- records that must be linked to another record -----------------------------
 
 def _end(element, multiplicity, role):

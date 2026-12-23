@@ -654,6 +654,11 @@ def _is_row(comp: Dict[str, Any]) -> bool:
     )
 
 
+def _is_form(node: Dict[str, Any]) -> bool:
+    """The editor stores a form by its type, without a tag."""
+    return node.get("tagName") == "form" or node.get("type") in ("form", "gui-form")
+
+
 def _widget_kind(node: Any) -> str:
     """The component type of a data widget (a bound ``<form>`` is "form"), else ``""``."""
     if not isinstance(node, dict):
@@ -662,7 +667,7 @@ def _widget_kind(node: Any) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
     if kind in _WIDGET_TYPES:
         return kind if kind != "table" or attrs.get("data-source") else ""
-    return "form" if (node.get("tagName") == "form" or kind == "form") and attrs.get("data-source") else ""
+    return "form" if _is_form(node) and attrs.get("data-source") else ""
 
 
 _CHART_TYPES = {"bar-chart", "pie-chart", "line-chart", "radar-chart", "radial-bar-chart"}
@@ -3557,7 +3562,7 @@ def _wire_page_actions(
             entries.append((node, items, form))
             children = node.get("components")
             if isinstance(children, list):
-                _collect(children, node if node.get("tagName") == "form" else form)
+                _collect(children, node if _is_form(node) else form)
 
     _collect(components, None)
 
@@ -3688,6 +3693,8 @@ def _wire_page_actions(
             page_ref = attrs.pop("data-page", None)
             if href.startswith("#") and len(href) > 1 and not _find_page(href, page_index, {}):
                 continue  # an in-page anchor
+            if not page_ref and _EXTERNAL_ADDRESS.match(href):
+                continue  # set by the user: the converter lets none through from a reply
             target = (
                 _find_page(page_ref, page_index, class_pages)
                 or (_find_page(href, page_index, class_pages) if href not in ("", "#") else None)
@@ -3816,7 +3823,7 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
         ):
             dead.append(text)
         for child in node.get("components") or []:
-            walk(child, in_nav or tag == "nav" or _band_kind(node) == "nav", node if tag == "form" else form)
+            walk(child, in_nav or tag == "nav" or _band_kind(node) == "nav", node if _is_form(node) else form)
 
     walk(_ensure_page_wrapper(page), False, None)
     return dead
@@ -3957,6 +3964,10 @@ def _record_class_of_spec(page: Dict[str, Any], class_metadata: Optional[List[Di
     ), "")
     cls = _resolve_class_binding({"className": ref}, class_metadata) if ref else None
     return cls["name"] if cls else ""
+
+
+# https://..., mailto:..., tel:... or //host
+_EXTERNAL_ADDRESS = re.compile(r"(?:[a-z][a-z0-9+.-]*:|//)", re.IGNORECASE)
 
 
 def _is_link(node: Any) -> bool:
