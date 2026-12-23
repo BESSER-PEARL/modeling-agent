@@ -975,12 +975,12 @@ another case, then other names of the link (its kind, a role, an intent without
 "Intent"). The id sent is always the one of the model.
 
 * **One link** between the two elements: another name is ignored, unless the
-  user wrote it (*"delete the cancel transition"* never deletes ``submit``).
+  user wrote a word of it that the link does not go by (*"delete the cancel transition"* never deletes ``submit``).
 * **Several links** and it stays open which one is meant: the change is not
   sent, and the reply lists the links and asks.
-* **All of them**: as many removals as there are links that fit, or one removal
-  without a name for a request such as *"delete all transitions from Review to
-  Done"*, removes each of them.
+* **All of them**: a request such as *"delete all transitions from Review to
+  Done"* removes each of them, also when the LLM sends one removal without a
+  name. So do as many removals as there are links, when the links look the same.
 * **Within one batch**: a link renamed earlier also goes by its new name. A link
   added earlier has no id yet, so its change is sent with the name only. A
   removal said twice, and a change to a link of an element that the batch

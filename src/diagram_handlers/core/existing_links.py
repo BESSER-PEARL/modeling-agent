@@ -27,6 +27,8 @@ class LinkRequest:
 
     def names(self, wanted: List[str]) -> bool:
         """Whether the user wrote *wanted*, or a word of it, also as the start of one ("cancel" in "cancellation")."""
+        if not wanted:
+            return False
         text = f" {' '.join(_core(self.text))}"
         return any(f" {part}" in text for part in [" ".join(wanted), *(w for w in wanted if len(w) > 3)])
 
@@ -71,6 +73,14 @@ class ExistingLinks:
         ends = set(_words(self.where))
         return [w for w in _core(self.wanted) if not w.startswith(self.what) and w not in ends]
 
+    def foreign_words(self) -> List[str]:
+        """The words of ``wanted`` that none of the links goes by: "event" of "submit event" for "submit"."""
+        own = {word for names in self.names.values() for name in names for word in _words(name)}
+        return [word for word in self.wanted_words() if word not in own]
+
+    def look_alike(self, ids: List[str]) -> bool:
+        return len({self.names[i][0] for i in ids}) == 1
+
     def question(self, matches: List[str]) -> str:
         """The note for the user when *matches* does not settle which link is meant."""
         shown = [self.names[i][0] for i in matches or self.names]
@@ -82,7 +92,7 @@ class ExistingLinks:
                 f"I couldn't find a **{str(self.wanted).strip()}** {self.what} {self.where}, "
                 f"so I left it as it is. What is there: {listed}."
             )
-        if len(set(shown)) == 1:
+        if self.look_alike(matches):
             return (
                 f"There are {len(shown)} links of the same name {self.where} (**{shown[0]}**). I left them as they "
                 f"are, so please change the {self.what} you mean on the canvas."

@@ -341,10 +341,20 @@ def test_a_role_name_the_user_wrote_finds_its_association():
     (StateMachineHandler, {"name": "submit"}, "cancelOrder", "delete the cancel transition"),
     (BPMNDiagramHandler, {"name": "yes"}, "no", "delete the no flow"),
     (ClassDiagramHandler, {"name": "buyer"}, "seller", "remove the seller association"),
+    (StateMachineHandler, {"name": "submitOrder"}, "cancelOrder", "delete the cancel transition"),
 ])
 def test_the_only_link_is_kept_when_the_user_names_another(handler, link, wanted, request_text):
     found, spec = _single(handler, link, wanted, request_text)
     assert not found and "What is there" in spec["message"]
+
+
+@pytest.mark.parametrize("name, wanted, request_text", [
+    ("submit", "submit event", "delete the submit transition"),
+    ("paymentReceived", "payment confirmed", "delete the payment transition"),
+])
+def test_a_word_of_the_link_itself_is_no_other_name(name, wanted, request_text):
+    found, spec = _single(StateMachineHandler, {"name": name}, wanted, request_text)
+    assert found, spec["message"]
 
 
 def test_the_new_kind_does_not_stop_a_type_change():
@@ -420,6 +430,16 @@ class TestOneBatch:
         assert [m["target"].get("stateName") for m in mods] == ["Done"]
         assert spec["message"] == "Removed **Done**."
 
+    def test_the_links_of_a_removed_agent_state_or_node_ask_nothing(self):
+        _, mods = _modify(AgentDiagramHandler, AgentModificationResponse, _agent(), [
+            {"action": "remove_transition", "target": {"sourceStateName": "ask", "targetStateName": "end"}},
+            {"action": "remove_element", "target": {"stateName": "end"}}])
+        assert [m["action"] for m in mods] == ["remove_element"]
+        _, mods = _modify(DeploymentDiagramHandler, DeploymentModificationResponse, _deployment(), [
+            {"action": "remove_dependency", "target": {}, "changes": {"source": "Web", "target": "Db"}},
+            {"action": "remove_element", "target": {"elementName": "Db"}}])
+        assert [m["action"] for m in mods] == ["remove_element"]
+
     def test_a_link_added_before_is_left_to_the_editor(self):
         model = _review(("t-approve", {"name": "approve"}))
         add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "reject"}}
@@ -442,7 +462,12 @@ class TestOneBatch:
     def test_as_many_removals_as_links_of_the_same_name_remove_them_all(self):
         twins = _review(("t-1", {"name": "approve"}), ("t-2", {"name": "approve"}))
         assert self._ids([_rm("approve"), _rm("approve")], twins)[0] == ["t-1", "t-2"]
-        assert self._ids([_rm(), _rm()])[0] == ["t-approve", "t-reject"]
+
+    def test_unnamed_removals_of_different_links_need_a_request_for_all(self):
+        ids, spec = self._ids([_rm(), _rm()], request="delete the transition from Review to Done")
+        assert ids == []
+        _refused(spec, "approve", "reject")
+        assert self._ids([_rm(), _rm()], request="delete both transitions")[0] == ["t-approve", "t-reject"]
 
     def test_the_same_question_is_asked_once(self):
         _, spec = self._ids([_edit(guard="a"), _edit(guard="b")])

@@ -843,7 +843,7 @@ class BaseDiagramHandler(ABC):
             return str(mod.get("action")).startswith("remove_")
 
         looked_up = [(mod, self._existing_links(mod, model)) for mod in mods]
-        # Two entries for two links of the same name mean both of them.
+        # Two entries for two links that look the same mean both of them.
         removals = Counter(frozenset(links.matches()) for mod, links in looked_up if links and is_removal(mod))
 
         kept: List[Dict[str, Any]] = []
@@ -866,16 +866,19 @@ class BaseDiagramHandler(ABC):
             if not matches and any(adds_link(earlier, mod, links.wanted) for earlier in added):
                 kept.append(mod)
                 continue
-            if not matches and len(links.names) == 1 and not request.names(links.wanted_words()):
+            if not matches and len(links.names) == 1 and not request.names(links.foreign_words()):
                 matches = list(links.names)  # a name of the LLM's own, and only one link it can mean
             left = [i for i in matches if i not in removed]
             if matches and not left:
                 continue
             if is_removal(mod) and len(matches) > 1:
-                if len(looked_up) == 1 and len(matches) == len(links.names) and request.means_all():
+                every = len(matches) == len(links.names) and request.means_all()
+                if every and len(looked_up) == 1:
                     chosen = left
+                elif (every or links.look_alike(matches)) and removals[frozenset(matches)] >= len(matches):
+                    chosen = left[:1]
                 else:
-                    chosen = left[:1] if removals[frozenset(matches)] >= len(matches) else []
+                    chosen = []
             else:
                 chosen = left if len(left) == 1 else []
             if not chosen:
