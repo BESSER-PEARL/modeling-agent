@@ -3723,6 +3723,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not adds or not isinstance(current_model, dict):
             return
 
+        # The ends of a relationship that this batch removes are free again.
+        removed = {
+            (m.get("target") or {}).get("relationshipId") for m in mods
+            if isinstance(m, dict) and m.get("action") == "remove_element"
+        }
+        relationships = current_model.get("relationships")
+        if isinstance(relationships, dict):
+            current_model = {
+                **current_model,
+                "relationships": {rid: rel for rid, rel in relationships.items() if rid not in removed},
+            }
+
         ids_by_name = self._class_ids_by_name(current_model)
         name_by_id = {
             eid: name for name, eids in ids_by_name.items() for eid in eids

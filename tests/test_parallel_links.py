@@ -403,6 +403,18 @@ class TestOneBatch:
         assert [m["action"] for m in mods] == ["modify_class"]
         assert spec["message"] == "Renamed **Order** to **Purchase**."
 
+    def test_a_removed_link_is_not_renamed_to_make_room_for_a_new_one(self):
+        model = _orders()
+        del model["relationships"]["r-seller"], model["relationships"]["r-shop"]
+        spec, mods = _modify(ClassDiagramHandler, ClassModificationResponse, model, [
+            {"action": "remove_element", "target": {
+                "sourceClass": "Order", "targetClass": "Person", "relationshipName": "buyer"}},
+            {"action": "add_relationship", "target": {"sourceClass": "Person", "targetClass": "Order"},
+             "changes": {"relationshipType": "Composition", "name": "buyer"}},
+        ])
+        assert [m["action"] for m in mods] == ["remove_element", "add_relationship"]
+        assert "Renamed" not in spec["message"]
+
     def test_the_links_of_a_removed_element_ask_nothing(self):
         spec, mods = _sm([_rm(), {"action": "remove_element", "target": {"stateName": "Done"}}])
         assert [m["target"].get("stateName") for m in mods] == ["Done"]
