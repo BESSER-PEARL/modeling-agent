@@ -554,6 +554,12 @@ their fields in ``changes``.
      "changes": {"provider": "openai", "num_previous_messages": 3}
    }
 
+``_validate_modifications`` checks a batch in the order the editor applies it:
+new states and intents first, transitions last. An operation may use a name that
+an earlier one adds or renames, and an old name is replaced by the new one. The
+reply names every operation that was left out, for example a transition to a
+state that does not exist.
+
 The model summary sent to the LLM (``_summarize_agent_diagram()`` in
 ``src/utilities/model_context.py``) lists states, every component type, and
 transitions, so modifications can reference existing components by name.
