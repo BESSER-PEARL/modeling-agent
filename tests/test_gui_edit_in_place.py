@@ -445,3 +445,41 @@ def test_a_menu_link_set_in_the_editor_is_known_by_its_page(model):
     assert [n["attributes"]["data-navigate-to"] for n in added] == [f"page:{_page(result, 'Reports')['id']}"]
     gone = _edit(model, {"operation": "remove_page", "pageName": "Orders"})["model"]
     assert not [n for n in _nodes(gone, "Home") if n.get("content") == "Orders"]
+
+
+# -- links -------------------------------------------------------------------
+
+def test_a_link_that_opens_nothing_stays_that_way_and_is_named(model):
+    """A new link without a page got the address of its own page, which no longer looks like an open end."""
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<section><h2>More</h2><a href='#'>Read on</a><a href='/nowhere'>Our story</a></section>"}})
+    addresses = {n["content"]: n["attributes"]["href"] for n in _nodes(result["model"], "Home")
+                 if n.get("content") in ("Read on", "Our story")}
+    assert addresses == {"Read on": "#", "Our story": "#"}
+    assert "**Read on**, **Our story** do nothing yet" in result["message"]
+
+
+def test_a_page_chosen_for_a_link_in_the_editor_survives_an_edit(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"].update({"href": "/old", "data-navigate-to": f"page:{_page(model, 'Customers')['id']}"})
+    result = _edit(model, {"operation": "rename_section", "pageName": "Orders", "sectionTitle": "All orders",
+                           "newSectionTitle": "Orders today"})["model"]
+    link = next(n for n in _nodes(result, "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "/customers"
+
+
+def test_a_link_to_a_removed_page_opens_nothing(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["data-navigate-to"] = f"page:{_page(model, 'Orders')['id']}"
+    result = _edit(model, {"operation": "remove_page", "pageName": "Orders"})
+    link = next(n for n in _nodes(result["model"], "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "#" and "data-navigate-to" not in link["attributes"]
+    assert "**See orders** does nothing yet" in result["message"]
+
+
+def test_an_address_typed_in_the_editor_survives_an_edit(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["href"] = "/files/terms.pdf"
+    result = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    link = next(n for n in _nodes(result, "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "/files/terms.pdf"

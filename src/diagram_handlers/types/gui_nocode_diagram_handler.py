@@ -3203,6 +3203,17 @@ def _route_table(model: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
     return list(zip(pages, _model_page_routes(pages)))
 
 
+def _typed_addresses(model: Dict[str, Any]) -> frozenset:
+    """The in-app addresses of links that no page of *model* has."""
+    routes = {route for _page, route in _route_table(model)}
+    return frozenset(
+        address for page, _route in _route_table(model) for node in _walk_nodes(_ensure_page_wrapper(page))
+        if _is_link(node) and not (node.get("attributes") or {}).get("data-navigate-to")
+        for address in [_clean_text((node.get("attributes") or {}).get("href"))]
+        if address.startswith("/") and address not in routes
+    )
+
+
 def _pages_by_route(table: List[Tuple[Dict[str, Any], str]]) -> Dict[str, Dict[str, str]]:
     """What a link can open: route -> name, id, record class and route of each page of a route *table*."""
     return {
@@ -3555,10 +3566,12 @@ def _wire_page_actions(
     class_pages: Dict[str, Dict[str, str]],
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
+    typed: frozenset = frozenset(),
 ) -> None:
     """Wire links, buttons and method rows on one page's component tree, in place.
 
-    What a new widget asked for and cannot get is added to *notes* for the reply."""
+    What a new widget asked for and cannot get is added to *notes* for the reply.
+    *typed* are the addresses of no page that links had before an edit: they stay."""
     classes_by_id = {c["id"]: c for c in (class_metadata or [])}
     all_classes = list(classes_by_id.values())
 
@@ -3616,6 +3629,7 @@ def _wire_page_actions(
         _slug(node_id): node_id for node, _, _ in entries
         for node_id in [(node.get("attributes") or {}).get("id")] if node_id and _slug(str(node_id))
     }
+    routes = {page["route"]: page for page in page_index}
     wired: set = set()
     for node, _, form in entries:
         in_form = form is not None
@@ -3702,8 +3716,12 @@ def _wire_page_actions(
             page_ref = attrs.pop("data-page", None)
             if href.startswith("#") and len(href) > 1 and not _find_page(href, page_index, {}):
                 continue  # an in-page anchor
-            if not page_ref and _EXTERNAL_ADDRESS.match(href):
-                continue  # set by the user: the converter lets none through from a reply
+            if not page_ref and (_EXTERNAL_ADDRESS.match(href) or href in typed):
+                continue  # set by the user: the converter lets no outside address through from a reply
+            chosen = _link_route({"attributes": {"data-navigate-to": attrs.get("data-navigate-to")}}, routes)
+            if chosen and not page_ref:
+                attrs["href"] = chosen  # the page picked in the editor wins over the address
+                continue
             target = (
                 _find_page(page_ref, page_index, class_pages)
                 or (_find_page(href, page_index, class_pages) if href not in ("", "#") else None)
@@ -3712,13 +3730,10 @@ def _wire_page_actions(
             section = next((anchors[_slug(r)] for r in (page_ref, href) if r and _slug(r) in anchors), None)
             if target:
                 attrs["href"] = target["route"]
-            elif section:
-                attrs["href"] = f"#{section}"
             else:
-                # No better target: stay on this page. An empty/'#' href is
-                # rendered as '/', which silently jumps to the start page.
-                logger.info("[GUINoCode] link %r has no page target", _node_text(node)[:40])
-                attrs["href"] = current["route"]
+                # Any other address would open the start page; "#" opens nothing and shows as open in the editor.
+                attrs["href"] = f"#{section}" if section else "#"
+                attrs.pop("data-navigate-to", None)
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
@@ -3827,8 +3842,10 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
             submits = form is not None and str(attrs.get("type", "submit")).lower() == "submit"
             if not submits and text:
                 dead.append(text)
-        elif _is_link(node) and not in_nav and attrs.get("href") == route and text and not _names_match(
-            text, page.get("name")
+        elif _is_link(node) and not in_nav and text and (
+            _clean_text(attrs.get("href")) in ("", "#")
+            # Until now a link without a target got the address of its own page
+            or (attrs.get("href") == route and not _names_match(text, page.get("name")))
         ):
             dead.append(text)
         for child in node.get("components") or []:
@@ -3900,6 +3917,7 @@ def _wire_model_actions(
     model: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
+    typed: frozenset = frozenset(),
 ) -> None:
     """Run the page action pass over every page of a whole GUI model, in place.
 
@@ -3955,7 +3973,7 @@ def _wire_model_actions(
         lift_actions_from_text(wrapper["components"])
         lift_controls_from_labels(wrapper["components"])
         _wire_page_actions(
-            wrapper["components"], entry, page_index, class_pages, class_metadata, notes
+            wrapper["components"], entry, page_index, class_pages, class_metadata, notes, typed,
         )
 
 
@@ -5515,6 +5533,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         pages_before = {id(page): page.get("id") for page in _pages_named(model, "")}
         before, looks = _snapshot(model)
         dead_before = _dead_labels(model)
+        typed = _typed_addresses(model)
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -5539,7 +5558,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "prompt": f"Add {_article(missing)} {missing} class to the class diagram and a page for it",
             }]} if missing else {}))
         notes: List[str] = []
-        self._wire_model_safely(model, class_metadata, notes)
+        self._wire_model_safely(model, class_metadata, notes, typed)
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead)])
         if extra:
@@ -5582,11 +5601,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     @staticmethod
     def _wire_model_safely(
         model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]],
-        notes: Optional[List[str]] = None,
+        notes: Optional[List[str]] = None, typed: frozenset = frozenset(),
     ) -> None:
         """Wire links and buttons like generation does; never fails the edit."""
         try:
-            _wire_model_actions(model, class_metadata, notes)
+            _wire_model_actions(model, class_metadata, notes, typed)
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
 
