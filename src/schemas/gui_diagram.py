@@ -607,11 +607,19 @@ class GUIModificationBatchSpec(BaseModel):
     :class:`GUIModificationSpec`.
     """
     operations: List[GUIModificationSpec] = Field(
-        min_length=1,
         max_length=5,
         description=(
             "The edit operations to apply, in order — ONE per distinct edit "
-            "the user asked for. Most requests need exactly one."
+            "the user asked for. Most requests need exactly one. Empty when "
+            "the request is no edit, or nothing here can do it."
+        ),
+    )
+    answer: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only for what the operations do not cover: the answer to a question, or what "
+            "cannot be done and what can be done instead. One or two plain sentences for the "
+            "user, in their language. Omit it when the operations do all that was asked."
         ),
     )
 

@@ -5802,8 +5802,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             user_prompt, GUIModificationBatchSpec, system_prompt=prompt,
             model=MODEL_GENERATION_SMALL,
         )
-        operations = [op for op in parsed.model_dump().get("operations") or [] if isinstance(op, dict)]
+        batch = parsed.model_dump()
+        operations = [op for op in batch.get("operations") or [] if isinstance(op, dict)]
+        answer = _clean_text(batch.get("answer"))
         if not operations:
+            if answer:
+                return assistant_message(answer)
             raise ValueError("empty modification batch")
         # A widget is told to open a page once the page is there
         added = {_clean_text(op.get("newPageName")).lower() for op in operations if op.get("operation") == "add_page"}
@@ -5835,7 +5839,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # undo what the user did in the editor meanwhile.
             if not combined.endswith(_UNCHANGED):
                 combined += "\n" + _UNCHANGED.strip()
-            return _with_offers(assistant_message(combined), offers)
+            return _with_offers(assistant_message("\n\n".join(filter(None, [combined, answer]))), offers)
         notes = connected
         self._wire_model_safely(model, class_metadata, notes, typed, idle)
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
@@ -5845,6 +5849,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         extra = _joined(notes + [_dead_control_note(dead)])
         if extra:
             combined += ("\n- " if len(messages) > 1 else " ") + extra
+        combined = "\n\n".join(filter(None, [combined, answer]))
         after, _ = _snapshot(model)
         was = dict(before)
         for page in _pages_named(model, ""):

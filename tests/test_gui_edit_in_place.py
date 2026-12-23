@@ -747,6 +747,28 @@ def test_the_edit_prompt_shows_the_period_and_the_map(model):
     assert _widget_state({"type": "map", "attributes": {"fit-to-data": False}}, SHOP) == "fit-to-data: False"
 
 
+# -- a request that is no edit --------------------------------------------------------
+
+def _answered(model, answer, *operations):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=list(operations), answer=answer)
+    return handler.generate_modification("ask", copy.deepcopy(model), raw_request="ask", class_metadata=SHOP)
+
+
+def test_a_question_or_an_impossible_request_changes_nothing_and_is_answered(model):
+    """The batch needed at least one operation, so the model had to change something."""
+    result = _answered(model, "Your app has three pages.")
+    assert result["action"] == "assistant_message" and result["message"] == "Your app has three pages."
+    assert "model" not in result
+
+
+def test_the_part_that_cannot_be_done_is_said_after_the_part_that_was(model):
+    result = _answered(model, "Card payments are not possible here.", {
+        "operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})
+    assert result["message"] == "Renamed the **Orders** page to **Sales**.\n\nCard payments are not possible here."
+    assert any(p["name"] == "Sales" for p in result["model"]["pages"])
+
+
 # -- the menu, one thing with a copy on every page ------------------------------------
 
 def _entries(model, page):

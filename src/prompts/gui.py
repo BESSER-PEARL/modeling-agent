@@ -368,6 +368,12 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
+UNDO_GUI_REPLY = (
+    "If I changed your screens, the undo button under this message takes back my last change. "
+    "For your own changes, use Ctrl+Z or the undo button in the toolbar."
+)
+
+
 def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
     editable_rule = f"\n   - {TABLE_EDITABLE_RULE}" if class_metadata else ""
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), where the user is, then the request.
@@ -400,7 +406,9 @@ Rules:
 2. Use page names and section names EXACTLY as listed in CURRENT APP, with the number in "Reviews (2)".
 3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay.
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
-5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.{class_block}"""
+5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
+6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
+7. A question about the app, or a request to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
 
 
 def modification_request(history_block: str, outline: str, sources: str, request: str, focus: str = "") -> str:
