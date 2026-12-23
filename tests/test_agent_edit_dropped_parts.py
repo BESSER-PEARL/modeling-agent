@@ -161,6 +161,14 @@ def test_a_removed_element_can_be_added_again(modify, kind, name):
     assert _targets(kept) == [("remove_element", name), (f"add_{kind}", name)]
 
 
+@pytest.mark.parametrize("kind", ["state", "intent"])
+def test_an_empty_new_element_can_be_added(modify, kind):
+    """``changes`` was sent as null, on which the editor fails: "Cannot read properties of null
+    (reading 'replies')". The reply said that the element was added."""
+    kept, _ = modify([{"action": f"add_{kind}", "target": {f"{kind}Name": "faq"}}])
+    assert kept[0]["changes"] == {}
+
+
 def test_a_new_state_whose_freed_name_went_to_another_one_is_reported(modify):
     """The dropped state came without replies, so the reply did not mention it."""
     kept, message = modify([

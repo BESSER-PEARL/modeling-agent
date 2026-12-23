@@ -598,6 +598,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     skipped.append({"reason": "no_target", "mod": mod})
                     continue
                 kept.append(mod)
+                if kind and not isinstance(mod.get("changes"), dict):
+                    mod["changes"] = {}  # the editor reads its fields without a check
                 if kind == "state":
                     states.add(added)
                     state_renames.pop(added, None)
