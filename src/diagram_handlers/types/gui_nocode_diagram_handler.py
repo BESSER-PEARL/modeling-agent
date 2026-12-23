@@ -4871,9 +4871,9 @@ def _update_widget(
         if color:
             _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
             series = _read_list(node, "series")
-            if kind in _SLICED_CHARTS:
-                rest = [c for s in series[:1] for c in s.get("palette") or _PIE_COLORS]
-                settings = {**settings, "palette": [color] + [c for c in rest if c != color]}
+            chosen = [c for s in series[:1] for c in s.get("palette") or []]
+            if kind in _SLICED_CHARTS and chosen and "palette" not in settings:
+                settings = {**settings, "palette": [color] + [c for c in chosen if c != color]}
             if len(series) == 1:
                 series[0]["color"] = color
                 _write_list(node, "series", series)

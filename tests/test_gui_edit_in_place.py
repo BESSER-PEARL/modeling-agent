@@ -707,6 +707,9 @@ def test_the_colours_of_a_pie_change(model):
     assert _series(result["model"], "By status")["palette"] == ["#1e3a5f", "#fff"] and "**greenish**" in result["message"]
     green = _series(_edit(result["model"], {**change, "widget": {"color": "dark green"}})["model"], "By status")
     assert green["palette"][0] == green["color"] == "#006400" and len(green["palette"]) > 1
+    # Without chosen slices only the one colour is stored: the app adds the others, and a list would look complete
+    only = _series(_edit(model, {**change, "widget": {"color": "dark green"}})["model"], "By status")
+    assert only["color"] == "#006400" and "palette" not in only
     bars = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"palette": ["navy"]}})
     assert "model" not in bars and "no colors of the slices" in bars["message"]
 
