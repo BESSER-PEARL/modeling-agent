@@ -42,12 +42,14 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
             return None
         elements, changes = model.get("elements") or {}, mod.get("changes") or {}
         source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
+        links = links_between(model, source, target)
         # The user knows an element by its name; the LLM may give its id.
         shown = [(elements[ids[0]].get("name") if ids else None) or "?" for ids in (source, target)]
         return ExistingLinks(
             "dependency", f"from **{shown[0]}** to **{shown[1]}**",
-            {rid: [rel.get("name") or "no label"] for rid, rel in links_between(model, source, target).items()},
-            wanted=changes.get("label"),
+            {rid: [rel.get("name") or "no label", f"[{rel.get('name')}]"] for rid, rel in links.items()},
+            wanted=changes.get("label"), ends=(changes.get("source"), changes.get("target")),
+            unnamed=[rid for rid, rel in links.items() if not rel.get("name")],
         )
 
     def get_diagram_type(self) -> str:

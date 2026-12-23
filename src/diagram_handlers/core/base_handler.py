@@ -34,7 +34,7 @@ from common.errors import (
 from utilities.image_inputs import content_text, openai_content
 from utilities.json_repair import loads_tolerant, validate_llm_json
 from protocol.actions import Action, assistant_message
-from .existing_links import ExistingLinks, LinkRequest, adds_link, link_end, removed_element_ids
+from .existing_links import ExistingLinks, LinkRequest, link_end, removed_element_ids
 
 logger = logging.getLogger(__name__)
 
@@ -614,7 +614,7 @@ class BaseDiagramHandler(ABC):
         prepared = self._prepare_modification(user_request, current_model, **kwargs)
         if isinstance(prepared, ReplyNow):
             return prepared.reply
-        links = LinkRequest(current_model, kwargs.get("raw_request") or user_request)
+        links = LinkRequest(current_model)
         try:
             spec = self._build_modification(user_request, current_model, prepared=prepared, links=links, **kwargs)
         except LLMPredictionError as exc:
@@ -816,6 +816,8 @@ class BaseDiagramHandler(ABC):
     #: Target key for the id of an existing link, and the one the LLM names it with, if any.
     _LINK_ID_KEY: str = ""
     _LINK_NAME_KEY: Optional[str] = None
+    #: The fields that hold its two ends.
+    _LINK_END_KEYS: Tuple[str, str] = ("source", "target")
 
     def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
         """The links of *model* that *mod* may mean; ``None`` when it changes no existing link."""
@@ -828,15 +830,14 @@ class BaseDiagramHandler(ABC):
     def _identify_links(self, mods: List[Dict[str, Any]], request: LinkRequest) -> List[Dict[str, Any]]:
         """Give each change to an existing link the id of the link it means.
 
-        A change that leaves open which one is dropped, with a question in ``request.notes``. So is
-        one that is said twice, and one to a link that goes with an element of the same batch. A link
-        that an earlier change of the batch adds has no id yet: the change keeps its name for the editor.
+        A change that leaves open which one is dropped, with a question in ``request.notes``. Only a
+        removal of a link that goes in the same batch anyway is dropped without a word. A link that an
+        earlier change of the batch adds has no id yet: the change keeps its name for the editor.
         """
         mods = self._drop_echoes(mods)
         model = request.model if isinstance(request.model, dict) else {}
-        doomed = removed_element_ids(mods, model.get("elements") or {})
+        elements = removed_element_ids(mods, model.get("elements") or {})
         renamed: Dict[str, List[str]] = {}  # link id -> the names earlier changes of the batch gave it
-        removed: set = set()
         added: List[Dict[str, Any]] = []
 
         def is_removal(mod: Dict[str, Any]) -> bool:
@@ -845,54 +846,61 @@ class BaseDiagramHandler(ABC):
         looked_up = [(mod, self._existing_links(mod, model)) for mod in mods]
         # Two entries for two links that look the same mean both of them.
         removals = Counter(frozenset(links.matches()) for mod, links in looked_up if links and is_removal(mod))
+        relationships = model.get("relationships") or {}
+        doomed = {
+            i for _, links in looked_up if links for i in links.names
+            if elements & {link_end(relationships[i], "source"), link_end(relationships[i], "target")}
+        }
+        removed = set(doomed)
 
         kept: List[Dict[str, Any]] = []
         for mod, links in looked_up:
-            target = mod.get("target")
-            if isinstance(target, dict) and not target.get(self._LINK_NAME_KEY):
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            remove_all = target.pop("removeAll", None)
+            if not target.get(self._LINK_NAME_KEY):
                 target.pop(self._LINK_NAME_KEY, None)
-            if not links or not links.names:
+            # Without a link between the two elements, the editor says so.
+            if not links or (links.ends and not links.names):
                 kept.append(mod)
                 if str(mod.get("action")).startswith("add_"):
                     added.append(mod)
                 continue
-            relationships = model["relationships"]
-            if all(doomed & {link_end(relationships[i], "source"), link_end(relationships[i], "target")}
-                   for i in links.names):
+            if is_removal(mod) and links.names and set(links.names) <= doomed:
                 continue
 
-            links = replace(links, names={i: names + renamed.get(i, []) for i, names in links.names.items()})
+            new = {f"new {n}": links.added_names(add, self._LINK_END_KEYS) for n, add in enumerate(added)}
+            candidates = {**links.names, **{i: names for i, names in new.items() if names}}
+            links = replace(links, names={i: names + renamed.get(i, []) for i, names in candidates.items()})
             matches = links.matches()
-            if not matches and any(adds_link(earlier, mod, links.wanted) for earlier in added):
-                kept.append(mod)
-                continue
-            if not matches and len(links.names) == 1 and not request.names(links.foreign_words()):
-                matches = list(links.names)  # a name of the LLM's own, and only one link it can mean
             left = [i for i in matches if i not in removed]
-            if matches and not left:
-                continue
-            if is_removal(mod) and len(matches) > 1:
-                every = len(matches) == len(links.names) and request.means_all()
-                if every and len(looked_up) == 1:
+            if is_removal(mod):
+                if matches and not left:
+                    continue
+                if remove_all and links.ends:
                     chosen = left
-                elif (every or links.look_alike(matches)) and removals[frozenset(matches)] >= len(matches):
+                elif len(matches) == 1 or (links.look_alike(matches) and removals[frozenset(matches)] >= len(matches)):
                     chosen = left[:1]
                 else:
                     chosen = []
             else:
                 chosen = left if len(left) == 1 else []
             if not chosen:
-                note = links.question(matches)
-                logger.info(f"[{self.get_diagram_type()}] Unclear which {links.what} is meant: {note}")
+                if matches and not left:
+                    note = f"I left out a change to the {links.what} {links.where} that the same request removes."
+                else:
+                    note = links.question(left or matches, "delete" if is_removal(mod) else "change")
+                logger.info(f"[{self.get_diagram_type()}] {note}")
                 if note not in request.notes:
                     request.notes.append(note)
                 continue
             for link_id in chosen:
-                kept.append(self._with_link(mod, links, link_id, relationships[link_id].get("name")))
+                existing = relationships.get(link_id)
+                kept.append(self._with_link(mod, links, link_id, existing.get("name")) if existing else mod)
             if is_removal(mod):
                 removed.update(chosen)
             else:
-                renamed.setdefault(chosen[0], []).extend(links.new_names)
+                changes = mod.get("changes") or {}
+                renamed.setdefault(chosen[0], []).extend(changes[k] for k in ("trigger", "name") if changes.get(k))
         return kept
 
     def _with_link(

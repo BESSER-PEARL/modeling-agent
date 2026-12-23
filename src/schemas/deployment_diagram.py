@@ -74,6 +74,10 @@ class SystemDeploymentSpec(BaseModel):
 class DeploymentModificationTarget(BaseModel):
     elementId: Optional[str] = Field(default=None, description="Apollon element id (exact [id] from the context). Use for unnamed elements.")
     elementName: Optional[str] = Field(default=None, description="Existing element display name (case-insensitive), or the name of the element to add.")
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="remove_dependency: true only when the user asks to remove EVERY dependency between these two elements.",
+    )
 
 
 class DeploymentModificationChanges(BaseModel):

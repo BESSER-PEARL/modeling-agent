@@ -52,8 +52,8 @@ def _review(*links):
     )
 
 
-def _sm(mods, model=None, request="change it"):
-    return _modify(StateMachineHandler, StateMachineModificationResponse, model or _review(), mods, request)
+def _sm(mods, model=None):
+    return _modify(StateMachineHandler, StateMachineModificationResponse, model or _review(), mods)
 
 
 def _review_to_done(name=None):
@@ -126,17 +126,13 @@ class TestStateMachine:
         assert mods[0]["target"] == {
             "stateName": None, "sourceState": "Draft", "targetState": "Review", "transitionId": "t-submit"}
 
-    @pytest.mark.parametrize("request_text", [
-        "delete the withdraw transition", "delete the withdrawal from Draft to Review"])
-    def test_a_single_transition_with_another_name_is_not_deleted(self, request_text):
-        spec, _ = _sm([{"action": "remove_element", "target": {
-            "sourceState": "Draft", "targetState": "Review", "transitionName": "withdraw"}}], request=request_text)
-        _refused(spec, "withdraw", "submit")
-
-    def test_the_new_name_of_a_single_transition_does_not_stop_its_rename(self):
-        spec, mods = _sm([{"action": "modify_transition", "changes": {"trigger": "send"}, "target": {
-            "sourceState": "Draft", "targetState": "Review", "transitionName": "send"}}])
-        assert spec["action"] == "modify_model" and mods[0]["changes"]["trigger"] == "send"
+    @pytest.mark.parametrize("action, changes, verb", [
+        ("remove_element", None, "delete"), ("modify_transition", {"guard": "late"}, "change")])
+    def test_a_single_transition_with_another_name_is_asked_about(self, action, changes, verb):
+        spec, _ = _sm([{"action": action, "changes": changes, "target": {
+            "sourceState": "Draft", "targetState": "Review", "transitionName": "withdraw"}}])
+        assert spec["message"] == (
+            f'The only transition from **Draft** to **Review** is **submit**. Say "{verb} submit" if you mean that one.')
 
 
 # --- Agent diagram -----------------------------------------------------------
@@ -257,7 +253,7 @@ def test_flows_and_dependencies(handler, schema, model, action, ends, id_key, na
 
 # --- Names as an LLM words them -----------------------------------------------
 
-def _single(handler, link, wanted, request="delete it"):
+def _single(handler, link, wanted):
     """Delete the one link of a diagram, which the LLM calls *wanted*."""
     kind, ends, name_in, elements = {
         StateMachineHandler: ("StateTransition", ("sourceState", "targetState"), "transitionName", "State"),
@@ -278,7 +274,7 @@ def _single(handler, link, wanted, request="delete it"):
                    [("the-link", link.pop("type", kind), "a", "b", link)])
     fields = {ends[0]: "Order", ends[1]: "Person", name_in: wanted}
     place = "changes" if name_in == "label" else "target"
-    spec, mods = _modify(handler, schema, model, [{"action": action, "target": {}, "changes": None, place: fields}], request)
+    spec, mods = _modify(handler, schema, model, [{"action": action, "target": {}, "changes": None, place: fields}])
     ids = [v for m in mods for k, v in m["target"].items() if k.endswith("Id") and v]
     return ids == ["the-link"], spec
 
@@ -293,24 +289,23 @@ def _intent(name):
     (StateMachineHandler, {"name": "", "guard": "x > 1"}, "[x > 1]"),
     (AgentDiagramHandler, _intent("ApproveIntent"), "on intent: ApproveIntent"),
     (BPMNDiagramHandler, {"name": "yes"}, "[yes]"),
-    # in other words
+    # in another spelling, or no name at all
     (StateMachineHandler, {"name": "approve", "guard": "x > 1"}, "approve[x>1]"),
     (StateMachineHandler, {"name": "approve()"}, "approve"),
     (StateMachineHandler, {"name": "paymentReceived"}, "payment received"),
     (StateMachineHandler, {"name": ""}, "Order -> Person"),
     (StateMachineHandler, {"name": ""}, "none"),
     (AgentDiagramHandler, _intent("ApproveIntent"), "when_intent_matched"),
-    (AgentDiagramHandler, _intent("ApproveIntent"), "Approve"),
     (AgentDiagramHandler, {"predefined": {"predefinedType": "when_no_intent_matched"}}, "no_intent_matched"),
     (ClassDiagramHandler, {"type": "ClassInheritance"}, "extends"),
     (ClassDiagramHandler, {"type": "ClassInheritance"}, "generalization"),
     (ClassDiagramHandler, {"type": "ClassComposition"}, "association"),
     (ClassDiagramHandler, {"name": ""}, "Order_Person"),
-    (BPMNDiagramHandler, {"name": "yes"}, "Yes branch"),
+    (BPMNDiagramHandler, {"name": "in stock"}, "In_Stock"),
     (BPMNDiagramHandler, {"name": ""}, "yes"),
     (DeploymentDiagramHandler, {"name": ""}, "HTTPS"),
 ])
-def test_the_only_link_is_found_whatever_the_llm_calls_it(handler, link, wanted):
+def test_the_only_link_is_found(handler, link, wanted):
     found, spec = _single(handler, link, wanted)
     assert found, spec["message"]
 
@@ -326,43 +321,59 @@ def test_a_one_way_association_goes_by_the_kind_the_summary_shows():
     assert mods[0]["target"]["relationshipId"] == "r-seller"
 
 
-def test_a_role_name_the_user_wrote_finds_its_association():
+def test_a_role_name_finds_its_association():
     model = _orders()
     model["relationships"]["r-buyer"]["target"]["role"] = "customer"
     _, mods = _modify(ClassDiagramHandler, ClassModificationResponse, model, [{
         "action": "remove_element", "target": {
-            "sourceClass": "Order", "targetClass": "Person", "relationshipName": "customer"}}],
-        "remove the customer association between Order and Person")
+            "sourceClass": "Order", "targetClass": "Person", "relationshipName": "customer"}}])
     assert mods[0]["target"]["relationshipId"] == "r-buyer"
 
 
-@pytest.mark.parametrize("handler, link, wanted, request_text", [
-    (StateMachineHandler, {"name": "submit"}, "cancel", "delete the cancel transition"),
-    (StateMachineHandler, {"name": "submit"}, "cancelOrder", "delete the cancel transition"),
-    (BPMNDiagramHandler, {"name": "yes"}, "no", "delete the no flow"),
-    (ClassDiagramHandler, {"name": "buyer"}, "seller", "remove the seller association"),
-    (StateMachineHandler, {"name": "submitOrder"}, "cancelOrder", "delete the cancel transition"),
+@pytest.mark.parametrize("handler, link, wanted", [
+    # Each of these deleted the link once. The first ones: the user wrote the name in another language or form.
+    (StateMachineHandler, {"name": "approve"}, "cancel"),
+    (StateMachineHandler, {"name": "approve"}, "rejection"),
+    (StateMachineHandler, {"name": "approve"}, "deny"),
+    (StateMachineHandler, {"name": "approve"}, "no event"),
+    (StateMachineHandler, {"name": "paymentReceived"}, "paymentFailure"),
+    (StateMachineHandler, {"name": "turnOff"}, "turnOn"),
+    (StateMachineHandler, {"name": "-1"}, "+1"),
+    (StateMachineHandler, {"name": "", "guard": "temp > 5"}, "[temp > -5]"),
+    (StateMachineHandler, {"name": "", "guard": "amount >= 10"}, "[amount < 10]"),
+    (AgentDiagramHandler, _intent("ApproveIntent"), "RejectIntent"),
+    (ClassDiagramHandler, {"name": "buyer"}, "seller"),
+    (BPMNDiagramHandler, {"name": "branch B"}, "branch A"),
+    (BPMNDiagramHandler, {"name": "Plan B"}, "Plan A"),
+    (DeploymentDiagramHandler, {"name": "reads"}, "writes"),
 ])
-def test_the_only_link_is_kept_when_the_user_names_another(handler, link, wanted, request_text):
-    found, spec = _single(handler, link, wanted, request_text)
-    assert not found and "What is there" in spec["message"]
+def test_the_only_link_is_asked_about_when_it_has_another_name(handler, link, wanted):
+    found, spec = _single(handler, link, wanted)
+    assert not found and "The only " in spec["message"] and 'Say "delete ' in spec["message"]
 
 
-@pytest.mark.parametrize("name, wanted, request_text", [
-    ("submit", "submit event", "delete the submit transition"),
-    ("paymentReceived", "payment confirmed", "delete the payment transition"),
+@pytest.mark.parametrize("names, wanted", [
+    (("Plan A", "Plan B"), "plan"), (("turnOn", "turnOff"), "turn"),
+    (("Option B", "Option"), "Option A"), (("-1", "next"), "+1"),
 ])
-def test_a_word_of_the_link_itself_is_no_other_name(name, wanted, request_text):
-    found, spec = _single(StateMachineHandler, {"name": name}, wanted, request_text)
-    assert found, spec["message"]
+def test_a_name_that_only_resembles_one_is_asked_about(names, wanted):
+    model = _review(*((f"t-{n}", {"name": name}) for n, name in enumerate(names)))
+    spec, _ = _sm([{"action": "remove_element", "target": _review_to_done(wanted)}], model)
+    _refused(spec, *names)
+
+
+def test_no_guard_names_the_unguarded_one():
+    model = _review(("t-1", {"name": "approve"}), ("t-2", {"name": "approve", "guard": "x"}))
+    _, mods = _sm([{"action": "remove_element", "target": _review_to_done("approve [no guard]")}], model)
+    assert [m["target"]["transitionId"] for m in mods] == ["t-1"]
 
 
 def test_the_new_kind_does_not_stop_a_type_change():
     model = _orders()
     _, mods = _modify(ClassDiagramHandler, ClassModificationResponse, model, [{
         "action": "modify_relationship", "changes": {"relationshipType": "Composition"},
-        "target": {"sourceClass": "Order", "targetClass": "Shop", "relationshipName": "composition"}}],
-        "make the association between Order and Shop a composition")
+        "target": {"sourceClass": "Order", "targetClass": "Shop", "relationshipName": "composition"}}])
+    assert not mods[0]["target"].get("relationshipName")
     assert mods[0]["target"]["relationshipId"] == "r-shop"
 
 
@@ -397,8 +408,8 @@ def _edit(name=None, **changes):
 
 
 class TestOneBatch:
-    def _ids(self, mods, model=None, request="change it"):
-        spec, out = _sm(mods, model, request)
+    def _ids(self, mods, model=None):
+        spec, out = _sm(mods, model)
         return [m["target"].get("transitionId") for m in out], spec
 
     def test_a_removal_said_twice_is_sent_once(self):
@@ -463,32 +474,121 @@ class TestOneBatch:
         twins = _review(("t-1", {"name": "approve"}), ("t-2", {"name": "approve"}))
         assert self._ids([_rm("approve"), _rm("approve")], twins)[0] == ["t-1", "t-2"]
 
-    def test_unnamed_removals_of_different_links_need_a_request_for_all(self):
-        ids, spec = self._ids([_rm(), _rm()], request="delete the transition from Review to Done")
+    def test_two_unnamed_removals_of_different_links_are_asked_about(self):
+        ids, spec = self._ids([_rm(), _rm()])
         assert ids == []
         _refused(spec, "approve", "reject")
-        assert self._ids([_rm(), _rm()], request="delete both transitions")[0] == ["t-approve", "t-reject"]
+
+    def test_a_link_removed_and_added_again_can_be_edited(self):
+        add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "approve"}}
+        _, mods = _sm([_rm("approve"), add, _edit("approve", guard="late")])
+        assert [m["action"] for m in mods] == ["remove_transition", "add_transition", "modify_transition"]
+        assert "transitionId" not in mods[2]["target"]
+
+    def test_a_link_added_and_renamed_can_be_removed(self):
+        add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "later"}}
+        _, mods = _sm([add, _edit("later", trigger="never"), _rm("never")])
+        assert [m["target"].get("transitionId") for m in mods] == [None] * 3
+
+    def test_an_unnamed_edit_after_an_addition_is_asked_about(self):
+        add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "reject"}}
+        spec, mods = _sm([add, _edit(guard="late")], _review(("t-approve", {"name": "approve"})))
+        assert len(mods) == 1 and "**approve**, **reject**" in spec["message"]
+
+    def test_an_edit_of_a_removed_link_is_not_dropped_silently(self):
+        spec, mods = _sm([_rm("approve"), _edit("approve", guard="late")])
+        assert len(mods) == 1 and "I left out a change to the transition" in spec["message"]
 
     def test_the_same_question_is_asked_once(self):
         _, spec = self._ids([_edit(guard="a"), _edit(guard="b")])
         assert spec["message"].count("Which one do you mean?") == 1
 
-    @pytest.mark.parametrize("request_text", [
-        "Delete all transitions from Review to Done", "remove both of the transitions between Review and Done"])
-    def test_one_entry_for_all_of_them(self, request_text):
-        assert self._ids([_rm()], request=request_text)[0] == ["t-approve", "t-reject"]
-
-    @pytest.mark.parametrize("request_text", [
-        "Delete the transition from Review to Done", "Rename all states and delete the arrow from Review to Done",
-        "Don't delete all transitions from Review to Done, just one", "Delete all transitions except approve"])
-    def test_one_entry_that_does_not_say_all(self, request_text):
-        ids, spec = self._ids([_rm()], request=request_text)
-        assert ids == []
-        _refused(spec, "approve", "reject")
-
     def test_a_blank_state_name_is_no_state(self):
         spec, _ = _sm([{"action": "remove_element", "target": {**_review_to_done(), "stateName": " "}}])
         _refused(spec, "approve", "reject")
+
+
+# --- All of them -------------------------------------------------------------
+
+def _all_removals(**target):
+    """Per diagram type: one removal without a name, for two links with different names."""
+    ends = {"source": "g", "target": "Ship"}, {"source": "Web", "target": "Db"}
+    return [
+        (StateMachineHandler, StateMachineModificationResponse, _review(),
+         {"action": "remove_element", "target": {**_review_to_done(), **target}}, ["t-approve", "t-reject"]),
+        (AgentDiagramHandler, AgentModificationResponse, _agent(),
+         {"action": "remove_transition", "target": {"sourceStateName": "ask", "targetStateName": "end", **target}},
+         ["t-approve", "t-reject", "t-else", "t-age"]),
+        (ClassDiagramHandler, ClassModificationResponse, _orders(),
+         {"action": "remove_element", "target": {"sourceClass": "Order", "targetClass": "Person", **target}},
+         ["r-buyer", "r-seller"]),
+        (BPMNDiagramHandler, BPMNModificationResponse, _bpmn(),
+         {"action": "remove_flow", "target": target, "changes": ends[0]}, ["f-yes", "f-no"]),
+        (DeploymentDiagramHandler, DeploymentModificationResponse, _deployment(),
+         {"action": "remove_dependency", "target": target, "changes": ends[1]}, ["d-read", "d-write"]),
+    ]
+
+
+@pytest.mark.parametrize("handler, schema, model, mod, ids", _all_removals(removeAll=True))
+def test_remove_all_removes_each_link_between_the_two(handler, schema, model, mod, ids):
+    _, mods = _modify(handler, schema, model, [mod], "Supprime toutes les transitions")
+    assert [m["target"].get("transitionId") or m["target"].get("flowId") or m["target"]["relationshipId"] for m in mods] == ids
+    assert not any("removeAll" in m["target"] for m in mods)
+
+
+@pytest.mark.parametrize("handler, schema, model, mod, ids", _all_removals())
+@pytest.mark.parametrize("request_text", [
+    # The word "all" is about something else in each of them.
+    "Delete the transition from Review to Done, all other transitions are fine",
+    "For all users the transition from Review to Done is wrong, delete it",
+    "Delete the transition from Review to Done. Leave both transitions from Draft to Review alone",
+    "Delete one of the two transitions, I drew each transition twice",
+    "Keep every flow except yes",
+    "Remove the dependency from Web to Db, all other dependencies stay",
+    "Remove the association between Order and Person, all other relationships stay",
+    "Lösche den Link von Review nach Done, all die anderen Links bleiben",
+])
+def test_the_words_of_the_request_never_mean_all(handler, schema, model, mod, ids, request_text):
+    spec, mods = _modify(handler, schema, model, [mod], request_text)
+    assert not mods and "Which one do you mean?" in spec["message"]
+
+
+class TestOneEnd:
+    def test_a_name_alone_never_removes_several(self):
+        spec, _ = _class("remove_element", {"relationshipName": "owner", "removeAll": True})
+        _refused(spec, "owner (Shop → Person)", "owner (Order → Shop)")
+
+    @pytest.mark.parametrize("end", ["className", "sourceClass", "targetClass"])
+    def test_the_given_end_limits_the_matches(self, end):
+        _, mods = _class("remove_element", {end: "Order", "relationshipName": "owner"})
+        assert [m["target"]["relationshipId"] for m in mods] == ["r-shop"]
+
+    def test_a_class_name_is_the_missing_end(self):
+        spec, _ = _class("modify_relationship", {"className": "Order", "targetClass": "Person"}, {"targetMultiplicity": "1"})
+        assert "between **Order** and **Person**" in spec["message"]
+
+    def test_a_name_another_class_uses_is_not_taken_for_this_one(self):
+        model = _orders()
+        del model["relationships"]["r-shop"]
+        for end in ("className", "sourceClass"):
+            spec, _ = _modify(ClassDiagramHandler, ClassModificationResponse, model, [
+                {"action": "remove_element", "target": {end: "Order", "relationshipName": "owner"}}])
+            _refused(spec, "buyer (Order → Person)")
+
+    def test_an_unknown_name_is_no_removal(self):
+        spec, _ = _class("remove_element", {"relationshipName": "payer"})
+        assert "couldn't find a **payer** relationship in the diagram" in spec["message"]
+
+
+# --- Object and user diagrams: the editor looks the link up by the name ---------
+
+@pytest.mark.parametrize("diagram, element, kind", [
+    ("ObjectDiagram", "ObjectName", "ObjectLink"), ("UserDiagram", "UserModelName", "ObjectLink")])
+def test_the_summary_lists_the_links_of_objects(diagram, element, kind):
+    model = _model(diagram, [("a", element, "ana"), ("b", element, "dune")],
+                   [("l-1", kind, "a", "b", {"name": "borrows"}), ("l-2", kind, "b", "a", {"name": ""})])
+    summary = detailed_model_summary(model, diagram)
+    assert 'Link: ana -> dune "borrows"' in summary and summary.endswith("Link: dune -> ana")
 
 
 # --- The reply ----------------------------------------------------------------
@@ -507,7 +607,7 @@ def test_the_question_survives_a_reply_about_the_other_changes():
 @pytest.mark.parametrize("target, message", [
     ({"relationshipName": "buyer"}, "Removed **relationship buyer (Order → Person)**."),
     ({"className": "Order", "relationshipName": "buyer"}, "Removed **relationship buyer (Order → Person)**."),
-    ({"sourceClass": "Order", "targetClass": "Shop", "relationshipName": "owns"}, "Removed **Order → Shop (owner)**."),
+    ({"sourceClass": "Order", "targetClass": "Shop", "relationshipName": "OWNER"}, "Removed **Order → Shop (owner)**."),
 ])
 def test_the_reply_names_the_relationship_that_went(target, message):
     spec, mods = _class("remove_element", target)

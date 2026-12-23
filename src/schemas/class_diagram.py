@@ -352,6 +352,10 @@ class ClassModificationTarget(BaseModel):
     ))
     sourceClass: Optional[str] = Field(default=None, description="Source class for relationship modifications")
     targetClass: Optional[str] = Field(default=None, description="Target class for relationship modifications")
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="Removal of a relationship: true only when the user asks to remove EVERY relationship between these two elements.",
+    )
 
     @model_validator(mode='after')
     def strip_json_artifacts(self) -> 'ClassModificationTarget':

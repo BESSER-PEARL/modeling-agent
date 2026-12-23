@@ -74,6 +74,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
     _LINK_ID_KEY = "transitionId"
     _LINK_NAME_KEY = "transitionName"
+    _LINK_END_KEYS = ("sourceStateName", "targetStateName")
 
     def get_diagram_type(self) -> str:
         return "AgentDiagram"
@@ -1011,12 +1012,13 @@ class AgentDiagramHandler(BaseDiagramHandler):
             trigger = agent_transition_trigger(rel) or "no trigger"
             # "when_no_intent_matched" reads "no intent matched" in the reply.
             shown = trigger[5:].replace("_", " ") if trigger.startswith("when_") else trigger
-            return [shown, trigger, (rel.get("predefined") or {}).get("predefinedType") or trigger]
+            return [shown, trigger, f"on intent: {trigger}", (rel.get("predefined") or {}).get("predefinedType") or trigger]
 
         return ExistingLinks(
             "transition", f"from **{source}** to **{dest}**",
             {rid: names(rel) for rid, rel in links.items()},
-            wanted=target.get("transitionName"),
+            wanted=target.get("transitionName"), ends=(source, dest),
+            unnamed=[rid for rid, rel in links.items() if not agent_transition_trigger(rel)],
         )
 
     def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:

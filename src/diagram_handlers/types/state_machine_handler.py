@@ -131,6 +131,7 @@ class StateMachineHandler(BaseDiagramHandler):
     _LLM_FAILURE_CODE = "llm_failure"
     _LINK_ID_KEY = "transitionId"
     _LINK_NAME_KEY = "transitionName"
+    _LINK_END_KEYS = ("sourceState", "targetState")
 
     def get_diagram_type(self) -> str:
         return "StateMachineDiagram"
@@ -367,17 +368,18 @@ class StateMachineHandler(BaseDiagramHandler):
             return None
 
         def names(rel: Dict[str, Any]) -> List[str]:
-            event = rel.get("name") or "no event"
-            guard, effect = f"[{rel['guard']}]" if rel.get("guard") else "", rel.get("effect") or ""
-            shown = f"{event} {guard}".strip()
-            # The summary also shows the effect, and a guard or an effect without an event.
-            return [shown, event, *filter(None, (guard, effect, f"{shown} {effect}", f"{rel.get('name') or ''} {effect}"))]
+            event, guard, effect = rel.get("name") or "", rel.get("guard") or "", rel.get("effect") or ""
+            in_brackets = f"[{guard or 'no guard'}]"
+            shown = f"{event or 'no event'} {in_brackets if guard else ''}".strip()
+            printed = f"{event} {in_brackets if guard else ''} {'/' if effect else ''}{effect}"  # in the summary
+            others = (event, printed, f"{event} {in_brackets}", in_brackets, guard, effect)
+            return [shown, *(name for name in others if name.strip())]
 
+        links = _transitions_between(model, source, dest)
         return ExistingLinks(
-            "transition", f"from **{source}** to **{dest}**",
-            {rid: names(rel) for rid, rel in _transitions_between(model, source, dest).items()},
-            wanted=target.get("transitionName"),
-            new_names=[n for n in [(mod.get("changes") or {}).get("trigger")] if n],
+            "transition", f"from **{source}** to **{dest}**", {rid: names(rel) for rid, rel in links.items()},
+            wanted=target.get("transitionName"), ends=(source, dest),
+            unnamed=[rid for rid, rel in links.items() if not (rel.get("name") or rel.get("guard") or rel.get("effect"))],
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:

@@ -131,7 +131,7 @@ class ObjectModificationChanges(BaseModel):
     )
     relationshipType: Optional[str] = Field(
         default=None,
-        description="Name of a new link; for a link to remove, the name the user gives it, if any."
+        description="Name of a new link; for a link to remove, its name in the current model (null if it has none)."
     )
 
 class ObjectModification(BaseModel):

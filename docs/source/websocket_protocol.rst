@@ -969,22 +969,25 @@ it from the model the editor sent:
      - none; the editor looks it up
      - ``changes.relationshipType``: the link name
 
-The LLM sees no ids. Its name for a link is compared without case, brackets and
-separators, and the closest spelling wins: the name as shown, then the same in
-another case, then other names of the link (its kind, a role, an intent without
-"Intent"). The id sent is always the one of the model.
+The LLM sees no ids. Its name for a link is compared without case, spaces,
+underscores and ``()``; signs and operators count. The closest spelling wins:
+the name as shown, then the same in another spelling, then other printed forms
+(``on intent: Buy``, ``[guard]``), the kind of a relationship and its roles. The
+id sent is always the one of the model. The words of the user's request are not
+read.
 
-* **One link** between the two elements: another name is ignored, unless the
-  user wrote a word of it that the link does not go by (*"delete the cancel transition"* never deletes ``submit``).
-* **Several links** and it stays open which one is meant: the change is not
-  sent, and the reply lists the links and asks.
-* **All of them**: a request such as *"delete all transitions from Review to
-  Done"* removes each of them, also when the LLM sends one removal without a
-  name. So do as many removals as there are links, when the links look the same.
+* **No name**, or a word that is none (``none``, the kind of link, the two
+  elements): the only link between the two elements is taken. With several, the
+  change is not sent, and the reply lists them and asks.
+* **A name that no link has**: the change is not sent. The reply lists the
+  links, or names the only one: *Say "delete approve" if you mean that one.*
+  Only a link that has no name itself is taken anyway.
+* **All of them**: the LLM sets ``target.removeAll`` when the user asks to
+  remove every link between two elements. The agent sends one removal per link,
+  without that field. It does not apply to a relationship given only by its name.
 * **Within one batch**: a link renamed earlier also goes by its new name. A link
   added earlier has no id yet, so its change is sent with the name only. A
-  removal said twice, and a change to a link of an element that the batch
-  removes, is left out.
+  removal said twice, or of a link that goes with a removed element, is left out.
 
 The editor changes nothing when the id it gets is no longer in the diagram. An
 editor that does not know a field ignores it and finds the link by its two ends.

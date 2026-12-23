@@ -855,7 +855,8 @@ StateMachine Schemas
      - Complete state machine (states + transitions + codeBlocks)
    * - ``StateMachineModification``
      - Literal actions: ``add_state``, ``modify_state``, ``add_transition``, ``modify_transition``, ``add_code_block``, ``remove_element``.
-       ``target.transitionName`` is the event of an existing transition
+       ``target.transitionName`` is the event of an existing transition;
+       ``target.removeAll`` removes every transition between two states
 
 ObjectDiagram Schemas
 ~~~~~~~~~~~~~~~~~~~~~
@@ -925,7 +926,7 @@ AgentDiagram Schemas
        ``skills``, ``workspaces``, ``guis``
    * - ``AgentModificationTarget``
      - ``stateName``, ``intentName``, ``sourceStateName``,
-       ``targetStateName``, ``transitionName``, and ``name`` (component name for
+       ``targetStateName``, ``transitionName``, ``removeAll``, and ``name`` (component name for
        the ``add_*`` component actions)
    * - ``AgentModificationChanges``
      - ``AgentReplyFields`` + ``name``, ``replies``, ``trainingPhrases``,

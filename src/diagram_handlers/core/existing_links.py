@@ -5,14 +5,9 @@ dependencies), so their names alone do not tell which one to change.
 """
 
 from dataclasses import dataclass, field
+from itertools import permutations
 import re
-from typing import Any, Dict, List, Optional
-
-# Words that name no link: "the yes branch" is "yes", "on intent: Buy" is "Buy".
-_FILLER = frozenset("a an the on from to between and intent branch path link connection".split())
-_LINK_NOUN = r"(?:transition|relationship|association|connection|link|flow|dependenc|arrow)\w*"
-_ALL_LINKS = re.compile(rf"\b(?:all|both|every|each)\b(?:\W+\w+){{0,3}}?\W+{_LINK_NOUN}", re.IGNORECASE)
-_NOT_ALL = re.compile(r"\b(?:not|except|but|only)\b|n't\b", re.IGNORECASE)
+from typing import Any, Collection, Dict, List, Optional, Sequence
 
 
 @dataclass
@@ -20,21 +15,8 @@ class LinkRequest:
     """One modification request, as far as existing links are concerned."""
 
     model: Optional[Dict[str, Any]]
-    #: The user's own words.
-    text: str
-    #: Questions for the user about the changes that were left out.
+    #: What to tell the user about the changes that were left out.
     notes: List[str] = field(default_factory=list)
-
-    def names(self, wanted: List[str]) -> bool:
-        """Whether the user wrote *wanted*, or a word of it, also as the start of one ("cancel" in "cancellation")."""
-        if not wanted:
-            return False
-        text = f" {' '.join(_core(self.text))}"
-        return any(f" {part}" in text for part in [" ".join(wanted), *(w for w in wanted if len(w) > 3)])
-
-    def means_all(self) -> bool:
-        """Whether the user asks for all the links, e.g. "delete both transitions"."""
-        return bool(_ALL_LINKS.search(self.text)) and not _NOT_ALL.search(self.text)
 
 
 @dataclass(frozen=True)
@@ -47,50 +29,50 @@ class ExistingLinks:
     names: Dict[str, List[str]]
     #: The name the modification gives the link, if any.
     wanted: Optional[str] = None
-    #: What the modification turns it into. The LLM may repeat that in ``wanted``.
-    new_names: List[str] = field(default_factory=list)
+    #: The two elements as the modification gives them; empty when it does not give both.
+    ends: Sequence[str] = ()
+    #: Whether a link reads from either end.
+    either_way: bool = False
+    #: Ids of the links that have no name of their own.
+    unnamed: Collection[str] = ()
 
     def matches(self) -> List[str]:
-        """Ids of the links ``wanted`` names, the closest spelling only; all of them when it names none in particular."""
-        wanted = " ".join(str(self.wanted or "").split())
-        key, core = link_key(wanted), self.wanted_words()
-        if key:
-            for fits in (
-                lambda names: " ".join(names[0].split()) == wanted,
-                lambda names: link_key(names[0]) == key,
-                lambda names: key in map(link_key, names[1:]),
-                lambda names: core and core in map(_core, names),
-            ):
-                found = [i for i, names in self.names.items() if fits(names)]
-                if found:
-                    return found
-            if key not in map(link_key, self.new_names) and core:
-                return []
-        return list(self.names)
-
-    def wanted_words(self) -> List[str]:
-        """The words of ``wanted`` that tell links apart: not "transition", nor the elements it joins."""
-        ends = set(_words(self.where))
-        return [w for w in _core(self.wanted) if not w.startswith(self.what) and w not in ends]
-
-    def foreign_words(self) -> List[str]:
-        """The words of ``wanted`` that none of the links goes by: "event" of "submit event" for "submit"."""
-        own = {word for names in self.names.values() for name in names for word in _words(name)}
-        return [word for word in self.wanted_words() if word not in own]
+        """Ids of the links ``wanted`` names, the closest spelling only; all of them when it is no name."""
+        if not self.wanted:
+            return list(self.names)
+        key = link_key(self.wanted)
+        for fits in (
+            lambda names: names[0] == self.wanted,
+            lambda names: link_key(names[0]) == key,
+            lambda names: key in map(link_key, names[1:]),
+        ):
+            found = [i for i, names in self.names.items() if fits(names)]
+            if found:
+                return found
+        pairs = [mark.join(pair) for pair in permutations(self.ends) for mark in ("", "->")]
+        no_name = key in map(link_key, ("none", self.what, *self.ends, *pairs))
+        only_unnamed = len(self.names) == 1 and set(self.names) <= set(self.unnamed)
+        return list(self.names) if self.ends and (no_name or only_unnamed) else []
 
     def look_alike(self, ids: List[str]) -> bool:
         return len({self.names[i][0] for i in ids}) == 1
 
-    def question(self, matches: List[str]) -> str:
-        """The note for the user when *matches* does not settle which link is meant."""
+    def question(self, matches: List[str], verb: str) -> str:
+        """The note for the user when *matches* does not settle which link to delete or change (*verb*)."""
         shown = [self.names[i][0] for i in matches or self.names]
         listed = ", ".join(f"**{name}**" for name in shown[:10])
         if len(shown) > 10:
             listed += f" (+{len(shown) - 10} more)"
+        if len(shown) == 1:
+            return (
+                f"The only {self.what} {self.where} is {listed}. "
+                f'Say "{verb} {shown[0]}" if you mean that one.'
+            )
         if not matches:
+            there = f" What is there: {listed}." if shown else ""
             return (
                 f"I couldn't find a **{str(self.wanted).strip()}** {self.what} {self.where}, "
-                f"so I left it as it is. What is there: {listed}."
+                f"so I left it as it is.{there}"
             )
         if self.look_alike(matches):
             return (
@@ -102,37 +84,24 @@ class ExistingLinks:
             "Which one do you mean?"
         )
 
-
-def _words(text: Any) -> List[str]:
-    """Lowercased words, numbers and comparison signs of *text*; ``paymentReceived`` is two words."""
-    spaced = re.sub(r"(?<=[^\W\d_A-Z])(?=[A-Z])", " ", re.sub(r"->|→", " ", str(text or "")))
-    return re.findall(r"\d+(?:\.\d+)+|[^\W_]+|[<>=!&|]+", spaced.casefold())
-
-
-def _core(text: Any) -> List[str]:
-    return [word for word in _words(text) if word not in _FILLER]
-
-
-def link_key(text: Any) -> str:
-    """*text* without case, brackets and separators, to compare link names."""
-    return "".join(_words(text))
+    def added_names(self, added: Dict[str, Any], end_keys: Sequence[str]) -> List[str]:
+        """The names of the link that the change *added* draws, if it joins the same two elements."""
+        changes = added.get("changes") or {}
+        fields = {**changes, **(added.get("target") or {})}
+        ends, own = [link_key(fields.get(key)) for key in end_keys], [link_key(end) for end in self.ends]
+        if ends != own and not (self.either_way and ends[::-1] == own):
+            return []
+        names = [changes[key] for key in _NAME_KEYS if changes.get(key)] or ["no name"]
+        return [f"{names[0]} [{changes['guard']}]", *names] if changes.get("guard") else names
 
 
-_END_KEYS = (
-    ("sourceState", "targetState"), ("sourceStateName", "targetStateName"),
-    ("sourceClass", "targetClass"), ("source", "target"),
-)
-_NAME_KEYS = ("name", "trigger", "label", "intentName", "condition")
+#: The fields of ``changes`` that name a new link; its kind when it gets no name.
+_NAME_KEYS = ("name", "roleName", "trigger", "label", "intentName", "condition", "relationshipType")
 
 
-def adds_link(added: Dict[str, Any], mod: Dict[str, Any], wanted: Optional[str]) -> bool:
-    """Whether the modification *added* creates the link that *mod* calls *wanted*."""
-    def ends(entry: Dict[str, Any]) -> set:
-        fields = {**(entry.get("changes") or {}), **(entry.get("target") or {})}
-        return {frozenset(link_key(fields.get(k)) for k in keys) for keys in _END_KEYS if fields.get(keys[0])}
-
-    names = [(added.get("changes") or {}).get(k) for k in _NAME_KEYS]
-    return bool(ends(added) & ends(mod)) and link_key(wanted) in [link_key(n) for n in names if n]
+def link_key(name: Any) -> str:
+    """*name* without case, spaces, underscores and "()", to compare link names. Signs and operators count."""
+    return re.sub(r"[\s_]|\(\)", "", str(name or "").replace("→", "->")).casefold()
 
 
 _ELEMENT_KEYS = ("className", "stateName", "nodeId", "nodeName", "elementId", "elementName")

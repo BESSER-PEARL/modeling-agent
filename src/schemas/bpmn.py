@@ -346,6 +346,10 @@ class BPMNModificationTarget(BaseModel):
         default=None,
         description="Existing lane name or [id] for modify_swimlane / remove_swimlane.",
     )
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="remove_flow: true only when the user asks to remove EVERY flow between these two elements.",
+    )
 
 
 class BPMNModificationChanges(BaseModel):

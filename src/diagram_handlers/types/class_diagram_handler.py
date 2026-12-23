@@ -4149,6 +4149,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
     
     _LINK_ID_KEY = "relationshipId"
     _LINK_NAME_KEY = "relationshipName"
+    _LINK_END_KEYS = ("sourceClass", "targetClass")
 
     def _drop_echoes(self, mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Strip the modify_relationship echoes of a modify_class rename
@@ -4185,37 +4186,36 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if action not in ("modify_relationship", "remove_element"):
             return None
         wanted = target.get("relationshipName")
-        source, dest = target.get("sourceClass"), target.get("targetClass")
-        if action == "modify_relationship":  # the editor reads the class as the source too
-            source = source or target.get("className")
+        source, dest, owner = (target.get(k) for k in ("sourceClass", "targetClass", "className"))
+        given = [source, dest] if source and dest else [c for c in dict.fromkeys((source, owner, dest)) if c]
+        if len(given) < 2:
+            if not wanted:
+                return None
+            if given:  # the editor looks a relationship of one class up by className
+                target.update(className=given[0], sourceClass=None, targetClass=None)
+        elif action == "modify_relationship" and link_key(wanted) == link_key(changes.get("relationshipType")):
+            wanted = target["relationshipName"] = None  # the kind it gets does not say which one
         classes = self._existing_classes(model)
-        by_ends = bool(source and dest)
-        if by_ends:
-            # An association reads either way, and the LLM names its ends in either order.
-            links = links_between(
-                model, element_ids(classes, source), element_ids(classes, dest), either_way=True)
-            where = f"between **{source}** and **{dest}**"
-        elif wanted:
-            owner = target.get("className")
-            links = links_between(
-                model, element_ids(classes, owner) if owner else list(classes), list(classes), either_way=True)
-            where = "in the diagram"
-        else:
-            return None
+        # An association reads either way, and the LLM names its ends in either order.
+        source, dest = [element_ids(classes, name) for name in given] + [list(classes)] * (2 - len(given))
+        links = {rid: rel for rid, rel in links_between(model, source, dest, either_way=True).items()
+                 if relationship_kind(rel)}
 
         def names(rel: Dict[str, Any]) -> List[str]:
             kind = relationship_kind(rel)
             name = rel.get("name") or kind
-            ends = " → ".join(classes[link_end(rel, end)]["name"] for end in ("source", "target"))
+            ends = [classes[link_end(rel, end)]["name"] for end in ("source", "target")]
             roles = [rel[end]["role"] for end in ("source", "target") if rel[end].get("role")]
-            return [name if by_ends else f"{name} ({ends})", name, kind, *_KIND_ALIASES.get(kind, ()), *roles]
+            others = [name, kind, f"{name} ({kind})", *_KIND_ALIASES.get(kind, ()), *roles]
+            return others if len(given) == 2 else [f"{name} ({' → '.join(ends)})", *others, " → ".join(ends)]
 
-        named = {rid: names(rel) for rid, rel in links.items() if relationship_kind(rel)}
-        if not by_ends:  # only the name to go by: the others are not worth listing
-            named = {rid: n for rid, n in named.items() if link_key(wanted) == link_key(n[1])}
         return ExistingLinks(
-            "relationship", where, named, wanted=wanted,
-            new_names=[n for n in (changes.get("name"), changes.get("relationshipType")) if n])
+            "relationship",
+            ("in the diagram", "of **{}**", "between **{}** and **{}**")[len(given)].format(*given),
+            {rid: names(rel) for rid, rel in links.items()}, wanted=wanted,
+            ends=given if len(given) == 2 else (), either_way=True,
+            unnamed=[rid for rid, rel in links.items() if not rel.get("name")],
+        )
 
     def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:
         """Keep an op on a missing element: ``_drop_phantom_target_ops`` names it

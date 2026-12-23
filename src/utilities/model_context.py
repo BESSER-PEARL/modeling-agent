@@ -542,7 +542,7 @@ def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -
         overflow = len(lines) - max_objects
         lines = lines[:max_objects]
         lines.append(f"  …and {overflow} more object(s)")
-    return lines
+    return lines + _named_links(model)
 
 
 def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> List[str]:
@@ -579,7 +579,20 @@ def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> Li
         overflow = len(lines) - max_boxes
         lines = lines[:max_boxes]
         lines.append(f"  …and {overflow} more box(es)")
-    return lines
+    return lines + _named_links(model)
+
+
+def _named_links(model: Dict[str, Any]) -> List[str]:
+    """The links between the objects of a model, with the name a removal needs."""
+    elements, relationships = model.get("elements") or {}, model.get("relationships")
+    links: List[str] = []
+    for rel in relationships.values() if isinstance(relationships, dict) else ():
+        ends = [rel.get(end) if isinstance(rel, dict) else None for end in ("source", "target")]
+        boxes = [elements.get(end.get("element")) if isinstance(end, dict) else None for end in ends]
+        if all(isinstance(box, dict) for box in boxes):
+            name = f' "{rel["name"]}"' if rel.get("name") else ""
+            links.append(f"Link: {boxes[0].get('name')} -> {boxes[1].get('name')}{name}")
+    return _capped(links, "link(s)")
 
 
 def _summarize_gui_model(model: Dict[str, Any]) -> List[str]:

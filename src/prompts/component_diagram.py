@@ -23,7 +23,7 @@ MODIFICATION RULES:
 5. modify_element: put the new name in changes.name and/or the new stereotype in changes.stereotype.
 6. Component stereotypes — {COMPONENT_STEREOTYPE_DESCRIPTION}
 7. Dependency stereotypes — {DEPENDENCY_STEREOTYPE_DESCRIPTION}
-8. remove_dependency: {same_ends_rule("dependency", "changes.dependencyStereotype")}
+8. remove_dependency: {same_ends_rule("dependency", "changes.dependencyStereotype", remove_all=False)}
 9. Collaboration direction — {COLLABORATION_DIRECTION_DESCRIPTION}
 
 {ARCHITECTURE_MODIFY_SHARED_RULES}"""

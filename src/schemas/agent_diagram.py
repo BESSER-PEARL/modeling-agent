@@ -424,6 +424,10 @@ class AgentModificationTarget(BaseModel):
             "in the current model, e.g. 'OrderIntent' or 'auto'."
         ),
     )
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="remove_transition: true only when the user asks to remove EVERY transition between these two elements.",
+    )
     name: Optional[str] = Field(
         default=None,
         description="Component name for add_llm / add_tool / add_skill / add_workspace / add_gui / add_rag_element.",
