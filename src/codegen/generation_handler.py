@@ -28,6 +28,7 @@ from common.session_keys import (
     UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
+from common.flow_answers import is_bare_yes
 from common.pending_dialogs import (
     CONFIG_PROMPT_ATTEMPTS,
     MISMATCH_REGEN_PENDING,
@@ -201,7 +202,7 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
     normalized = _normalized_message(message)
     generic = _SMART_GEN_CONFIRM_PHRASES | _PLAN_GEN_CONFIRM_PHRASES
     states_nothing_new = getattr(session.get(UNIFIED_CLASSIFICATION), "states_requirements", True) is False
-    if not message or normalized in generic or _BARE_GENERATE_RE.fullmatch(normalized):
+    if not message or normalized in generic or is_bare_yes(message) or _BARE_GENERATE_RE.fullmatch(normalized):
         return previous, False
     if _CONTENT_FREE_FOLLOW_UP_RE.fullmatch(normalized):
         return (spec_prompts.with_later_request(previous, message), True) if previous else (None, False)
@@ -265,7 +266,7 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     """Return ``confirm``/``cancel`` only for an unambiguous whole reply."""
     normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
     normalized = " ".join(normalized.split())
-    if normalized in _SMART_GEN_CONFIRM_PHRASES:
+    if normalized in _SMART_GEN_CONFIRM_PHRASES or is_bare_yes(normalized):
         return "confirm"
     if normalized in _SMART_GEN_CANCEL_PHRASES:
         return "cancel"

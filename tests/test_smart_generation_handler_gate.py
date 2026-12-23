@@ -181,8 +181,9 @@ def test_mismatch_dialog_keeps_its_generate_anyway_sentence():
     assert by_label["Generate anyway"] == "generate anyway with my current model"
 
 
-@pytest.mark.parametrize("reply", ["yes", "Yes, please!", "run it now"])
+@pytest.mark.parametrize("reply", ["yes", "Yes, please!", "run it now", "okay", "Oui !", "ja", "sí", "Jo."])
 def test_natural_confirmation_fires_trigger(monkeypatch, reply):
+    """Only English phrases confirmed: a bare "oui" or "okay" dropped the prepared run."""
     gen_mod = _gen_handler()
     from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
 
