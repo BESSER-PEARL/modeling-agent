@@ -4214,8 +4214,9 @@ _MENU_CLASSES = {"assistant-nav-links", "screen-links"}
 def _page_list_entries(nav: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -> List[tuple]:
     """The nav's page entries when it lists pages, else ``[]``.
 
-    A page list is a menu made by the assistant or the editor, names 2+ pages by
-    their names, or (its labels may be translated) links to every page. A nav of
+    A page list is a menu made by the assistant or the editor (an older one names
+    its pages, but has no class on the list), names 2+ pages by their names, or
+    (its labels may be translated) links to every page. A nav of
     task links ("Manage booking", "Staff sign in") that happen to open pages is not one.
     """
     entries = _nav_entries(nav, routes)
@@ -4224,6 +4225,7 @@ def _page_list_entries(nav: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -
     listed = (
         len(named) >= 2 or (len(pages) >= 2 and pages <= {route for *_, route in entries})
         or any(_MENU_CLASSES & set(_classes_of(node)) for node in _walk_nodes(nav))
+        or (named and "assistant-nav-header" in _classes_of(nav))
     )
     return entries if listed else []
 

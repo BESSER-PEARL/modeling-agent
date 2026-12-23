@@ -741,6 +741,13 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "border-color": c["primary"],
         "transform": "translateY(-1px)",
     }))
+    # On a hero in the primary colour the button swaps its colours, or it would melt into it.
+    on_hero = hero_text == "var(--ds-on-primary)"
+    rules.append(_raw_rule(".ds-hero .ds-btn-primary", {
+        "background": hero_text if on_hero else btn_primary_bg,
+        "border-color": hero_text if on_hero else c["primary"],
+        "color": c["primary"] if on_hero else "var(--ds-on-primary)",
+    }))
 
     # --- Notice / alert banner ------------------------------------------
     rules.append(_class_rule("ds-notice", {

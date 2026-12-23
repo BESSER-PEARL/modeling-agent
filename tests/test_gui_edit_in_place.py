@@ -781,7 +781,10 @@ def _entries(model, page):
 
 
 def _old_menus(model):
-    """*model* with the menu of an older assistant: each entry has its look by its id."""
+    """*model* with the menu of an older assistant: each entry has its look by its id, the list has no class."""
+    for node in _nodes(model):
+        if "assistant-nav-links" in _classes_of(node):
+            node.pop("classes")
     for i, link in enumerate(n for n in _nodes(model) if "assistant-nav-link" in _classes_of(n)):
         opened = H._is_marked(link)
         link.pop("classes")
