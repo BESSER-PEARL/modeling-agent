@@ -20,6 +20,7 @@ from .gui_html_converter import (
     TEXT_FLATTENED_TAGS,
     components_to_html,
     html_to_components,
+    is_unsafe_css_value,
     restore_kept,
     lift_actions_from_text,
     lift_controls_from_labels,
@@ -230,8 +231,6 @@ _CSS_OPAQUE_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _CSS_STATEMENT_RE = re.compile(r"@(?:import|charset|namespace)\b[^;{}]*;?", re.IGNORECASE)
-_CSS_UNSAFE_VALUE_RE = re.compile(r"expression\s*\(|javascript:|image-set\s*\(|@import|</", re.IGNORECASE)
-_CSS_URL_RE = re.compile(r"url\s*\((?!\s*[\"']?\s*(?:data:image/|#))", re.IGNORECASE)
 _MAX_LLM_CSS_RULES = 160
 
 
@@ -272,7 +271,7 @@ def _parse_llm_css(css: Any) -> List[Dict[str, Any]]:
             # An escape outside a string could spell a word this looks for
             escaped = "\\" in value
             value = shown(value).strip()
-            if escaped or _CSS_UNSAFE_VALUE_RE.search(value) or _CSS_URL_RE.search(value):
+            if escaped or is_unsafe_css_value(value):
                 refused.append(prop)
             elif value and re.match(r"^-{0,2}[a-zA-Z][-\w]*$", prop):
                 style[prop] = value

@@ -106,6 +106,15 @@ def test_class_id_and_data_attrs_kept():
 # Sanitisation
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("value", [
+    "url(https://x.example/a.png)", "url('//x.example/a.png')", "u\\72l(https://x.example/a.png)", "expression(alert(1))",
+])
+def test_an_inline_style_that_loads_or_runs_something_is_left_out(value):
+    """The stylesheet of a design already left these out; the inline style kept them."""
+    node = html_to_components(f'<section style="background: {value}; color: red">x</section>')[0]
+    assert node["style"] == {"color": "red"}
+
+
 def test_script_and_style_elements_are_stripped():
     nodes = html_to_components(
         "<div><script>alert(1)</script><style>.x{color:red}</style><p>ok</p></div>"

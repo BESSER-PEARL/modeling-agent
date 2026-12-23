@@ -722,7 +722,7 @@ converter and web-app generator read. With a ClassDiagram:
   stays after the rule it refines), up to 160 rules, an animation counting as
   one; the rules past that are not applied, and the log says how many. A
   declaration that loads or runs something (a ``url()`` other than a data
-  image, ``expression()``) is left out, not the sheet. ``--ds-*`` values it sets
+  image, ``expression()``) is left out, not the sheet; an inline style leaves it out too. ``--ds-*`` values it sets
   on ``:root`` move to the theme.
 - **Classes** are written as the editor saves them, in ``classes``: in
   ``attributes`` an element that also has an id lost them on load.
