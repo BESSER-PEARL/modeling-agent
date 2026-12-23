@@ -381,3 +381,26 @@ def test_a_built_section_takes_its_colours_from_the_theme(component):
     collect(component)
     assert any("var(--ds-" in str(v) for v in styles)
     assert [v for v in styles if "#" in str(v) and "var(--ds-" not in str(v)] == []
+
+
+def test_the_button_of_a_hero_does_not_melt_into_it():
+    """Blue on a blue hero, the main button had no visible edge."""
+    rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
+    assert rules[".ds-hero .ds-btn-primary"] == {
+        "background": "var(--ds-on-primary)", "border-color": "var(--ds-on-primary)", "color": "var(--ds-primary)",
+    }
+    # A light hero keeps the button in the main colour
+    assert {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("health")}[
+        ".ds-hero .ds-btn-primary"]["color"] == "var(--ds-on-primary)"
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_the_content_of_a_hero_starts_where_the_page_content_starts(domain):
+    tokens = THEMES[domain]
+    main = handler._main_container([])["style"]
+    rules = {r.get("selectorsAdd") or r["selectors"][0]["name"]: r["style"]
+             for r in stylesheet_rules(domain) + handler._nav_rules(tokens)}
+    inner = rules[".ds-hero > .ds-container, .ds-footer > .ds-container"]
+    assert rules["ds-hero"]["padding-left"] == rules["ds-section"]["padding-left"]
+    assert inner["padding-left"] == main["padding"].split()[1]
+    assert inner["max-width"] == f"calc({main['max-width']} - 2 * {rules['ds-section']['padding-left']})"

@@ -2652,9 +2652,13 @@ def _nav_rules(tokens: Dict[str, Any]) -> List[Dict[str, Any]]:
         },
     }
     return [{"selectors": [{"name": name}], "style": style} for name, style in rules.items()] + [{
-        # As wide as the content of the centered page below it: 1200px less the page's own padding
+        # Starts where the sections in ``_main_container`` start: the band has the padding of
+        # a section, the container the 16px of the page
         "selectors": [], "selectorsAdd": ".ds-hero > .ds-container, .ds-footer > .ds-container",
-        "style": {"max-width": "1168px"},
+        "style": {
+            "max-width": f"calc(1200px - 2 * {tokens['spacing']['md']})",
+            "padding-left": "16px", "padding-right": "16px",
+        },
     }]
 
 
