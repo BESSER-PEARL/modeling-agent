@@ -756,7 +756,7 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             user_prompt, system_prompt, BPMNModificationResponse,
             post_processor=_normalize_bpmn_mods,
             elements=elements,
-            current_model=current_model,
+            links=kwargs.get("links"),
         )
         return self._validate_mod_refs(result, elements)
 
@@ -768,11 +768,11 @@ class BPMNDiagramHandler(BaseDiagramHandler):
         elements, changes = model.get("elements") or {}, mod.get("changes") or {}
         source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
         # An unnamed node is given by its id: the reply says its kind instead.
-        ends = self._build_mod_target_name("remove_flow", {}, mod, elements=elements)
+        ends = self._build_mod_target_name("add_flow", {}, mod, elements=elements)
         return ExistingLinks(
             "flow", f"on **{ends}**",
-            {rid: [rel.get("name") or "no label", rid] for rid, rel in links_between(model, source, target).items()},
-            wanted=changes.get("label") or (mod.get("target") or {}).get("flowId"),
+            {rid: [rel.get("name") or "no label"] for rid, rel in links_between(model, source, target).items()},
+            wanted=changes.get("label"),
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
@@ -1021,7 +1021,8 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             tgt_name = (tgt_el.get("name") if tgt_el else None) or (
                 self._bpmn_el_type_label(tgt_el) if tgt_el else tgt_ref or "element"
             )
-            return f"{src_name} → {tgt_name}"
+            label = f" ({changes['label']})" if action == "remove_flow" and changes.get("label") else ""
+            return f"{src_name} → {tgt_name}{label}"
 
         node_ref = target.get("nodeId") or target.get("nodeName")
         if node_ref and elements:

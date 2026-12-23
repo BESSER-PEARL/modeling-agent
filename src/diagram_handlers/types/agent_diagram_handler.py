@@ -989,7 +989,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         spec = self._execute_modification(
             user_prompt, system_prompt, AgentModificationResponse,
-            post_processor=_post_processor, current_model=current_model,
+            post_processor=_post_processor, links=kwargs.get("links"),
         )
         # Say what was left out and which new states nothing leads to, so the
         # reply never reads as if everything had been applied.
@@ -1007,17 +1007,16 @@ class AgentDiagramHandler(BaseDiagramHandler):
                   if isinstance(e, dict) and e.get("type") in ("AgentState", "AgentReasoningState")}
         links = links_between(model, element_ids(states, source), element_ids(states, dest))
 
-        def names(rid: str, rel: Dict[str, Any]) -> List[str]:
+        def names(rel: Dict[str, Any]) -> List[str]:
             trigger = agent_transition_trigger(rel) or "no trigger"
             # "when_no_intent_matched" reads "no intent matched" in the reply.
             shown = trigger[5:].replace("_", " ") if trigger.startswith("when_") else trigger
-            return [shown, trigger, rid]
+            return [shown, trigger, (rel.get("predefined") or {}).get("predefinedType") or trigger]
 
         return ExistingLinks(
             "transition", f"from **{source}** to **{dest}**",
-            {rid: names(rid, rel) for rid, rel in links.items()},
-            # The LLM sees no ids, so an unknown one is a name put in the wrong field.
-            wanted=target.get("transitionName") or target.get("transitionId"),
+            {rid: names(rel) for rid, rel in links.items()},
+            wanted=target.get("transitionName"),
         )
 
     def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:

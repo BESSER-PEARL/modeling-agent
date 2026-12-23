@@ -424,10 +424,6 @@ class AgentModificationTarget(BaseModel):
             "in the current model, e.g. 'OrderIntent' or 'auto'."
         ),
     )
-    transitionId: Optional[str] = Field(
-        default=None,
-        description="Optional identifier for a specific transition to modify or remove.",
-    )
     name: Optional[str] = Field(
         default=None,
         description="Component name for add_llm / add_tool / add_skill / add_workspace / add_gui / add_rag_element.",

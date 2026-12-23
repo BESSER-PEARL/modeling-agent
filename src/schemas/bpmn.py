@@ -338,10 +338,6 @@ class BPMNModificationTarget(BaseModel):
             "Also the new pool name for add_pool and the new lane name for add_swimlane."
         ),
     )
-    flowId: Optional[str] = Field(
-        default=None,
-        description="Id of a flow to remove (optional; remove_flow may use source/target instead).",
-    )
     poolName: Optional[str] = Field(
         default=None,
         description="Existing pool name or [id] for remove_pool.",

@@ -969,10 +969,25 @@ it from the model the editor sent:
      - none; the editor looks it up
      - ``changes.relationshipType``: the link name
 
-When it stays open which one is meant, the change is not sent: the reply lists
-the existing links and asks. A link that is not in the model the agent has is
-sent with its name only. An editor that does not know a field ignores it and
-finds the link by its two ends, as before.
+The LLM sees no ids. Its name for a link is compared without case, brackets and
+separators, and the closest spelling wins: the name as shown, then the same in
+another case, then other names of the link (its kind, a role, an intent without
+"Intent"). The id sent is always the one of the model.
+
+* **One link** between the two elements: another name is ignored, unless the
+  user wrote it (*"delete the cancel transition"* never deletes ``submit``).
+* **Several links** and it stays open which one is meant: the change is not
+  sent, and the reply lists the links and asks.
+* **All of them**: as many removals as there are links that fit, or one removal
+  without a name for a request such as *"delete all transitions from Review to
+  Done"*, removes each of them.
+* **Within one batch**: a link renamed earlier also goes by its new name. A link
+  added earlier has no id yet, so its change is sent with the name only. A
+  removal said twice, and a change to a link of an element that the batch
+  removes, is left out.
+
+The editor changes nothing when the id it gets is no longer in the diagram. An
+editor that does not know a field ignores it and finds the link by its two ends.
 
 assistant_message
 ~~~~~~~~~~~~~~~~~

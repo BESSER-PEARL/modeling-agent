@@ -86,7 +86,7 @@ def _name_transition_endpoints_in_changes(mods: List[Dict[str, Any]], current_mo
     return mods
 
 
-def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _resolve_transition_removals(mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Turn transition removals into ``remove_transition`` ops keyed by id.
 
     The LLM removes a transition as ``remove_element`` naming its endpoints. The
@@ -106,9 +106,7 @@ def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Opti
         if not (source and dest):
             logger.warning(f"[StateMachine] Dropping remove_element with no state or transition: {target}")
             continue
-        # Several transitions were told apart before (_identify_links): at most one is left here.
-        rid = target.get("transitionId") or next(iter(_transitions_between(current_model, source, dest)), None)
-        named = {"transitionId": rid, "transitionName": target.get("transitionName")}
+        named = {key: target.get(key) for key in ("transitionId", "transitionName")}  # set by _identify_links
         out.append({
             "action": "remove_transition", "changes": None,
             "target": {"sourceState": source, "targetState": dest, **{k: v for k, v in named.items() if v}},
@@ -356,26 +354,30 @@ class StateMachineHandler(BaseDiagramHandler):
         return self._execute_modification(
             user_prompt, system_prompt, StateMachineModificationResponse,
             post_processor=lambda mods: _name_transition_endpoints_in_changes(
-                _resolve_transition_removals(mods, current_model), current_model,
+                _resolve_transition_removals(mods), current_model,
             ),
-            current_model=current_model,
+            links=kwargs.get("links"),
         )
 
     def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
         target = mod.get("target") or {}
         source, dest = target.get("sourceState"), target.get("targetState")
-        is_removal = mod.get("action") == "remove_element" and not target.get("stateName")
+        is_removal = mod.get("action") == "remove_element" and not (target.get("stateName") or "").strip()
         if not is_removal and mod.get("action") != "modify_transition":
             return None
 
         def names(rel: Dict[str, Any]) -> List[str]:
             event = rel.get("name") or "no event"
-            return [f"{event} [{rel['guard']}]", event] if rel.get("guard") else [event]
+            guard, effect = f"[{rel['guard']}]" if rel.get("guard") else "", rel.get("effect") or ""
+            shown = f"{event} {guard}".strip()
+            # The summary also shows the effect, and a guard or an effect without an event.
+            return [shown, event, *filter(None, (guard, effect, f"{shown} {effect}", f"{rel.get('name') or ''} {effect}"))]
 
         return ExistingLinks(
             "transition", f"from **{source}** to **{dest}**",
             {rid: names(rel) for rid, rel in _transitions_between(model, source, dest).items()},
-            wanted=target.get("transitionName"), new_name=(mod.get("changes") or {}).get("trigger"),
+            wanted=target.get("transitionName"),
+            new_names=[n for n in [(mod.get("changes") or {}).get("trigger")] if n],
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:

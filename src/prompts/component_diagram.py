@@ -19,11 +19,12 @@ MODIFICATION RULES:
 1. Actions: "add_component", "add_subsystem", "add_dependency", "modify_element", "remove_element", "remove_dependency"
 2. add_component: set target.elementName to the new component's name. Optional changes.stereotype and changes.owner (the containing subsystem's name or [id]).
 3. add_subsystem: set target.elementName to the new subsystem's name. Optional changes.owner for nesting.
-4. add_dependency: optional changes.dependencyStereotype, and changes.collaborationDirection for 'collaborates'. Check the roles in the context: the direction of 'supervises' and 'submits' matters, and two agents that already collaborate get no second 'collaborates'. {same_ends_rule("dependency to remove", "changes.dependencyStereotype")}
+4. add_dependency: optional changes.dependencyStereotype, and changes.collaborationDirection for 'collaborates'. Check the roles in the context: the direction of 'supervises' and 'submits' matters, and two agents that already collaborate get no second 'collaborates'.
 5. modify_element: put the new name in changes.name and/or the new stereotype in changes.stereotype.
 6. Component stereotypes — {COMPONENT_STEREOTYPE_DESCRIPTION}
 7. Dependency stereotypes — {DEPENDENCY_STEREOTYPE_DESCRIPTION}
-8. Collaboration direction — {COLLABORATION_DIRECTION_DESCRIPTION}
+8. remove_dependency: {same_ends_rule("dependency", "changes.dependencyStereotype")}
+9. Collaboration direction — {COLLABORATION_DIRECTION_DESCRIPTION}
 
 {ARCHITECTURE_MODIFY_SHARED_RULES}"""
 

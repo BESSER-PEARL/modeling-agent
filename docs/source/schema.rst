@@ -925,7 +925,7 @@ AgentDiagram Schemas
        ``skills``, ``workspaces``, ``guis``
    * - ``AgentModificationTarget``
      - ``stateName``, ``intentName``, ``sourceStateName``,
-       ``targetStateName``, ``transitionName``, ``transitionId``, and ``name`` (component name for
+       ``targetStateName``, ``transitionName``, and ``name`` (component name for
        the ``add_*`` component actions)
    * - ``AgentModificationChanges``
      - ``AgentReplyFields`` + ``name``, ``replies``, ``trainingPhrases``,

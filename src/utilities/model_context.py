@@ -318,14 +318,11 @@ def _summarize_class_diagram(
                 # Apollon inheritance arrow points child -> parent.
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
-                label = _RELATIONSHIP_KINDS.get(rtype, "association")
-                # The v4 editor sends a directed association as ClassBidirectional with one end
-                # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
-                if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
-                    label = "directed association"
-                    if source.get("navigable") is True:
-                        source, target = target, source
-                        src_name, tgt_name = tgt_name, src_name
+                label = relationship_kind(rel)
+                # Point a directed association of the v4 editor at its navigable end.
+                if label == "directed association" and rtype != "ClassUnidirectional" and source.get("navigable") is True:
+                    source, target = target, source
+                    src_name, tgt_name = tgt_name, src_name
                 if whole_part_kind(rtype):
                     # The editor draws the diamond at the TARGET end, which is
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a
@@ -376,7 +373,14 @@ def relationship_kind(rel: Dict[str, Any]) -> str:
     kind = rel.get("type")
     if kind in _NON_ASSOCIATION_LINKS:
         return ""
-    return "inheritance" if kind in _GENERALIZATION_TYPES else _RELATIONSHIP_KINDS.get(kind, "association")
+    if kind in _GENERALIZATION_TYPES:
+        return "inheritance"
+    label = _RELATIONSHIP_KINDS.get(kind, "association")
+    # The v4 editor sends a directed association as ClassBidirectional with one end not navigable.
+    ends = [rel.get(end) if isinstance(rel.get(end), dict) else {} for end in ("source", "target")]
+    if label == "association" and {end.get("navigable") for end in ends} == {True, False}:
+        return "directed association"
+    return label
 
 
 def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = _SECTION_CAP) -> List[str]:
