@@ -942,6 +942,25 @@ def _all_attributes(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[
     return out
 
 
+def _all_ends(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The association ends of *cls*, then those it inherits."""
+    by_name = {c["name"]: c for c in classes}
+    out, seen, queue = [], set(), [cls["name"]]
+    while queue:
+        name = queue.pop(0)
+        source = cls if name == cls["name"] else by_name.get(name)
+        if source and name not in seen:
+            seen.add(name)
+            out.extend(source.get("associationEnds") or [])
+            queue.extend(source.get("inheritsFrom") or [])
+    return out
+
+
+def _end_name(end: Dict[str, Any]) -> str:
+    """What a column calls an association end: its role, else the class it leads to."""
+    return end.get("role") or end.get("targetClassName") or ""
+
+
 def _create_form_attributes(
     cls: Dict[str, Any], fields: List[str], classes: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
@@ -1557,66 +1576,100 @@ def _display_attribute(cls: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     )
 
 
+def _field_column(attr: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "field": attr["name"],
+        "fieldId": attr["id"],
+        "label": _human_label(attr["name"]),
+        "columnType": "field",
+        "_expanded": False,
+    }
+
+
+def _lookup_column(
+    end: Dict[str, Any], classes: List[Dict[str, Any]], shown: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """A column showing the records at *end* by their attribute *shown*, else by the one that names them."""
+    target = next((c for c in classes if c["id"] == end.get("targetClassId")), None)
+    label = _human_label(_end_name(end) or "Related")
+    if shown:
+        label = f"{label} {_human_label(shown['name']).lower()}"
+    shown = shown or (_display_attribute(target) if target else None) or {
+        "id": end.get("displayAttributeId"), "name": end.get("displayAttributeName"),
+    }
+    column = {
+        "field": _end_name(end),
+        "label": label,
+        "columnType": "lookup",
+        "lookupEntity": end.get("targetClassId", ""),
+        "lookupField": shown.get("name") or "",
+        "_expanded": False,
+    }
+    if shown.get("id"):
+        column["lookupFieldId"] = shown["id"]
+    return column
+
+
+def _column_for(name: Any, cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The column *name* asks for: an attribute, a related record by its role
+    or its class, or one attribute of it ("author.email", "Author email")."""
+    attr = next((a for a in _all_attributes(cls, classes) if _names_match(a["name"], name)), None)
+    if attr:
+        return _field_column(attr)
+    ends = _all_ends(cls, classes)
+    end = next((e for e in ends if _names_match(_end_name(e), name)), None) or next(
+        (e for e in ends if _names_match(e.get("targetClassName"), name)), None
+    )
+    if end:
+        return _lookup_column(end, classes)
+    for end in ends:
+        target = next((c for c in classes if c["id"] == end.get("targetClassId")), None)
+        for shown in _all_attributes(target, classes) if target else []:
+            if any(_names_match(f"{owner} {shown['name']}", name) for owner in (_end_name(end), target["name"])):
+                return _lookup_column(end, classes, shown)
+    return None
+
+
+def _match_columns(
+    designed: List[Any], cls: Dict[str, Any], classes: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The columns the *designed* names ask for, in order, and the names that match nothing."""
+    columns: List[Dict[str, Any]] = []
+    unknown: List[str] = []
+    for name in designed:
+        column = _column_for(name, cls, classes)
+        if column is None:
+            unknown.append(str(name))
+        elif column not in columns:
+            columns.append(column)
+    return columns, unknown
+
+
 def _table_columns(
     cls: Dict[str, Any], designed: List[Any], classes: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """The columns of a table bound to *cls*.
 
-    The *designed* columns that name an attribute or a related class, in the
+    The *designed* columns that name an attribute or a related record, in the
     designed order, when at least half of them do; otherwise (headers written
-    as free labels) every attribute, inherited ones included, and related
-    class. The surrogate ``id`` is a column only when the design asks for it.
+    as free labels) every attribute, inherited ones included, and each single
+    related record. The surrogate ``id`` is a column only when the design asks for it.
     """
-    by_id = {c["id"]: c for c in classes}
-
-    def field(attr: Dict[str, Any]) -> Dict[str, Any]:
-        return {
-            "field": attr["name"],
-            "label": _human_label(attr["name"]),
-            "columnType": "field",
-            "_expanded": False,
-        }
-
-    def lookup(end: Dict[str, Any]) -> Dict[str, Any]:
-        target = by_id.get(end.get("targetClassId"))
-        shown = _display_attribute(target) if target else None
-        return {
-            "field": end.get("targetClassName", end.get("targetClassId", "")),
-            "label": _human_label(end.get("targetClassName", "Related")),
-            "columnType": "lookup",
-            "lookupEntity": end.get("targetClassId", ""),
-            "lookupField": shown["name"] if shown else end.get("displayAttributeName", ""),
-            "_expanded": False,
-        }
-
-    attrs = _all_attributes(cls, classes)
-    ends = cls.get("associationEnds", [])
-    columns: List[Dict[str, Any]] = []
-    unknown: List[str] = []
-    for name in designed:
-        attr = next((a for a in attrs if _names_match(a["name"], name)), None)
-        end = None if attr else next(
-            (e for e in ends if _names_match(e.get("targetClassName"), name)), None
-        )
-        column = field(attr) if attr else lookup(end) if end else None
-        if column is None:
-            unknown.append(str(name))
-        elif column not in columns:
-            columns.append(column)
-    if columns and len(unknown) <= len(designed) / 2:
-        if unknown:
-            logger.info(
-                "[GUINoCode] table of %s: designed column(s) %s name no attribute, left out",
-                cls["name"], unknown,
-            )
-        return columns
-    if designed:
+    columns, unknown = _match_columns(designed, cls, classes)
+    kept = columns and len(unknown) <= len(designed) / 2
+    if unknown:
         logger.info(
-            "[GUINoCode] table of %s: %d of %d designed columns name an attribute, showing all",
+            "[GUINoCode] table of %s: %d of %d designed columns name an attribute, %s (no match: %s)",
             cls["name"], len(designed) - len(unknown), len(designed),
+            "showing those" if kept else "showing all", unknown,
         )
+    if kept:
+        return columns
+    attrs = _all_attributes(cls, classes)
     shown_attrs = [a for a in attrs if a.get("isId") or a.get("name") != "id"] or attrs
-    return [field(a) for a in shown_attrs] + [lookup(e) for e in ends]
+    return [_field_column(a) for a in shown_attrs] + [
+        _lookup_column(e, classes) for e in _all_ends(cls, classes) if not e.get("isMany")
+    ]
 
 
 def _table_component(
