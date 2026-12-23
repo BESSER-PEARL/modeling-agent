@@ -141,6 +141,17 @@ class GUIWidgetOptions(BaseModel):
             "on a chart only to plot valueField of each record."
         ),
     )
+    groupBy: Optional[Literal["day", "week", "month", "year"]] = Field(
+        default=None,
+        description=(
+            "Chart whose labelField is a date: put the records of one day, week, month or "
+            "year together ('orders per month' = month with count)."
+        ),
+    )
+    palette: Optional[List[str]] = Field(
+        default=None,
+        description="pie_chart only: the colors of the slices, in order, as hex values.",
+    )
     filter: Optional[GUIBindFilter] = Field(
         default=None,
         description=(
@@ -262,7 +273,11 @@ class GUIWidgetUpdate(GUIWidgetOptions):
     removeColumns: Optional[List[str]] = Field(default=None, description="table: columns to take away.")
     color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")
     stripedRows: Optional[bool] = Field(default=None, description="table: shade every second row.")
-    clear: Optional[List[Literal["filter", "sort", "rowPage"]]] = Field(
+    fitToData: Optional[bool] = Field(
+        default=None,
+        description="map: true zooms to the records it shows, false keeps the center and zoom that were set.",
+    )
+    clear: Optional[List[Literal["filter", "sort", "rowPage", "groupBy"]]] = Field(
         default=None, description="Settings to take off the widget.",
     )
 

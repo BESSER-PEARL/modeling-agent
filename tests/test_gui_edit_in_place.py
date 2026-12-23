@@ -652,3 +652,67 @@ def test_a_new_design_says_when_a_click_opens_nothing():
     message = _generate([{"name": "Home", "sections": [_bound("table", "Order", "Orders", rowPage="About")]},
                          {"name": "About", "sections": [{"html": "<section><h2>About</h2></section>"}]}])["message"]
     assert "**About** does not show one Order" in message
+
+
+# -- charts per period, palettes, maps ---------------------------------------------
+
+def _series(model, title):
+    chart = next(n for n in _nodes(model) if (n.get("attributes") or {}).get("chart-title") == title)
+    return json.loads(chart["attributes"]["series"])[0]
+
+
+def test_a_new_chart_puts_dates_together_per_period():
+    result = _generate([{"name": "Home", "sections": [
+        _bound("line_chart", "Order", "Orders per month", labelField="placed", groupBy="month", aggregation="count"),
+        _bound("line_chart", "Order", "Sales per week", groupBy="week", valueField="total", aggregation="sum"),
+        _bound("pie_chart", "Order", "By status", labelField="status", groupBy="month", aggregation="count",
+               palette=["dark green", "#f59e0b", "greenish"])]}])
+    model = result["model"]
+    monthly, weekly, pie = (_series(model, t) for t in ("Orders per month", "Sales per week", "By status"))
+    assert (monthly["label-field"], monthly["group-by"]) == ("order-placed", "month")
+    assert (weekly["label-field"], weekly["group-by"]) == ("order-placed", "week")  # the only date there is
+    assert "group-by" not in pie and pie["palette"] == ["#006400", "#f59e0b"] and pie["color"] == "#006400"
+    assert "**By status** cannot be grouped by month: status is no date." in result["message"]
+
+
+def test_an_edit_groups_a_chart_by_month_and_takes_it_off(model):
+    change = {"operation": "update_widget", "sectionTitle": "Revenue"}
+    refused = _edit(model, {**change, "widget": {"groupBy": "month"}})
+    assert "model" not in refused and "Status is no date" in refused["message"]
+    result = _edit(model, {**change, "widget": {"labelField": "placed", "groupBy": "month"}})
+    assert _series(result["model"], "Revenue")["group-by"] == "month" and "one point per month" in result["message"]
+    exact = _edit(result["model"], {**change, "widget": {"clear": ["groupBy"]}})["model"]
+    assert "group-by" not in _series(exact, "Revenue")
+    by_status = _edit(result["model"], {**change, "widget": {"labelField": "status"}})["model"]
+    assert "group-by" not in _series(by_status, "Revenue")
+
+
+def test_the_colours_of_a_pie_change(model):
+    model = _edit(model, {"operation": "append_section", "pageName": "Home",
+                          "section": _bound("pie_chart", "Order", "By status", labelField="status", aggregation="count")})["model"]
+    change = {"operation": "update_widget", "sectionTitle": "By status"}
+    result = _edit(model, {**change, "widget": {"palette": ["navy", "greenish", "#fff"]}})
+    assert _series(result["model"], "By status")["palette"] == ["#1e3a5f", "#fff"] and "**greenish**" in result["message"]
+    green = _series(_edit(result["model"], {**change, "widget": {"color": "dark green"}})["model"], "By status")
+    assert green["palette"][0] == green["color"] == "#006400" and len(green["palette"]) > 1
+    bars = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"palette": ["navy"]}})
+    assert "model" not in bars and "no colors of the slices" in bars["message"]
+
+
+def test_a_map_zooms_to_its_data(model):
+    _page(model, "Home")["frames"][0]["component"]["components"].append(
+        {"type": "map", "attributes": {"map-title": "Shops", "map-zoom": 12, "map-layers": "[]"}})
+    change = {"operation": "update_widget", "sectionTitle": "Shops"}
+    result = _edit(model, {**change, "widget": {"fitToData": True, "title": "Our shops"}})
+    shops = next(n for n in _nodes(result["model"], "Home") if n.get("type") == "map")["attributes"]
+    assert shops["fit-to-data"] is True and shops["map-title"] == "Our shops"
+    assert "zoomed to its data" in result["message"]
+
+
+def test_the_edit_prompt_shows_the_period_and_the_map(model):
+    from diagram_handlers.types.gui_nocode_diagram_handler import _widget_state
+
+    chart = _widget(_edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {
+        "labelField": "placed", "groupBy": "year"}})["model"], "Home", "bar-chart")
+    assert "group-by: year" in _widget_state(chart, SHOP)
+    assert _widget_state({"type": "map", "attributes": {"fit-to-data": False}}, SHOP) == "fit-to-data: False"

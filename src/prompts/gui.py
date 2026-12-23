@@ -44,6 +44,9 @@ DATA_PARTS_RULE = (
     "desc).\n"
     "- \"filter\" limits a table, card_list, chart or metric_card to some records: "
     "{\"field\": attribute of its class, \"operator\": \"==\", \"value\": a fixed value}.\n"
+    "- A chart over a date names the period: \"groupBy\" day, week, month or year (orders per "
+    "month: \"labelField\" the date, \"groupBy\": \"month\", \"aggregation\": \"count\"). "
+    "\"palette\" lists the colors of the slices of a pie_chart.\n"
     "- form: \"successPage\" and \"successMessage\" say what follows once it is saved.\n"
     "- A class name must be one of the class diagram. For anything it does not have, use "
     "that name anyway: the user is then asked to add the class. Never bind another class instead."
@@ -214,6 +217,7 @@ Each section is EXACTLY ONE of these two shapes:
     "title": "Specific widget title, e.g. 'Overdue loans'",
     "labelField": "chart: category attribute", "valueField": "chart/metric: numeric attribute",
     "aggregation": "chart/metric: count|sum|avg|min|max",
+    "groupBy": "chart over a date: day|week|month|year",
     "filter": {{"field": "attribute", "operator": "==|!=|>|>=|<|<=", "value": "fixed value"}},
     "editable": "table/dashboard: true|false",
     "columns": ["Column", "headers"],
@@ -303,7 +307,8 @@ def data_model_step_for_classes(class_metadata_text: str) -> str:
 CHART_RULE_FOR_CLASSES = (
     "A chart groups records by one attribute (labelField) and "
     "shows per group the count of records or the sum/avg/min/max "
-    "of ONE numeric attribute (valueField); a metric card shows a "
+    "of ONE numeric attribute (valueField); a date is grouped per "
+    "day, week, month or year; a metric card shows a "
     "count, sum, average, minimum or maximum over all records, or "
     "over the records where one attribute has a fixed value "
     "(filter: status == active)."
@@ -368,7 +373,7 @@ def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_bl
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), where the user is, then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one). "pageName" is the page, "sectionTitle" the section as listed:
-- update_widget — change settings of an existing table, chart, card list, metric or form: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "open the customer on a click" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort or rowPage off
+- update_widget — change settings of an existing table, chart, card list, metric, form or map: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "per month", "other colors for the slices", "zoom the map to the data", "open the customer on a click" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort, rowPage or groupBy off
 - append_section — add a NEW section to a page (author it in "section"); "position" with "anchor" (an existing section) puts it before, after or beside that one
 - edit_section — change the content of an existing section in place: author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button, with its settings: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
 - reorder_section — move a section: "position" top / bottom / up / down, or before / after / beside the section in "anchor"; to another page with "targetPages"

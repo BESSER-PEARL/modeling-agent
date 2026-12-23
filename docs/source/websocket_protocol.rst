@@ -891,7 +891,9 @@ A GUI edit carries the whole edited model and says which pages it changed:
 The editor takes over only those pages (``id`` of the page), the page order and
 the style rules that differ from what it sent, so what the user did meanwhile
 stays. An editor that ignores the two fields loads the whole model. A request
-that changed nothing is answered with an ``assistant_message``.
+that changed nothing is answered with an ``assistant_message``. Both may carry
+``suggestedActions`` that offer the class a form, table or chart needs; the general
+suggestions follow them.
 
 Nested Modification Actions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

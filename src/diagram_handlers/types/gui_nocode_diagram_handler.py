@@ -647,12 +647,13 @@ def _widget_kind(node: Any) -> str:
 
 
 _CHART_TYPES = {"bar-chart", "pie-chart", "line-chart", "radar-chart", "radial-bar-chart"}
-_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details"}
+_SLICED_CHARTS = {"pie-chart", "radial-bar-chart"}  # one colour per label, not per series
+_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details", "map"}
 
 
 def _widget_title(node: Dict[str, Any]) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title"))
+    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title"))
 
 
 def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1189,6 +1190,28 @@ def _value_attribute(cls: Optional[Dict[str, Any]], name: Any) -> Optional[Dict[
     return attr if attr and attr.get("isNumeric") else None
 
 
+def _is_date(attr: Optional[Dict[str, Any]]) -> bool:
+    return str((attr or {}).get("type")).lower() in ("date", "datetime")
+
+
+def _chart_label(cls: Dict[str, Any], spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The attribute a new chart takes its labels from: the one named, else a date to group by, else a text."""
+    named = _find_attribute(cls, spec.get("labelField"))
+    dates = [a for a in cls.get("attributes", []) if spec.get("groupBy") and _is_date(a)]
+    return named or next(iter(dates), None) or _pick_label_field(cls)
+
+
+def _period_of(spec: Dict[str, Any], label: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """What a series says about the dates it puts together; nothing for other labels."""
+    return {"group-by": spec["groupBy"]} if spec.get("groupBy") and _is_date(label) else {}
+
+
+def _palette(colors: Any) -> Tuple[List[str], List[str]]:
+    """The hex colours of a palette and the names that are none."""
+    read = {str(c): resolve_color(c) or "" for c in colors or []}
+    return [c for c in read.values() if c.startswith("#")], [name for name, c in read.items() if not c.startswith("#")]
+
+
 def _is_id_like(attr: Dict[str, Any]) -> bool:
     name = str(attr.get("name", "")).lower()
     return name == "id" or name.endswith("_id")
@@ -1391,15 +1414,16 @@ def _build_series(
     filter_expression: str = "",
 ) -> str:
     """Build the JSON-serialized series array for a chart component."""
-    label_attr = _find_attribute(cls, section_spec.get("labelField")) or _pick_label_field(cls)
+    label_attr = _chart_label(cls, section_spec)
     value_attr = _value_attribute(cls, section_spec.get("valueField"))
 
     # Try to use LLM-provided contextual sample data, else generic fallback
     llm_data = _extract_sample_data(section_spec, chart_type, cls)
     fallback_data = llm_data or _dummy_chart_data(chart_type)
 
-    # BESSER reads a chart's filter off each series
+    # BESSER reads a chart's filter and period off each series
     filtered = {"filter": filter_expression} if filter_expression else {}
+    filtered.update(_period_of(section_spec, label_attr))
 
     if _aggregation(section_spec.get("aggregation")) == "count":
         # Records per label: one series, no value field to plot
@@ -1485,7 +1509,7 @@ def _chart_component(
     }
 
     if cls:
-        label_attr = _find_attribute(cls, section_spec.get("labelField")) or _pick_label_field(cls)
+        label_attr = _chart_label(cls, section_spec)
         data_attr = _value_attribute(cls, section_spec.get("valueField")) or _pick_data_field(cls)
         filter_expression = _filter_of(section_spec, cls, class_metadata)
         # Records are grouped by label: counted, or their value field reduced
@@ -1510,6 +1534,10 @@ def _chart_component(
             }
             if filter_expression:
                 pie_series["filter"] = filter_expression
+            pie_series.update(_period_of(section_spec, label_attr))
+            slices = _palette(section_spec.get("palette"))[0]
+            if slices:
+                pie_series.update({"palette": slices, "color": slices[0]})
             # BESSER binds a pie through its series, not the chart attributes
             for key in ("label-field", "data-field"):
                 if key in chart_attrs:
@@ -2856,6 +2884,7 @@ def _widget_fallback_title(
 _WIDGET_OPTIONS = (
     "filter", "editable", "columnSettings", "searchable", "sortField", "sortDirection", "rowsPerPage",
     "rowPage", "relationship", "layout", "titleField", "subtitleField", "badgeField", "imageField",
+    "groupBy", "palette",
 )
 
 
@@ -4558,7 +4587,9 @@ _SETTING_KINDS = {
     **dict.fromkeys(("sortField", "sortDirection", "rowPage", "relationship"), {"table", "card-list"}),
     **dict.fromkeys(("layout", "titleField", "subtitleField", "badgeField", "imageField"), {"card-list"}),
     **dict.fromkeys(("formMode", "successPage", "successMessage"), {"form"}),
-    "labelField": _CHART_TYPES,
+    **dict.fromkeys(("labelField", "groupBy"), _CHART_TYPES),
+    "palette": _SLICED_CHARTS,
+    "fitToData": {"map"},
     **dict.fromkeys(("valueField", "aggregation"), _CHART_TYPES | {"metric-card"}),
     "filter": _CHART_TYPES | {"table", "card-list", "metric-card"},
     "color": _CHART_TYPES | {"table", "metric-card"},
@@ -4571,7 +4602,7 @@ _SETTING_WORDS = {
     "titleField": "card title", "subtitleField": "card subtitle", "badgeField": "badge", "imageField": "picture",
     "formMode": "form mode", "successPage": "page to open after saving", "successMessage": "message after saving",
     "labelField": "label field", "valueField": "value field", "aggregation": "calculation", "filter": "filter",
-    "color": "colour",
+    "color": "color", "groupBy": "period", "palette": "colors of the slices", "fitToData": "zoom",
 }
 
 
@@ -4647,6 +4678,7 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
     problems: List[str] = []
     changes: Dict[str, Optional[str]] = {}
     label = _find_attribute(cls, settings.get("labelField"))
+    series = _read_list(node, "series")
     value = _value_attribute(cls, settings.get("valueField"))
     for key, attr, name in (("labelField", label, "label-field"), ("valueField", value, "data-field")):
         if attr:
@@ -4661,7 +4693,17 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
         done.append(f"calculation {aggregation}")
         if aggregation == "count":
             changes["data-field"] = None
-    series = _read_list(node, "series")
+    shown = label or next((a for a in cls.get("attributes", []) for s in series if a["id"] == s.get("label-field")), None)
+    if settings.get("groupBy") and _is_date(shown):
+        changes["group-by"] = settings["groupBy"]
+        done.append(f"one point per {settings['groupBy']}")
+    elif settings.get("groupBy"):
+        problems.append(f"{_human_label(shown['name']) if shown else 'The label'} is no date, "
+                        f"so it cannot be grouped by {settings['groupBy']}.")
+    elif "groupBy" in (settings.get("clear") or []) or (label and not _is_date(label)):
+        changes["group-by"] = None
+        if not label:
+            done.append("one point per date")
     for name, new in changes.items():
         if name == "aggregation" or not series or name in (node.get("attributes") or {}):
             _set_widget_attribute(node, name, new)
@@ -4715,7 +4757,7 @@ def _update_widget(
         settings = {k: v for k, v in settings.items() if k not in unfit}
     cls = _widget_class(node, classes)
     bound = {"columns", "addColumns", "removeColumns", "columnSettings", "filter", "labelField", "valueField",
-             "aggregation", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
+             "aggregation", "groupBy", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
     if bound and cls is None:
         return done, problems + [f"This {_widget_word(node)} shows no class of the class diagram."]
 
@@ -4730,14 +4772,15 @@ def _update_widget(
 
     if "title" in settings:
         if _widget_title(node):
-            name = "metric-title" if kind == "metric-card" else "chart-title"
+            name = {"metric-card": "metric-title", "map": "map-title"}.get(kind, "chart-title")
             _set_widget_attribute(node, name, _clean_text(settings["title"]))
             done.append(f"title **{_clean_text(settings['title'])}**")
     if {"columns", "addColumns", "removeColumns", "columnSettings"} & set(settings):
         take(_update_columns(node, settings, cls, classes))
-    if {"labelField", "valueField", "aggregation"} & set(settings):
-        take(_update_chart_binding(node, settings, cls))
     clear = settings.get("clear") or []
+    ungroup = "groupBy" in clear and cls and kind in _CHART_TYPES
+    if ungroup or {"labelField", "valueField", "aggregation", "groupBy"} & set(settings):
+        take(_update_chart_binding(node, settings, cls))
     if "filter" in settings or "filter" in clear:
         take(_update_filter(node, settings.get("filter"), "filter" not in settings, cls, classes))
     if "color" in settings:
@@ -4745,12 +4788,27 @@ def _update_widget(
         if color:
             _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
             series = _read_list(node, "series")
+            if kind in _SLICED_CHARTS:
+                rest = [c for s in series[:1] for c in s.get("palette") or _PIE_COLORS]
+                settings = {**settings, "palette": [color] + [c for c in rest if c != color]}
             if len(series) == 1:
                 series[0]["color"] = color
                 _write_list(node, "series", series)
             done.append("a new color")
         else:
             problems.append(f"**{settings['color']}** is no color I know.")
+    if "palette" in settings:
+        slices, unread = _palette(settings["palette"])
+        series = _read_list(node, "series")
+        if slices and series:
+            _write_list(node, "series", [{**s, "palette": slices, "color": slices[0]} for s in series])
+            if "color" not in settings:
+                done.append("new colors for the slices")
+        if unread:
+            problems.append("I couldn't use " + ", ".join(f"**{name}**" for name in unread) + " as a color.")
+    if "fitToData" in settings:
+        _set_widget_attribute(node, "fit-to-data", settings["fitToData"])
+        done.append("zoomed to its data" if settings["fitToData"] else "shown at its own center and zoom")
     if "rowsPerPage" in settings:
         _set_widget_attribute(node, "rows-per-page", _rows_per_page(settings["rowsPerPage"]))
         done.append(f"{_rows_per_page(settings['rowsPerPage'])} rows per page")
@@ -4815,7 +4873,8 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     """The settings of a widget in a few words, for the edit prompt."""
     cls = _widget_class(node, classes)
     if cls is None:
-        return ""
+        fit = _read_setting(node, "fit-to-data")
+        return f"fit-to-data: {fit}" if fit not in (None, "") else ""
     names = {a["id"]: a["name"] for c in classes for a in c.get("attributes") or []}
     series = _read_list(node, "series")
 
@@ -4827,7 +4886,7 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "columns")]
     if columns:
         parts.append("columns: " + ", ".join(columns))
-    for name in ("label-field", "data-field", "aggregation", "filter", "rows-per-page", "sort-field", "sort-direction",
+    for name in ("label-field", "group-by", "data-field", "aggregation", "filter", "rows-per-page", "sort-field", "sort-direction",
                  "title-field", "subtitle-field", "badge-field", "image-field"):
         # Every saved table has its rows per page; only another number says something
         if read(name) and not (name == "rows-per-page" and read(name) in ("5", "10")):
@@ -4940,7 +4999,7 @@ def _page_ground(wrapper: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _TEXT_ATTRS = (
-    "chart-title", "metric-title", "data-button-label", "button-label", "placeholder", "alt", "title", "aria-label",
+    "chart-title", "metric-title", "map-title", "data-button-label", "button-label", "placeholder", "alt", "title", "aria-label",
     "data-success-message", "confirmation-message", "data-confirmation-message",
 )
 
@@ -5090,6 +5149,9 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
         unknown = _match_columns(bind.get("columns") or [], cls, class_metadata)[1]
         if unknown:
             problems.append(f"{cls['name']} has no " + ", ".join(f"**{u}**" for u in unknown) + f", left out of **{title}**.")
+    label = _chart_label(cls, bind) if kind in _BIND_CHART_KINDS else None
+    if label and bind.get("groupBy") and not _is_date(label):
+        problems.append(f"**{title}** cannot be grouped by {bind['groupBy']}: {label['name']} is no date.")
     for key in ("labelField", "sortField", "titleField", "subtitleField", "badgeField", "imageField"):
         wanted = _clean_text(bind.get(key))
         if wanted and not any(_names_match(a["name"], wanted) for a in _all_attributes(cls, class_metadata)):
