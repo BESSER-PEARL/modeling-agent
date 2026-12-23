@@ -774,8 +774,8 @@ def _hero_component(title: str, body: str, cta_label: str) -> Dict[str, Any]:
         "attributes": {"class": "assistant-hero"},
         "style": {
             "padding": "64px 48px",
-            "background": "linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%)",
-            "color": "#ffffff",
+            "background": "var(--ds-primary, linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%))",
+            "color": "var(--ds-on-primary, #ffffff)",
             "border-radius": "16px",
             "margin": "24px",
             "text-align": "center",
@@ -813,8 +813,8 @@ def _hero_component(title: str, body: str, cta_label: str) -> Dict[str, Any]:
                     "border-radius": "10px",
                     "font-weight": "600",
                     "font-size": "1rem",
-                    "background-color": "#ffffff",
-                    "color": "#2563eb",
+                    "background-color": "var(--ds-on-primary, #ffffff)",
+                    "color": "var(--ds-primary, #2563eb)",
                     "cursor": "pointer",
                     "box-shadow": "0 2px 8px rgba(0,0,0,0.15)",
                 },
@@ -833,11 +833,11 @@ def _feature_list_component(title: str, items: List[str]) -> Dict[str, Any]:
         "attributes": {"class": "assistant-features"},
         "style": {
             "padding": "32px",
-            "background-color": "#ffffff",
+            "background-color": "var(--ds-surface, #ffffff)",
             "border-radius": "14px",
             "margin": "12px 24px",
             "box-shadow": "0 1px 4px rgba(0,0,0,0.06)",
-            "border": "1px solid #f1f5f9",
+            "border": "1px solid var(--ds-border, #f1f5f9)",
         },
         "components": [
             {
@@ -847,7 +847,7 @@ def _feature_list_component(title: str, items: List[str]) -> Dict[str, Any]:
                     "margin": "0 0 18px 0",
                     "font-size": "1.35rem",
                     "font-weight": "700",
-                    "color": "#0f172a",
+                    "color": "var(--ds-text, #0f172a)",
                 },
             },
             {
@@ -859,7 +859,7 @@ def _feature_list_component(title: str, items: List[str]) -> Dict[str, Any]:
                         "content": item,
                         "style": {
                             "margin": "10px 0",
-                            "color": "#334155",
+                            "color": "var(--ds-text, #334155)",
                             "line-height": "1.5",
                         },
                     }
@@ -876,8 +876,8 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
         "attributes": {"class": "assistant-content"},
         "style": {
             "padding": "32px",
-            "background-color": "#ffffff",
-            "border": "1px solid #f1f5f9",
+            "background-color": "var(--ds-surface, #ffffff)",
+            "border": "1px solid var(--ds-border, #f1f5f9)",
             "border-radius": "14px",
             "margin": "12px 24px",
             "box-shadow": "0 1px 4px rgba(0,0,0,0.06)",
@@ -890,7 +890,7 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
                     "margin": "0 0 12px 0",
                     "font-size": "1.35rem",
                     "font-weight": "700",
-                    "color": "#0f172a",
+                    "color": "var(--ds-text, #0f172a)",
                 },
             },
             {
@@ -899,7 +899,7 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
                 "style": {
                     "margin": "0",
                     "line-height": "1.6",
-                    "color": "#475569",
+                    "color": "var(--ds-muted, #475569)",
                 },
             },
         ],
@@ -1927,7 +1927,7 @@ def _dashboard_component(
                 "margin": "0 0 20px 0",
                 "font-size": "1.35rem",
                 "font-weight": "700",
-                "color": "#0f172a",
+                "color": "var(--ds-text, #0f172a)",
             },
         },
     ]
@@ -1971,11 +1971,11 @@ def _dashboard_component(
         "attributes": {"class": "assistant-dashboard"},
         "style": {
             "padding": "32px",
-            "background-color": "#ffffff",
+            "background-color": "var(--ds-surface, #ffffff)",
             "border-radius": "14px",
             "margin": "12px 24px",
             "box-shadow": "0 1px 4px rgba(0,0,0,0.06)",
-            "border": "1px solid #f1f5f9",
+            "border": "1px solid var(--ds-border, #f1f5f9)",
         },
         "components": [components[0], components[1], chart_grid] if len(components) > 2 else components,
     }
@@ -1996,7 +1996,7 @@ def _card_wrap(title: str, inner: Dict[str, Any]) -> Dict[str, Any]:
                 "margin": "0 0 16px 0",
                 "font-size": "1.25rem",
                 "font-weight": "700",
-                "color": "#0f172a",
+                "color": "var(--ds-text, #0f172a)",
             },
         })
     components.append(inner)
@@ -2005,11 +2005,11 @@ def _card_wrap(title: str, inner: Dict[str, Any]) -> Dict[str, Any]:
         "attributes": {"class": "assistant-card"},
         "style": {
             "padding": "28px",
-            "background-color": "#ffffff",
+            "background-color": "var(--ds-surface, #ffffff)",
             "border-radius": "14px",
             "margin": "12px 24px",
             "box-shadow": "0 1px 4px rgba(0,0,0,0.06)",
-            "border": "1px solid #f1f5f9",
+            "border": "1px solid var(--ds-border, #f1f5f9)",
         },
         "components": components,
     }
@@ -2312,7 +2312,7 @@ def _stats_grid_component(
                         "grid-column": "1 / -1",
                         "font-size": "1.25rem",
                         "font-weight": "700",
-                        "color": "#0f172a",
+                        "color": "var(--ds-text, #0f172a)",
                         "margin": "0 0 4px 0",
                     },
                 }
@@ -2445,7 +2445,7 @@ def _two_column_component(
                 "grid-column": "1 / -1",
                 "font-size": "1.35rem",
                 "font-weight": "700",
-                "color": "#0f172a",
+                "color": "var(--ds-text, #0f172a)",
                 "margin": "0 0 8px 0",
             },
         })
