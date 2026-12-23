@@ -724,7 +724,7 @@ Features
   start event or out of an end event), ``_normalize_pool_refs`` and
   ``_place_nodes_in_pools`` fix pool/lane membership (every node of a pooled
   process gets a pool, and a lane when its pool has lanes;
-  ``_place_added_nodes`` gives added nodes a lane),
+  ``_place_added_nodes`` gives added nodes a lane, or a pool without lanes),
   ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a message
   flow inside one pool, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
