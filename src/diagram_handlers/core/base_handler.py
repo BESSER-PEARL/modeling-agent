@@ -6,13 +6,15 @@ Specs carry no positions: the LLM is never asked for pixel coordinates, and
 the editor arranges a generated diagram with its own auto-layout.
 """
 
+from collections import Counter
 import copy
+from dataclasses import replace
 import json
 import logging
 import random
 import sys
 import time
-from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Type
+from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Type
 from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
@@ -32,6 +34,7 @@ from common.errors import (
 from utilities.image_inputs import content_text, openai_content
 from utilities.json_repair import loads_tolerant, validate_llm_json
 from protocol.actions import Action, assistant_message
+from .existing_links import ExistingLinks, LinkRequest, link_end, link_key, removed_element_ids
 
 logger = logging.getLogger(__name__)
 
@@ -367,6 +370,8 @@ class BaseDiagramHandler(ABC):
         'add_flow': 'Added flow',
         'modify_node': 'Updated',
         'remove_flow': 'Removed flow',
+        'add_dependency': 'Added dependency',
+        'remove_dependency': 'Removed dependency',
     }
 
     # Actions on a member (attribute / method) of an element: verb, member kind
@@ -534,8 +539,14 @@ class BaseDiagramHandler(ABC):
         rel_target = target.get('targetClass')
 
         # Relationship target
+        link_name = target.get('transitionName') or target.get('relationshipName')
+        named = f" ({link_name})" if link_name else ""
+        if link_name and rel_target and not rel_source:
+            rel_source = class_name
+        if target.get('relationshipName') and not (rel_source and rel_target):
+            return f"relationship {link_name}" if action == 'remove_element' else link_name
         if rel_source and rel_target:
-            return f"{rel_source} → {rel_target}"
+            return f"{rel_source} → {rel_target}{named}"
         src_obj, tgt_obj = target.get('sourceObject'), target.get('targetObject')
         if src_obj and tgt_obj:
             return f"{src_obj} → {tgt_obj}"
@@ -545,8 +556,8 @@ class BaseDiagramHandler(ABC):
         tgt_state = target.get('targetStateName') or target.get('targetState')
         if src_state and tgt_state:
             if action == 'remove_element':
-                return f"transition {src_state} → {tgt_state}"
-            return f"{src_state} → {tgt_state}"
+                return f"transition {src_state} → {tgt_state}{named}"
+            return f"{src_state} → {tgt_state}{named}"
         if src_state or tgt_state:
             return src_state or tgt_state
 
@@ -603,16 +614,20 @@ class BaseDiagramHandler(ABC):
         prepared = self._prepare_modification(user_request, current_model, **kwargs)
         if isinstance(prepared, ReplyNow):
             return prepared.reply
+        links = LinkRequest(current_model)
         try:
-            return self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
+            spec = self._build_modification(user_request, current_model, prepared=prepared, links=links, **kwargs)
         except LLMPredictionError as exc:
             _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification LLM FAILED: {exc}")
-            return self._modification_failure_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
+            spec = self._modification_failure_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         except Exception as exc:
             _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
-            return self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
+            spec = self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
+        if links.notes:
+            spec["message"] = "\n\n".join([spec.get("message") or "", *links.notes]).strip()
+        return spec
 
     def _prepare_modification(
         self, user_request: str, current_model: Optional[Dict[str, Any]], **kwargs,
@@ -662,6 +677,7 @@ class BaseDiagramHandler(ABC):
         post_processor: Optional[Callable[[list], list]] = None,
         spec_processor: Optional[Callable[["BaseDiagramHandler", Dict[str, Any]], Dict[str, Any]]] = None,
         elements: Optional[Dict[str, Any]] = None,
+        links: Optional[LinkRequest] = None,
     ) -> Dict[str, Any]:
         """Execute a structured modification LLM call and build the response spec.
 
@@ -684,6 +700,7 @@ class BaseDiagramHandler(ABC):
                 Signature: ``(handler, spec) -> spec``.
             elements: The current model's element map, used to name elements
                 referenced by id in the friendly reply message.
+            links: What :meth:`_identify_links` needs to know which existing link is meant.
 
         Returns:
             Modification spec dict ready to send to the frontend.
@@ -702,6 +719,11 @@ class BaseDiagramHandler(ABC):
             return assistant_message(getattr(parsed, 'message', 'The requested element was not found.'))
 
         mod_list = parsed.model_dump()["modifications"]
+        if links is not None:
+            links.notes.clear()  # those of an earlier sample
+            mod_list = self._identify_links(mod_list, links)
+            if links.notes and not mod_list:
+                return assistant_message("")  # generate_modification adds the notes
 
         # Handler-specific cleanup of the raw modification list
         if post_processor is not None:
@@ -786,6 +808,120 @@ class BaseDiagramHandler(ABC):
                 f"parse — the rest were applied."
             )
             modification_spec['message'] = (existing + note).strip()
+
+    # ------------------------------------------------------------------
+    # Several links between the same two elements (opt-in per handler)
+    # ------------------------------------------------------------------
+
+    #: Target key for the id of an existing link, and the one the LLM names it with, if any.
+    _LINK_ID_KEY: str = ""
+    _LINK_NAME_KEY: Optional[str] = None
+    #: The fields that hold its two ends.
+    _LINK_END_KEYS: Tuple[str, str] = ("source", "target")
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        """The links of *model* that *mod* may mean; ``None`` when it changes no existing link."""
+        return None
+
+    def _drop_echoes(self, mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """*mods* without the changes that only repeat another one of the batch."""
+        return mods
+
+    def _identify_links(self, mods: List[Dict[str, Any]], request: LinkRequest) -> List[Dict[str, Any]]:
+        """Give each change to an existing link the id of the link it means.
+
+        A change that leaves open which one is dropped, with a question in ``request.notes``. Only a
+        removal of a link that goes in the same batch anyway is dropped without a word. A link that an
+        earlier change of the batch adds has no id yet: the change keeps its name for the editor.
+        """
+        mods = self._drop_echoes(mods)
+        model = request.model if isinstance(request.model, dict) else {}
+        elements = removed_element_ids(mods, model.get("elements") or {})
+        renamed: Dict[str, List[str]] = {}  # link id -> the names earlier changes of the batch gave it
+        added: List[Dict[str, Any]] = []
+
+        def is_removal(mod: Dict[str, Any]) -> bool:
+            return str(mod.get("action")).startswith("remove_")
+
+        looked_up = [(mod, self._existing_links(mod, model)) for mod in mods]
+        # Two entries for two links that look the same mean both of them.
+        removals = Counter(frozenset(links.matches()) for mod, links in looked_up if links and is_removal(mod))
+        relationships = model.get("relationships") or {}
+        doomed = {
+            i for _, links in looked_up if links for i in links.names
+            if elements & {link_end(relationships[i], "source"), link_end(relationships[i], "target")}
+        }
+        removed = set(doomed)
+
+        kept: List[Dict[str, Any]] = []
+        for mod, links in looked_up:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            remove_all = target.pop("removeAll", None)
+            if not target.get(self._LINK_NAME_KEY):
+                target.pop(self._LINK_NAME_KEY, None)
+            # Without a link between the two elements, the editor says so.
+            if not links or (links.ends and not links.names):
+                kept.append(mod)
+                if str(mod.get("action")).startswith("add_"):
+                    added.append(mod)
+                continue
+            if is_removal(mod) and links.names and set(links.names) <= doomed:
+                continue
+
+            new = {f"new {n}": links.added_names(add, self._LINK_END_KEYS) for n, add in enumerate(added)}
+            candidates = {**links.names, **{i: names for i, names in new.items() if names}}
+            links = replace(links, names={i: names + renamed.get(i, []) for i, names in candidates.items()})
+            matches = links.matches()
+            # "Add one and delete all the others" keeps the new one.
+            left = [i for i in matches if i not in removed and not (remove_all and i in new)]
+            if is_removal(mod):
+                if matches and not left:
+                    continue
+                if remove_all and links.ends:
+                    chosen = left
+                elif len(matches) == 1 or (links.look_alike(matches) and removals[frozenset(matches)] >= len(matches)):
+                    chosen = left[:1]
+                else:
+                    chosen = []
+            else:
+                changes = mod.get("changes") or {}
+                changed = [k for k, value in changes.items() if value is not None]
+                if (
+                    not matches and links.ends and len(links.names) == 1
+                    and changed in (["trigger"], ["name"])
+                    and link_key(links.wanted) == link_key(changes[changed[0]])
+                ):
+                    # A plain rename in which the LLM repeats the new name as the old one.
+                    left = [i for i in links.names if i not in removed]
+                chosen = left if len(left) == 1 else []
+            if not chosen:
+                if matches and not left:
+                    note = f"I left out a change to the {links.what} {links.where} that the same request removes."
+                else:
+                    note = links.question(left or matches, "delete" if is_removal(mod) else "change")
+                logger.info(f"[{self.get_diagram_type()}] {note}")
+                if note not in request.notes:
+                    request.notes.append(note)
+                continue
+            for link_id in chosen:
+                existing = relationships.get(link_id)
+                kept.append(self._with_link(mod, links, link_id, existing.get("name")) if existing else mod)
+            if is_removal(mod):
+                removed.update(chosen)
+            else:
+                renamed.setdefault(chosen[0], []).extend(changes[k] for k in ("trigger", "name") if changes.get(k))
+        return kept
+
+    def _with_link(
+        self, mod: Dict[str, Any], links: ExistingLinks, link_id: str, label: Optional[str],
+    ) -> Dict[str, Any]:
+        """*mod* with the id and the real name of the link it means."""
+        target = {**(mod.get("target") or {}), self._LINK_ID_KEY: link_id}
+        if not self._LINK_NAME_KEY:
+            return {**mod, "target": target, "changes": {**(mod.get("changes") or {}), "label": label or None}}
+        if links.wanted or len(links.names) > 1:
+            target[self._LINK_NAME_KEY] = links.names[link_id][0]
+        return {**mod, "target": target}
 
     # ------------------------------------------------------------------
     # Server-side reference guardrail (opt-in per handler)

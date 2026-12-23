@@ -41,6 +41,16 @@ REMOVE_ELEMENT_RULE = (
     "For remove_element, only specify the target — no \"changes\" needed."
 )
 
+
+def same_ends_rule(link: str, field: str, *, remove_all: bool = True) -> str:
+    """How to say which of several links between the same two elements to change."""
+    return (
+        f"When more than one {link} joins the same two elements, give one entry per {link} the user means and name it "
+        f"in {field}; leave {field} out when the user does not say which."
+        + (f" Set target.removeAll to true only when the user asks to remove EVERY {link} between them." if remove_all else "")
+    )
+
+
 POSITION_DISCLAIMER = (
     'Do NOT include any "position" field — positioning is handled automatically.'
 )

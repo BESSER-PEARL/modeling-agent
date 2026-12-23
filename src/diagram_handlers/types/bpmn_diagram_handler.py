@@ -21,6 +21,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler
+from ..core.existing_links import ExistingLinks, element_ids, links_between
 from prompts import bpmn as bpmn_prompts
 from schemas import SystemBPMNSpec, BPMNModificationResponse
 from utilities.governance_dsl import (
@@ -755,8 +756,26 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             user_prompt, system_prompt, BPMNModificationResponse,
             post_processor=_normalize_bpmn_mods,
             elements=elements,
+            links=kwargs.get("links"),
         )
         return self._validate_mod_refs(result, elements)
+
+    _LINK_ID_KEY = "flowId"
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") != "remove_flow":
+            return None
+        elements, changes = model.get("elements") or {}, mod.get("changes") or {}
+        source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
+        links = links_between(model, source, target)
+        # An unnamed node is given by its id: the reply says its kind instead.
+        ends = self._build_mod_target_name("add_flow", {}, mod, elements=elements)
+        return ExistingLinks(
+            "flow", f"on **{ends}**",
+            {rid: [rel.get("name") or "no label", f"[{rel.get('name')}]"] for rid, rel in links.items()},
+            wanted=changes.get("label"), ends=(changes.get("source"), changes.get("target")),
+            unnamed=[rid for rid, rel in links.items() if not rel.get("name")],
+        )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
         return assistant_message(
@@ -1004,7 +1023,8 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             tgt_name = (tgt_el.get("name") if tgt_el else None) or (
                 self._bpmn_el_type_label(tgt_el) if tgt_el else tgt_ref or "element"
             )
-            return f"{src_name} → {tgt_name}"
+            label = f" ({changes['label']})" if action == "remove_flow" and changes.get("label") else ""
+            return f"{src_name} → {tgt_name}{label}"
 
         node_ref = target.get("nodeId") or target.get("nodeName")
         if node_ref and elements:

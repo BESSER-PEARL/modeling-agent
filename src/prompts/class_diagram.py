@@ -14,6 +14,7 @@ from .fragments import (
     REMOVE_ELEMENT_RULE,
     RENAME_CASCADES_RULE,
     WHOLE_PART_DIRECTION_RULE,
+    same_ends_rule,
 )
 
 
@@ -64,7 +65,7 @@ CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 4. {MULTI_MOD_ARRAY_RULE}
 5. {RENAME_CASCADES_RULE}
 6. {DELETE_CLASS_CASCADE_RULE}
-7. modify_relationship = update existing. add_relationship = brand new.
+7. modify_relationship = update existing. add_relationship = brand new. {same_ends_rule("relationship", "target.relationshipName")}
 8. add_class: set target.className and put className, attributes[], methods[] in "changes".
 9. When adding new classes, add relationships connecting them to existing classes. Include multiplicities. This is critical — isolated classes with no relationships are useless.
 10. {WHOLE_PART_DIRECTION_RULE}

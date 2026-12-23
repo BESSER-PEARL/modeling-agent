@@ -346,8 +346,16 @@ class ClassModificationTarget(BaseModel):
         "with className = the constraint's context class; null otherwise. Removing a constraint "
         "never removes its class."
     ))
+    relationshipName: Optional[str] = Field(default=None, description=(
+        "Name of the EXISTING relationship to modify or remove, copied from the quotes in the current model; "
+        "its kind (association, composition, inheritance, ...) when it has no name. Never its new name."
+    ))
     sourceClass: Optional[str] = Field(default=None, description="Source class for relationship modifications")
     targetClass: Optional[str] = Field(default=None, description="Target class for relationship modifications")
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="Removal of a relationship: true only when the user asks to remove EVERY relationship between these two elements.",
+    )
 
     @model_validator(mode='after')
     def strip_json_artifacts(self) -> 'ClassModificationTarget':
@@ -356,6 +364,7 @@ class ClassModificationTarget(BaseModel):
         self.attributeName = _clean_name(self.attributeName)
         self.methodName = _clean_name(self.methodName)
         self.constraintName = _clean_name(self.constraintName)
+        self.relationshipName = _clean_name(self.relationshipName)
         self.sourceClass = _clean_name(self.sourceClass)
         self.targetClass = _clean_name(self.targetClass)
         return self

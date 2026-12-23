@@ -7,11 +7,12 @@ from typing import Dict, Any, List, Optional, Tuple
 import logging
 import re
 
+from ..core.existing_links import ExistingLinks, element_ids, links_between
 from ..core.base_handler import SKIPPED_PARTS_NOTE, BaseDiagramHandler, ModelRefusal, record_rename
 from llm.model_config import MODEL_GENERATION_LARGE
 from schemas import SystemAgentSpec, AgentModificationResponse
 from prompts import agent_diagram as agent_prompts
-from utilities.model_context import agent_model_elements, detailed_model_summary
+from utilities.model_context import agent_model_elements, agent_transition_trigger, detailed_model_summary
 from protocol.actions import Action, inject_complete_system
 
 # Get logger
@@ -70,6 +71,10 @@ class AgentDiagramHandler(BaseDiagramHandler):
     """Handler for Agent Diagram generation"""
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that agent system. Please try again or rephrase your request."
+
+    _LINK_ID_KEY = "transitionId"
+    _LINK_NAME_KEY = "transitionName"
+    _LINK_END_KEYS = ("sourceStateName", "targetStateName")
 
     def get_diagram_type(self) -> str:
         return "AgentDiagram"
@@ -985,7 +990,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         spec = self._execute_modification(
             user_prompt, system_prompt, AgentModificationResponse,
-            post_processor=_post_processor,
+            post_processor=_post_processor, links=kwargs.get("links"),
         )
         # Say what was left out and which new states nothing leads to, so the
         # reply never reads as if everything had been applied.
@@ -993,6 +998,28 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if notes and isinstance(spec, dict) and spec.get("action") == Action.MODIFY_MODEL:
             spec["message"] = ((spec.get("message") or "") + notes).strip()
         return spec
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") != "remove_transition":
+            return None
+        target = mod.get("target") or {}
+        source, dest = target.get("sourceStateName"), target.get("targetStateName")
+        states = {i: e for i, e in agent_model_elements(model).items()
+                  if isinstance(e, dict) and e.get("type") in ("AgentState", "AgentReasoningState")}
+        links = links_between(model, element_ids(states, source), element_ids(states, dest))
+
+        def names(rel: Dict[str, Any]) -> List[str]:
+            trigger = agent_transition_trigger(rel) or "no trigger"
+            # "when_no_intent_matched" reads "no intent matched" in the reply.
+            shown = trigger[5:].replace("_", " ") if trigger.startswith("when_") else trigger
+            return [shown, trigger, f"on intent: {trigger}", (rel.get("predefined") or {}).get("predefinedType") or trigger]
+
+        return ExistingLinks(
+            "transition", f"from **{source}** to **{dest}**",
+            {rid: names(rel) for rid, rel in links.items()},
+            wanted=target.get("transitionName"), ends=(source, dest),
+            unnamed=[rid for rid, rel in links.items() if not agent_transition_trigger(rel)],
+        )
 
     def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:
         if isinstance(exc, ModelRefusal):

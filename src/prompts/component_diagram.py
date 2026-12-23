@@ -6,7 +6,7 @@ from schemas.component_diagram import (
     DEPENDENCY_STEREOTYPE_DESCRIPTION,
 )
 
-from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER
+from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER, same_ends_rule
 
 
 MODIFY_SYSTEM_PROMPT_COMPONENT = f"""You are a component diagram modeling expert. The user wants to modify a UML Component Diagram.
@@ -23,7 +23,8 @@ MODIFICATION RULES:
 5. modify_element: put the new name in changes.name and/or the new stereotype in changes.stereotype.
 6. Component stereotypes — {COMPONENT_STEREOTYPE_DESCRIPTION}
 7. Dependency stereotypes — {DEPENDENCY_STEREOTYPE_DESCRIPTION}
-8. Collaboration direction — {COLLABORATION_DIRECTION_DESCRIPTION}
+8. remove_dependency: {same_ends_rule("dependency", "changes.dependencyStereotype", remove_all=False)}
+9. Collaboration direction — {COLLABORATION_DIRECTION_DESCRIPTION}
 
 {ARCHITECTURE_MODIFY_SHARED_RULES}"""
 

@@ -338,10 +338,6 @@ class BPMNModificationTarget(BaseModel):
             "Also the new pool name for add_pool and the new lane name for add_swimlane."
         ),
     )
-    flowId: Optional[str] = Field(
-        default=None,
-        description="Id of a flow to remove (optional; remove_flow may use source/target instead).",
-    )
     poolName: Optional[str] = Field(
         default=None,
         description="Existing pool name or [id] for remove_pool.",
@@ -349,6 +345,10 @@ class BPMNModificationTarget(BaseModel):
     swimlaneName: Optional[str] = Field(
         default=None,
         description="Existing lane name or [id] for modify_swimlane / remove_swimlane.",
+    )
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="remove_flow: true only when the user asks to remove EVERY flow between these two elements.",
     )
 
 
@@ -387,7 +387,10 @@ class BPMNModificationChanges(BaseModel):
     label: Optional[str] = Field(
         default=None,
         max_length=40,
-        description="Optional flow label for add_flow (branch condition).",
+        description=(
+            "Optional flow label for add_flow (branch condition). For remove_flow, "
+            "the label of the existing flow if it has one."
+        ),
     )
     # Agentic attributes. The WME modifier keeps its `*_swimlane` action
     # spelling; generated pool specifications always use `lanes`.
