@@ -1217,6 +1217,20 @@ def _palette(colors: Any) -> Tuple[List[str], List[str]]:
     return [c for c in read.values() if c.startswith("#")], [name for name, c in read.items() if not c.startswith("#")]
 
 
+def _palette_problems(slices: List[str], unread: List[str], label: Optional[Dict[str, Any]], title: str) -> List[str]:
+    """What the reply says about the colours of a pie: the unknown names, and the values they are too few for."""
+    problems = []
+    if unread:
+        problems.append("I couldn't use " + ", ".join(f"**{name}**" for name in unread) + " as a color.")
+    values = len((label or {}).get("enumLiterals") or [])
+    if 0 < len(slices) < values:
+        problems.append(
+            f"**{title}** has {values} possible values and {len(slices)} "
+            f"color{'s' if len(slices) > 1 else ''} from you: the other slices get a color of their own."
+        )
+    return problems
+
+
 def _is_id_like(attr: Dict[str, Any]) -> bool:
     name = str(attr.get("name", "")).lower()
     return name == "id" or name.endswith("_id")
@@ -4864,8 +4878,10 @@ def _update_widget(
             _write_list(node, "series", [{**s, "palette": slices, "color": slices[0]} for s in series])
             if "color" not in settings:
                 done.append("new colors for the slices")
-        if unread:
-            problems.append("I couldn't use " + ", ".join(f"**{name}**" for name in unread) + " as a color.")
+        if "color" not in settings:
+            label_id = next((s["label-field"] for s in series if s.get("label-field")), None)
+            label = next((a for a in _all_attributes(cls, classes) if a["id"] == label_id), None) if cls else None
+            problems += _palette_problems(slices, unread, label, _widget_title(node) or "This chart")
     if "fitToData" in settings:
         _set_widget_attribute(node, "fit-to-data", settings["fitToData"])
         done.append("zoomed to its data" if settings["fitToData"] else "shown at its own center and zoom")
@@ -5212,6 +5228,8 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
     label = _chart_label(cls, bind) if kind in _BIND_CHART_KINDS else None
     if label and bind.get("groupBy") and not _is_date(label):
         problems.append(f"**{title}** cannot be grouped by {bind['groupBy']}: {label['name']} is no date.")
+    if kind == "pie_chart" and bind.get("palette"):
+        problems += _palette_problems(*_palette(bind["palette"]), label, title)
     for key in ("labelField", "sortField", "titleField", "subtitleField", "badgeField", "imageField"):
         wanted = _clean_text(bind.get(key))
         if wanted and not any(_names_match(a["name"], wanted) for a in _all_attributes(cls, class_metadata)):

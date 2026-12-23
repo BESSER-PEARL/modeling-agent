@@ -711,6 +711,23 @@ def test_the_colours_of_a_pie_change(model):
     assert "model" not in bars and "no colors of the slices" in bars["message"]
 
 
+def test_a_palette_shorter_than_the_values_is_said_to_be_short(model):
+    """It was stored without a word. The app gives the other slices colours of their own."""
+    classes = [{**c, "attributes": [
+        {**a, "enumLiterals": ["OPEN", "PAID", "SENT"]} if a["name"] == "status" else a for a in c["attributes"]
+    ]} for c in SHOP]
+    section = _bound("pie_chart", "Order", "By status", labelField="status", aggregation="count", palette=["navy", "greenish"])
+    added = _edit(model, {"operation": "append_section", "pageName": "Home", "section": section}, classes=classes)
+    assert _series(added["model"], "By status")["palette"] == ["#1e3a5f"]
+    assert "**greenish** as a color" in added["message"]
+    assert "**By status** has 3 possible values and 1 color from you" in added["message"]
+    change = {"operation": "update_widget", "sectionTitle": "By status"}
+    two = _edit(added["model"], {**change, "widget": {"palette": ["navy", "red"]}}, classes=classes)
+    assert "3 possible values and 2 colors from you" in two["message"]
+    all_three = _edit(added["model"], {**change, "widget": {"palette": ["navy", "red", "gold"]}}, classes=classes)
+    assert "possible values" not in all_three["message"]
+
+
 def test_a_map_zooms_to_its_data(model):
     _page(model, "Home")["frames"][0]["component"]["components"].append(
         {"type": "map", "attributes": {"map-title": "Shops", "map-zoom": 12, "map-layers": "[]"}})
