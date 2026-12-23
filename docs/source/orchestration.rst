@@ -227,8 +227,7 @@ The orchestration and execution layers work together:
        R1 --> R2["Resolve target model"]
        R2 --> R3["Build workspace context"]
        R3 --> R4["Dispatch to handler"]
-       R4 --> R5["Apply layout"]
-       R5 --> R6["Send reply"]
+       R4 --> R5["Send reply"]
        LOOP -->|"type == generation"| PAUSE["Stash it and ask first<br/>(web-app prompt or plan pause)"]
 
 Common Preamble

@@ -368,8 +368,10 @@ Features
   reference catalog for valid class names and attribute types.
 - **Reference Catalog Extraction:** Builds a structured catalog of available
   classes, their attributes, and relationships.
-- **Heuristic Value Generator:** Generates realistic attribute values based on
-  the attribute type and name (e.g., ``email`` gets ``"user@example.com"``).
+- **Heuristic Value Generator:** Fills in the attributes the LLM left out. The
+  attribute type decides the value (an ``int`` id gets ``1``, ``2``, ...); the
+  words of the name are used only for text (e.g., ``email`` gets
+  ``"book1@example.com"``).
 
 AgentDiagramHandler
 -------------------
@@ -552,6 +554,16 @@ their fields in ``changes``.
      "changes": {"provider": "openai", "num_previous_messages": 3}
    }
 
+``_validate_modifications`` checks a batch in the order the editor applies it:
+new states and intents first, transitions last. An operation may use a name that
+an earlier one adds or renames. A name means the element that has it at that
+moment; an old name that no element has any more is replaced by the new one. A
+new state or intent may take a name that the same batch frees by a rename or a
+removal, and is then added after that operation. The reply names every operation
+that was left out, for example a transition to a state that does not exist. The
+one exception is an ``add_state`` or ``add_intent`` that repeats an existing
+element without content.
+
 The model summary sent to the LLM (``_summarize_agent_diagram()`` in
 ``src/utilities/model_context.py``) lists states, every component type, and
 transitions, so modifications can reference existing components by name.
@@ -562,7 +574,8 @@ Features
 - **Rich Normalization Pipeline:** 7 normalizers ensure well-formed output:
 
   1. Ensure all states have replies
-  2. Ensure all intents have training phrases
+  2. Leave out intents without training phrases; a transition that waited for one
+     becomes ``when_no_intent_matched``, and the reply says so
   3. Remove duplicate transitions
   4. Validate source/target references
   5. Ensure unique element names

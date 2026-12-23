@@ -7,7 +7,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import logging
 import re
 
-from ..core.base_handler import BaseDiagramHandler, ModelRefusal
+from ..core.base_handler import SKIPPED_PARTS_NOTE, BaseDiagramHandler, ModelRefusal, record_rename
 from llm.model_config import MODEL_GENERATION_LARGE
 from schemas import SystemAgentSpec, AgentModificationResponse
 from prompts import agent_diagram as agent_prompts
@@ -83,7 +83,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete agent conversation flow with deterministic positioning."""
+        """Generate a complete agent conversation flow."""
         system_prompt, user_request_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
@@ -126,6 +126,16 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if component_counts:
             parts.append(f", components: {', '.join(component_counts)}")
         parts.append(". Feel free to ask me to add more conversation flows or modify existing ones!")
+        dropped = self._intents_without_phrases(system_spec)
+        if dropped:
+            parts.append(
+                f"\n\nNote: I left out {', '.join(f'**{n}**' for n in dropped)}: "
+                "an intent needs at least one training phrase."
+            )
+            if any(self._waits_for_intent(t, dropped) for t in system_spec.get("transitions", [])):
+                parts.append(
+                    " Transitions that waited for it now follow any message that matches no other intent."
+                )
         message = "".join(parts)
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
@@ -182,7 +192,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         normalized_intent: Dict[str, Any] = {
             "type": "intent",
             "intentName": intent_name,
-            "trainingPhrases": phrases[:5]
+            "trainingPhrases": phrases
         }
         intent_desc = spec.get("intentDescription") or spec.get("description")
         if intent_desc:
@@ -191,6 +201,23 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if position:
             normalized_intent["position"] = position
         return normalized_intent
+
+    def _intents_without_phrases(self, spec: Dict[str, Any]) -> List[str]:
+        """Names of the intents of *spec* that are dropped because nothing can trigger them."""
+        named = [i for i in spec.get("intents", []) if i.get("intentName")]
+        kept = {i["intentName"].strip().lower() for i in named if self._normalize_intent_spec(i)}
+        return list(dict.fromkeys(
+            i["intentName"] for i in named if i["intentName"].strip().lower() not in kept
+        ))
+
+    @staticmethod
+    def _waits_for_intent(transition: Dict[str, Any], intents: List[str]) -> bool:
+        """Whether *transition* is triggered by one of *intents*."""
+        return (
+            transition.get("condition") == "when_intent_matched"
+            and str(transition.get("conditionValue") or "").strip().lower()
+            in {name.strip().lower() for name in intents}
+        )
 
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
@@ -250,10 +277,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
             for state_spec in spec.get("states", [])
         ]
 
+        dropped_intents = self._intents_without_phrases(spec)
         transitions: List[Dict[str, Any]] = []
         for transition in spec.get("transitions", []):
             if not transition:
                 continue
+            if self._waits_for_intent(transition, dropped_intents):
+                # Not ``auto``: the state must still wait for the user.
+                transition = {**transition, "condition": "when_no_intent_matched", "conditionValue": ""}
             normalized = self._normalize_transition_spec(transition, states)
             if normalized:
                 transitions.append(normalized)
@@ -513,6 +544,11 @@ class AgentDiagramHandler(BaseDiagramHandler):
         * Re-adding an element that already exists. We drop duplicate
           ``add_*`` operations and report that it already exists.
 
+        The operations are checked in the order the editor applies them, so one
+        may use a state or intent an earlier one adds or renames. A name means the
+        element that has it at that moment; a name no element has any more is
+        replaced by the new one of the element it was taken from.
+
         Returns ``{"kept": [...], "skipped": [{reason, mod}, ...]}``. The
         caller is responsible for turning an empty ``kept`` list into a
         non-mutating clarification instead of a destructive payload.
@@ -521,52 +557,44 @@ class AgentDiagramHandler(BaseDiagramHandler):
         states, intents = index["states"], index["intents"]
         components = index.get("components", {})
 
-        # --- First pass: names of states/intents ADDED in this same batch ----
-        # A transition whose endpoint is a state/intent that is itself being
-        # added in the SAME batch would otherwise be dropped as
-        # "missing_target" (it isn't in the *existing* model yet), leaving the
-        # new state silently orphaned. We collect the normalized names of add ops that
-        # will survive their own add-validation and treat them as "pending"
-        # endpoints when validating transitions below. Normalization matches
-        # ``_index_existing_agent_model`` (lowercased) so membership works.
-        pending: set = set()
-        for mod in mod_list:
-            if not isinstance(mod, dict):
-                continue
-            names = self._mod_target_names(mod)
-            action = mod.get("action")
-            if action == "add_state":
-                # Duplicate of an existing state → skipped as "exists"; the name
-                # is already in ``states`` so it must not join ``pending``.
-                if names["stateName"] and names["stateName"] in states:
-                    continue
-                add_name = names["stateName"] or names["name"]
-                if add_name:
-                    pending.add(add_name)
-            elif action == "add_intent":
-                if names["intentName"] and names["intentName"] in intents:
-                    continue
-                add_name = names["intentName"] or names["name"]
-                if add_name:
-                    pending.add(add_name)
+        freed = self._freed_names(mod_list, states, intents)
+
+        # Adds first and transitions last, otherwise in the given order: the editor
+        # applies the list in order and finds each element by its name at that moment.
+        # An add that reuses a name of the model waits until that name is free.
+        def _rank(entry: Tuple[int, Any]) -> Tuple[int, ...]:
+            position, mod = entry
+            act = mod.get("action") if isinstance(mod, dict) else None
+            if act in ("add_state", "add_intent"):
+                freed_at = freed.get(self._added_element(mod))
+                return (0,) if freed_at is None else (1, max(position, freed_at), 1)
+            if act in ("add_transition", "remove_transition"):
+                return (2,)
+            return (1, position, 0)
+
+        state_renames: Dict[str, str] = {}  # lowercased old name -> new name
+        intent_renames: Dict[str, str] = {}
+        removed: set = set()  # states removed in this batch; the editor checks their transitions
+        counts = self._existing_transition_counts(current_model)
 
         kept: List[Dict[str, Any]] = []
         skipped: List[Dict[str, Any]] = []
 
-        for mod in mod_list:
+        for _, mod in sorted(enumerate(mod_list), key=_rank):
             if not isinstance(mod, dict):
                 skipped.append({"reason": "malformed", "mod": mod})
                 continue
             action = mod.get("action")
+            if action not in self._MODS_THAT_ADD:
+                self._rewrite_renamed_refs(mod, state_renames, intent_renames)
             names = self._mod_target_names(mod)
 
             # --- Adds: refuse to duplicate an element that already exists ---
             if action in self._MODS_THAT_ADD:
-                if action == "add_state" and names["stateName"] and names["stateName"] in states:
-                    skipped.append({"reason": "exists", "mod": mod})
-                    continue
-                if action == "add_intent" and names["intentName"] and names["intentName"] in intents:
-                    skipped.append({"reason": "exists", "mod": mod})
+                kind, added = self._added_element(mod)
+                if added and added in (states if kind == "state" else intents):
+                    # A name freed in this batch was meant for a new element, not a repeated one.
+                    skipped.append({"reason": "exists", "mod": mod, "reused_name": (kind, added) in freed})
                     continue
                 if action in self._COMPONENT_ADD_TYPES:
                     # Components are named by target.name (a GUI by its gui_id).
@@ -578,13 +606,18 @@ class AgentDiagramHandler(BaseDiagramHandler):
                         skipped.append({"reason": "exists", "mod": mod})
                         continue
                 # Adds with a usable name are always safe (additive).
-                if action in ("add_state",) and not names["stateName"] and not names["name"]:
-                    skipped.append({"reason": "no_target", "mod": mod})
-                    continue
-                if action == "add_intent" and not names["intentName"] and not names["name"]:
+                if kind and not added:
                     skipped.append({"reason": "no_target", "mod": mod})
                     continue
                 kept.append(mod)
+                if kind and not isinstance(mod.get("changes"), dict):
+                    mod["changes"] = {}  # the editor reads its fields without a check
+                if kind == "state":
+                    states.add(added)
+                    state_renames.pop(added, None)
+                elif kind == "intent":
+                    intents.add(added)
+                    intent_renames.pop(added, None)
                 continue
 
             # --- Target-requiring actions: the element MUST already exist ---
@@ -599,8 +632,21 @@ class AgentDiagramHandler(BaseDiagramHandler):
                         skipped.append({"reason": "reasoning_state", "mod": mod})
                     elif state_target and state_target in states:
                         kept.append(mod)
-                    elif intent_target and intent_target in intents and action in ("remove_element", "modify_intent"):
+                        if action == "modify_state" and names["name"]:
+                            record_rename(state_renames, state_target, mod["changes"]["name"].strip())
+                            for known_names in (states, index["reasoning"]):
+                                if state_target in known_names:
+                                    known_names.remove(state_target)
+                                    known_names.add(names["name"])
+                            counts[names["name"]] = counts.pop(state_target, 0) + counts.get(names["name"], 0)
+                        elif action == "remove_element":
+                            removed.add(state_target)
+                            states.discard(state_target)
+                            index["reasoning"].discard(state_target)
+                            counts.pop(state_target, None)
+                    elif intent_target and intent_target in intents and action == "remove_element":
                         kept.append(mod)
+                        intents.discard(intent_target)
                     else:
                         skipped.append({"reason": "missing_target", "mod": mod})
                     continue
@@ -608,6 +654,10 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 if action in ("modify_intent", "add_intent_training_phrase"):
                     if intent_target and intent_target in intents:
                         kept.append(mod)
+                        if action == "modify_intent" and names["name"]:
+                            record_rename(intent_renames, intent_target, mod["changes"]["name"].strip())
+                            intents.discard(intent_target)
+                            intents.add(names["name"])
                     else:
                         skipped.append({"reason": "missing_target", "mod": mod})
                     continue
@@ -616,9 +666,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
                     # Source may be a state, an intent, or the initial node.
                     src = names["sourceStateName"] or state_target or intent_target
                     tgt = names["targetStateName"]
-                    # ``pending`` lets a transition into/out of a just-added
-                    # state or intent survive (same-batch orphans).
-                    known = states | intents | pending | {"initial"}
+                    known = states | intents | removed | {"initial"}
                     # The source must resolve to a known element; the target,
                     # when specified, must also be known. An add_transition that
                     # references an element that doesn't exist fails loudly
@@ -636,24 +684,51 @@ class AgentDiagramHandler(BaseDiagramHandler):
             else:
                 skipped.append({"reason": "no_target", "mod": mod})
 
-        # Stable reorder: every add_state / add_intent must appear BEFORE any
-        # add_transition / remove_transition. The frontend applies kept mods in
-        # array order and resolves a transition's endpoints by name at apply
-        # time, so a transition referencing a just-added state must not precede
-        # the add op that introduces it. Relative order within each group (and
-        # among all other ops) is preserved (Python's sort is stable).
-        def _reorder_rank(mod: Any) -> int:
-            act = mod.get("action") if isinstance(mod, dict) else None
-            if act in ("add_state", "add_intent"):
-                return 0
-            if act in ("add_transition", "remove_transition"):
-                return 2
-            return 1
-
-        kept.sort(key=_reorder_rank)
-        self._repair_added_transitions(kept, current_model)
+        self._repair_added_transitions(kept, counts)
 
         return {"kept": kept, "skipped": skipped}
+
+    def _added_element(self, mod: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+        """``(kind, lowercased name)`` of the state or intent *mod* adds, ``(None, None)`` for a component."""
+        kind = {"add_state": "state", "add_intent": "intent"}.get(mod.get("action"))
+        if not kind:
+            return None, None
+        names = self._mod_target_names(mod)
+        return kind, names[f"{kind}Name"] or names["name"]
+
+    def _freed_names(self, mod_list: List[Any], states: set, intents: set) -> Dict[Tuple[str, str], int]:
+        """``(kind, name)`` of each state / intent of the model that *mod_list* renames or removes,
+        with the position of the first operation that does."""
+        freed: Dict[Tuple[str, str], int] = {}
+        for position, mod in enumerate(mod_list):
+            if not isinstance(mod, dict) or mod.get("action") not in ("modify_state", "modify_intent", "remove_element"):
+                continue
+            names = self._mod_target_names(mod)
+            if mod["action"] != "remove_element" and not names["name"]:
+                continue
+            for kind, known in (("state", states), ("intent", intents)):
+                name = names[f"{kind}Name"]
+                if name in known and name != names["name"]:
+                    freed.setdefault((kind, name), position)
+                    break
+        return freed
+
+    @staticmethod
+    def _rewrite_renamed_refs(
+        mod: Dict[str, Any], state_renames: Dict[str, str], intent_renames: Dict[str, str],
+    ) -> None:
+        """Point *mod* at the new names of the states and intents renamed before it (mutates *mod*)."""
+        for part, key, renames in (
+            ("target", "stateName", state_renames),
+            ("target", "sourceStateName", state_renames),
+            ("target", "targetStateName", state_renames),
+            ("target", "intentName", intent_renames),
+            ("changes", "intentName", intent_renames),
+        ):
+            fields = mod.get(part)
+            value = fields.get(key) if isinstance(fields, dict) else None
+            if isinstance(value, str) and value.strip().lower() in renames:
+                fields[key] = renames[value.strip().lower()]
 
     @staticmethod
     def _existing_transition_counts(current_model: Dict[str, Any]) -> Dict[str, int]:
@@ -676,7 +751,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 counts[key] = counts.get(key, 0) + 1
         return counts
 
-    def _repair_added_transitions(self, kept: List[Dict[str, Any]], current_model: Dict[str, Any]) -> None:
+    def _repair_added_transitions(
+        self, kept: List[Dict[str, Any]], counts: Dict[str, int],
+    ) -> None:
         """Give an ``add_transition`` that names no usable trigger the one it must have.
 
         Same rule as ``_resolve_unusable_transitions`` for a whole system: alone on its source
@@ -684,8 +761,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
         in this batch) it means "anything else" (``when_no_intent_matched``), because BAF does
         not allow ``auto`` next to another transition. Covers no condition at all, an
         intent-matched one that names no intent, and a custom condition without code.
+        *counts* is the number of transitions that already leave each state.
         """
-        counts = self._existing_transition_counts(current_model)
         added = [m for m in kept if m.get("action") == "add_transition"]
 
         def _source(mod: Dict[str, Any]) -> Optional[str]:
@@ -778,6 +855,44 @@ class AgentDiagramHandler(BaseDiagramHandler):
             f"of them) and I'll wire them up."
         )
 
+    def _skipped_changes_note(self, skipped: List[Dict[str, Any]]) -> str:
+        """What the reply says about the operations left out of an applied batch.
+
+        A repeated element is mentioned only when it came with content (replies,
+        phrases, settings) or was meant to be a new one under a freed name;
+        otherwise nothing the user asked for is missing.
+        """
+        def _named(reason: str) -> str:
+            return ", ".join(
+                f"**{self._sanitize_target_name(self._build_mod_target_name(m.get('action', ''), m.get('target') or {}, m))}**"
+                for m in (s["mod"] for s in skipped if s["reason"] == reason)
+            )
+
+        skipped = [
+            s for s in skipped
+            if s["reason"] != "exists" or s.get("reused_name")
+            or any(v for k, v in (s["mod"].get("changes") or {}).items() if k != "name")
+        ]
+        reasons = [s["reason"] for s in skipped]
+        note = ""
+        if "missing_target" in reasons:
+            note += (
+                f"{SKIPPED_PARTS_NOTE} {reasons.count('missing_target')} change(s) to elements "
+                f"I couldn't find: {_named('missing_target')}."
+            )
+        if "reasoning_state" in reasons:
+            count = reasons.count("reasoning_state")
+            note += (
+                f"{SKIPPED_PARTS_NOTE} {count} {'reply' if count == 1 else 'replies'} for a reasoning "
+                f"state, which has no reply rows: {_named('reasoning_state')}."
+            )
+        if "exists" in reasons:
+            note += f"{SKIPPED_PARTS_NOTE} {reasons.count('exists')} addition(s) that already exist: {_named('exists')}."
+        unclear = reasons.count("no_target") + reasons.count("malformed")
+        if unclear:
+            note += f"{SKIPPED_PARTS_NOTE} {unclear} change(s) that didn't say which element to change."
+        return note
+
     def _clarify_response(self, message: str) -> Dict[str, Any]:
         """Return a non-mutating clarification message.
 
@@ -817,6 +932,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
         # Per-request results of the post-processor, kept local: handlers
         # are singletons shared by every session.
         orphans: List[str] = []
+        skipped: List[Dict[str, Any]] = []
 
         # Validate every LLM-proposed modification against the *real* model
         # before it is wrapped into the outgoing payload. This is what turns a
@@ -830,9 +946,9 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 # left exactly as-is. The skip records word an honest reply
                 # ("X already exists", "couldn't find Y", …).
                 raise _EmptyModificationError(result["skipped"])
+            skipped.extend(result["skipped"])
             # Backstop: flag any just-added state that no kept transition wires
-            # into the flow. Covers both the "LLM never emitted a connecting
-            # transition" case and anything the pending-name pass couldn't rescue. We don't
+            # into the flow, because the LLM emitted none or it was left out. We don't
             # invent an edge — we tell the user honestly (message appended below).
             orphans.extend(self._find_orphan_added_states(kept))
             # Guarantee every replyType="code" reply is a proper function block
@@ -843,11 +959,11 @@ class AgentDiagramHandler(BaseDiagramHandler):
             user_prompt, system_prompt, AgentModificationResponse,
             post_processor=_post_processor,
         )
-        # Surface orphaned new states so a modify never silently leaves a
-        # disconnected node with a misleading "Applied N changes" message.
-        if orphans and isinstance(spec, dict) and spec.get("action") == Action.MODIFY_MODEL:
-            existing = spec.get("message") or ""
-            spec["message"] = (existing + self._orphan_states_note(orphans)).strip()
+        # Say what was left out and which new states nothing leads to, so the
+        # reply never reads as if everything had been applied.
+        notes = self._skipped_changes_note(skipped) + self._orphan_states_note(orphans)
+        if notes and isinstance(spec, dict) and spec.get("action") == Action.MODIFY_MODEL:
+            spec["message"] = ((spec.get("message") or "") + notes).strip()
         return spec
 
     def _modification_failure_reply(self, exc, user_request, current_model, **kwargs) -> Dict[str, Any]:
