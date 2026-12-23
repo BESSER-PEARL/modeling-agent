@@ -85,7 +85,10 @@ Not every message from the frontend is a ``user_message``:
      - Base64 audio, transcribed by OpenAI speech-to-text. The workspace
        context is sent just before it as a ``_voice_context`` session
        variable, because the transcript arrives as plain text with no JSON
-       context of its own.
+       context of its own. The transcript is echoed as a ``user_message``
+       before the reply. A clip with no words, or one whose transcription
+       failed, gets an ``agent_error`` that asks the user to try again: no
+       echo is sent and no turn starts.
    * - ``user_set_variable``
      - Sets a BAF session variable, to pass ``_voice_context``, and carries
        the keep-alive heartbeat (``{"__heartbeat": <ms>}``, with the tab's

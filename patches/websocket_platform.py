@@ -54,6 +54,13 @@ _BYOK_VARS = ("user_api_key", "user_api_provider", "user_api_model", "user_api_b
 # turns off the websockets limit. Fits five 14M-character attachments plus a snapshot.
 _DEFAULT_MAX_SIZE = 96 * 2**20
 
+# Sent for a voice message with no transcript. An ``agent_error`` because the
+# editor removes its "Transcribing" bubble only on that or on a transcript.
+_VOICE_NOT_UNDERSTOOD = {
+    "action": "agent_error",
+    "message": "I could not make out that voice message. Please try again, or type your message.",
+}
+
 
 def _set_request_byok(socket_byok):
     """Set the per-request BYOK context var from the key armed on this socket.
@@ -374,6 +381,11 @@ class WebSocketPlatform(Platform):
                         # Decode the base64 string to get audio bytes
                         audio_bytes = base64.b64decode(payload.message.encode('utf-8'))
                         message = self._agent.nlp_engine.speech2text(session, audio_bytes)
+                        # Silence, or a failed transcription (BAF returns "" for both).
+                        if not (message or "").strip():
+                            self._send(session.id, Payload(
+                                action=PayloadAction.AGENT_REPLY_STR, message=json.dumps(_VOICE_NOT_UNDERSTOOD)))
+                            continue
 
                         # Send transcribed message back to the client
                         payload = Payload(action=PayloadAction.USER_MESSAGE, message=message, history=True, timestamp=datetime.now())
