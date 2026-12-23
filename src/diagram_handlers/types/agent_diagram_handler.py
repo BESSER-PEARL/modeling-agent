@@ -93,7 +93,8 @@ class AgentDiagramHandler(BaseDiagramHandler):
         )
         system_spec = parsed.model_dump()
 
-        normalized_system = self._normalize_system_spec(system_spec)
+        left_out: List[Dict[str, Any]] = []
+        normalized_system = self._normalize_system_spec(system_spec, left_out)
 
         # The editor arranges the diagram: drop positions the LLM made up.
         for s in normalized_system.get("states", []):
@@ -132,9 +133,15 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 f"\n\nNote: I left out {', '.join(f'**{n}**' for n in dropped)}: "
                 "an intent needs at least one training phrase."
             )
-            if any(self._waits_for_intent(t, dropped) for t in system_spec.get("transitions", [])):
+            waiting = sum(self._waits_for_intent(t, dropped) for t in system_spec.get("transitions", []))
+            if waiting > len(left_out):
                 parts.append(
                     " Transitions that waited for it now follow any message that matches no other intent."
+                )
+            for transition in left_out:
+                parts.append(
+                    f" I also left out the transition **{transition['source']}** to **{transition['target']}**: "
+                    "that state already has one for messages that match no intent."
                 )
         message = "".join(parts)
 
@@ -261,8 +268,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         return normalized
 
-    def _normalize_system_spec(self, spec: Dict[str, Any]) -> Dict[str, Any]:
-        """Normalize a complete agent system specification"""
+    def _normalize_system_spec(
+        self, spec: Dict[str, Any], left_out: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Normalize a complete agent system specification.
+
+        *left_out* receives the transitions that waited for an intent without phrases and
+        could not become the fallback of their state, because it has one.
+        """
         system_name = spec.get("systemName") or "AgentSystem"
 
         intents = [
@@ -279,16 +292,31 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
         dropped_intents = self._intents_without_phrases(spec)
         transitions: List[Dict[str, Any]] = []
+        orphans: List[int] = []  # ids of the transitions whose intent was dropped
         for transition in spec.get("transitions", []):
             if not transition:
                 continue
-            if self._waits_for_intent(transition, dropped_intents):
+            orphan = self._waits_for_intent(transition, dropped_intents)
+            if orphan:
                 # Not ``auto``: the state must still wait for the user.
                 transition = {**transition, "condition": "when_no_intent_matched", "conditionValue": ""}
             normalized = self._normalize_transition_spec(transition, states)
             if normalized:
                 transitions.append(normalized)
+                if orphan:
+                    orphans.append(id(normalized))
         self._resolve_unusable_transitions(transitions)
+        # BAF follows the first fallback of a state, so an orphan never becomes a second one.
+        with_fallback = {t["source"] for t in transitions
+                         if t["condition"] == "when_no_intent_matched" and id(t) not in orphans}
+        left_out = [] if left_out is None else left_out
+        for transition in [t for t in transitions if id(t) in orphans]:
+            if transition["source"] in with_fallback:
+                transitions = [t for t in transitions if t is not transition]
+                left_out.append(transition)
+            with_fallback.add(transition["source"])
+        if left_out:
+            logger.warning("[AgentDiagram] Left out %d transitions: their state already has a fallback", len(left_out))
 
         has_initial = bool(spec.get("hasInitialNode", True))
         if has_initial and states:

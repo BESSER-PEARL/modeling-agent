@@ -242,7 +242,8 @@ def create(monkeypatch):
             "intents": [{"intentName": name, "trainingPhrases": phrases} for name, phrases in intents],
             "states": [{"stateName": name, "replies": [{"text": name}]} for name in ("question", "end", "other")],
             "transitions": [
-                {"source": source, "target": target, "condition": "when_intent_matched", "conditionValue": intent}
+                {"source": source, "target": target, "conditionValue": intent,
+                 "condition": "when_intent_matched" if intent else "when_no_intent_matched"}
                 for source, target, intent in transitions
             ],
         })
@@ -284,6 +285,48 @@ def test_a_state_still_waits_for_the_user_when_its_only_intent_was_left_out(crea
     assert transitions[1:] == [
         ("question", "end", "when_no_intent_matched", ""), ("end", "question", "when_no_intent_matched", "")]
     assert "Transitions that waited for it now follow any message that matches no other intent." in message
+
+
+@pytest.mark.parametrize("fallback_first", [True, False])
+def test_the_fallback_of_a_state_is_kept_when_an_intent_was_left_out(create, fallback_first):
+    """The transition of the dropped intent became a second "no intent matched" one. An agent follows the
+    first, so every message that was not understood went to "other" and never to the fallback."""
+    answer = [("question", "other", "Maybe"), ("question", "end", "")]
+    transitions, message = create([("Maybe", [])], answer[::-1] if fallback_first else answer)
+    assert transitions == [("initial", "question", "auto", ""), ("question", "end", "when_no_intent_matched", "")]
+    assert ("I also left out the transition **question** to **other**: that state already has one for messages "
+            "that match no intent.") in message
+    assert "now follow" not in message
+
+
+def test_two_intents_left_out_on_one_state_give_one_fallback(create):
+    transitions, message = create(
+        [("A", []), ("B", [])], [("question", "end", "A"), ("question", "other", "B"), ("end", "question", "B")])
+    assert transitions[1:] == [
+        ("question", "end", "when_no_intent_matched", ""), ("end", "question", "when_no_intent_matched", "")]
+    assert "now follow any message that matches no other intent." in message
+    assert "I also left out the transition **question** to **other**:" in message
+
+
+def test_a_transition_that_named_no_intent_is_the_fallback_already():
+    spec = {
+        "intents": [{"intentName": "Maybe", "trainingPhrases": []}],
+        "states": [{"stateName": name} for name in ("question", "end", "other")],
+        "transitions": [
+            {"source": "question", "target": "other", "condition": "when_intent_matched", "conditionValue": "Maybe"},
+            {"source": "question", "target": "end", "condition": "when_intent_matched"},
+        ],
+    }
+    left_out = []
+    transitions = AgentDiagramHandler(None)._normalize_system_spec(spec, left_out)["transitions"]
+    assert [(t["target"], t["condition"]) for t in transitions[1:]] == [("end", "when_no_intent_matched")]
+    assert [t["target"] for t in left_out] == ["other"]
+
+
+def test_a_state_name_that_does_not_exist_counts_as_the_state_it_becomes(create):
+    """An unknown source is replaced by the first state, which has a fallback here."""
+    transitions, _ = create([("A", [])], [("nowhere", "other", "A"), ("question", "end", "")])
+    assert transitions[1:] == [("question", "end", "when_no_intent_matched", "")]
 
 
 def test_an_unused_intent_that_was_left_out_changes_no_transition(create):
