@@ -4861,19 +4861,25 @@ _TEXT_ATTRS = (
 )
 
 
-def _replace_texts(model: Dict[str, Any], page_name: str, changes: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
-    """Replace whole texts on one page, or on every page: ``(replaced, not found)``."""
+def _replace_texts(
+    model: Dict[str, Any], page_name: str, changes: List[Dict[str, Any]],
+) -> Tuple[List[str], List[str], bool]:
+    """Replace whole texts on one page, or on every page: ``(replaced, not found, whether
+    a menu or footer changed on every page)``. A menu or footer is the same on every page,
+    so a text of one page is looked for in its content first."""
     wanted = {
         re.sub(r"\s+", " ", _clean_text(c.get("current"))).casefold(): (_clean_text(c.get("current")), _clean_text(c.get("new")))
         for c in changes if isinstance(c, dict) and _clean_text(c.get("current")) and _clean_text(c.get("new"))
     }
-    hit = set()
+    hit: set = set()
+    skip: set = set()
+    bands: List[Dict[str, Any]] = []
 
     def new_text(value: Any) -> Optional[str]:
         if not isinstance(value, str):
             return None
         key = re.sub(r"\s+", " ", value).strip().casefold()
-        if key not in wanted:
+        if key not in wanted or key in skip:
             return None
         hit.add(key)
         return wanted[key][1]
@@ -4902,12 +4908,23 @@ def _replace_texts(model: Dict[str, Any], page_name: str, changes: List[Dict[str
             if text:
                 _set_text(node, text)
         for child in node.get("components") or []:
-            if isinstance(child, dict):
+            if isinstance(child, dict) and not any(child is band for band in bands):
                 walk(child)
 
+    if page_name:
+        bands = [
+            band[1] for page in _pages_named(model, "") for kind in ("nav", "footer")
+            for band in [_page_band(_ensure_page_wrapper(page), kind)] if band
+        ]
     for page in _pages_named(model, page_name):
         walk(_ensure_page_wrapper(page))
-    return [wanted[k][0] for k in wanted if k in hit], [wanted[k][0] for k in wanted if k not in hit]
+    skip = set(hit)
+    for band in bands:
+        walk(band)
+    return (
+        [wanted[k][0] for k in wanted if k in hit], [wanted[k][0] for k in wanted if k not in hit],
+        len(hit) > len(skip),
+    )
 
 
 def _pages_named(model: Dict[str, Any], name: str) -> List[Dict[str, Any]]:
@@ -5946,13 +5963,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "set_texts":
             if asked_page and not _pages_named(model, asked_page):
                 return False, f"There is no page named **{asked_page}**."
-            replaced, absent = _replace_texts(model, asked_page, spec.get("texts") or [])
+            replaced, absent, everywhere = _replace_texts(model, asked_page, spec.get("texts") or [])
             left = "I couldn't find " + ", ".join(f"**{t}**" for t in absent[:4]) + "." if absent else ""
             if not replaced:
                 return False, left or "Tell me which text to change, and to what."
             count = f"**{replaced[0]}**" if len(replaced) == 1 else f"{len(replaced)} texts"
             where = f"on **{asked_page}**" if asked_page else "in the app"
-            return True, f"Changed {count} {where}. {left}".strip()
+            band = "What is in the menu or footer changed on every page. " if everywhere else ""
+            return True, f"Changed {count} {where}. {band}{left}".strip()
 
         if operation == "update_widget":
             return self._change_widget(model, page_name, query, spec.get("widget") or {}, classes)

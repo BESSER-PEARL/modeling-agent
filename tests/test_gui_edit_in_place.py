@@ -483,3 +483,26 @@ def test_an_address_typed_in_the_editor_survives_an_edit(model):
     result = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
     link = next(n for n in _nodes(result, "Home") if n.get("content") == "See orders")
     assert link["attributes"]["href"] == "/files/terms.pdf"
+
+
+# -- texts of one page ---------------------------------------------------------
+
+def test_a_title_changed_on_one_page_leaves_the_menu_alone(model):
+    title = {"tagName": "h2", "content": "Orders"}
+    next(n for n in _nodes(model, "Orders") if n.get("content") == "Good shop.").update(title)
+    result = _edit(model, {"operation": "set_texts", "pageName": "Orders",
+                           "texts": [{"current": "Orders", "new": "Sales"}]})
+    assert "Sales" in _texts(result["model"], "Orders")
+    nav = next(n for n in _nodes(result["model"], "Orders") if n.get("tagName") == "nav")
+    assert "Orders" in [n.get("content") for n in _nodes_of(nav)]
+    assert result["changedPages"] == [_page(model, "Orders")["id"]]
+    assert "menu" not in result["message"]
+
+
+def test_a_text_only_the_menu_has_changes_on_every_page(model):
+    result = _edit(model, {"operation": "set_texts", "pageName": "Orders",
+                           "texts": [{"current": "Customers", "new": "Clients"}]})
+    for page in ("Home", "Orders", "Customers"):
+        nav = next(n for n in _nodes(result["model"], page) if n.get("tagName") == "nav")
+        assert "Clients" in [n.get("content") for n in _nodes_of(nav)]
+    assert "every page" in result["message"]
