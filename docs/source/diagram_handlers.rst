@@ -682,10 +682,16 @@ converter and web-app generator read. With a ClassDiagram:
   the JSON form the app also reads
   (``{"field": ..., "op": ..., "value": ...}``). A widget whose filter cannot
   be used is left out, and the reply names it.
+- **Charts.** ``groupBy`` (``day``, ``week``, ``month``, ``year``) puts the dates
+  of a chart together, stored as ``group-by`` on its series, only for a
+  ``labelField`` that is a date. ``palette`` holds the slice colours of a pie chart.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
-  record.
+  record. Any other form but a search or login form saves nothing: the reply says
+  why and offers the class it needs. It keeps its ``data-class``, and the first edit
+  after the class is there binds it. A generated app has no login, so whoever opens
+  it can read what such a form collects.
 - **Buttons.** ``data-action="create|update|delete"`` with ``data-class`` says
   what a button does whatever its label; ``data-page`` naming the id of a
   section on the same page makes it jump there. The methods of a class get
@@ -729,12 +735,22 @@ model in place, and only the part they name:
   matches are a question in the reply, never a guess; the outline numbers
   sections of one name (``Reviews (2)``).
 - ``update_widget`` changes settings of an existing table, chart, card list,
-  metric card or form and keeps the rest. A table that ``edit_section``
+  metric card, form or map (``fitToData``) and keeps the rest. A table that ``edit_section``
   rebuilds keeps its id and every setting the edit does not state.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
-- A class the class diagram does not have is not faked: the reply offers to add it.
+- A colour is a hex, ``rgb()`` or ``hsl()`` value or a CSS name ("dark green" is
+  ``darkgreen``), a corner size is a length. Any other value is left out and named.
+- A page name that no page has changes nothing. ``rowPage`` must be a record page
+  of the class.
+- A menu is found by its links, not only its labels, so a translated menu follows
+  added, removed and moved pages. ``set_texts`` on one page changes the menu and
+  footer only for a text the page has nowhere else, and then on every page.
+- A link without a page is written ``#``. ``data-navigate-to`` (``page:<id>``), set in
+  the editor, wins over ``href``.
+- A class the class diagram does not have is not faked: the reply offers to add it
+  (``suggestedActions``), also next to changes that were made.
 - When nothing changed the reply is an ``assistant_message`` without a model;
   otherwise it names the ``changedPages`` and ``removedPages``.
 

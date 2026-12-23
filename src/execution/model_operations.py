@@ -1354,8 +1354,10 @@ def execute_model_operation(
         model_summary=model_summary,
         client_mode=request.client_mode,
     )
+    # What the handler offers (a class its screens need) comes first
+    offered = result.get("suggestedActions") or []
     if suggestions:
-        result["suggestedActions"] = suggestions
+        result["suggestedActions"] = (offered + suggestions)[:4]
 
     # Closing line and quick actions. A modeling reply never closes with
     # "continue with generating your application?", and only the drawer's
@@ -1380,7 +1382,7 @@ def execute_model_operation(
                         f"\n\nWant to keep refining, or continue with generating your "
                         f"{_artifact}?"
                     )
-                result["suggestedActions"] = get_post_spec_suggestions(
+                result["suggestedActions"] = offered + get_post_spec_suggestions(
                     _detected_gen, label=_non_web_target_label(session, request),
                 )
             elif operation_mode == "complete_system":

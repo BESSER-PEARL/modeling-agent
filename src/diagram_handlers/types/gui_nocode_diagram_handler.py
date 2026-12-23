@@ -32,7 +32,7 @@ from .gui_design_system import (
     pick_domain,
     _hex_to_rgba,
 )
-from .gui_theme_edit import change_theme, readable_text, reads_on
+from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
 from llm.model_config import (
     MODEL_GENERATION_GUI,
     MODEL_GENERATION_SMALL,
@@ -579,30 +579,6 @@ def _ensure_page_wrapper(page: Dict[str, Any]) -> Dict[str, Any]:
 # Page / section lookup + edit helpers (used by generate_modification)
 # ----------------------------------------------------------------------
 
-# Common CSS color names → hex, so requests like "make it red" map to a
-# concrete value. Anything already looking like a CSS color is passed through.
-_NAMED_COLORS = {
-    "red": "#e74c3c", "blue": "#2563eb", "green": "#2ecc71",
-    "yellow": "#f1c40f", "orange": "#e67e22", "purple": "#9b59b6",
-    "pink": "#ff69b4", "teal": "#1abc9c", "cyan": "#00bcd4",
-    "black": "#111827", "white": "#ffffff", "gray": "#6b7280",
-    "grey": "#6b7280", "navy": "#1e3a5f", "indigo": "#4f46e5",
-    "violet": "#8b5cf6", "brown": "#92400e", "gold": "#d4af37",
-    "silver": "#c0c0c0", "maroon": "#800000", "lime": "#84cc16",
-    "magenta": "#d946ef",
-}
-
-
-def _resolve_color(value: Any) -> Optional[str]:
-    """Resolve a color name or CSS color to a concrete CSS color string."""
-    text = _clean_text(value)
-    if not text:
-        return None
-    lowered = text.lower()
-    # A palette name resolves; hex, rgb, hsl and CSS color names pass through.
-    return _NAMED_COLORS.get(lowered, text)
-
-
 def _classes_of(node: Dict[str, Any]) -> List[str]:
     """A component's classes: ``attributes.class`` as the agent writes it, and
     ``classes`` (names or ``{"name": ...}``) as the editor saves it."""
@@ -671,12 +647,13 @@ def _widget_kind(node: Any) -> str:
 
 
 _CHART_TYPES = {"bar-chart", "pie-chart", "line-chart", "radar-chart", "radial-bar-chart"}
-_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details"}
+_SLICED_CHARTS = {"pie-chart", "radial-bar-chart"}  # one colour per label, not per series
+_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details", "map"}
 
 
 def _widget_title(node: Dict[str, Any]) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title"))
+    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title"))
 
 
 def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1213,6 +1190,28 @@ def _value_attribute(cls: Optional[Dict[str, Any]], name: Any) -> Optional[Dict[
     return attr if attr and attr.get("isNumeric") else None
 
 
+def _is_date(attr: Optional[Dict[str, Any]]) -> bool:
+    return str((attr or {}).get("type")).lower() in ("date", "datetime")
+
+
+def _chart_label(cls: Dict[str, Any], spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The attribute a new chart takes its labels from: the one named, else a date to group by, else a text."""
+    named = _find_attribute(cls, spec.get("labelField"))
+    dates = [a for a in cls.get("attributes", []) if spec.get("groupBy") and _is_date(a)]
+    return named or next(iter(dates), None) or _pick_label_field(cls)
+
+
+def _period_of(spec: Dict[str, Any], label: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """What a series says about the dates it puts together; nothing for other labels."""
+    return {"group-by": spec["groupBy"]} if spec.get("groupBy") and _is_date(label) else {}
+
+
+def _palette(colors: Any) -> Tuple[List[str], List[str]]:
+    """The hex colours of a palette and the names that are none."""
+    read = {str(c): resolve_color(c) or "" for c in colors or []}
+    return [c for c in read.values() if c.startswith("#")], [name for name, c in read.items() if not c.startswith("#")]
+
+
 def _is_id_like(attr: Dict[str, Any]) -> bool:
     name = str(attr.get("name", "")).lower()
     return name == "id" or name.endswith("_id")
@@ -1415,15 +1414,16 @@ def _build_series(
     filter_expression: str = "",
 ) -> str:
     """Build the JSON-serialized series array for a chart component."""
-    label_attr = _find_attribute(cls, section_spec.get("labelField")) or _pick_label_field(cls)
+    label_attr = _chart_label(cls, section_spec)
     value_attr = _value_attribute(cls, section_spec.get("valueField"))
 
     # Try to use LLM-provided contextual sample data, else generic fallback
     llm_data = _extract_sample_data(section_spec, chart_type, cls)
     fallback_data = llm_data or _dummy_chart_data(chart_type)
 
-    # BESSER reads a chart's filter off each series
+    # BESSER reads a chart's filter and period off each series
     filtered = {"filter": filter_expression} if filter_expression else {}
+    filtered.update(_period_of(section_spec, label_attr))
 
     if _aggregation(section_spec.get("aggregation")) == "count":
         # Records per label: one series, no value field to plot
@@ -1509,7 +1509,7 @@ def _chart_component(
     }
 
     if cls:
-        label_attr = _find_attribute(cls, section_spec.get("labelField")) or _pick_label_field(cls)
+        label_attr = _chart_label(cls, section_spec)
         data_attr = _value_attribute(cls, section_spec.get("valueField")) or _pick_data_field(cls)
         filter_expression = _filter_of(section_spec, cls, class_metadata)
         # Records are grouped by label: counted, or their value field reduced
@@ -1534,6 +1534,10 @@ def _chart_component(
             }
             if filter_expression:
                 pie_series["filter"] = filter_expression
+            pie_series.update(_period_of(section_spec, label_attr))
+            slices = _palette(section_spec.get("palette"))[0]
+            if slices:
+                pie_series.update({"palette": slices, "color": slices[0]})
             # BESSER binds a pie through its series, not the chart attributes
             for key in ("label-field", "data-field"):
                 if key in chart_attrs:
@@ -2880,6 +2884,7 @@ def _widget_fallback_title(
 _WIDGET_OPTIONS = (
     "filter", "editable", "columnSettings", "searchable", "sortField", "sortDirection", "rowsPerPage",
     "rowPage", "relationship", "layout", "titleField", "subtitleField", "badgeField", "imageField",
+    "groupBy", "palette",
 )
 
 
@@ -2902,12 +2907,21 @@ def _draws_own_card(node: Dict[str, Any]) -> bool:
 
 
 def _drop_outer_card(nodes: Any, widget: Dict[str, Any]) -> None:
-    """Take ``ds-card`` off an element holding only *widget*, which has a card of its own."""
+    """Take ``ds-card`` off an element that holds *widget*, which has a card of its own,
+    and nothing else but a heading or buttons."""
+    def small(node: Any) -> bool:
+        if not isinstance(node, dict) or not _node_text(node):
+            return isinstance(node, dict) and node.get("type") == "textnode"
+        if node.get("tagName") in ("h1", "h2", "h3", "h4", "h5", "h6", "button") or _is_link(node):
+            return True
+        kids = node.get("components")
+        return not node.get("content") and bool(kids) and node.get("type") != "textnode" and all(map(small, kids))
+
     for node in nodes if isinstance(nodes, list) else []:
         kids = node.get("components") if isinstance(node, dict) else None
         if not isinstance(kids, list):
             continue
-        if len(kids) == 1 and kids[0] == widget and isinstance(node.get("attributes"), dict):
+        if widget in kids and all(k == widget or small(k) for k in kids) and isinstance(node.get("attributes"), dict):
             names = str(node["attributes"].get("class") or "").split()
             if "ds-card" in names:
                 node["attributes"]["class"] = " ".join(n for n in names if n != "ds-card")
@@ -3203,6 +3217,26 @@ def _route_table(model: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
     return list(zip(pages, _model_page_routes(pages)))
 
 
+def _typed_addresses(model: Dict[str, Any]) -> frozenset:
+    """The in-app addresses of links that no page of *model* has."""
+    routes = {route for _page, route in _route_table(model)}
+    return frozenset(
+        address for page, _route in _route_table(model) for node in _walk_nodes(_ensure_page_wrapper(page))
+        if _is_link(node) and not (node.get("attributes") or {}).get("data-navigate-to")
+        for address in [_clean_text((node.get("attributes") or {}).get("href"))]
+        if address.startswith("/") and address not in routes
+    )
+
+
+def _pages_by_route(table: List[Tuple[Dict[str, Any], str]]) -> Dict[str, Dict[str, str]]:
+    """What a link can open: route -> name, id, record class and route of each page of a route *table*."""
+    return {
+        route: {"name": _clean_text(page.get("name")), "id": page.get("id"), "record_class": page.get("record_class"),
+                "route": route}
+        for page, route in table
+    }
+
+
 def _slug(text: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
 
@@ -3491,12 +3525,13 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     also inherited) attributes name every field. It is bound only when its
     fields cover every attribute a new record needs, so a search, login or
     lookup form stays a plain form. Binding sets ``data-source`` = the class
-    id and renames each field after its attribute.
+    id and renames each field after its attribute. A form that cannot be bound
+    yet keeps its ``data-class``: it is bound once the class diagram has it.
     """
     attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
     if attrs.get("data-source"):
         return  # already bound
-    class_ref = attrs.pop("data-class", None)
+    class_ref = attrs.get("data-class")
     controls = _form_controls(form)
     if not controls:
         return
@@ -3521,6 +3556,7 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
         logger.info("[GUINoCode] form fields do not cover %s; left unbound", cls["name"])
         return
     attrs["data-source"] = cls["id"]
+    attrs.pop("data-class", None)
     form["attributes"] = attrs
     required_groups = set()
     for node, attr in fields:
@@ -3546,10 +3582,12 @@ def _wire_page_actions(
     class_pages: Dict[str, Dict[str, str]],
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
+    typed: frozenset = frozenset(),
 ) -> None:
     """Wire links, buttons and method rows on one page's component tree, in place.
 
-    What a new widget asked for and cannot get is added to *notes* for the reply."""
+    What a new widget asked for and cannot get is added to *notes* for the reply.
+    *typed* are the addresses of no page that links had before an edit: they stay."""
     classes_by_id = {c["id"]: c for c in (class_metadata or [])}
     all_classes = list(classes_by_id.values())
 
@@ -3607,6 +3645,7 @@ def _wire_page_actions(
         _slug(node_id): node_id for node, _, _ in entries
         for node_id in [(node.get("attributes") or {}).get("id")] if node_id and _slug(str(node_id))
     }
+    routes = {page["route"]: page for page in page_index}
     wired: set = set()
     for node, _, form in entries:
         in_form = form is not None
@@ -3693,8 +3732,12 @@ def _wire_page_actions(
             page_ref = attrs.pop("data-page", None)
             if href.startswith("#") and len(href) > 1 and not _find_page(href, page_index, {}):
                 continue  # an in-page anchor
-            if not page_ref and _EXTERNAL_ADDRESS.match(href):
-                continue  # set by the user: the converter lets none through from a reply
+            if not page_ref and (_EXTERNAL_ADDRESS.match(href) or href in typed):
+                continue  # set by the user: the converter lets no outside address through from a reply
+            chosen = _link_route({"attributes": {"data-navigate-to": attrs.get("data-navigate-to")}}, routes)
+            if chosen and not page_ref:
+                attrs["href"] = chosen  # the page picked in the editor wins over the address
+                continue
             target = (
                 _find_page(page_ref, page_index, class_pages)
                 or (_find_page(href, page_index, class_pages) if href not in ("", "#") else None)
@@ -3703,13 +3746,10 @@ def _wire_page_actions(
             section = next((anchors[_slug(r)] for r in (page_ref, href) if r and _slug(r) in anchors), None)
             if target:
                 attrs["href"] = target["route"]
-            elif section:
-                attrs["href"] = f"#{section}"
             else:
-                # No better target: stay on this page. An empty/'#' href is
-                # rendered as '/', which silently jumps to the start page.
-                logger.info("[GUINoCode] link %r has no page target", _node_text(node)[:40])
-                attrs["href"] = current["route"]
+                # Any other address would open the start page; "#" opens nothing and shows as open in the editor.
+                attrs["href"] = f"#{section}" if section else "#"
+                attrs.pop("data-navigate-to", None)
             node["attributes"] = attrs
 
     # 4. Basic CRUD parity: every method of a bound class gets a button.
@@ -3769,7 +3809,10 @@ def _resolve_widget_pages(
         for note_key, name in ((_ROW_PAGE, "row-screen"), (_SUCCESS_PAGE, "data-success-screen")):
             wanted = attrs.pop(note_key, None)
             page = _find_page(wanted, page_index, class_pages) if wanted else None
-            if page:
+            shown = by_id.get(attrs.get("data-source"))
+            if page and note_key == _ROW_PAGE and shown and not _shows_one(page.get("record_class"), shown, classes):
+                notes.append(_no_record_page(page["name"], shown))
+            elif page:
                 _set_widget_attribute(node, name, f"page:{page['id']}")
             elif wanted:
                 notes.append(f"There is no page named **{wanted}** to open.")
@@ -3791,17 +3834,28 @@ def _resolve_widget_pages(
             )
 
 
-def _ends_between(
-    source: Dict[str, Any], target: Dict[str, Any], classes: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """The association ends that lead from *source* to *target* or to a class it inherits from."""
-    names, queue = set(), [target["name"]]
+def _shows_one(record_class: Any, cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> bool:
+    """Whether a page showing one *record_class* can show a record of *cls*: that class or one it inherits from."""
+    names, queue = set(), [cls["name"]]
     while queue:
         name = queue.pop()
         if name not in names:
             names.add(name)
             queue += next((c.get("inheritsFrom") or [] for c in classes if c["name"] == name), [])
-    return [e for e in _all_ends(source, classes) if e.get("targetClassName") in names]
+    return record_class in names
+
+
+def _no_record_page(page_name: str, cls: Dict[str, Any]) -> str:
+    name = _human_label(cls["name"])
+    return (f"**{page_name}** does not show one {name}, so a click cannot open it: "
+            f"ask me to add a page for one {name.lower()}.")
+
+
+def _ends_between(
+    source: Dict[str, Any], target: Dict[str, Any], classes: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """The association ends that lead from *source* to *target* or to a class it inherits from."""
+    return [e for e in _all_ends(source, classes) if _shows_one(e.get("targetClassName"), target, classes)]
 
 
 def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
@@ -3818,8 +3872,10 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
             submits = form is not None and str(attrs.get("type", "submit")).lower() == "submit"
             if not submits and text:
                 dead.append(text)
-        elif _is_link(node) and not in_nav and attrs.get("href") == route and text and not _names_match(
-            text, page.get("name")
+        elif _is_link(node) and not in_nav and text and (
+            _clean_text(attrs.get("href")) in ("", "#")
+            # Until now a link without a target got the address of its own page
+            or (attrs.get("href") == route and not _names_match(text, page.get("name")))
         ):
             dead.append(text)
         for child in node.get("components") or []:
@@ -3827,6 +3883,69 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
 
     walk(_ensure_page_wrapper(page), False, None)
     return dead
+
+
+# The button of a form that looks something up or signs in: it keeps no record
+_LOOKUP_LABEL = re.compile(r"(search|find|filter|look ?up|log ?in|sign ?in)\b", re.IGNORECASE)
+
+
+def _form_button(form: Dict[str, Any]) -> str:
+    return next((
+        text for node in _walk_nodes(form) if node.get("tagName") == "button" or "button" in str(node.get("type"))
+        for text in [_node_text(node)] if text
+    ), "The form")
+
+
+def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, str]]]]:
+    """The forms of the app that save nothing: ``(page id, button)`` -> what to say, and the class to offer."""
+    found = {}
+    for page in _pages_named(model, ""):
+        where = _clean_text(page.get("name"))
+        for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
+            attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
+            controls = _form_controls(form)
+            fields = {str((n.get("attributes") or {}).get(k)).lower() for n in _walk_nodes(form) for k in ("type", "name")}
+            button = _form_button(form)
+            if (
+                attrs.get("data-source") or not controls or _LOOKUP_LABEL.match(button)
+                or fields & {"q", "query", "search", "password"}
+            ):
+                continue
+            name = _clean_text(attrs.get("data-class"))
+            cls = _resolve_class_binding({"className": name}, classes) if name else None
+            offer = None
+            if cls:
+                given = [_control_attribute(names, _all_attributes(cls, classes)) for _node, names in controls]
+                needed = [a["name"] for a in _all_attributes(cls, classes) if _is_required(a) and a not in given]
+                why = f"a new {_human_label(cls['name'])} also needs " + ", ".join(f"**{n}**" for n in needed)
+            elif name:
+                why = f"the class diagram has no **{name}** class. I can add it"
+                offer = _class_offer(name, f", and connect the form on the {where} page to it")
+            else:
+                why = "no class keeps what people enter. I can add one"
+                asked = ", ".join(_human_label(names[0]) for _node, names in controls if names)
+                offer = {"label": "Add a class for this form", "prompt": (
+                    f"Add a class to the class diagram for what the form on the {where} page asks ({asked}), "
+                    "and connect the form to it")}
+            found[(page.get("id"), button)] = (f"**{button}** on **{where}** saves nothing yet: {why}.", offer)
+    return found
+
+
+def _connect_open_forms(
+    model: Dict[str, Any], classes: List[Dict[str, Any]], waiting: Dict[Tuple[str, str], Any],
+) -> List[str]:
+    """Bind the *waiting* forms whose class is there by now; what to say about each."""
+    said = []
+    for page in _pages_named(model, "") if classes else []:
+        for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
+            button = _form_button(form)
+            if (page.get("id"), button) not in waiting or (form.get("attributes") or {}).get("data-source"):
+                continue
+            _bind_form(form, classes)
+            cls = next((c for c in classes if c["id"] == (form.get("attributes") or {}).get("data-source")), None)
+            if cls:
+                said.append(f"**{button}** on **{_clean_text(page.get('name'))}** now saves records of **{cls['name']}**.")
+    return said
 
 
 def _class_host_pages(
@@ -3891,6 +4010,7 @@ def _wire_model_actions(
     model: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
+    typed: frozenset = frozenset(),
 ) -> None:
     """Run the page action pass over every page of a whole GUI model, in place.
 
@@ -3946,7 +4066,7 @@ def _wire_model_actions(
         lift_actions_from_text(wrapper["components"])
         lift_controls_from_labels(wrapper["components"])
         _wire_page_actions(
-            wrapper["components"], entry, page_index, class_pages, class_metadata, notes
+            wrapper["components"], entry, page_index, class_pages, class_metadata, notes, typed,
         )
 
 
@@ -3974,12 +4094,21 @@ def _is_link(node: Any) -> bool:
     return isinstance(node, dict) and (node.get("tagName") == "a" or node.get("type") == "link")
 
 
+def _link_route(link: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -> str:
+    """The route of the page *link* opens, else ``""``. The editor names that page
+    in ``data-navigate-to``, as ``page:<id>``, which wins over the address."""
+    attrs = link.get("attributes") if isinstance(link.get("attributes"), dict) else {}
+    ref = _clean_text(attrs.get("data-navigate-to")).removeprefix("page:").strip("/")
+    named = next((route for route, page in routes.items() if ref and ref in (page.get("id"), route.strip("/"))), "")
+    return named or (attrs["href"] if attrs.get("href") in routes else "")
+
+
 def _point_link(link: Dict[str, Any], page: Dict[str, str], relabel: bool = True) -> None:
     """Aim *link* at *page*; with *relabel*, its first text becomes the page name."""
     attrs = link.setdefault("attributes", {})
     attrs["href"] = page["route"]
     if "data-navigate-to" in attrs:
-        attrs["data-navigate-to"] = page["route"].strip("/")
+        attrs["data-navigate-to"] = f"page:{page['id']}" if page.get("id") else page["route"].strip("/")
     if not relabel:
         return
 
@@ -4011,8 +4140,8 @@ def _single_link(node: Any) -> Optional[Dict[str, Any]]:
 
 
 def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
-    """``(entry, parent list, link)`` for each page link in *nav*; the entry is
-    the link or its single-child wrapper."""
+    """``(entry, parent list, link, route)`` for each page link in *nav*; the
+    entry is the link or its single-child wrapper."""
     found: List[tuple] = []
 
     def _walk(items: Any) -> None:
@@ -4020,8 +4149,9 @@ def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
             if not isinstance(item, dict):
                 continue
             link = _single_link(item)
-            if link is not None and (link.get("attributes") or {}).get("href") in routes:
-                found.append((item, items, link))
+            route = _link_route(link, routes) if link is not None else ""
+            if route:
+                found.append((item, items, link, route))
             elif not _is_link(item):
                 _walk(item.get("components"))
 
@@ -4038,19 +4168,25 @@ def _navs(node: Any) -> List[Dict[str, Any]]:
     return [n for child in node.get("components") or [] for n in _navs(child)]
 
 
+# The page menus of the assistant and of the editor's default screens
+_MENU_CLASSES = {"assistant-nav-links", "screen-links"}
+
+
 def _page_list_entries(nav: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -> List[tuple]:
     """The nav's page entries when it lists pages, else ``[]``.
 
-    A page list names 2+ pages by their names; a nav of task links ("Manage
-    booking", "Staff sign in") that happen to open pages is not one.
+    A page list is a menu made by the assistant or the editor, names 2+ pages by
+    their names, or (its labels may be translated) links to every page. A nav of
+    task links ("Manage booking", "Staff sign in") that happen to open pages is not one.
     """
     entries = _nav_entries(nav, routes)
-    named = {
-        href for _, _, link in entries
-        for href in [link["attributes"]["href"]]
-        if _node_text(link).lower() == routes[href]["name"].lower()
-    }
-    return entries if len(named) >= 2 else []
+    named = {route for _, _, link, route in entries if _node_text(link).lower() == routes[route]["name"].lower()}
+    pages = {route for route, page in routes.items() if not page.get("record_class")}
+    listed = (
+        len(named) >= 2 or (len(pages) >= 2 and pages <= {route for *_, route in entries})
+        or any(_MENU_CLASSES & set(_classes_of(node)) for node in _walk_nodes(nav))
+    )
+    return entries if listed else []
 
 
 def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
@@ -4082,15 +4218,13 @@ def _list_pages(
     """Add an entry for each of *new_pages* (``{name, route}``) to *nav*, the
     nav of the page at *current_route*, when it lists pages and lacks it. With
     *model*, the nav is in the model and the entry gets its own ids."""
-    entries = _page_list_entries(nav, routes)
+    added = {page["route"] for page in new_pages}
+    entries = _page_list_entries(nav, {route: page for route, page in routes.items() if route not in added})
     if not entries:
         return
-    listed = {link["attributes"]["href"] for _, _, link in entries}
+    listed = {route for *_, route in _nav_entries(nav, routes)}
     # Copy an entry for another page so the active look stays put.
-    item, parent, _ = next(
-        (e for e in reversed(entries) if e[2]["attributes"]["href"] != current_route),
-        entries[-1],
-    )
+    item, parent, *_ = next((e for e in reversed(entries) if e[3] != current_route), entries[-1])
     pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
     for page in new_pages:
         if page["route"] in listed:
@@ -4145,7 +4279,7 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
     """A copy of *src* for another page: the look of the entry of its own page
     (the active one) moves to the entry of the page it goes to."""
     twin = copy.deepcopy(src)
-    links = {link["attributes"]["href"]: link for _, _, link in _nav_entries(twin, routes)}
+    links = {route: link for _, _, link, route in _nav_entries(twin, routes)}
     if src_route in links and dst_route in links:
         a, b = links[src_route], links[dst_route]
         _swap_look(a, b)
@@ -4333,14 +4467,14 @@ def _drop_nav_entries(
 ) -> None:
     """Remove the entries of the deleted page *gone* from every nav that lists
     pages; *before* is the route table of the model before the deletion."""
-    routes = {route: {"name": _clean_text(page.get("name"))} for page, route in before}
+    routes = _pages_by_route(before)
     route = next(route for page, route in before if page is gone)
     for page in model.get("pages") or []:
         if not isinstance(page, dict):
             continue
         for nav in _navs(_ensure_page_wrapper(page)):
-            for item, parent, link in _page_list_entries(nav, routes):
-                if link["attributes"]["href"] == route:
+            for item, parent, _link, opened in _page_list_entries(nav, routes):
+                if opened == route:
                     parent.remove(item)
 
 
@@ -4355,6 +4489,7 @@ def _retarget_links(
     the *renamed* page labelled with its *old_name*, like a nav entry, takes
     the new name."""
     after = {id(page): route for page, route in _route_table(model)}
+    routes = _pages_by_route(before)
     moved = {
         route: page for page, route in before
         if id(page) in after and (after[id(page)] != route or page is renamed)
@@ -4363,10 +4498,9 @@ def _retarget_links(
     def _walk(node: Any) -> None:
         if not isinstance(node, dict):
             return
-        attrs = node.get("attributes")
-        if isinstance(attrs, dict) and attrs.get("href") in moved:
-            page = moved[attrs["href"]]
-            _point_link(node, {"name": _clean_text(page.get("name")), "route": after[id(page)]},
+        page = moved.get(_link_route(node, routes)) if _is_link(node) else None
+        if page:
+            _point_link(node, {"name": _clean_text(page.get("name")), "id": page.get("id"), "route": after[id(page)]},
                         relabel=page is renamed and _node_text(node) == old_name)
             return
         for child in node.get("components") or []:
@@ -4453,7 +4587,9 @@ _SETTING_KINDS = {
     **dict.fromkeys(("sortField", "sortDirection", "rowPage", "relationship"), {"table", "card-list"}),
     **dict.fromkeys(("layout", "titleField", "subtitleField", "badgeField", "imageField"), {"card-list"}),
     **dict.fromkeys(("formMode", "successPage", "successMessage"), {"form"}),
-    "labelField": _CHART_TYPES,
+    **dict.fromkeys(("labelField", "groupBy"), _CHART_TYPES),
+    "palette": _SLICED_CHARTS,
+    "fitToData": {"map"},
     **dict.fromkeys(("valueField", "aggregation"), _CHART_TYPES | {"metric-card"}),
     "filter": _CHART_TYPES | {"table", "card-list", "metric-card"},
     "color": _CHART_TYPES | {"table", "metric-card"},
@@ -4466,7 +4602,7 @@ _SETTING_WORDS = {
     "titleField": "card title", "subtitleField": "card subtitle", "badgeField": "badge", "imageField": "picture",
     "formMode": "form mode", "successPage": "page to open after saving", "successMessage": "message after saving",
     "labelField": "label field", "valueField": "value field", "aggregation": "calculation", "filter": "filter",
-    "color": "colour",
+    "color": "color", "groupBy": "period", "palette": "colors of the slices", "fitToData": "zoom",
 }
 
 
@@ -4542,6 +4678,7 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
     problems: List[str] = []
     changes: Dict[str, Optional[str]] = {}
     label = _find_attribute(cls, settings.get("labelField"))
+    series = _read_list(node, "series")
     value = _value_attribute(cls, settings.get("valueField"))
     for key, attr, name in (("labelField", label, "label-field"), ("valueField", value, "data-field")):
         if attr:
@@ -4556,7 +4693,17 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
         done.append(f"calculation {aggregation}")
         if aggregation == "count":
             changes["data-field"] = None
-    series = _read_list(node, "series")
+    shown = label or next((a for a in cls.get("attributes", []) for s in series if a["id"] == s.get("label-field")), None)
+    if settings.get("groupBy") and _is_date(shown):
+        changes["group-by"] = settings["groupBy"]
+        done.append(f"one point per {settings['groupBy']}")
+    elif settings.get("groupBy"):
+        problems.append(f"{_human_label(shown['name']) if shown else 'The label'} is no date, "
+                        f"so it cannot be grouped by {settings['groupBy']}.")
+    elif "groupBy" in (settings.get("clear") or []) or (label and not _is_date(label)):
+        changes["group-by"] = None
+        if not label:
+            done.append("one point per date")
     for name, new in changes.items():
         if name == "aggregation" or not series or name in (node.get("attributes") or {}):
             _set_widget_attribute(node, name, new)
@@ -4596,7 +4743,7 @@ def _words_of_filter(stated: Dict[str, Any]) -> str:
 
 
 def _update_widget(
-    node: Dict[str, Any], settings: Dict[str, Any], classes: List[Dict[str, Any]],
+    node: Dict[str, Any], settings: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
 ) -> Tuple[List[str], List[str]]:
     """Change only the given *settings* of a widget, in place: ``(what changed, what could not)``."""
     settings = _stated(settings)
@@ -4610,7 +4757,7 @@ def _update_widget(
         settings = {k: v for k, v in settings.items() if k not in unfit}
     cls = _widget_class(node, classes)
     bound = {"columns", "addColumns", "removeColumns", "columnSettings", "filter", "labelField", "valueField",
-             "aggregation", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
+             "aggregation", "groupBy", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
     if bound and cls is None:
         return done, problems + [f"This {_widget_word(node)} shows no class of the class diagram."]
 
@@ -4625,24 +4772,43 @@ def _update_widget(
 
     if "title" in settings:
         if _widget_title(node):
-            name = "metric-title" if kind == "metric-card" else "chart-title"
+            name = {"metric-card": "metric-title", "map": "map-title"}.get(kind, "chart-title")
             _set_widget_attribute(node, name, _clean_text(settings["title"]))
             done.append(f"title **{_clean_text(settings['title'])}**")
     if {"columns", "addColumns", "removeColumns", "columnSettings"} & set(settings):
         take(_update_columns(node, settings, cls, classes))
-    if {"labelField", "valueField", "aggregation"} & set(settings):
-        take(_update_chart_binding(node, settings, cls))
     clear = settings.get("clear") or []
+    ungroup = "groupBy" in clear and cls and kind in _CHART_TYPES
+    if ungroup or {"labelField", "valueField", "aggregation", "groupBy"} & set(settings):
+        take(_update_chart_binding(node, settings, cls))
     if "filter" in settings or "filter" in clear:
         take(_update_filter(node, settings.get("filter"), "filter" not in settings, cls, classes))
     if "color" in settings:
-        color = _resolve_color(settings["color"])
-        _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
+        color = resolve_color(settings["color"], model)
+        if color:
+            _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
+            series = _read_list(node, "series")
+            if kind in _SLICED_CHARTS:
+                rest = [c for s in series[:1] for c in s.get("palette") or _PIE_COLORS]
+                settings = {**settings, "palette": [color] + [c for c in rest if c != color]}
+            if len(series) == 1:
+                series[0]["color"] = color
+                _write_list(node, "series", series)
+            done.append("a new color")
+        else:
+            problems.append(f"**{settings['color']}** is no color I know.")
+    if "palette" in settings:
+        slices, unread = _palette(settings["palette"])
         series = _read_list(node, "series")
-        if len(series) == 1:
-            series[0]["color"] = color
-            _write_list(node, "series", series)
-        done.append("a new colour")
+        if slices and series:
+            _write_list(node, "series", [{**s, "palette": slices, "color": slices[0]} for s in series])
+            if "color" not in settings:
+                done.append("new colors for the slices")
+        if unread:
+            problems.append("I couldn't use " + ", ".join(f"**{name}**" for name in unread) + " as a color.")
+    if "fitToData" in settings:
+        _set_widget_attribute(node, "fit-to-data", settings["fitToData"])
+        done.append("zoomed to its data" if settings["fitToData"] else "shown at its own center and zoom")
     if "rowsPerPage" in settings:
         _set_widget_attribute(node, "rows-per-page", _rows_per_page(settings["rowsPerPage"]))
         done.append(f"{_rows_per_page(settings['rowsPerPage'])} rows per page")
@@ -4668,8 +4834,16 @@ def _update_widget(
         done.append("no page to open from a record")
     attrs = node.setdefault("attributes", {})
     if "rowPage" in settings:
-        attrs[_ROW_PAGE] = _clean_text(settings["rowPage"])
-        done.append(f"a click on a record opens **{attrs[_ROW_PAGE]}**")
+        name = _clean_text(settings["rowPage"])
+        page = next(iter(_pages_named(model, name)), None)
+        if page is None:
+            problems.append(f"There is no page named **{name}** to open: ask me to add a page for one "
+                            f"{_human_label((cls or {}).get('name') or 'record').lower()}.")
+        elif cls and not _shows_one(_record_class_name(page, classes), cls, classes):
+            problems.append(_no_record_page(name, cls))
+        else:
+            attrs[_ROW_PAGE] = name
+            done.append(f"a click on a record opens **{name}**")
     if "relationship" in settings:
         _set_widget_attribute(node, "context-end", None)
         attrs[_RELATIONSHIP] = _clean_text(settings["relationship"])
@@ -4686,6 +4860,9 @@ def _update_widget(
                 done.append(f"{_SETTING_WORDS[f'{part}Field']} {_human_label(attr['name'])}")
             else:
                 problems.append(f"{cls['name']} has no attribute **{name}**.")
+    if settings.get("successPage") and not _pages_named(model, _clean_text(settings["successPage"])):
+        problems.append(f"There is no page named **{settings['successPage']}** to open.")
+        settings = {k: v for k, v in settings.items() if k != "successPage"}
     if kind == "form" and {"formMode", "successPage", "successMessage"} & set(settings):
         _set_form_options(attrs, settings)
         done.append("what the form does when it is saved")
@@ -4696,7 +4873,8 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     """The settings of a widget in a few words, for the edit prompt."""
     cls = _widget_class(node, classes)
     if cls is None:
-        return ""
+        fit = _read_setting(node, "fit-to-data")
+        return f"fit-to-data: {fit}" if fit not in (None, "") else ""
     names = {a["id"]: a["name"] for c in classes for a in c.get("attributes") or []}
     series = _read_list(node, "series")
 
@@ -4708,7 +4886,7 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "columns")]
     if columns:
         parts.append("columns: " + ", ".join(columns))
-    for name in ("label-field", "data-field", "aggregation", "filter", "rows-per-page", "sort-field", "sort-direction",
+    for name in ("label-field", "group-by", "data-field", "aggregation", "filter", "rows-per-page", "sort-field", "sort-direction",
                  "title-field", "subtitle-field", "badge-field", "image-field"):
         # Every saved table has its rows per page; only another number says something
         if read(name) and not (name == "rows-per-page" and read(name) in ("5", "10")):
@@ -4718,7 +4896,9 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
-def _keep_widget_settings(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
+def _keep_widget_settings(
+    old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
+) -> None:
     """A widget an edit rebuilt is the old one with what the edit states changed:
     it keeps its id, and every setting the user made, that the edit does not name."""
     if not classes:
@@ -4739,11 +4919,15 @@ def _keep_widget_settings(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[s
             # The table was rebuilt, not its buttons taken away: the ones that went with it come back
             gone = {n.get("method") for n in _walk_nodes(old)} - {n.get("method") for n in _walk_nodes(new)}
             kept["attributes"]["data-method-buttons"] = " ".join(m for m in given.split() if m not in gone)
-        _update_widget(kept, {k: v for k, v in bind.items() if k in _WIDGET_FIELDS}, classes)
+        _update_widget(kept, {k: v for k, v in bind.items() if k in _WIDGET_FIELDS}, classes, model)
         node.clear()
         node.update(kept)
 
 
+# Operations that change what is on a page: none of them may end up on another one
+_SECTION_OPERATIONS = {
+    "edit_section", "remove_section", "rename_section", "recolor_section", "reorder_section", "update_widget",
+}
 _WIDGET_FIELDS = set(_SETTING_KINDS) | {"title"}
 
 
@@ -4815,24 +4999,30 @@ def _page_ground(wrapper: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _TEXT_ATTRS = (
-    "chart-title", "metric-title", "data-button-label", "button-label", "placeholder", "alt", "title", "aria-label",
+    "chart-title", "metric-title", "map-title", "data-button-label", "button-label", "placeholder", "alt", "title", "aria-label",
     "data-success-message", "confirmation-message", "data-confirmation-message",
 )
 
 
-def _replace_texts(model: Dict[str, Any], page_name: str, changes: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
-    """Replace whole texts on one page, or on every page: ``(replaced, not found)``."""
+def _replace_texts(
+    model: Dict[str, Any], page_name: str, changes: List[Dict[str, Any]],
+) -> Tuple[List[str], List[str], bool]:
+    """Replace whole texts on one page, or on every page: ``(replaced, not found, whether
+    a menu or footer changed on every page)``. A menu or footer is the same on every page,
+    so a text of one page is looked for in its content first."""
     wanted = {
         re.sub(r"\s+", " ", _clean_text(c.get("current"))).casefold(): (_clean_text(c.get("current")), _clean_text(c.get("new")))
         for c in changes if isinstance(c, dict) and _clean_text(c.get("current")) and _clean_text(c.get("new"))
     }
-    hit = set()
+    hit: set = set()
+    skip: set = set()
+    bands: List[Dict[str, Any]] = []
 
     def new_text(value: Any) -> Optional[str]:
         if not isinstance(value, str):
             return None
         key = re.sub(r"\s+", " ", value).strip().casefold()
-        if key not in wanted:
+        if key not in wanted or key in skip:
             return None
         hit.add(key)
         return wanted[key][1]
@@ -4861,12 +5051,23 @@ def _replace_texts(model: Dict[str, Any], page_name: str, changes: List[Dict[str
             if text:
                 _set_text(node, text)
         for child in node.get("components") or []:
-            if isinstance(child, dict):
+            if isinstance(child, dict) and not any(child is band for band in bands):
                 walk(child)
 
+    if page_name:
+        bands = [
+            band[1] for page in _pages_named(model, "") for kind in ("nav", "footer")
+            for band in [_page_band(_ensure_page_wrapper(page), kind)] if band
+        ]
     for page in _pages_named(model, page_name):
         walk(_ensure_page_wrapper(page))
-    return [wanted[k][0] for k in wanted if k in hit], [wanted[k][0] for k in wanted if k not in hit]
+    skip = set(hit)
+    for band in bands:
+        walk(band)
+    return (
+        [wanted[k][0] for k in wanted if k in hit], [wanted[k][0] for k in wanted if k not in hit],
+        len(hit) > len(skip),
+    )
 
 
 def _pages_named(model: Dict[str, Any], name: str) -> List[Dict[str, Any]]:
@@ -4893,7 +5094,7 @@ def _move_page(model: Dict[str, Any], page: Dict[str, Any], position: str, ancho
     """Move *page* in the page order and in every menu that lists pages."""
     pages = [p for p in model["pages"] if isinstance(p, dict)]
     start = _start_page(pages)
-    routes = {route: {"name": _clean_text(p.get("name"))} for p, route in _route_table(model)}
+    routes = _pages_by_route(_route_table(model))
     route_of = {id(p): route for p, route in _route_table(model)}
 
     def moved(items: List[Any], item: Any, first: int, last: int, at: Optional[int]) -> None:
@@ -4913,14 +5114,14 @@ def _move_page(model: Dict[str, Any], page: Dict[str, Any], position: str, ancho
     for other in pages:
         for nav in _navs(_ensure_page_wrapper(other)):
             entries = _page_list_entries(nav, routes)
-            mine = next((e for e in entries if e[2]["attributes"]["href"] == route_of[id(page)]), None)
+            mine = next((e for e in entries if e[3] == route_of[id(page)]), None)
             if mine is None:
                 continue
-            item, parent, _link = mine
+            item, parent, *_ = mine
             spots = [i for i, x in enumerate(parent) if any(x is e[0] for e in entries)]
             beside = next((
                 i for i, x in enumerate(parent) for e in entries
-                if anchor is not None and x is e[0] and e[2]["attributes"]["href"] == route_of[id(anchor)]
+                if anchor is not None and x is e[0] and e[3] == route_of[id(anchor)]
             ), None)
             moved(parent, item, spots[0], spots[-1], beside)
 
@@ -4937,6 +5138,8 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
     name = _clean_text(bind.get("className"))
     cls = _resolve_class_binding({"className": name}, class_metadata) if name else None
     title = _clean_text(bind.get("title"), fallback=kind.replace("_", " "))
+    if kind in _BIND_CHART_KINDS and not name:
+        return [f"**{title}** shows sample numbers here and none in the app: no class holds them."]
     if name and cls is None:
         return [f"There is no **{name}** class, so **{title}** shows sample text, not records."]
     if cls is None:
@@ -4946,6 +5149,9 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
         unknown = _match_columns(bind.get("columns") or [], cls, class_metadata)[1]
         if unknown:
             problems.append(f"{cls['name']} has no " + ", ".join(f"**{u}**" for u in unknown) + f", left out of **{title}**.")
+    label = _chart_label(cls, bind) if kind in _BIND_CHART_KINDS else None
+    if label and bind.get("groupBy") and not _is_date(label):
+        problems.append(f"**{title}** cannot be grouped by {bind['groupBy']}: {label['name']} is no date.")
     for key in ("labelField", "sortField", "titleField", "subtitleField", "badgeField", "imageField"):
         wanted = _clean_text(bind.get(key))
         if wanted and not any(_names_match(a["name"], wanted) for a in _all_attributes(cls, class_metadata)):
@@ -4963,6 +5169,32 @@ def _missing_class(op: Dict[str, Any], class_metadata: Optional[List[Dict[str, A
         if name and _resolve_class_binding({"className": name}, class_metadata) is None:
             return name
     return ""
+
+
+def _class_offer(name: str, then: str) -> Dict[str, str]:
+    label = f"Add {_article(name)} {name} class"
+    return {"label": label, "prompt": f"{label} to the class diagram{then}"}
+
+
+def _bind_offers(item: Dict[str, Any], page: str, class_metadata: Optional[List[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """The class to offer for a section or page that asks for records the class diagram does not have."""
+    section = item.get("section") if isinstance(item.get("section"), dict) else {}
+    bind = section.get("bind") if isinstance(section.get("bind"), dict) else {}
+    kind, title = _clean_text(bind.get("kind")).lower(), _clean_text(bind.get("title"))
+    missing = _missing_class(item, class_metadata)
+    if missing:
+        return [_class_offer(missing, f", and show its records on the {page} page" if page else " and a page for it")]
+    if class_metadata and kind in _BIND_CHART_KINDS and not _clean_text(bind.get("className")):
+        what = title or kind.replace("_", " ")
+        return [{"label": f"Add a class for {what}", "prompt": (
+            f"Add a class to the class diagram that holds the numbers of the chart {what}, and bind the chart to it")}]
+    return []
+
+
+def _with_offers(reply: Dict[str, Any], offers: List[Optional[Dict[str, str]]]) -> Dict[str, Any]:
+    """*reply* with up to three different *offers* as buttons."""
+    chosen = list({offer["label"]: offer for offer in offers if offer}.values())[:3]
+    return {**reply, "suggestedActions": chosen} if chosen else reply
 
 
 def _joined(notes: List[str], most: int = 4) -> str:
@@ -5344,9 +5576,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # assembled from these tokens, so the whole page (not just the
         # ds-* sections) wears the app's actual identity.
         spec_domain = _clean_text(spec.get("domain")) or domain
-        theme_overrides = spec.get("theme") if isinstance(spec.get("theme"), dict) else None
+        theme_overrides, _unread = resolve_theme(spec.get("theme") or {})
         try:
-            if theme_overrides and any(theme_overrides.values()):
+            if theme_overrides:
                 tokens = merge_theme_overrides(spec_domain, theme_overrides)
             else:
                 tokens = theme_tokens(spec_domain)
@@ -5409,7 +5641,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead = [
             label for page, route in zip(pages, _page_routes(all_page_names)) for label in _dead_controls(page, route)
         ]
-        notes.append(_dead_control_note(dead))
+        open_forms = _open_forms({"pages": pages}, class_metadata or [])
+        notes += [note for note, _offer in open_forms.values()] + [_dead_control_note(dead)]
+        offers = [
+            offer for page, entry in zip(pages_spec, page_index)
+            for item in [{"recordClass": page.get("recordClass")}] + [{"section": sc} for sc in page.get("sections") or []]
+            for offer in _bind_offers(item, entry["name"], class_metadata)
+        ] + [offer for _note, offer in open_forms.values()]
         for page in pages:
             _class_lists(_ensure_page_wrapper(page))
 
@@ -5421,12 +5659,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             "version": DEFAULT_GUI_VERSION,
         }
 
-        return model_reply(
+        return _with_offers(model_reply(
             Action.INJECT_COMPLETE_SYSTEM,
             self.get_diagram_type(),
             model,
             self._build_gui_system_message(pages, left_out, _joined(notes)),
-        )
+        ), offers)
 
     def _system_failure_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
         if kwargs.get("images"):
@@ -5489,9 +5727,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         operations = [op for op in parsed.model_dump().get("operations") or [] if isinstance(op, dict)]
         if not operations:
             raise ValueError("empty modification batch")
+        # A widget is told to open a page once the page is there
+        added = {_clean_text(op.get("newPageName")).lower() for op in operations if op.get("operation") == "add_page"}
+        operations.sort(key=lambda op: _clean_text((op.get("widget") or {}).get("rowPage")).lower() in added - {""})
         pages_before = {id(page): page.get("id") for page in _pages_named(model, "")}
         before, looks = _snapshot(model)
         dead_before = _dead_labels(model)
+        typed = _typed_addresses(model)
+        forms_before = _open_forms(model, class_metadata or [])
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -5501,6 +5744,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 model, op, page_names, class_metadata,
             )
             messages.append(message)
+        connected = _connect_open_forms(model, class_metadata or [], forms_before)
+        offers = [
+            offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
+        ]
         changed = _snapshot(model) != (before, looks)
         if len(messages) > 1 or changed:
             messages = [m.removesuffix(_UNCHANGED) for m in messages]
@@ -5510,13 +5757,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # undo what the user did in the editor meanwhile.
             if not combined.endswith(_UNCHANGED):
                 combined += "\n" + _UNCHANGED.strip()
-            missing = next((name for op in operations for name in [_missing_class(op, class_metadata)] if name), "")
-            return assistant_message(combined, **({"suggestedActions": [{
-                "label": f"Add {_article(missing)} {missing} class",
-                "prompt": f"Add {_article(missing)} {missing} class to the class diagram and a page for it",
-            }]} if missing else {}))
-        notes: List[str] = []
-        self._wire_model_safely(model, class_metadata, notes)
+            return _with_offers(assistant_message(combined), offers)
+        notes = connected
+        self._wire_model_safely(model, class_metadata, notes, typed)
+        open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
+        notes += [note for note, _offer in open_forms]
+        offers += [offer for _note, offer in open_forms]
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead)])
         if extra:
@@ -5526,14 +5772,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         for page in _pages_named(model, ""):
             _class_lists(_ensure_page_wrapper(page))
         kept = {id(page) for page in _pages_named(model, "")}
-        return {
+        return _with_offers({
             **model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, combined),
             # The editor takes over these pages only, so work on the others survives
             "changedPages": [
                 page.get("id") for page, (key, content) in zip(_pages_named(model, ""), after) if was.get(key) != content
             ],
             "removedPages": [page_id for key, page_id in pages_before.items() if key not in kept],
-        }
+        }, offers)
 
     def _modification_failure_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:
         if isinstance(exc, ModelRefusal):
@@ -5559,11 +5805,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     @staticmethod
     def _wire_model_safely(
         model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]],
-        notes: Optional[List[str]] = None,
+        notes: Optional[List[str]] = None, typed: frozenset = frozenset(),
     ) -> None:
         """Wire links and buttons like generation does; never fails the edit."""
         try:
-            _wire_model_actions(model, class_metadata, notes)
+            _wire_model_actions(model, class_metadata, notes, typed)
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
 
@@ -5572,12 +5818,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         model: Dict[str, Any], page_name: str, query: str, every: bool = False, loose: bool = True,
     ) -> List[Tuple[List[Any], Dict[str, Any]]]:
         """``(parent_list, section)`` for the sections *query* names on the page
-        *page_name* (on every page when none has that name).
+        *page_name*, on every page when it is empty.
 
         An exact heading wins; otherwise a contained match, taken only when it
         is the one match unless *every* asks for all of them, and never without *loose*.
         """
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         candidates = [found for page in pages for found in _named_sections(page)]
         q = _clean_text(query).lower()
         # 'nav' / 'footer' name the page band, as the outline lists it.
@@ -5609,7 +5855,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 elif titles:
                     walk(node.get("components") or [])
 
-        for page in _pages_named(model, page_name) or _pages_named(model, ""):
+        for page in _pages_named(model, page_name):
             for _name, _parent, comp in _named_sections(page):
                 walk(comp.get("components") or [])
         return found
@@ -5625,7 +5871,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             found = parts if len(parts) == 1 else self._find_sections(model, page_name, query, every=True)
         if len(found) == 1:
             return found[0], ""
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         names = [
             (_clean_text(page.get("name")), name, comp) for page in pages for name, _parent, comp in _named_sections(page)
         ]
@@ -5796,6 +6042,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         """Apply one edit to *model*: ``(whether it was done, what to say)``."""
         operation = _clean_text(spec.get("operation"), fallback="append_section")
         asked_page = _sanitize_page_name(spec["pageName"], fallback="") if _clean_text(spec.get("pageName")) else ""
+        if operation in _SECTION_OPERATIONS and asked_page and not _pages_named(model, asked_page):
+            near = [name for name in page_names if _names_match(name, asked_page)]
+            if len(near) != 1:
+                return False, f"There is no page named **{asked_page}**. The app has " + ", ".join(
+                    f"**{name}**" for name in page_names) + "."
+            asked_page = near[0]
         page_name = asked_page or (page_names[0] if len(page_names) == 1 else "")
         classes = class_metadata or []
         query = _clean_text(spec.get("sectionTitle"))
@@ -5867,7 +6119,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Renamed the **{query}** section to **{new_title}**."
 
         if operation == "recolor_section":
-            color = _resolve_color(spec.get("color"))
+            color = resolve_color(spec.get("color"), model)
             if not color:
                 return False, "I couldn't determine the requested color."
             # A menu or footer is one band to the user, with a copy on every page
@@ -5879,7 +6131,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Changed the **{query}** section color{where}."
 
         if operation == "recolor_page":
-            color = _resolve_color(spec.get("color"))
+            color = resolve_color(spec.get("color"), model)
             if not color:
                 return False, "I couldn't determine the requested color."
             pages = _pages_named(model, asked_page)
@@ -5891,26 +6143,29 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Changed the background color of {where}."
 
         if operation == "set_theme":
-            theme = {
-                k: _resolve_color(v) if k not in ("radius", "heroBackground") else v
-                for k, v in (spec.get("theme") or {}).items()
-            }
+            asked = spec.get("theme") or {}
+            theme, unread = resolve_theme(asked, model)
             changed = change_theme(model, theme)
-            if not changed:
+            if not theme:
                 return False, "I couldn't read a new color or corner radius from that."
             words = ", ".join(_THEME_WORDS.get(k, k) for k in changed)
-            return True, f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
+            left = ", ".join(f"**{asked[k]}** for the {_THEME_WORDS.get(k, k)}" for k in unread)
+            return True, (
+                f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
+                + (f" I couldn't use {left}." if left else "")
+            )
 
         if operation == "set_texts":
             if asked_page and not _pages_named(model, asked_page):
                 return False, f"There is no page named **{asked_page}**."
-            replaced, absent = _replace_texts(model, asked_page, spec.get("texts") or [])
+            replaced, absent, everywhere = _replace_texts(model, asked_page, spec.get("texts") or [])
             left = "I couldn't find " + ", ".join(f"**{t}**" for t in absent[:4]) + "." if absent else ""
             if not replaced:
                 return False, left or "Tell me which text to change, and to what."
             count = f"**{replaced[0]}**" if len(replaced) == 1 else f"{len(replaced)} texts"
             where = f"on **{asked_page}**" if asked_page else "in the app"
-            return True, f"Changed {count} {where}. {left}".strip()
+            band = "What is in the menu or footer changed on every page. " if everywhere else ""
+            return True, f"Changed {count} {where}. {band}{left}".strip()
 
         if operation == "update_widget":
             return self._change_widget(model, page_name, query, spec.get("widget") or {}, classes)
@@ -5926,7 +6181,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             kept: List[Dict[str, Any]] = []
             components_to_html(comp, kept)
             new = _keep_element(comp, _build_section_component(section, class_metadata, kept))
-            _keep_widget_settings(comp, new, bind, classes)
+            _keep_widget_settings(comp, new, bind, classes, model)
             parent[idx] = new
             return True, _joined([f"Updated the **{query}** section."] + _bind_problems(bind, class_metadata))
 
@@ -5964,10 +6219,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 word = position if position in ("before", "beside") else "after"
                 return True, _joined([f"Added a new section {word} **{anchor_name}** on **{page_name}**."] + notes)
             notes.insert(0, f"I put it at the end: {problem[0].lower() + problem[1:]}" if not problem.startswith("I ") else problem)
+        known = _pages_named(model, page_name)
         self._append_section(model, page_name, component)
         if spec.get("position") == "top" and not anchor_name:
             self._move_to_top(model, page_name, component)
-        return True, _joined([f"Added a new section to the **{page_name}** page."] + notes)
+        said = (f"Added a new section to the **{page_name}** page." if known
+                else f"There was no page named **{page_name}**, so I added it with the new section.")
+        return True, _joined([said] + notes)
 
     @staticmethod
     def _move_to_top(model: Dict[str, Any], page_name: str, comp: Dict[str, Any]) -> None:
@@ -6044,7 +6302,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         settings = _stated(settings)
         if not settings:
             return False, "Tell me what to change on it."
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         widgets = [
             (n, comp) for page in pages for _name, _parent, comp in _named_sections(page)
             for n in _walk_nodes(comp) if _widget_kind(n)
@@ -6066,7 +6324,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
         name = _widget_title(node) or _section_label(comp)
-        done, problems = _update_widget(node, settings, classes)
+        done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):
             done.insert(0, f"title **{_clean_text(settings['title'])}**")
         if not done:
@@ -6151,7 +6409,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         at = next((i for i, c in enumerate(src_top) if c is src), None)
         above_main = at is not None and any(_is_main(c) for c in src_top[at + 1:])
 
-        routes = {route: {"name": _clean_text(page.get("name"))} for page, route in table}
+        routes = _pages_by_route(table)
         copied: List[str] = []
         replaced: List[str] = []
         for page, route in targets:
@@ -6160,7 +6418,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # out) gets an entry, so the active look has one to move to.
             seed = copy.deepcopy(src)
             for nav in _navs(seed):
-                _list_pages(nav, routes, src_route, [{"name": routes[route]["name"], "route": route}])
+                _list_pages(nav, routes, src_route, [routes[route]])
             twin = _band_copy(seed, routes, src_route, route)
             old = _page_band(wrapper, kind) if kind else next(
                 ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)

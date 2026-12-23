@@ -386,3 +386,333 @@ def test_the_edit_sees_the_settings_and_where_the_user_is(model):
     assert 'The user has the page "Orders" open and selected the p "Good shop." in its section "Reviews (1)".' in seen["prompt"]
     assert "columns: Number, Status, Customer; " in seen["prompt"]
     assert seen["prompt"].index("## Orders /") < seen["prompt"].index("## Home /")
+
+
+# -- a menu that no longer says the page names ------------------------------
+
+def _menu_routes(model, page):
+    nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
+    return [n["attributes"]["href"] for n in _nodes_of(nav) if n.get("type") == "link" or n.get("tagName") == "a"]
+
+
+def _nodes_of(node):
+    return [node] + [n for child in node.get("components") or [] for n in _nodes_of(child)]
+
+
+TRANSLATE_MENU = {"operation": "set_texts", "texts": [
+    {"current": "Home", "new": "Accueil"}, {"current": "Orders", "new": "Commandes"},
+    {"current": "Customers", "new": "Clients"}]}
+
+
+@pytest.fixture(params=["the assistant's menu", "a menu of the design", "the default screens"])
+def translated(request, model):
+    """The shop with a translated menu: the class names of the menu are the assistant's, none, or the editor's."""
+    model = _edit(model, TRANSLATE_MENU)["model"]
+    names = {"the assistant's menu": None, "a menu of the design": "menu", "the default screens": "screen-links"}
+    name = names[request.param]
+    for node in _nodes(model) if name else []:
+        if "assistant-nav-links" in _classes_of(node):
+            node["classes"] = [name]
+    return model
+
+
+def test_a_translated_menu_gets_the_new_page(translated):
+    result = _edit(translated, {"operation": "add_page", "newPageName": "Reports",
+                                "section": {"html": "<section><h2>Reports</h2></section>"}})["model"]
+    for page in ("Home", "Reports"):
+        assert _menu_routes(result, page) == ["/home", "/orders", "/customers", "/reports"]
+
+
+def test_a_translated_menu_loses_the_removed_page(translated):
+    result = _edit(translated, {"operation": "remove_page", "pageName": "Orders"})["model"]
+    assert _menu_routes(result, "Home") == ["/home", "/customers"]
+
+
+def test_a_translated_menu_follows_the_page_order(translated):
+    result = _edit(translated, {"operation": "reorder_page", "pageName": "Customers", "position": "first"})["model"]
+    assert _menu_routes(result, "Home") == ["/customers", "/home", "/orders"]
+
+
+def test_a_menu_link_set_in_the_editor_is_known_by_its_page(model):
+    """The editor names the page of a link by its id, whatever the address says."""
+    links = [n for n in _nodes(model) if n.get("type") == "link" and "data-navigate-to" in n["attributes"]]
+    for link in links:
+        page = next(p for p in model["pages"] if p["route_path"] == link["attributes"]["href"])
+        link["attributes"].update({"data-navigate-to": f"page:{page['id']}", "href": "/old"})
+    result = _edit(model, {"operation": "add_page", "newPageName": "Reports",
+                           "section": {"html": "<section><h2>Reports</h2></section>"}})["model"]
+    added = [n for n in _nodes(result, "Home") if n.get("type") == "link" and n["attributes"]["href"] == "/reports"]
+    assert [n["attributes"]["data-navigate-to"] for n in added] == [f"page:{_page(result, 'Reports')['id']}"]
+    gone = _edit(model, {"operation": "remove_page", "pageName": "Orders"})["model"]
+    assert not [n for n in _nodes(gone, "Home") if n.get("content") == "Orders"]
+
+
+# -- links -------------------------------------------------------------------
+
+def test_a_link_that_opens_nothing_stays_that_way_and_is_named(model):
+    """A new link without a page got the address of its own page, which no longer looks like an open end."""
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<section><h2>More</h2><a href='#'>Read on</a><a href='/nowhere'>Our story</a></section>"}})
+    addresses = {n["content"]: n["attributes"]["href"] for n in _nodes(result["model"], "Home")
+                 if n.get("content") in ("Read on", "Our story")}
+    assert addresses == {"Read on": "#", "Our story": "#"}
+    assert "**Read on**, **Our story** do nothing yet" in result["message"]
+
+
+def test_a_page_chosen_for_a_link_in_the_editor_survives_an_edit(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"].update({"href": "/old", "data-navigate-to": f"page:{_page(model, 'Customers')['id']}"})
+    result = _edit(model, {"operation": "rename_section", "pageName": "Orders", "sectionTitle": "All orders",
+                           "newSectionTitle": "Orders today"})["model"]
+    link = next(n for n in _nodes(result, "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "/customers"
+
+
+def test_a_link_to_a_removed_page_opens_nothing(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["data-navigate-to"] = f"page:{_page(model, 'Orders')['id']}"
+    result = _edit(model, {"operation": "remove_page", "pageName": "Orders"})
+    link = next(n for n in _nodes(result["model"], "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "#" and "data-navigate-to" not in link["attributes"]
+    assert "**See orders** does nothing yet" in result["message"]
+
+
+def test_an_address_typed_in_the_editor_survives_an_edit(model):
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["href"] = "/files/terms.pdf"
+    result = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    link = next(n for n in _nodes(result, "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "/files/terms.pdf"
+
+
+# -- texts of one page ---------------------------------------------------------
+
+def test_a_title_changed_on_one_page_leaves_the_menu_alone(model):
+    title = {"tagName": "h2", "content": "Orders"}
+    next(n for n in _nodes(model, "Orders") if n.get("content") == "Good shop.").update(title)
+    result = _edit(model, {"operation": "set_texts", "pageName": "Orders",
+                           "texts": [{"current": "Orders", "new": "Sales"}]})
+    assert "Sales" in _texts(result["model"], "Orders")
+    nav = next(n for n in _nodes(result["model"], "Orders") if n.get("tagName") == "nav")
+    assert "Orders" in [n.get("content") for n in _nodes_of(nav)]
+    assert result["changedPages"] == [_page(model, "Orders")["id"]]
+    assert "menu" not in result["message"]
+
+
+def test_a_text_only_the_menu_has_changes_on_every_page(model):
+    result = _edit(model, {"operation": "set_texts", "pageName": "Orders",
+                           "texts": [{"current": "Customers", "new": "Clients"}]})
+    for page in ("Home", "Orders", "Customers"):
+        nav = next(n for n in _nodes(result["model"], page) if n.get("tagName") == "nav")
+        assert "Clients" in [n.get("content") for n in _nodes_of(nav)]
+    assert "every page" in result["message"]
+
+
+# -- colours -----------------------------------------------------------------
+
+RECOLOR_MENU = {"operation": "recolor_section", "sectionTitle": "nav"}
+
+
+def test_a_colour_of_two_words_is_a_colour(model):
+    """"dark green" is no CSS value: the browser dropped it, and the white menu text stood on white."""
+    menu = next(n for n in _nodes(_edit(model, {**RECOLOR_MENU, "color": "dark green"})["model"]) if n.get("tagName") == "nav")
+    assert menu["style"]["background-color"] == "#006400" and menu["style"]["color"] == "#ffffff"
+    themed = _edit(model, {"operation": "set_theme", "theme": {"primary": "dark green"}})["model"]
+    assert '"--ds-primary": "#006400"' in json.dumps(themed["styles"])
+    chart = {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "dark green"}}
+    assert _widget(_edit(model, chart)["model"], "Home", "bar-chart")["attributes"]["chart-color"] == "#006400"
+
+
+@pytest.mark.parametrize("operation", [
+    {**RECOLOR_MENU, "color": "greenish"},
+    {"operation": "recolor_page", "pageName": "Home", "color": "greenish"},
+    {"operation": "set_theme", "theme": {"primary": "greenish", "radius": "round"}},
+    {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "greenish"}},
+])
+def test_a_colour_css_does_not_know_changes_nothing(model, operation):
+    result = _edit(model, operation)
+    assert "model" not in result and "color" in result["message"]
+
+
+def test_the_theme_changes_what_it_can_and_names_the_rest(model):
+    message = _edit(model, {"operation": "set_theme", "theme": {"primary": "navy", "radius": "round"}})["message"]
+    assert "main color" in message and "**round** for the corners" in message
+
+
+def test_a_new_design_ignores_a_theme_value_css_cannot_use():
+    styles = json.dumps(_generate(PAGES, theme={"primary": "dark green", "radius": "round"})["model"]["styles"])
+    assert '"--ds-primary": "#006400"' in styles and "round" not in styles.replace("background", "")
+
+
+# -- forms and charts without a class ------------------------------------------
+
+INVOICE_FORM = ("<section><h2>New invoice</h2><form data-class='Invoice'><label>Number</label><input name='number'>"
+                "<button>Save invoice</button></form></section>")
+CONTACT_FORM = ("<section><h2>Contact</h2><form><label>Email</label><input name='email'>"
+                "<label>Message</label><textarea name='message'></textarea><button>Send</button></form></section>")
+INVOICE = {"id": "c-inv", "name": "Invoice", "methods": [], "associationEnds": [], "inheritsFrom": [],
+           "attributes": [_attr("inv", "number")]}
+
+
+def _forms(model, page):
+    return [n for n in _nodes(model, page) if n.get("tagName") == "form"]
+
+
+def test_a_new_form_for_a_missing_class_says_so_and_offers_it(model):
+    result = _edit(model, {"operation": "add_page", "newPageName": "Invoices", "section": {"html": INVOICE_FORM}})
+    assert "**Save invoice** on **Invoices** saves nothing yet: the class diagram has no **Invoice** class" in result["message"]
+    assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
+
+
+def test_the_form_is_connected_once_its_class_is_there(model):
+    added = _edit(model, {"operation": "add_page", "newPageName": "Invoices", "section": {"html": INVOICE_FORM}})["model"]
+    result = _edit(added, {"operation": "rename_page", "pageName": "Invoices", "newPageName": "Invoices"},
+                   classes=SHOP + [INVOICE])
+    form = _forms(result["model"], "Invoices")[0]["attributes"]
+    assert form["data-source"] == "c-inv" and "data-class" not in form
+    assert "**Save invoice** on **Invoices** now saves records of **Invoice**" in result["message"]
+
+
+def test_a_contact_form_offers_a_class_for_what_people_enter(model):
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {"html": CONTACT_FORM}})
+    assert "**Send** on **Home** saves nothing yet: no class keeps what people enter" in result["message"]
+    offer, = result["suggestedActions"]
+    assert offer["label"] == "Add a class for this form" and "Email, Message" in offer["prompt"]
+    again = _edit(result["model"], {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})
+    assert "Send" not in again["message"] and "suggestedActions" not in again  # said once
+
+
+@pytest.mark.parametrize("form", [
+    "<form><input type='search' name='q'><button>Go</button></form>",
+    "<form><input name='title'><button>Find</button></form>",
+    "<form><input name='email'><input type='password' name='password'><button>Sign in</button></form>",
+])
+def test_search_and_login_forms_need_no_class(model, form):
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {"html": f"<section><h2>x</h2>{form}</section>"}})
+    assert "saves nothing" not in result["message"] and "suggestedActions" not in result
+
+
+def test_a_form_that_leaves_out_what_a_record_needs_names_it(model):
+    classes = copy.deepcopy(SHOP)
+    classes[1]["attributes"][0]["isId"] = True
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<section><h2>x</h2><form data-class='Order'><input name='status'><button>Save</button></form></section>"}},
+        classes=classes)
+    assert "**Save** on **Home** saves nothing yet: a new Order also needs" in result["message"]
+    assert "**number**" in result["message"] and "suggestedActions" not in result
+
+
+def test_a_new_design_names_what_has_no_class():
+    result = _generate([{"name": "Home", "sections": [
+        {"html": INVOICE_FORM}, {"html": CONTACT_FORM}, _bound("table", "Supplier", "Suppliers"),
+        {"bind": {"kind": "bar_chart", "title": "Visits", "sampleData": [{"name": "Mon", "value": 3}]}}]}])
+    message = result["message"]
+    assert "**Save invoice** on **Home** saves nothing yet" in message and "**Send** on **Home** saves nothing yet" in message
+    assert "**Visits** shows sample numbers here and none in the app" in message
+    assert [a["label"] for a in result["suggestedActions"]] == [
+        "Add a Supplier class", "Add a class for Visits", "Add an Invoice class"]
+
+
+def test_the_offer_also_comes_with_an_edit_that_worked(model):
+    result = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"},
+                   {"operation": "append_section", "pageName": "Home", "section": _bound("table", "Invoice", "Invoices")})
+    assert "model" in result and "I can add the class first" in result["message"]
+    assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
+
+
+# -- the page a record opens on --------------------------------------------------
+
+@pytest.mark.parametrize("page, why", [
+    ("Home", "**Home** does not show one Customer"), ("Nowhere", "There is no page named **Nowhere**"),
+])
+def test_a_page_that_shows_no_record_is_not_set_for_a_click(model, page, why):
+    result = _edit(model, {"operation": "update_widget", "pageName": "Customers", "sectionTitle": "Customers",
+                           "widget": {"rowPage": page}})
+    assert "model" not in result and why in result["message"]
+    assert "add a page for one customer" in result["message"]
+
+
+def test_a_record_page_of_the_same_request_can_be_named_first(model):
+    result = _edit(model, {"operation": "update_widget", "pageName": "Customers", "sectionTitle": "Customers",
+                           "widget": {"rowPage": "Customer details"}},
+                   {"operation": "add_page", "newPageName": "Customer details", "recordClass": "Customer"})
+    page = _page(result["model"], "Customer details")
+    assert _widget(result["model"], "Customers", "table")["attributes"]["row-screen"] == f"page:{page['id']}"
+    assert "a click on a record opens **Customer details**" in result["message"]
+
+
+def test_a_form_does_not_promise_a_page_that_is_not_there(model):
+    added = _edit(model, {"operation": "append_section", "pageName": "Home", "section": _bound("form", "Customer", "Join")})["model"]
+    result = _edit(added, {"operation": "update_widget", "pageName": "Home", "sectionTitle": "Join",
+                           "widget": {"successPage": "Thanks"}})
+    assert "model" not in result and "There is no page named **Thanks**" in result["message"]
+
+
+def test_a_new_design_says_when_a_click_opens_nothing():
+    message = _generate([{"name": "Home", "sections": [_bound("table", "Order", "Orders", rowPage="About")]},
+                         {"name": "About", "sections": [{"html": "<section><h2>About</h2></section>"}]}])["message"]
+    assert "**About** does not show one Order" in message
+
+
+# -- charts per period, palettes, maps ---------------------------------------------
+
+def _series(model, title):
+    chart = next(n for n in _nodes(model) if (n.get("attributes") or {}).get("chart-title") == title)
+    return json.loads(chart["attributes"]["series"])[0]
+
+
+def test_a_new_chart_puts_dates_together_per_period():
+    result = _generate([{"name": "Home", "sections": [
+        _bound("line_chart", "Order", "Orders per month", labelField="placed", groupBy="month", aggregation="count"),
+        _bound("line_chart", "Order", "Sales per week", groupBy="week", valueField="total", aggregation="sum"),
+        _bound("pie_chart", "Order", "By status", labelField="status", groupBy="month", aggregation="count",
+               palette=["dark green", "#f59e0b", "greenish"])]}])
+    model = result["model"]
+    monthly, weekly, pie = (_series(model, t) for t in ("Orders per month", "Sales per week", "By status"))
+    assert (monthly["label-field"], monthly["group-by"]) == ("order-placed", "month")
+    assert (weekly["label-field"], weekly["group-by"]) == ("order-placed", "week")  # the only date there is
+    assert "group-by" not in pie and pie["palette"] == ["#006400", "#f59e0b"] and pie["color"] == "#006400"
+    assert "**By status** cannot be grouped by month: status is no date." in result["message"]
+
+
+def test_an_edit_groups_a_chart_by_month_and_takes_it_off(model):
+    change = {"operation": "update_widget", "sectionTitle": "Revenue"}
+    refused = _edit(model, {**change, "widget": {"groupBy": "month"}})
+    assert "model" not in refused and "Status is no date" in refused["message"]
+    result = _edit(model, {**change, "widget": {"labelField": "placed", "groupBy": "month"}})
+    assert _series(result["model"], "Revenue")["group-by"] == "month" and "one point per month" in result["message"]
+    exact = _edit(result["model"], {**change, "widget": {"clear": ["groupBy"]}})["model"]
+    assert "group-by" not in _series(exact, "Revenue")
+    by_status = _edit(result["model"], {**change, "widget": {"labelField": "status"}})["model"]
+    assert "group-by" not in _series(by_status, "Revenue")
+
+
+def test_the_colours_of_a_pie_change(model):
+    model = _edit(model, {"operation": "append_section", "pageName": "Home",
+                          "section": _bound("pie_chart", "Order", "By status", labelField="status", aggregation="count")})["model"]
+    change = {"operation": "update_widget", "sectionTitle": "By status"}
+    result = _edit(model, {**change, "widget": {"palette": ["navy", "greenish", "#fff"]}})
+    assert _series(result["model"], "By status")["palette"] == ["#1e3a5f", "#fff"] and "**greenish**" in result["message"]
+    green = _series(_edit(result["model"], {**change, "widget": {"color": "dark green"}})["model"], "By status")
+    assert green["palette"][0] == green["color"] == "#006400" and len(green["palette"]) > 1
+    bars = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"palette": ["navy"]}})
+    assert "model" not in bars and "no colors of the slices" in bars["message"]
+
+
+def test_a_map_zooms_to_its_data(model):
+    _page(model, "Home")["frames"][0]["component"]["components"].append(
+        {"type": "map", "attributes": {"map-title": "Shops", "map-zoom": 12, "map-layers": "[]"}})
+    change = {"operation": "update_widget", "sectionTitle": "Shops"}
+    result = _edit(model, {**change, "widget": {"fitToData": True, "title": "Our shops"}})
+    shops = next(n for n in _nodes(result["model"], "Home") if n.get("type") == "map")["attributes"]
+    assert shops["fit-to-data"] is True and shops["map-title"] == "Our shops"
+    assert "zoomed to its data" in result["message"]
+
+
+def test_the_edit_prompt_shows_the_period_and_the_map(model):
+    from diagram_handlers.types.gui_nocode_diagram_handler import _widget_state
+
+    chart = _widget(_edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {
+        "labelField": "placed", "groupBy": "year"}})["model"], "Home", "bar-chart")
+    assert "group-by: year" in _widget_state(chart, SHOP)
+    assert _widget_state({"type": "map", "attributes": {"fit-to-data": False}}, SHOP) == "fit-to-data: False"

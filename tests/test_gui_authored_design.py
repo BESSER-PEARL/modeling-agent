@@ -141,6 +141,17 @@ def test_a_widget_with_a_card_of_its_own_gets_no_second_one(kind):
     assert not [n for n in _nodes(model) if "ds-card" in _classes_of(n)]
 
 
+@pytest.mark.parametrize("beside, framed", [
+    ("<h3>Orders</h3>", False), ("<p><button data-method='ship'>Ship it</button></p>", False),
+    ("<p>Every order of this year.</p>", True),
+])
+def test_a_heading_or_buttons_beside_a_table_need_no_second_card(beside, framed):
+    model = _generate([{"name": "Home", "sections": [{
+        **_bound("table", "Order", "Orders"),
+        "html": f"<section><h2>Sales</h2><div class='ds-card'>{beside}<!--WIDGET:table--></div></section>"}]}])["model"]
+    assert bool([n for n in _nodes(model) if "ds-card" in _classes_of(n)]) is framed
+
+
 def test_a_form_shows_its_title_once():
     model = _generate([{"name": "Home", "sections": [_bound("form", "Order", "New order"), {
         "bind": {"kind": "form", "className": "Customer", "title": "New customer"},

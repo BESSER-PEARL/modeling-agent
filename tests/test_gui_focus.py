@@ -30,8 +30,8 @@ def test_the_focus_is_validated(sent, read):
     assert _request(guiFocus=sent).context.gui_focus == read
 
 
-def test_the_edit_gets_the_focus_and_its_refusal_keeps_the_suggestion(monkeypatch):
-    reply = {"action": "assistant_message", "message": "No class.", "suggestedActions": [{"label": "Add", "prompt": "Add it"}]}
+def _run(monkeypatch, reply):
+    """What the user is sent for a GUI edit the handler answers with *reply*."""
     handler = MagicMock()
     handler.generate_modification.return_value = reply
     factory = MagicMock()
@@ -48,5 +48,18 @@ def test_the_edit_gets_the_focus_and_its_refusal_keeps_the_suggestion(monkeypatc
     operation = {"diagramType": "GUINoCodeDiagram", "mode": "modify_model", "request": "make this blue"}
     result = modeling.execute_model_operation(
         FakeSession(), _request(guiFocus={"pageName": "Orders", "path": [0]}), operation, "modify_model")
+    return result, sent, handler
+
+
+def test_the_edit_gets_the_focus_and_its_refusal_keeps_the_suggestion(monkeypatch):
+    reply = {"action": "assistant_message", "message": "No class.", "suggestedActions": [{"label": "Add", "prompt": "Add it"}]}
+    result, sent, handler = _run(monkeypatch, reply)
     assert result is modeling.FAILED and sent == [reply]
     assert handler.generate_modification.call_args.kwargs["gui_focus"] == {"pageName": "Orders", "path": [0]}
+
+
+def test_the_class_an_edit_offers_comes_before_the_general_suggestions(monkeypatch):
+    offer = {"label": "Add an Invoice class", "prompt": "Add it"}
+    reply = {"action": "modify_model", "message": "Done.", "model": {"pages": []}, "suggestedActions": [offer]}
+    _result, sent, _handler = _run(monkeypatch, reply)
+    assert sent[-1]["suggestedActions"][0] == offer and 1 < len(sent[-1]["suggestedActions"]) <= 4

@@ -9,6 +9,8 @@ an element of their own is not the theme's and stays.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from pydantic.color import COLORS_BY_NAME, parse_str
+
 from .gui_design_system import (
     DEFAULT_DOMAIN,
     DOMAINS,
@@ -35,6 +37,79 @@ _OLD_SCREEN_COLORS = {
     ("screen-title", "color"): ("#333333", "text"),
     ("screen-intro", "color"): ("#666666", "muted"),
 }
+
+
+# A plain name means a tone that suits a screen, not the pure CSS colour
+_NAMED_COLORS = {
+    "red": "#e74c3c", "blue": "#2563eb", "green": "#2ecc71",
+    "yellow": "#f1c40f", "orange": "#e67e22", "purple": "#9b59b6",
+    "pink": "#ff69b4", "teal": "#1abc9c", "cyan": "#00bcd4",
+    "black": "#111827", "white": "#ffffff", "gray": "#6b7280",
+    "grey": "#6b7280", "navy": "#1e3a5f", "indigo": "#4f46e5",
+    "violet": "#8b5cf6", "brown": "#92400e", "gold": "#d4af37",
+    "silver": "#c0c0c0", "maroon": "#800000", "lime": "#84cc16",
+    "magenta": "#d946ef",
+    # Not CSS names, but people ask for them
+    "cream": "#fffdd0", "mint": "#98ff98",
+}
+_LENGTH_RE = re.compile(r"\d*\.?\d+(px|rem|em|%)?")
+_GRADIENT_RE = re.compile(r"(?:repeating-)?(?:linear|radial|conic)-gradient\((.+)\)", re.IGNORECASE)
+
+
+def resolve_color(value: Any, model: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """A colour name, a CSS colour or a theme variable of *model* as a CSS colour; None for
+    any other text, which a browser would drop. "dark green" is the CSS name ``darkgreen``."""
+    root = _root_rule((model or {}).get("styles") or []) or {}
+    text = _VAR_RE.sub(lambda m: str((root.get("style") or {}).get(m.group(1), "")), str(value or "")).strip()
+    name = re.sub(r"[\s_-]+", "", text.lower())
+    if name in _NAMED_COLORS:
+        return _NAMED_COLORS[name]
+    if name in COLORS_BY_NAME:
+        return "#" + "".join(f"{part:02x}" for part in COLORS_BY_NAME[name])
+    if not text.lower().startswith(("#", "rgb", "hsl")):
+        return None
+    try:
+        color = parse_str(text)
+    except ValueError:
+        return None
+    if text.startswith("#") or color.alpha is not None:
+        return text
+    return "#" + "".join(f"{round(part * 255):02x}" for part in (color.r, color.g, color.b))
+
+
+def _resolve_hero(value: str, model: Optional[Dict[str, Any]]) -> Optional[str]:
+    """A colour, or a gradient whose every stop is one."""
+    gradient = _GRADIENT_RE.fullmatch(value.strip())
+    if not gradient or not _safe_css_value(value):
+        return resolve_color(value, model)
+    first, *stops = re.split(r",(?![^()]*\))", gradient.group(1))
+    if re.match(r"\s*(to|from|at|circle|ellipse|-?[\d.]+(deg|turn|rad))\b", first) is None:
+        stops.insert(0, first)
+    colors = [re.sub(r"(\s+-?[\d.]+(%|px|rem|deg))+\s*$", "", stop).strip() for stop in stops]
+    usable = all(c.startswith("var(--ds-") or (resolve_color(c, model) and " " not in c.split("(")[0]) for c in colors)
+    return value.strip() if usable else None
+
+
+def resolve_theme(
+    theme: Dict[str, Any], model: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, str], List[str]]:
+    """The fields of a ``GUIThemeSpec`` as values CSS can use, and the fields that are none."""
+    out: Dict[str, str] = {}
+    unread: List[str] = []
+    for key, asked in theme.items():
+        text = str(asked or "").strip()
+        if not text:
+            continue
+        if key == "radius":
+            length = _LENGTH_RE.fullmatch(text)
+            value = text if length and (length.group(1) or not float(text)) else f"{text}px" if length else None
+        else:
+            value = _resolve_hero(text, model) if key == "heroBackground" else resolve_color(text, model)
+        if value:
+            out[key] = value
+        else:
+            unread.append(key)
+    return out, unread
 
 
 def rule_key(rule: Dict[str, Any]) -> Tuple[str, str]:
@@ -238,13 +313,6 @@ def _follow_assistant_bands(model: Dict[str, Any], current: Dict[str, str], aske
             recolor(rule.get("style"))
 
 
-# CSS names people ask for that the assistant's own palette does not hold
-_LIGHT_NAMES = {
-    "beige", "cream", "ivory", "lavender", "lightblue", "lightgray", "lightgreen", "lightgrey", "lightyellow",
-    "mint", "peachpuff", "pink", "skyblue", "white", "whitesmoke", "yellow",
-}
-
-
 def _luminance(color: str) -> Optional[float]:
     rgb = _rgb(_hex(color))
     if not rgb:
@@ -254,9 +322,7 @@ def _luminance(color: str) -> Optional[float]:
 
 
 def readable_text(ground: str) -> str:
-    """A text colour that reads on *ground*, ``""`` for a colour not known here (hsl, most names)."""
-    if ground.strip().lower() in _LIGHT_NAMES:
-        return "#0f172a"
+    """A text colour that reads on *ground*, ``""`` for a colour not known here (hsl, names)."""
     color = _hex(ground)
     return _readable_on(color) if _rgb(color) else ""
 

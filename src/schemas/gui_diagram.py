@@ -141,6 +141,17 @@ class GUIWidgetOptions(BaseModel):
             "on a chart only to plot valueField of each record."
         ),
     )
+    groupBy: Optional[Literal["day", "week", "month", "year"]] = Field(
+        default=None,
+        description=(
+            "Chart whose labelField is a date: put the records of one day, week, month or "
+            "year together ('orders per month' = month with count)."
+        ),
+    )
+    palette: Optional[List[str]] = Field(
+        default=None,
+        description="pie_chart only: the colors of the slices, in order, as hex values.",
+    )
     filter: Optional[GUIBindFilter] = Field(
         default=None,
         description=(
@@ -260,9 +271,13 @@ class GUIWidgetUpdate(GUIWidgetOptions):
     )
     addColumns: Optional[List[str]] = Field(default=None, description="table: columns to add at the end.")
     removeColumns: Optional[List[str]] = Field(default=None, description="table: columns to take away.")
-    color: Optional[str] = Field(default=None, description="Main colour of the widget (CSS value or name).")
+    color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")
     stripedRows: Optional[bool] = Field(default=None, description="table: shade every second row.")
-    clear: Optional[List[Literal["filter", "sort", "rowPage"]]] = Field(
+    fitToData: Optional[bool] = Field(
+        default=None,
+        description="map: true zooms to the records it shows, false keeps the center and zoom that were set.",
+    )
+    clear: Optional[List[Literal["filter", "sort", "rowPage", "groupBy"]]] = Field(
         default=None, description="Settings to take off the widget.",
     )
 
@@ -400,9 +415,9 @@ class GUIThemeSpec(BaseModel):
     .ds-* stylesheet is regenerated from the merged tokens, so the result
     stays coherent. Omit entirely to use the domain preset.
     """
-    primary: Optional[str] = Field(default=None, description="Primary brand color (CSS color).")
-    secondary: Optional[str] = Field(default=None, description="Secondary color (CSS color).")
-    accent: Optional[str] = Field(default=None, description="Accent color (CSS color).")
+    primary: Optional[str] = Field(default=None, description="Primary brand color (hex value, like every color here).")
+    secondary: Optional[str] = Field(default=None, description="Secondary color.")
+    accent: Optional[str] = Field(default=None, description="Accent color.")
     background: Optional[str] = Field(default=None, description="Page background color.")
     surface: Optional[str] = Field(default=None, description="Card/surface color.")
     text: Optional[str] = Field(default=None, description="Main text color.")
@@ -548,7 +563,7 @@ class GUIModificationSpec(BaseModel):
     color: Optional[str] = Field(
         default=None,
         description=(
-            "Target color as a CSS value or common name (e.g. 'red', '#ff0000') "
+            "Target color as a hex value (e.g. '#006400') or a CSS color name "
             "for recolor_section / recolor_page operations."
         ),
     )
