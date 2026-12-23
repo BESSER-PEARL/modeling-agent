@@ -574,7 +574,8 @@ Features
 - **Rich Normalization Pipeline:** 7 normalizers ensure well-formed output:
 
   1. Ensure all states have replies
-  2. Ensure all intents have training phrases
+  2. Leave out intents without training phrases; a transition that waited for one
+     becomes ``when_no_intent_matched``, and the reply says so
   3. Remove duplicate transitions
   4. Validate source/target references
   5. Ensure unique element names

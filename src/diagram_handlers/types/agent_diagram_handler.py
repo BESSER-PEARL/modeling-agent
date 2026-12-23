@@ -132,6 +132,10 @@ class AgentDiagramHandler(BaseDiagramHandler):
                 f"\n\nNote: I left out {', '.join(f'**{n}**' for n in dropped)}: "
                 "an intent needs at least one training phrase."
             )
+            if any(self._waits_for_intent(t, dropped) for t in system_spec.get("transitions", [])):
+                parts.append(
+                    " Transitions that waited for it now follow any message that matches no other intent."
+                )
         message = "".join(parts)
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
@@ -206,6 +210,15 @@ class AgentDiagramHandler(BaseDiagramHandler):
             i["intentName"] for i in named if i["intentName"].strip().lower() not in kept
         ))
 
+    @staticmethod
+    def _waits_for_intent(transition: Dict[str, Any], intents: List[str]) -> bool:
+        """Whether *transition* is triggered by one of *intents*."""
+        return (
+            transition.get("condition") == "when_intent_matched"
+            and str(transition.get("conditionValue") or "").strip().lower()
+            in {name.strip().lower() for name in intents}
+        )
+
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
     ) -> List[Dict[str, Any]]:
@@ -264,16 +277,14 @@ class AgentDiagramHandler(BaseDiagramHandler):
             for state_spec in spec.get("states", [])
         ]
 
-        dropped_intents = {name.strip().lower() for name in self._intents_without_phrases(spec)}
+        dropped_intents = self._intents_without_phrases(spec)
         transitions: List[Dict[str, Any]] = []
         for transition in spec.get("transitions", []):
             if not transition:
                 continue
-            if (
-                transition.get("condition") == "when_intent_matched"
-                and str(transition.get("conditionValue") or "").strip().lower() in dropped_intents
-            ):
-                transition = {**transition, "conditionValue": ""}
+            if self._waits_for_intent(transition, dropped_intents):
+                # Not ``auto``: the state must still wait for the user.
+                transition = {**transition, "condition": "when_no_intent_matched", "conditionValue": ""}
             normalized = self._normalize_transition_spec(transition, states)
             if normalized:
                 transitions.append(normalized)

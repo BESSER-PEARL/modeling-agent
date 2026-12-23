@@ -275,3 +275,17 @@ def test_an_intent_listed_twice_is_not_left_out(create):
 def test_an_intent_left_out_twice_is_named_once(create):
     _, message = create([("Yes", []), ("Yes", [])], [("question", "end", "Yes")])
     assert "I left out **Yes**: an intent" in message
+
+
+def test_a_state_still_waits_for_the_user_when_its_only_intent_was_left_out(create):
+    """The transitions became ``auto``: the two states then sent each other's reply without end,
+    and the backend accepted the agent."""
+    transitions, message = create([("A", []), ("B", [])], [("question", "end", "A"), ("end", "question", "B")])
+    assert transitions[1:] == [
+        ("question", "end", "when_no_intent_matched", ""), ("end", "question", "when_no_intent_matched", "")]
+    assert "Transitions that waited for it now follow any message that matches no other intent." in message
+
+
+def test_an_unused_intent_that_was_left_out_changes_no_transition(create):
+    _, message = create([("Yes", ["yes"]), ("Maybe", [])], [("question", "end", "Yes")])
+    assert message.endswith("I left out **Maybe**: an intent needs at least one training phrase.")
