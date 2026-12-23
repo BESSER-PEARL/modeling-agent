@@ -292,7 +292,7 @@ def test_a_table_is_renamed_by_its_own_title(model):
 
 def _menu(model, page):
     nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
-    return [l["attributes"]["href"] for l in _links(nav)]
+    return [link["attributes"]["href"] for link in _links(nav)]
 
 
 def _links(node):

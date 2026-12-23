@@ -1131,6 +1131,8 @@ def execute_model_operation(
                 "conversation_context": conversation_context,
                 **bpmn_kwargs,
             }
+            if target_diagram_type == "GUINoCodeDiagram":
+                extra_kwargs["gui_focus"] = request.context.gui_focus
             if target_diagram_type == "ObjectDiagram":
                 reference_diagram = resolve_object_reference_diagram(request, target_model)
                 reference_class_count = count_reference_classes(reference_diagram)
@@ -1313,6 +1315,8 @@ def execute_model_operation(
         # (a duplicate-end note, a member it could not find) is kept.
         if auto_fix and result.get("errorCode") in _REPHRASE_ERROR_CODES:
             reply_message(session, AUTO_FIX_UNFIXED)
+        elif result.get("suggestedActions"):
+            reply_payload(session, result)
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
         return FAILED

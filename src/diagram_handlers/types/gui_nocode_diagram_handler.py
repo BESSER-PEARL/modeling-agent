@@ -230,7 +230,7 @@ _CSS_OPAQUE_RE = re.compile(
 )
 _CSS_STATEMENT_RE = re.compile(r"@(?:import|charset|namespace)\b[^;{}]*;?", re.IGNORECASE)
 _CSS_UNSAFE_VALUE_RE = re.compile(r"expression\s*\(|javascript:|image-set\s*\(|@import|</", re.IGNORECASE)
-_CSS_URL_RE = re.compile(r"url\s*\(\s*[\"']?\s*(?!data:image/|#)", re.IGNORECASE)
+_CSS_URL_RE = re.compile(r"url\s*\((?!\s*[\"']?\s*(?:data:image/|#))", re.IGNORECASE)
 _MAX_LLM_CSS_RULES = 160
 
 
