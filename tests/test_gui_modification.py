@@ -456,11 +456,29 @@ class TestSectionOpsOnTheNamedPage:
         applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
         assert _section_labels(applied, "Users")[-3:] == ["Profile", "Recent orders", "Settings"]
 
-    def test_unknown_page_name_searches_every_page(self, handler, orders_model):
-        spec = {"operation": "rename_section", "pageName": "Nowhere", "sectionTitle": "Profile",
-                "newSectionTitle": "Account"}
+    @pytest.mark.parametrize("operation", [
+        {"operation": "rename_section", "newSectionTitle": "Account"},
+        {"operation": "edit_section", "section": {"html": "<section><h2>New</h2></section>"}},
+        {"operation": "remove_section"}, {"operation": "reorder_section", "position": "top"},
+        {"operation": "recolor_section", "color": "red"},
+        {"operation": "update_widget", "widget": {"rowsPerPage": 20}},
+    ])
+    def test_a_page_that_is_not_there_changes_no_other_page(self, handler, orders_model, operation):
+        """"Remove the profile on Shop" removed the one on Users."""
+        before = copy.deepcopy(orders_model)
+        applied, message = handler._apply_modification_spec(
+            orders_model, {**operation, "pageName": "Shop", "sectionTitle": "Profile"}, ["Home", "Users"], None)
+        assert applied == before and "There is no page named **Shop**" in message and "**Users**" in message
+
+    def test_a_page_named_almost_right_is_found(self, handler, orders_model):
+        spec = {"operation": "rename_section", "pageName": "User", "sectionTitle": "Profile", "newSectionTitle": "Account"}
         applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
         assert "Account" in _section_labels(applied, "Users")
+
+    def test_a_section_for_a_page_that_is_not_there_says_the_page_is_new(self, handler, orders_model):
+        spec = {"operation": "append_section", "pageName": "Shop", "section": {"html": "<section><h2>x</h2></section>"}}
+        applied, message = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Shop") and "There was no page named **Shop**, so I added it" in message
 
 
 # ---------------------------------------------------------------------------

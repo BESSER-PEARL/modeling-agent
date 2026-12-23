@@ -618,3 +618,37 @@ def test_the_offer_also_comes_with_an_edit_that_worked(model):
                    {"operation": "append_section", "pageName": "Home", "section": _bound("table", "Invoice", "Invoices")})
     assert "model" in result and "I can add the class first" in result["message"]
     assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
+
+
+# -- the page a record opens on --------------------------------------------------
+
+@pytest.mark.parametrize("page, why", [
+    ("Home", "**Home** does not show one Customer"), ("Nowhere", "There is no page named **Nowhere**"),
+])
+def test_a_page_that_shows_no_record_is_not_set_for_a_click(model, page, why):
+    result = _edit(model, {"operation": "update_widget", "pageName": "Customers", "sectionTitle": "Customers",
+                           "widget": {"rowPage": page}})
+    assert "model" not in result and why in result["message"]
+    assert "add a page for one customer" in result["message"]
+
+
+def test_a_record_page_of_the_same_request_can_be_named_first(model):
+    result = _edit(model, {"operation": "update_widget", "pageName": "Customers", "sectionTitle": "Customers",
+                           "widget": {"rowPage": "Customer details"}},
+                   {"operation": "add_page", "newPageName": "Customer details", "recordClass": "Customer"})
+    page = _page(result["model"], "Customer details")
+    assert _widget(result["model"], "Customers", "table")["attributes"]["row-screen"] == f"page:{page['id']}"
+    assert "a click on a record opens **Customer details**" in result["message"]
+
+
+def test_a_form_does_not_promise_a_page_that_is_not_there(model):
+    added = _edit(model, {"operation": "append_section", "pageName": "Home", "section": _bound("form", "Customer", "Join")})["model"]
+    result = _edit(added, {"operation": "update_widget", "pageName": "Home", "sectionTitle": "Join",
+                           "widget": {"successPage": "Thanks"}})
+    assert "model" not in result and "There is no page named **Thanks**" in result["message"]
+
+
+def test_a_new_design_says_when_a_click_opens_nothing():
+    message = _generate([{"name": "Home", "sections": [_bound("table", "Order", "Orders", rowPage="About")]},
+                         {"name": "About", "sections": [{"html": "<section><h2>About</h2></section>"}]}])["message"]
+    assert "**About** does not show one Order" in message

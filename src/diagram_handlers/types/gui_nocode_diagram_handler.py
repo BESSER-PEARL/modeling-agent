@@ -2878,12 +2878,21 @@ def _draws_own_card(node: Dict[str, Any]) -> bool:
 
 
 def _drop_outer_card(nodes: Any, widget: Dict[str, Any]) -> None:
-    """Take ``ds-card`` off an element holding only *widget*, which has a card of its own."""
+    """Take ``ds-card`` off an element that holds *widget*, which has a card of its own,
+    and nothing else but a heading or buttons."""
+    def small(node: Any) -> bool:
+        if not isinstance(node, dict) or not _node_text(node):
+            return isinstance(node, dict) and node.get("type") == "textnode"
+        if node.get("tagName") in ("h1", "h2", "h3", "h4", "h5", "h6", "button") or _is_link(node):
+            return True
+        kids = node.get("components")
+        return not node.get("content") and bool(kids) and node.get("type") != "textnode" and all(map(small, kids))
+
     for node in nodes if isinstance(nodes, list) else []:
         kids = node.get("components") if isinstance(node, dict) else None
         if not isinstance(kids, list):
             continue
-        if len(kids) == 1 and kids[0] == widget and isinstance(node.get("attributes"), dict):
+        if widget in kids and all(k == widget or small(k) for k in kids) and isinstance(node.get("attributes"), dict):
             names = str(node["attributes"].get("class") or "").split()
             if "ds-card" in names:
                 node["attributes"]["class"] = " ".join(n for n in names if n != "ds-card")
@@ -3771,7 +3780,10 @@ def _resolve_widget_pages(
         for note_key, name in ((_ROW_PAGE, "row-screen"), (_SUCCESS_PAGE, "data-success-screen")):
             wanted = attrs.pop(note_key, None)
             page = _find_page(wanted, page_index, class_pages) if wanted else None
-            if page:
+            shown = by_id.get(attrs.get("data-source"))
+            if page and note_key == _ROW_PAGE and shown and not _shows_one(page.get("record_class"), shown, classes):
+                notes.append(_no_record_page(page["name"], shown))
+            elif page:
                 _set_widget_attribute(node, name, f"page:{page['id']}")
             elif wanted:
                 notes.append(f"There is no page named **{wanted}** to open.")
@@ -3793,17 +3805,28 @@ def _resolve_widget_pages(
             )
 
 
-def _ends_between(
-    source: Dict[str, Any], target: Dict[str, Any], classes: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """The association ends that lead from *source* to *target* or to a class it inherits from."""
-    names, queue = set(), [target["name"]]
+def _shows_one(record_class: Any, cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> bool:
+    """Whether a page showing one *record_class* can show a record of *cls*: that class or one it inherits from."""
+    names, queue = set(), [cls["name"]]
     while queue:
         name = queue.pop()
         if name not in names:
             names.add(name)
             queue += next((c.get("inheritsFrom") or [] for c in classes if c["name"] == name), [])
-    return [e for e in _all_ends(source, classes) if e.get("targetClassName") in names]
+    return record_class in names
+
+
+def _no_record_page(page_name: str, cls: Dict[str, Any]) -> str:
+    name = _human_label(cls["name"])
+    return (f"**{page_name}** does not show one {name}, so a click cannot open it: "
+            f"ask me to add a page for one {name.lower()}.")
+
+
+def _ends_between(
+    source: Dict[str, Any], target: Dict[str, Any], classes: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """The association ends that lead from *source* to *target* or to a class it inherits from."""
+    return [e for e in _all_ends(source, classes) if _shows_one(e.get("targetClassName"), target, classes)]
 
 
 def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
@@ -4753,8 +4776,16 @@ def _update_widget(
         done.append("no page to open from a record")
     attrs = node.setdefault("attributes", {})
     if "rowPage" in settings:
-        attrs[_ROW_PAGE] = _clean_text(settings["rowPage"])
-        done.append(f"a click on a record opens **{attrs[_ROW_PAGE]}**")
+        name = _clean_text(settings["rowPage"])
+        page = next(iter(_pages_named(model, name)), None)
+        if page is None:
+            problems.append(f"There is no page named **{name}** to open: ask me to add a page for one "
+                            f"{_human_label((cls or {}).get('name') or 'record').lower()}.")
+        elif cls and not _shows_one(_record_class_name(page, classes), cls, classes):
+            problems.append(_no_record_page(name, cls))
+        else:
+            attrs[_ROW_PAGE] = name
+            done.append(f"a click on a record opens **{name}**")
     if "relationship" in settings:
         _set_widget_attribute(node, "context-end", None)
         attrs[_RELATIONSHIP] = _clean_text(settings["relationship"])
@@ -4771,6 +4802,9 @@ def _update_widget(
                 done.append(f"{_SETTING_WORDS[f'{part}Field']} {_human_label(attr['name'])}")
             else:
                 problems.append(f"{cls['name']} has no attribute **{name}**.")
+    if settings.get("successPage") and not _pages_named(model, _clean_text(settings["successPage"])):
+        problems.append(f"There is no page named **{settings['successPage']}** to open.")
+        settings = {k: v for k, v in settings.items() if k != "successPage"}
     if kind == "form" and {"formMode", "successPage", "successMessage"} & set(settings):
         _set_form_options(attrs, settings)
         done.append("what the form does when it is saved")
@@ -4831,6 +4865,10 @@ def _keep_widget_settings(
         node.update(kept)
 
 
+# Operations that change what is on a page: none of them may end up on another one
+_SECTION_OPERATIONS = {
+    "edit_section", "remove_section", "rename_section", "recolor_section", "reorder_section", "update_widget",
+}
 _WIDGET_FIELDS = set(_SETTING_KINDS) | {"title"}
 
 
@@ -5627,6 +5665,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         operations = [op for op in parsed.model_dump().get("operations") or [] if isinstance(op, dict)]
         if not operations:
             raise ValueError("empty modification batch")
+        # A widget is told to open a page once the page is there
+        added = {_clean_text(op.get("newPageName")).lower() for op in operations if op.get("operation") == "add_page"}
+        operations.sort(key=lambda op: _clean_text((op.get("widget") or {}).get("rowPage")).lower() in added - {""})
         pages_before = {id(page): page.get("id") for page in _pages_named(model, "")}
         before, looks = _snapshot(model)
         dead_before = _dead_labels(model)
@@ -5715,12 +5756,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         model: Dict[str, Any], page_name: str, query: str, every: bool = False, loose: bool = True,
     ) -> List[Tuple[List[Any], Dict[str, Any]]]:
         """``(parent_list, section)`` for the sections *query* names on the page
-        *page_name* (on every page when none has that name).
+        *page_name*, on every page when it is empty.
 
         An exact heading wins; otherwise a contained match, taken only when it
         is the one match unless *every* asks for all of them, and never without *loose*.
         """
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         candidates = [found for page in pages for found in _named_sections(page)]
         q = _clean_text(query).lower()
         # 'nav' / 'footer' name the page band, as the outline lists it.
@@ -5752,7 +5793,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 elif titles:
                     walk(node.get("components") or [])
 
-        for page in _pages_named(model, page_name) or _pages_named(model, ""):
+        for page in _pages_named(model, page_name):
             for _name, _parent, comp in _named_sections(page):
                 walk(comp.get("components") or [])
         return found
@@ -5768,7 +5809,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             found = parts if len(parts) == 1 else self._find_sections(model, page_name, query, every=True)
         if len(found) == 1:
             return found[0], ""
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         names = [
             (_clean_text(page.get("name")), name, comp) for page in pages for name, _parent, comp in _named_sections(page)
         ]
@@ -5939,6 +5980,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         """Apply one edit to *model*: ``(whether it was done, what to say)``."""
         operation = _clean_text(spec.get("operation"), fallback="append_section")
         asked_page = _sanitize_page_name(spec["pageName"], fallback="") if _clean_text(spec.get("pageName")) else ""
+        if operation in _SECTION_OPERATIONS and asked_page and not _pages_named(model, asked_page):
+            near = [name for name in page_names if _names_match(name, asked_page)]
+            if len(near) != 1:
+                return False, f"There is no page named **{asked_page}**. The app has " + ", ".join(
+                    f"**{name}**" for name in page_names) + "."
+            asked_page = near[0]
         page_name = asked_page or (page_names[0] if len(page_names) == 1 else "")
         classes = class_metadata or []
         query = _clean_text(spec.get("sectionTitle"))
@@ -6110,10 +6157,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 word = position if position in ("before", "beside") else "after"
                 return True, _joined([f"Added a new section {word} **{anchor_name}** on **{page_name}**."] + notes)
             notes.insert(0, f"I put it at the end: {problem[0].lower() + problem[1:]}" if not problem.startswith("I ") else problem)
+        known = _pages_named(model, page_name)
         self._append_section(model, page_name, component)
         if spec.get("position") == "top" and not anchor_name:
             self._move_to_top(model, page_name, component)
-        return True, _joined([f"Added a new section to the **{page_name}** page."] + notes)
+        said = (f"Added a new section to the **{page_name}** page." if known
+                else f"There was no page named **{page_name}**, so I added it with the new section.")
+        return True, _joined([said] + notes)
 
     @staticmethod
     def _move_to_top(model: Dict[str, Any], page_name: str, comp: Dict[str, Any]) -> None:
@@ -6190,7 +6240,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         settings = _stated(settings)
         if not settings:
             return False, "Tell me what to change on it."
-        pages = _pages_named(model, page_name) or _pages_named(model, "")
+        pages = _pages_named(model, page_name)
         widgets = [
             (n, comp) for page in pages for _name, _parent, comp in _named_sections(page)
             for n in _walk_nodes(comp) if _widget_kind(n)
