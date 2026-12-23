@@ -58,6 +58,19 @@ class TestSchemas:
     def test_a_length_below_one_in_a_change_is_dropped(self):
         assert ClassModificationChanges.model_validate({"maxLength": 0}).maxLength is None
 
+    # The prompt shows a length inside the type ('name: str(50)'), so an answer can too.
+    @pytest.mark.parametrize("schema", [AttributeSpec, ClassModificationChanges])
+    @pytest.mark.parametrize("answer, type_name, length", [
+        ({"type": "str(80)"}, "str", 80),
+        ({"type": "String (80)"}, "String", 80),
+        ({"type": "str(80)", "maxLength": 100}, "str", 100),
+        ({"type": "str(0)"}, "str", None),
+        ({"type": "int(5)"}, "int(5)", None),
+    ])
+    def test_a_length_written_in_the_type_is_split_off(self, schema, answer, type_name, length):
+        spec = schema.model_validate({"name": "name", **answer})
+        assert (spec.type, spec.maxLength) == (type_name, length)
+
     def test_the_schema_offers_a_nullable_integer(self):
         schema = AttributeSpec.model_json_schema()["properties"]["maxLength"]
         assert {"type": "integer"} in schema["anyOf"] and {"type": "null"} in schema["anyOf"]
@@ -319,6 +332,21 @@ class TestHandlerGuard:
             "changes": {"name": "nick", "type": "str", "maxLength": 20},
         }], _people())
         assert _changes(result)[0][1] == {"name": "nick", "type": "str", "maxLength": 20}
+
+    def test_a_length_written_in_the_type_reaches_the_editor_as_a_length(self, handler):
+        """The editor got the type 'str(80)', and the backend refused the diagram."""
+        result = _modify(handler, [
+            _op("modify_attribute", "name", type="str(80)"),
+            {"action": "add_attribute", "target": {"className": "Person"},
+             "changes": {"name": "nick", "type": "str(20)"}},
+            {"action": "add_class", "target": {"className": "City"},
+             "changes": {"className": "City", "attributes": [{"name": "label", "type": "str(30)"}]}},
+        ], _people(maxLength=50))
+        modified, added, city = (changes for _, changes in _changes(result))
+        assert modified["maxLength"] == 80 and modified.get("type", "str") == "str"
+        assert (added["type"], added["maxLength"]) == ("str", 20)
+        label = next(a for a in city["attributes"] if a["name"] == "label")
+        assert (label["type"], label["maxLength"]) == ("str", 30)
 
     def test_a_new_untyped_attribute_is_a_str(self, handler):
         result = _modify(handler, [{

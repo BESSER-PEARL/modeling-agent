@@ -101,6 +101,17 @@ def clean_max_length(type_name: Optional[str], length):
     return kept
 
 
+_LENGTH_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z_]\w*)\s*\(\s*(?P<length>\d+)\s*\)$")
+
+
+def split_length(type_):
+    """Cut a '(n)' length off a str type: 'str(50)' -> ('str', 50). Any other type is kept as it is."""
+    m = _LENGTH_TYPE_RE.match(type_ or "")
+    if not m or not is_text_type(m.group("base")):
+        return type_, None
+    return m.group("base"), int(m.group("length"))
+
+
 class AttributeSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
     type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
@@ -118,6 +129,8 @@ class AttributeSpec(BaseModel):
     @model_validator(mode='after')
     def _keep_valid_value_range(self) -> 'AttributeSpec':
         """Drop a range or a length the attribute's type cannot carry (see ``clean_value_range``, ``clean_max_length``)."""
+        self.type, length = split_length(self.type)
+        self.maxLength = length if self.maxLength is None else self.maxLength
         self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
         self.maxLength = clean_max_length(self.type, self.maxLength)
         return self
@@ -418,6 +431,8 @@ class ClassModificationChanges(BaseModel):
         """
         self.name = _clean_name(self.name)
         self.className = _clean_name(self.className)
+        self.type, length = split_length(self.type)
+        self.maxLength = length if self.maxLength is None else self.maxLength
         # A range is checked against a type only when the change names one; for
         # a change that keeps the attribute's type, the handler checks the
         # bounds against the attribute in the model.

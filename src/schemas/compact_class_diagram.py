@@ -33,8 +33,8 @@ from schemas.class_diagram import (
     RelationshipSpec,
     SingleClassSpec,
     SystemClassSpec,
-    is_text_type,
     numeric_kind,
+    split_length,
 )
 from schemas.requirements import RealizationSpec
 
@@ -214,17 +214,6 @@ def _split_range(s: str):
     return (s[:m.start()].rstrip() + m.group("tail").strip() + default), low, high
 
 
-_LENGTH_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z_]\w*)\s*\(\s*(?P<length>\d+)\s*\)$")
-
-
-def _split_length(type_):
-    """Cut a '(n)' length off a str type: 'str(50)' -> ('str', 50). Any other type is kept as it is."""
-    m = _LENGTH_TYPE_RE.match(type_ or "")
-    if not m or not is_text_type(m.group("base")):
-        return type_, None
-    return m.group("base"), int(m.group("length"))
-
-
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     """'[vis][/]name: type[(n)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
 
@@ -272,7 +261,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         # Bare name — an enum literal, or an untyped attribute.
         name, type_ = s, None
 
-    type_, max_length = _split_length(type_)
+    type_, max_length = split_length(type_)
 
     if not name:
         name = "attribute"
