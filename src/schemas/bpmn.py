@@ -443,7 +443,8 @@ class BPMNModificationChanges(BaseModel):
         default=None,
         description=(
             "add_task / add_gateway / add_event / add_data_object: existing lane name or [id] "
-            "to place the new node in. Set it whenever the process has lanes."
+            "to place the new node in, or the pool's name or [id] when that pool has no lanes. "
+            "Set it whenever the process has pools or lanes."
         ),
     )
 

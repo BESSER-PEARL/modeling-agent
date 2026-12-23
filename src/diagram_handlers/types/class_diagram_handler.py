@@ -12,6 +12,7 @@ from ..core.base_handler import (
     ModelRefusal,
     ReplyNow,
     _after_transport_retries,
+    record_rename,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
@@ -129,8 +130,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete class diagram with two-pass structured outputs, domain patterns,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete class diagram with two-pass structured outputs, domain patterns
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path
@@ -2976,16 +2977,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if not isinstance(mod, dict):
                 continue
             target = mod.get("target")
+            changes = mod.get("changes")
+            if mod.get("action") == "add_class":
+                # The new class has the name from here on.
+                added = changes.get("className") if isinstance(changes, dict) else None
+                renames.pop(str(added or "").strip().lower(), None)
+                continue
             if isinstance(target, dict) and renames:
                 for key in ("className", "sourceClass", "targetClass"):
                     value = target.get(key)
                     if isinstance(value, str) and value.strip().lower() in renames:
                         target[key] = renames[value.strip().lower()]
-            changes = mod.get("changes")
             if (mod.get("action") == "modify_class" and isinstance(target, dict)
                     and isinstance(changes, dict) and isinstance(changes.get("name"), str)
                     and changes["name"].strip() and isinstance(target.get("className"), str)):
-                renames[target["className"].strip().lower()] = changes["name"].strip()
+                record_rename(renames, target["className"].strip(), changes["name"].strip())
 
     def _drop_phantom_target_ops(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],

@@ -18,6 +18,7 @@ import pytest
 
 import execution.model_operations as modeling
 import execution.planning as planning
+from app import confirmation
 from codegen import generation_handler as generation
 from common import pending_dialogs
 from common.session_keys import UNIFIED_CLASSIFICATION
@@ -68,10 +69,13 @@ def _verdict(**fields):
     return _post_validate(UnifiedClassification(**verdict), MESSAGE)
 
 
-def _session():
+DELETE_VENUE = {"action": "remove_element", "target": {"className": "Venue"}, "changes": None}
+
+
+def _session(message=MESSAGE):
     """The editor still holds the project's last run: an update edits that app."""
     return FakeSession({
-        "action": "user_message", "protocolVersion": "2.0", "message": MESSAGE,
+        "action": "user_message", "protocolVersion": "2.0", "message": message,
         "sessionId": uuid.uuid4().hex,
         "context": {
             "activeDiagramType": "ClassDiagram", "activeDiagramId": "cd1", "activeModel": CLASS_MODEL,
@@ -87,20 +91,22 @@ def _session():
 def run_turn(monkeypatch):
     """Run the turn as modify_modeling_body does; returns (session, payloads sent in order)."""
     classes = ClassDiagramHandler(llm=None)
+    edits = [MAKE_CAPACITY_REQUIRED]
     classes.predict_structured = lambda *a, **k: ClassModificationResponse.model_validate(
-        {"modifications": [MAKE_CAPACITY_REQUIRED]})
+        {"modifications": edits})
     factory = MagicMock()
     factory.get_handler.return_value = classes
     monkeypatch.setattr(modeling.ctx, "diagram_factory", factory)
     payloads = []
-    for module in (modeling, planning):
+    for module in (modeling, planning, confirmation):
         monkeypatch.setattr(module, "reply_payload", lambda _s, payload: payloads.append(payload))
         monkeypatch.setattr(module, "reply_message", lambda _s, text: payloads.append({"message": text}))
     monkeypatch.setattr(modeling, "reply_progress", lambda *args, **kwargs: None)
     monkeypatch.setattr(planning, "_report_progress", lambda *args, **kwargs: None)
     monkeypatch.setattr(modeling, "build_workspace_context_block", lambda *args, **kwargs: "")
 
-    def run(**verdict):
+    def run(edit=MAKE_CAPACITY_REQUIRED, **verdict):
+        edits[:] = [edit]
         session = _session()
         session.set(UNIFIED_CLASSIFICATION, _verdict(**verdict))
         planning.execute_planned_operations(session, parse_assistant_request(session), "modify_model")
@@ -163,3 +169,78 @@ def test_the_plan_has_no_generation_step_for_the_app_update():
     request = AssistantRequest(message=MESSAGE)
     ops = plan_assistant_operations(request, "modify_model", targets=["ClassDiagram"], then_generate="smart")
     assert [op["type"] for op in ops] == ["model"]
+
+
+# ---------------------------------------------------------------------------
+# The edit waits for a confirmation
+# ---------------------------------------------------------------------------
+
+def _answer(session, message, **verdict):
+    session.event = _session(message).event
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="modify_model_intent", pending_flow_action="answer", pending_flow_answer=message,
+        states_requirements=False, reason="r", **verdict))
+    assert confirmation.handle_pending_system_confirmation(session) is True
+
+
+_CARD_SLOTS = (
+    pending_dialogs.PENDING_SMART_GEN_INSTRUCTIONS, pending_dialogs.PENDING_SMART_GEN_ORIGINAL_REQUEST,
+    pending_dialogs.PENDING_SMART_GEN_MODE, pending_dialogs.PENDING_SMART_GEN_REMEMBER_NEWEST,
+)
+
+
+@pytest.mark.parametrize("verdict", [
+    {"refined_instructions": "Remove the venues from the app."},
+    {"start_over": True},
+])
+def test_a_confirmed_destructive_edit_still_offers_the_app_update(run_turn, verdict):
+    """'delete everything except Book and update the app': after 'confirm' the
+    classes were removed and the app update was never mentioned again."""
+    direct, payloads = run_turn(then_generate="smart", **verdict)
+    expected = payloads[-1]
+    del payloads[:]
+
+    session, payloads = run_turn(edit=DELETE_VENUE, then_generate="smart", **verdict)
+    assert [a["prompt"] for a in payloads[-1]["suggestedActions"]] == ["confirm", "cancel"]
+    _answer(session, "confirm")
+
+    assert [p["action"] for p in payloads[1:]] == ["modify_model", "assistant_message"]
+    assert payloads[-1] == expected
+    for slot in _CARD_SLOTS:
+        assert pending_dialogs.get(session, slot) == pending_dialogs.get(direct, slot)
+
+
+def test_a_cancelled_destructive_edit_offers_no_app_update(run_turn):
+    session, payloads = run_turn(edit=DELETE_VENUE, then_generate="smart")
+    _answer(session, "cancel")
+    assert "no changes" in payloads[-1]["message"]
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_the_app_update_waits_for_the_last_question_of_the_plan(run_turn, monkeypatch):
+    """The step queued behind the question asks one of its own."""
+    session, payloads = run_turn(edit=DELETE_VENUE, then_generate="smart")
+    question = pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM)
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        **question, "remaining_operations": [{"type": "model", "diagramType": "StateMachineDiagram"}]})
+
+    def ask(session, **kwargs):
+        pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+            "destructive_modify": True, "precomputed_payload": {"action": "modify_model"}})
+
+    monkeypatch.setattr(confirmation, "execute_model_operation", ask)
+    _answer(session, "confirm")
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+    _answer(session, "confirm")
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_a_failed_step_after_the_confirmed_edit_offers_no_app_update(run_turn, monkeypatch):
+    session, payloads = run_turn(edit=DELETE_VENUE, then_generate="smart")
+    question = pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM)
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        **question, "remaining_operations": [{"type": "model", "diagramType": "StateMachineDiagram"}]})
+    monkeypatch.setattr(confirmation, "execute_model_operation", lambda **kwargs: modeling.FAILED)
+    _answer(session, "confirm")
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)

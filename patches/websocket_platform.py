@@ -54,6 +54,13 @@ _BYOK_VARS = ("user_api_key", "user_api_provider", "user_api_model", "user_api_b
 # turns off the websockets limit. Fits five 14M-character attachments plus a snapshot.
 _DEFAULT_MAX_SIZE = 96 * 2**20
 
+# Sent for a voice message with no transcript. An ``agent_error`` because the
+# editor removes its "Transcribing" bubble only on that or on a transcript.
+_VOICE_NOT_UNDERSTOOD = {
+    "action": "agent_error",
+    "message": "I could not make out that voice message. Please try again, or type your message.",
+}
+
 
 def _set_request_byok(socket_byok):
     """Set the per-request BYOK context var from the key armed on this socket.
@@ -365,12 +372,20 @@ class WebSocketPlatform(Platform):
                             _stop_charging(_cap_token)
                             _reset_request_byok(_byok_token)
                     elif payload.action == PayloadAction.USER_VOICE.value:
+                        # As for USER_MESSAGE: the replies go to the tab that asked.
+                        self._claim_slot(str(session_key), conn, tab_id, sender=True)
+                        self._flush_outbox(str(session_key), conn)
                         # Checked before the transcription, which is a provider call too.
                         if self._refused_over_cap(session, cap_accounts, None, socket_byok):
                             continue
                         # Decode the base64 string to get audio bytes
                         audio_bytes = base64.b64decode(payload.message.encode('utf-8'))
                         message = self._agent.nlp_engine.speech2text(session, audio_bytes)
+                        # Silence, or a failed transcription (BAF returns "" for both).
+                        if not (message or "").strip():
+                            self._send(session.id, Payload(
+                                action=PayloadAction.AGENT_REPLY_STR, message=json.dumps(_VOICE_NOT_UNDERSTOOD)))
+                            continue
 
                         # Send transcribed message back to the client
                         payload = Payload(action=PayloadAction.USER_MESSAGE, message=message, history=True, timestamp=datetime.now())
@@ -644,7 +659,7 @@ class WebSocketPlatform(Platform):
     def _flush_outbox(self, session_id: str, conn: ServerConnection) -> None:
         """Redeliver buffered replies to a freshly-(re)claimed live connection.
 
-        Called at every slot reclaim (USER_MESSAGE / __heartbeat) so a reply
+        Called at every slot reclaim (USER_MESSAGE, USER_VOICE, __heartbeat) so a reply
         buffered during a reconnect gap reaches the browser on its next beat.
         """
         with self._outbox_lock:

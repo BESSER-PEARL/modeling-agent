@@ -22,6 +22,7 @@ from protocol.adapters import parse_assistant_request
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
 from common.session_keys import LAST_SUGGESTED_PROMPTS, UNIFIED_CLASSIFICATION
 from common.flow_answers import FLOW_ANSWER_TOKENS as _FLOW_ANSWER_TOKENS
+from common.flow_answers import is_bare_yes
 from common.flow_answers import normalize_flow_token as _normalize_flow_token
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -40,7 +41,7 @@ from execution.model_operations import (
     gui_choice_from_label,
     reoffer_gui_choice,
 )
-from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation
+from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation, _offer_app_update
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
@@ -410,6 +411,15 @@ _APPLY_ANSWER_FAILED = (
 )
 
 
+def _abandon_plan(session: Session, pending: dict) -> None:
+    """Close the question and the plan behind it: a generator the plan paused goes
+    too, unless it is built from none of the diagrams that are now not made."""
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    queued = [op.get('diagramType') for op in pending.get('remaining_operations') or [] if isinstance(op, dict)]
+    for diagram_type in [pending.get('diagram_type'), *queued]:
+        _clear_paused_plan_generation(session, diagram_type)
+
+
 def handle_pending_system_confirmation(session: Session) -> bool:
     """Process a pending complete-system confirmation, if one exists.
 
@@ -434,7 +444,11 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Classifier: message is a NEW REQUEST — "
             "abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        if getattr(_uc, "intent", None) == "generation_intent":
+            # It may ask for the paused generator: handle_generation_request decides.
+            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        else:
+            _abandon_plan(session, pending)
         return False  # Let normal routing handle the new request
 
     if pending.get('destructive_modify'):
@@ -458,7 +472,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Modify-intent verdict at the replace/keep "
             "prompt — treating as a PIVOT, abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False
     # With a verdict its answer decides; one that is no answer to this question
     # asks it again. The keywords below are only the outage fallback.
@@ -481,7 +495,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     else:
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
     if wants_cancel:
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         reply_message(session, "Cancelled. Your existing model is unchanged.")
         return True
 
@@ -515,7 +529,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             "[PendingConfirm] Message doesn't match replace/keep/new-tab/cancel — "
             "treating as new request, clearing pending state"
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False  # Let normal state body handle the new request
 
     # --- User answered: execute the stored creation -----------------------
@@ -644,13 +658,7 @@ def _failed_types(session: Session, result: Any, diagram_type: str) -> set:
 # "confirm") or a bare yes of at most two words. Anything longer may hide a
 # refusal the classifier misread, so it is asked again; a second reply the
 # classifier does not read as yes cancels.
-_DESTRUCTIVE_AFFIRMATIVES = {"yes", "ok", "confirm", "oui", "ja", "sí", "si", "sim"}
 _DESTRUCTIVE_REASKED = "reasked"
-
-
-def _is_bare_affirmative(message: str) -> bool:
-    words = _normalize_flow_token(message).split()
-    return 0 < len(words) <= 2 and all(w in _DESTRUCTIVE_AFFIRMATIVES for w in words)
 
 
 def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
@@ -665,7 +673,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
 
     said_yes = (getattr(uc, "pending_flow_action", None) == "answer"
                 and getattr(uc, "pending_flow_answer", None) == "confirm")
-    if not wants_cancel and _is_bare_affirmative(user_msg):
+    if not wants_cancel and is_bare_yes(user_msg):
         stored_payload = pending.get('precomputed_payload')
         if isinstance(stored_payload, dict):
             logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
@@ -681,18 +689,21 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
         # One step of a larger plan (execution/planning.py stashes
         # 'remaining_operations' on the pending dict): resume the rest.
         remaining_ops = pending.get('remaining_operations')
+        stored_message = pending.get('original_message', request.message)
+        all_built = isinstance(stored_payload, dict)
         if isinstance(remaining_ops, list) and remaining_ops:
             stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
-            stored_message = pending.get('original_message', request.message)
             working_request = replace(request, message=stored_message)
             logger.info(
                 f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
                 "after destructive-modify confirmation"
             )
-            _resume_remaining_ops(
+            all_built = _resume_remaining_ops(
                 session, remaining_ops, working_request,
                 stored_diagram_type, 'modify_model', stored_message, pending,
-            )
+            ) and all_built
+        if all_built and pending.get('app_update') is not None:
+            _offer_app_update(session, stored_message, pending['app_update'])
         return True
 
     # A yes that is not bare stays open: cancelling would contradict the user.
@@ -707,7 +718,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
 
     logger.info("[PendingConfirm] User declined destructive modify_model — discarding plan")
     reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
-    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    _abandon_plan(session, pending)
     return True
 
 
@@ -729,9 +740,11 @@ def _resume_remaining_ops(
     stored_message: str,
     pending: dict,
     failed_types: frozenset = frozenset(),
-) -> None:
+) -> bool:
     """Execute remaining operations that were queued behind a pending confirmation.
-    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped."""
+    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped.
+    Returns whether every step was built; a step that asks a question takes over the
+    steps after it and the plan's app update."""
     from orchestrator.request_builders import build_request_for_target
 
     # Rebuild the working request so subsequent operations see the
@@ -768,6 +781,7 @@ def _resume_remaining_ops(
                     _clear_paused_plan_generation(session, op_diagram)
                     continue
                 if result is None:
+                    app_update = pending.get('app_update') if all_built else None
                     all_built = False
                     # This operation stored a new pending confirmation.
                     # Save the rest of the remaining ops so they can be
@@ -776,7 +790,7 @@ def _resume_remaining_ops(
                         op for op in remaining_ops[op_idx + 1:]
                         if isinstance(op, dict)
                     ]
-                    if leftover:
+                    if leftover or app_update is not None:
                         # Check both pending types — the operation may have
                         # stored either a system confirmation or a GUI choice.
                         for key in (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
@@ -786,6 +800,7 @@ def _resume_remaining_ops(
                                 new_pending['original_message'] = (
                                     pending.get('original_message', stored_message)
                                 )
+                                new_pending['app_update'] = app_update
                                 pending_dialogs.put(session, key, new_pending)
                                 logger.info(
                                     f"[PendingConfirm] Nested pending stored in {key} with "
@@ -816,6 +831,7 @@ def _resume_remaining_ops(
     # step that asked its question or failed has built no screens yet.
     if all_built:
         _maybe_emit_webapp_prompt(session)
+    return all_built
 
 
 # ------------------------------------------------------------------
@@ -830,10 +846,11 @@ def _resume_remaining_ops(
 # The generator dialog's handler takes only an EXACT yes/ok/generate/no to the
 # plan-pause question, so it fires (or cancels) the stashed generator whichever
 # state the classifier routed it to (a bare "ok" is often stamped
-# decline_intent). Menu and settings answers, and every other reply while a
-# generator or Spec-Driven run is pending, reach handle_generation_request
-# through routing instead: the pending gate in json_intent_matches,
-# should_route_to_generation and decline_body's handoff.
+# decline_intent), and closes the dialog on another request. Menu and settings
+# answers, and every other reply while a generator or Spec-Driven run is
+# pending, reach handle_generation_request through routing instead: the pending
+# gate in json_intent_matches, should_route_to_generation and decline_body's
+# handoff.
 RESUME_HANDLERS = {
     pending_dialogs.GUI_CHOICE: handle_pending_gui_choice,
     pending_dialogs.SYSTEM_CONFIRMATION: handle_pending_system_confirmation,

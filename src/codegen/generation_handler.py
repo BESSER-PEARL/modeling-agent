@@ -28,6 +28,7 @@ from common.session_keys import (
     UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
+from common.flow_answers import is_bare_yes
 from common.pending_dialogs import (
     CONFIG_PROMPT_ATTEMPTS,
     MISMATCH_REGEN_PENDING,
@@ -201,7 +202,7 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
     normalized = _normalized_message(message)
     generic = _SMART_GEN_CONFIRM_PHRASES | _PLAN_GEN_CONFIRM_PHRASES
     states_nothing_new = getattr(session.get(UNIFIED_CLASSIFICATION), "states_requirements", True) is False
-    if not message or normalized in generic or _BARE_GENERATE_RE.fullmatch(normalized):
+    if not message or normalized in generic or is_bare_yes(message) or _BARE_GENERATE_RE.fullmatch(normalized):
         return previous, False
     if _CONTENT_FREE_FOLLOW_UP_RE.fullmatch(normalized):
         return (spec_prompts.with_later_request(previous, message), True) if previous else (None, False)
@@ -265,7 +266,7 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     """Return ``confirm``/``cancel`` only for an unambiguous whole reply."""
     normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
     normalized = " ".join(normalized.split())
-    if normalized in _SMART_GEN_CONFIRM_PHRASES:
+    if normalized in _SMART_GEN_CONFIRM_PHRASES or is_bare_yes(normalized):
         return "confirm"
     if normalized in _SMART_GEN_CANCEL_PHRASES:
         return "cancel"
@@ -858,23 +859,63 @@ _DIALECT_ALIASES: Dict[str, str] = {
     "psql": "postgresql",
     "sql server": "mssql",
     "sqlserver": "mssql",
-    "maria": "mariadb",
+    "maria db": "mariadb",
 }
 
 
-def _resolve_dialect(lower_message: str) -> Optional[str]:
-    """Return the canonical DIALECT_VALUES name mentioned in *lower_message*.
+def _names(word: str, lower_message: str) -> bool:
+    """Whether *lower_message* contains *word* as a whole word."""
+    return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
 
-    Checks exact ``DIALECT_VALUES`` first, then the common aliases above
-    (word-boundary matched so e.g. "psql" doesn't match inside an
-    unrelated word). Returns ``None`` when no dialect/DBMS is named.
+
+def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
+    """Return the one DIALECT_VALUES name *lower_message* asks for, or ``None``.
+
+    A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
+    is the one asked for. Any other name counts only when it is the only one, and
+    not in a message that describes the app ("imports from our oracle database").
+    "maria" alone is also a first name, so it counts only in an answer to the
+    dialect question.
     """
-    for dialect in DIALECT_VALUES:
-        if re.search(r"\b" + re.escape(dialect) + r"\b", lower_message):
-            return dialect
-    for alias, canonical in _DIALECT_ALIASES.items():
-        if re.search(r"\b" + re.escape(alias) + r"\b", lower_message):
-            return canonical
+    names = {**{dialect: dialect for dialect in DIALECT_VALUES}, **_DIALECT_ALIASES}
+    if answering:
+        names["maria"] = "mariadb"
+    named = {name: dialect for name, dialect in names.items() if _names(name, lower_message)}
+    generator = r"\b(?:sql(?:alchemy)?|dialect|dbms)\b"
+    asked_for = {
+        dialect for name, dialect in named.items()
+        if re.search(
+            rf"\b{name}\s+{generator}"
+            rf"|{generator}(?:\s+(?:code|schema|script|ddl|database|models?|tables))?\s*[:=(-]?\s*"
+            rf"(?:(?:for|in|using|with|is|as)\s+)?(?:an?\s+)?{name}\b",
+            lower_message,
+        )
+    }
+    candidates = asked_for or (set() if describes_app else set(named.values()))
+    return candidates.pop() if len(candidates) == 1 else None
+
+
+def _resolve_schema_mode(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
+    """Return the MODE_VALUES name *lower_message* asks for, or ``None``.
+
+    "smart" and "regular" are also words of the user's domain ("smart home",
+    "regular customers"): alone they count only in an answer to the mode question.
+    So are "smart data" and "smart mode" in a message that describes the app.
+    """
+    if re.search(r"\bsmart_data\b" if describes_app else r"\bsmart[\s_-]?data\b", lower_message):
+        return "smart_data"
+    schema = r"json[\s_-]?schema"
+    # "mode: smart", "smart mode"; in a description only the assignment.
+    mode_word = r"\bmode\s*[:=]\s*{0}\b" if describes_app else r"\b{0}[\s-]mode\b|\bmode\s*(?:[:=]|is\s)?\s*{0}\b"
+    for word, mode in ((r"smart(?:[\s-]?data)?", "smart_data"), ("regular", "regular")):
+        if answering and re.search(rf"\b{word}\b", lower_message):
+            return mode
+        if re.search(
+            rf"{mode_word.format(word)}|\b{word}\s+{schema}\b"
+            rf"|\b{schema}\s*[,:=(-]?\s*(?:(?:in|with)\s+)?{word}(?:[\s-]mode)?(?:\s+please)?\s*(?:$|[.,;!?)])",
+            lower_message,
+        ):
+            return mode
     return None
 
 
@@ -913,61 +954,75 @@ def parse_inline_generator_config(
     message: str,
     request: AssistantRequest,
     existing_config: Optional[Dict[str, Any]] = None,
+    *,
+    answering: bool = False,
+    describes_app: bool = False,
 ) -> Dict[str, Any]:
+    """*existing_config* completed with the settings *message* names.
+
+    ``answering``: the message answers this generator's open settings question,
+    so a bare "smart" is the setting and not a word of the user's domain.
+    ``describes_app``: the message also describes the app to design, so "an app:
+    orders and customers" is no app name."""
     config = dict(existing_config or {})
     lower = (message or "").lower()
 
     if generator_type == "django":
-        match_project = re.search(r"(?:project[_\s]?name|project)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        # "project_name: x", "project = x"; "project: x" only outside a description.
+        assigned = r"(?:[_\s]?name\s*[:=]|\s*=)" if describes_app else r"(?:[_\s]?name)?\s*[:=]"
+        match_project = re.search(rf"project{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_project:
             config["project_name"] = _sanitize_identifier(match_project.group(1), "besser_project")
 
-        match_app = re.search(r"(?:app[_\s]?name|app)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        match_app = re.search(rf"app{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_app:
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
-        if "containerization" not in config:
-            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
-            if match_container:
-                config["containerization"] = match_container.group(1) in ("true", "yes")
-            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
-                config["containerization"] = False
-            elif "docker" in lower or "container" in lower:
-                config["containerization"] = True
+        # In a description "no container leaves the port" is about the domain.
+        container = r"containers?\s*(?:$|[.,;!?])" if describes_app else "container"
+        match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+        if match_container:
+            config["containerization"] = match_container.group(1) in ("true", "yes")
+        elif re.search(rf"(?:\b(?:no|without|not use)|n't use)\s+(?:docker|containeri[sz]|{container})", lower):
+            config["containerization"] = False
+        elif re.search(r"\b(?:in|with|use)\s+(?:docker|(?:a\s+)?containers?)\b", lower):
+            config["containerization"] = True
+        elif re.search(r"\bdocker|\bcontaineri[sz]", lower):
+            # Only a mention ("docker is not needed"): it does not reverse a setting already stated.
+            config.setdefault("containerization", True)
 
     elif generator_type == "sql":
-        dialect = _resolve_dialect(lower)
+        dialect = _resolve_dialect(lower, answering, describes_app)
         if dialect:
             config["dialect"] = dialect
 
     elif generator_type == "sqlalchemy":
-        dbms = _resolve_dialect(lower)
+        dbms = _resolve_dialect(lower, answering, describes_app)
         if dbms:
             config["dbms"] = dbms
 
     elif generator_type == "jsonschema":
-        if "smart" in lower:
-            config["mode"] = "smart_data"
-        elif "regular" in lower:
-            config["mode"] = "regular"
+        mode = _resolve_schema_mode(lower, answering, describes_app)
+        if mode:
+            config["mode"] = mode
 
     elif generator_type == "backend":
         # Backend generator: optional framework preference
         for fw in ["fastapi", "flask", "django"]:
-            if fw in lower:
+            if _names(fw, lower):
                 config["framework"] = fw
                 break
 
     elif generator_type == "smartdata":
         # SmartData generator: optional output format
-        if "json" in lower:
+        if _names("json", lower):
             config["output_format"] = "json"
-        elif "rdf" in lower:
+        elif _names("rdf", lower):
             config["output_format"] = "rdf"
 
     elif generator_type == "qiskit":
         for backend in QISKIT_BACKENDS:
-            if backend in lower:
+            if _names(backend, lower):
                 config["backend"] = backend
                 break
         shots_match = re.search(r"shots?\s*[:=]?\s*(\d+)", lower)
@@ -976,7 +1031,7 @@ def parse_inline_generator_config(
 
     elif generator_type == "export":
         for fmt in EXPORT_FORMATS:
-            if fmt in lower:
+            if _names(fmt, lower):
                 config["format"] = fmt
                 break
 
@@ -1054,8 +1109,8 @@ def _set_pending_state(session: Session, generator_type: str, config: Dict[str, 
 
 
 def _clear_pending_state(session: Session) -> None:
-    """Clear pending generation state."""
-    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG)
+    """Clear pending generation state, with the count of its unanswered prompts."""
+    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG, CONFIG_PROMPT_ATTEMPTS)
 
 
 def _clear_pending_smart_gen(session: Session) -> None:
@@ -1088,26 +1143,45 @@ def _drop_pending_smart_gen(session: Session) -> None:
 
 
 _MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
+# Answered in the chat, off-topic asides included: the user has not moved on to other work.
+_CHAT_ANSWER_INTENTS = frozenset({
+    "modeling_help_intent", "describe_model_intent", "uml_spec_intent", "meta_question_intent",
+    "traceability_question_intent", "out_of_scope_intent",
+})
+
+
+def _is_mismatch_rebuild(session: Session, message: Optional[str]) -> bool:
+    """True for the mismatch card's "Update model + generate" (its rebuild prompt or typed label)."""
+    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
+    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
+        return False
+    normalized = _norm_prompt(message)
+    return normalized == _norm_prompt(rebuild_prompt) or normalized in _MISMATCH_LABEL_ALIASES
 
 
 def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     """True when the verdict calls the message a new request, other than an
-    off-topic interjection or the mismatch card's "Update model + generate"
-    (its rebuild prompt or typed label), which keep the prepared run."""
+    off-topic interjection or the mismatch card's "Update model + generate",
+    which keep the prepared run."""
     verdict = session.get(UNIFIED_CLASSIFICATION)
     if (getattr(verdict, "pending_flow_action", None) != "new_request"
             or getattr(verdict, "intent", None) == "out_of_scope_intent"):
         return False
-    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
-    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
-        return True
-    normalized = _norm_prompt(message)
-    return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
+    return not _is_mismatch_rebuild(session, message)
+
+
+def _adds_to_prepared_run(verdict: Any) -> bool:
+    """True when the verdict on a yes also carries work for the Spec-Driven Agent ("yes, and add a login")."""
+    return (getattr(verdict, "intent", None) == "generation_intent"
+            and generation_route(verdict) == "smart"
+            and verdict.states_requirements is not False
+            and bool((verdict.refined_instructions or "").strip()))
 
 
 def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
-    """Answer the open Spec-Driven card: a reply text, the run's trigger payload,
-    or None when the message is neither a yes nor a no to it."""
+    """Answer the open Spec-Driven card: a reply text, a reply payload (the run's
+    trigger, or the question again), or None when the message is neither a yes
+    nor a no to it, or a yes that adds a requirement (the card is then rebuilt)."""
     decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
     if decision == "ask":
         return _MISMATCH_WHICH_ONE
@@ -1115,18 +1189,22 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     if decision is None:
         # The classifier may cancel on the user's behalf ("rather not") but
         # NEVER confirm: a run spends the user's API key, so confirmation comes
-        # from the exact-phrase list (or the button) only.
+        # from the exact-phrase list (or the button) only. A confirm it reads
+        # in other words keeps the run and asks for a clear yes.
         _uc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc, "pending_flow_action", None) == "answer"
-                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
-            decision = "cancel"
+        if getattr(_uc, "pending_flow_action", None) == "answer":
+            flow_answer = getattr(_uc, "pending_flow_answer", None)
+            if flow_answer == "cancel":
+                decision = "cancel"
+            elif flow_answer == "confirm" and not _is_mismatch_rebuild(session, message):
+                decision = "unclear_yes"
 
     if decision == "cancel":
         _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         return "Cancelled. Your model is unchanged."
 
-    if decision != "confirm":
+    if decision is None:
         return None
 
     # The only place a trigger_smart_generator payload is built: every other
@@ -1147,6 +1225,19 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         return "That generation request expired — please ask again and I'll prepare a fresh run."
+    if decision == "unclear_yes":
+        if _adds_to_prepared_run(_uc):
+            return None
+        if pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
+            return _MISMATCH_WHICH_ONE
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                f"I start the {SPEC_DRIVEN_NAME} only on a clear yes. Press **Continue** or reply "
+                "**yes** to start it, or reply **cancel** to stop."
+            ),
+            "suggestedActions": [{"label": "Continue", "prompt": "continue with the generation"}],
+        }
     _clear_pending_smart_gen(session)
     if not stashed_instructions.strip():
         return None
@@ -1208,8 +1299,10 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
 
 
 def handle_pending_plan_generation_confirmation(session: Session) -> bool:
-    """Intercept an exact answer to the plan-pause question before intent
-    routing (mirrors :func:`handle_pending_smart_gen_confirmation`).
+    """The generator dialog before intent routing (mirrors
+    :func:`handle_pending_smart_gen_confirmation`): consume an exact answer to
+    the plan-pause question, and close the dialog when the message is another
+    request (at the menu and settings, not for a question or an aside).
 
     A mixed "design X and generate Y" plan pauses with the generator stashed
     under ``PLAN_GENERATION_CONFIRM_FLAG``. The intent classifier misreads
@@ -1223,26 +1316,27 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     Returns ``True`` when the answer was handled (caller must return).
     """
     pending_generator, pending_config = _get_pending_state(session)
-    if not (
-        pending_generator
-        and pending_generator != _AWAITING_SELECTION
-        and isinstance(pending_config, dict)
-        and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
-    ):
+    if not pending_generator:
         return False
+    plan_paused = pending_generator != _AWAITING_SELECTION and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
 
     from protocol.adapters import parse_assistant_request
 
     request = parse_assistant_request(session)
     if getattr(request, "action", None) == Action.FRONTEND_EVENT:
         return False
-    if _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
+    if not plan_paused or _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
         verdict = session.get(UNIFIED_CLASSIFICATION)
+        intent = getattr(verdict, "intent", None)
         if (getattr(verdict, "pending_flow_action", None) == "new_request"
-                and getattr(verdict, "intent", None) not in ("generation_intent", "decline_intent")):
-            # Routed elsewhere, it never reaches the pause gate in handle_generation_request.
-            _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
+                and intent not in ("generation_intent", "decline_intent")):
+            # Routed elsewhere, it never reaches handle_generation_request.
+            if plan_paused or intent not in _CHAT_ANSWER_INTENTS:
+                _clear_pending_state(session)
+            else:
+                # A question or an aside keeps the menu and settings open, but is no
+                # failed answer. Not at the pause, where the next bare "ok" runs the generator.
+                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the
@@ -1745,7 +1839,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if _decision == "cancel":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
@@ -1771,7 +1864,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "is not a confirmation", pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             _use_pending = False
 
     # When a config-collection flow is pending (e.g. we asked for the Django
@@ -1808,7 +1900,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": "Cancelled — no code was generated. Your model is unchanged.",
@@ -1837,7 +1928,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                     pending_generator, _fresh.route, _fresh.generator_type,
                 )
                 _clear_pending_state(session)
-                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
                 _use_pending = False
                 classification = _fresh  # reuse below; avoids a second lookup
 
@@ -1863,7 +1953,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if classification.route == "smart":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
 
             # Domain-mismatch guard: when the user's request describes a
             # different domain than their existing class diagram, refuse
@@ -1969,7 +2058,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     )
     if missing_prerequisites:
         _clear_pending_state(session)
-        pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         labels = {
             "ClassDiagram": "Class Diagram",
             "GUINoCodeDiagram": "GUI Diagram",
@@ -2006,6 +2094,9 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         message=request.message,
         request=request,
         existing_config=pending_config,
+        # A request repeated or changed at the open question is no answer to it.
+        answering=_use_pending and not _plan_confirm_pending and getattr(
+            session.get(UNIFIED_CLASSIFICATION), "pending_flow_action", None) != "new_request",
     )
 
     # Validate config enum values early
@@ -2047,7 +2138,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     config = _normalize_defaults(generator_type, request, config)
 
     _clear_pending_state(session)
-    pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
     # ------------------------------------------------------------------
     # Special actions: export & deploy
     # ------------------------------------------------------------------

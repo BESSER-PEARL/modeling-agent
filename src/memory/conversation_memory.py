@@ -221,14 +221,18 @@ def get_memory(
     Args:
         session_id: Unique session identifier.
         summarizer: Optional callable ``(text) -> summary_text`` used to
-            compress old messages.  Typically ``llm.predict``.
+            compress old messages.  Typically ``llm.predict``.  Given later, it
+            is attached to a memory that was created without one.
     """
     with _memories_lock:
         mem = _memories.get(session_id)
         if mem is None:
             mem = ConversationMemory(session_id, summarizer=summarizer)
             _memories[session_id] = mem
-        return mem
+    if summarizer is not None:
+        with mem._lock:
+            mem._summarizer = mem._summarizer or summarizer
+    return mem
 
 
 def touch_memory(session_id: str) -> bool:
