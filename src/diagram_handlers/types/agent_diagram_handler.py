@@ -200,10 +200,11 @@ class AgentDiagramHandler(BaseDiagramHandler):
 
     def _intents_without_phrases(self, spec: Dict[str, Any]) -> List[str]:
         """Names of the intents of *spec* that are dropped because nothing can trigger them."""
-        return [
-            intent["intentName"] for intent in spec.get("intents", [])
-            if intent.get("intentName") and self._normalize_intent_spec(intent) is None
-        ]
+        named = [i for i in spec.get("intents", []) if i.get("intentName")]
+        kept = {i["intentName"].strip().lower() for i in named if self._normalize_intent_spec(i)}
+        return list(dict.fromkeys(
+            i["intentName"] for i in named if i["intentName"].strip().lower() not in kept
+        ))
 
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
