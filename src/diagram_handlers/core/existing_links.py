@@ -31,6 +31,8 @@ class ExistingLinks:
     wanted: Optional[str] = None
     #: The two elements as the modification gives them; empty when it does not give both.
     ends: Sequence[str] = ()
+    #: The one element the modification gives, when it means the links of that element.
+    of: Optional[str] = None
     #: Whether a link reads from either end.
     either_way: bool = False
     #: Ids of the links that have no name of their own.
@@ -68,6 +70,8 @@ class ExistingLinks:
                 f"The only {self.what} {self.where} is {listed}. "
                 f'Say "{verb} {shown[0]}" if you mean that one.'
             )
+        if not shown and self.of:
+            return f"**{self.of}** has no {self.what}s to {verb}."
         if not matches:
             there = f" What is there: {listed}." if shown else ""
             return (

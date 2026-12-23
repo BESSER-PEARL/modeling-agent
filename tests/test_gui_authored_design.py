@@ -244,4 +244,4 @@ def test_what_the_class_diagram_does_not_have_is_in_the_reply():
 
 def test_a_design_that_got_everything_has_no_notes():
     message = _generate([{"name": "Home", "sections": [_bound("table", "Order", "Orders", columns=["number", "customer"])]}])["message"]
-    assert message == "I built **1** screen(s) for your app: **Home**. Want me to add more screens or change the layout?"
+    assert message == "I built **1** screen for your app: **Home**. Want me to add more screens or change the layout?"

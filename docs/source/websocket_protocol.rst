@@ -872,6 +872,12 @@ pre`` / ``Class inv``). The editor removes that ``context`` block from its
 ``ClassOCLConstraint`` box and deletes the box once it is empty. Deploy the
 editor first: an older editor reads only ``className`` and deletes the class.
 
+A ``remove_element`` with ``className`` and ``removeAll`` means the relationships of
+that class. The agent sends one ``remove_element`` per relationship, never the class.
+
+The editor makes the changes it can and rewrites the reply when some were refused:
+how many were made, which ones, and which not with the reason.
+
 modify_model (GUI)
 ~~~~~~~~~~~~~~~~~~
 

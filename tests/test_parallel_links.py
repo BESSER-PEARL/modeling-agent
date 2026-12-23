@@ -630,6 +630,30 @@ def test_the_words_of_the_request_never_mean_all(handler, schema, model, mod, id
 
 
 class TestOneEnd:
+    @pytest.mark.parametrize("end", ["className", "sourceClass"])
+    def test_all_relationships_of_a_class_go_and_the_class_stays(self, end):
+        """It was read as a removal of the class."""
+        spec, mods = _class("remove_element", {end: "Order", "removeAll": True})
+        assert [m["target"]["relationshipId"] for m in mods] == ["r-buyer", "r-seller", "r-shop"]
+        assert not any("removeAll" in m["target"] for m in mods)
+        assert spec["message"].count("Removed **relationship ") == 3
+
+    def test_all_relationships_of_one_kind_or_name(self):
+        _, mods = _class("remove_element", {"className": "Order", "relationshipName": "buyer", "removeAll": True})
+        assert [m["target"]["relationshipId"] for m in mods] == ["r-buyer"]
+
+    def test_a_class_without_relationships_stays_and_the_reply_says_so(self):
+        model = {**_orders(), "relationships": {}}
+        spec, _ = _modify(ClassDiagramHandler, ClassModificationResponse, model, [
+            {"action": "remove_element", "target": {"className": "Order", "removeAll": True}}])
+        assert spec["action"] == "assistant_message" and "**Order** has no relationships to delete." in spec["message"]
+
+    def test_other_changes_of_the_class_are_kept(self):
+        _, mods = _modify(ClassDiagramHandler, ClassModificationResponse, _orders(), [
+            {"action": "remove_element", "target": {"className": "Order", "removeAll": True}},
+            {"action": "modify_class", "target": {"className": "Order"}, "changes": {"name": "Purchase"}}])
+        assert [m["action"] for m in mods] == ["remove_element"] * 3 + ["modify_class"]
+
     def test_a_name_alone_never_removes_several(self):
         spec, _ = _class("remove_element", {"relationshipName": "owner", "removeAll": True})
         _refused(spec, "owner (Shop → Person)", "owner (Order → Shop)")

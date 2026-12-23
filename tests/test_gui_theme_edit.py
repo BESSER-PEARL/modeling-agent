@@ -127,3 +127,12 @@ def test_a_colour_is_one_css_knows_or_none(asked, css):
 ])
 def test_a_theme_value_is_one_css_can_use_or_is_left_out(key, asked, css):
     assert resolve_theme({key: asked}, _model()) == (({key: css}, []) if css else ({}, [key]))
+
+
+def test_the_buttons_of_a_hero_follow_its_new_colour():
+    # On a blue hero they are white or outlined in white, which cannot be seen on a cream one.
+    model = _model()
+    change_theme(model, {"heroBackground": "#fef9c3", "heroText": "#0f172a"})
+    assert _rule(model, ".ds-hero")["background"] == "#fef9c3"
+    assert _rule(model, ".ds-hero .ds-btn")["color"] == "var(--ds-text)"
+    assert _rule(model, ".ds-hero .ds-btn-primary")["color"] == "var(--ds-on-primary)"

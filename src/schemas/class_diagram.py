@@ -354,7 +354,11 @@ class ClassModificationTarget(BaseModel):
     targetClass: Optional[str] = Field(default=None, description="Target class for relationship modifications")
     removeAll: Optional[bool] = Field(
         default=None,
-        description="Removal of a relationship: true only when the user asks to remove EVERY relationship between these two elements.",
+        description=(
+            "Removal of a relationship: true only when the user asks to remove EVERY relationship between "
+            "sourceClass and targetClass, or, with className alone, every relationship of that class (the class "
+            "stays). Never to delete a class."
+        ),
     )
 
     @model_validator(mode='after')

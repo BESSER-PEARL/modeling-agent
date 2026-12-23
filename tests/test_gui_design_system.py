@@ -383,15 +383,26 @@ def test_a_built_section_takes_its_colours_from_the_theme(component):
     assert [v for v in styles if "#" in str(v) and "var(--ds-" not in str(v)] == []
 
 
-def test_the_main_button_stands_out_from_a_hero_in_the_main_colour():
-    # "Get started" had nearly the colour of the hero it stands on.
-    from diagram_handlers.types.gui_design_system import stylesheet_rules_from_tokens
+def test_the_buttons_of_a_hero_stand_out_from_it():
+    """Blue on a blue hero, "Get started" had no visible edge."""
+    rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
+    assert rules[".ds-hero .ds-btn-primary"] == {
+        "background": "var(--ds-on-primary)", "border-color": "var(--ds-on-primary)", "color": "var(--ds-primary)",
+    }
+    assert rules[".ds-hero .ds-btn"]["background-color"] == "transparent"
+    # A light hero keeps the buttons as they are
+    light = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("health")}
+    assert light[".ds-hero .ds-btn-primary"]["color"] == "var(--ds-on-primary)"
+    assert light[".ds-hero .ds-btn"]["background-color"] == "var(--ds-surface)"
 
-    def rules(domain):
-        return {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules_from_tokens(theme_tokens(domain))}
 
-    main = rules("default")[".ds-hero .ds-btn-primary"]
-    assert (main["background"], main["color"]) == ("var(--ds-on-primary)", "var(--ds-primary)")
-    assert rules("default")[".ds-hero .ds-btn"]["background-color"] == "transparent"
-    # The buttons of a light hero of its own stand out as they are
-    assert ".ds-hero .ds-btn-primary" not in rules("health")
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_the_content_of_a_hero_starts_where_the_page_content_starts(domain):
+    tokens = THEMES[domain]
+    main = handler._main_container([])["style"]
+    rules = {r.get("selectorsAdd") or r["selectors"][0]["name"]: r["style"]
+             for r in stylesheet_rules(domain) + handler._nav_rules(tokens)}
+    inner = rules[".ds-hero > .ds-container, .ds-footer > .ds-container"]
+    assert rules["ds-hero"]["padding-left"] == rules["ds-section"]["padding-left"]
+    assert inner["padding-left"] == main["padding"].split()[1]
+    assert inner["max-width"] == f"calc({main['max-width']} - 2 * {rules['ds-section']['padding-left']})"

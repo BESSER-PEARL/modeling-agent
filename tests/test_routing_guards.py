@@ -172,6 +172,14 @@ def test_modeling_state_body_answers_each_guard(message, state_intent, verdict, 
     assert executed == []
 
 
+def test_undo_with_the_screens_open_names_the_button_that_works_there():
+    """Ctrl+Z does not take back a change the assistant made to the screens."""
+    with patch.object(sb, "default_diagram_type", return_value="GUINoCodeDiagram"):
+        replies, executed = _run_modeling_body("undo that", MODIFY, "modify")
+    assert len(replies) == 1 and "undo button under this message" in replies[0]
+    assert executed == []
+
+
 def test_modeling_state_body_models_real_requests():
     _, executed = _run_modeling_body("add a price attribute to Product", CREATE, "modify")
     assert executed == ["modify_model"]

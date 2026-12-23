@@ -266,7 +266,7 @@ Imagery (use it where it strengthens the design — heroes, profile/product card
 Design judgment — build what THIS request actually needs; do not pad or force a fixed skeleton:
 1. Pages: let the request set the count. A multi-screen app / platform / dashboard naturally spans several pages (an overview/home plus a screen per major feature); a "landing page" or single-"page" request is one focused page. Each page a coherent set of ordered sections.
 2. Lead each page with the section that fits its purpose — a marketing ds-hero for a landing page; a data screen with a heading + KPIs or a ds-notice. Don't default to a hero for a data app.
-3. Full-width sections (ds-hero, ds-footer, ds-nav) span the page; other sections sit in cards inside a centered container.
+3. Full-width sections (ds-hero, ds-footer, ds-nav) span the page, with their content in one <div class='ds-container'> so it lines up with the rest; other sections sit in cards inside a centered container.
 4. Close with a ds-footer when it suits the page (most marketing/landing pages); an app/data screen may not need one.
 5. Populate every widget you place, and give each page enough real copy to read as finished — but include only what the request calls for, not filler.
 6. VISUAL HIERARCHY: open every page with a page-header moment (title + one-line subtitle + the page's primary action). Vary the rhythm — full-width bands, grids, cards, accent moments — generous whitespace; NEVER a monotone stack of identical white cards. Commit ONE signature visual moment per page (a gradient band, an oversized stat, a colored panel) — safe-but-flat everywhere is a failure.
@@ -368,6 +368,12 @@ MOCKUP_REASONING_ADDENDUM = (
 )
 
 
+UNDO_GUI_REPLY = (
+    "If I changed your screens, the undo button under this message takes back my last change. "
+    "For your own changes, use Ctrl+Z or the undo button in the toolbar."
+)
+
+
 def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_block: str) -> str:
     editable_rule = f"\n   - {TABLE_EDITABLE_RULE}" if class_metadata else ""
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), where the user is, then the request.
@@ -377,7 +383,8 @@ Emit 1-5 operations — ONE per distinct edit in the request (most requests need
 - append_section — add a NEW section to a page (author it in "section"); "position" with "anchor" (an existing section) puts it before, after or beside that one
 - edit_section — change the content of an existing section in place: author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button, with its settings: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
 - reorder_section — move a section: "position" top / bottom / up / down, or before / after / beside the section in "anchor"; to another page with "targetPages"
-- rename_section / remove_section / recolor_section ("nav" or "footer" without a pageName: on every page)
+- rename_section / remove_section / recolor_section
+- "nav" and "footer" in edit_section, rename_section, remove_section and recolor_section: leave "pageName" out, so the change is made on every page; name a page only when the user wants that page to differ
 - copy_section — put an EXISTING section on other pages as it is: "pageName" is the page that has it, "targetPages" the pages that get it (omit for every other page). The navigation bar / menu / header of a page is listed as "nav" and its footer as "footer": "add the menu to all pages" or "same header on every page" is ONE copy_section with "sectionTitle": "nav" from the page that has the menu
 - rename_page / add_page / remove_page — a new page gets the app's navigation bar and footer by itself; with "recordClass" it is a page for one record
 - reorder_page — move a page in the menu ("position" first / last, or before / after the page in "anchor"); set_start_page — the page the app opens with
@@ -390,7 +397,7 @@ For append_section / edit_section / add_page, author "section" in the app's desi
    - Root element carries a stable class; use ONLY .ds-* classes + semantic tags (h1-h6, p, span, a, ul, li, button, details, dl, svg, plain tables). No scripts/styles/external URLs. Real copy, never placeholders.
   DATA — a live bound widget: {{"bind": {{"kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard", "className": "Entity from the class diagram", "title": "...", "columns": [...], "rows": [{{"cells": [...]}}], "sampleData": [{{"name": "...", "value": 42}}]}}, "html": "<section class='ds-section'><h3 class='ds-heading'>Title</h3><!--WIDGET:kind--></section>"}}
    - Populate the widget (columns+rows for tables, sampleData for charts) or it renders empty. {TABLE_COLUMNS_RULE}{editable_rule}
-Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer.
+Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer. The content of a ds-hero or ds-footer goes into one <div class='ds-container'>, so it lines up with the rest.
 
 {interactions_block(bool(class_metadata))}
 
@@ -399,7 +406,9 @@ Rules:
 2. Use page names and section names EXACTLY as listed in CURRENT APP, with the number in "Reviews (2)".
 3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay.
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
-5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.{class_block}"""
+5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
+6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
+7. A question about the app, or a request to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
 
 
 def modification_request(history_block: str, outline: str, sources: str, request: str, focus: str = "") -> str:

@@ -59,6 +59,7 @@ from prompts import fallback as fallback_prompts
 from prompts import modeling_help as help_prompts
 from prompts import traceability as trace_prompts
 from prompts import uml_rag as uml_prompts
+from prompts.gui import UNDO_GUI_REPLY
 from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
 from utilities.trace_digest import pick_focus_artifact, render_trace_digest
 from utilities.user_metamodel import format_user_metamodel_guide
@@ -537,6 +538,8 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
+        if _guard == "undo" and default_diagram_type(request) == "GUINoCodeDiagram":
+            _reply = UNDO_GUI_REPLY
         reply_message(session, _reply)
         return
 

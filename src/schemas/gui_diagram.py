@@ -525,8 +525,8 @@ class GUIModificationSpec(BaseModel):
         min_length=1,
         description=(
             "Name of the target page to modify (or the page to act on). Omit it only "
-            "for a change to every page: recolor_section of 'nav' or 'footer', "
-            "recolor_page, set_texts, set_theme."
+            "for a change to every page: recolor_section, edit_section, rename_section or "
+            "remove_section of 'nav' or 'footer', recolor_page, set_texts, set_theme."
         ),
     )
     newPageName: Optional[str] = Field(
@@ -607,11 +607,19 @@ class GUIModificationBatchSpec(BaseModel):
     :class:`GUIModificationSpec`.
     """
     operations: List[GUIModificationSpec] = Field(
-        min_length=1,
         max_length=5,
         description=(
             "The edit operations to apply, in order — ONE per distinct edit "
-            "the user asked for. Most requests need exactly one."
+            "the user asked for. Most requests need exactly one. Empty when "
+            "the request is no edit, or nothing here can do it."
+        ),
+    )
+    answer: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only for what the operations do not cover: the answer to a question, or what "
+            "cannot be done and what can be done instead. One or two plain sentences for the "
+            "user, in their language. Omit it when the operations do all that was asked."
         ),
     )
 

@@ -749,18 +749,19 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "border-color": c["primary"],
         "transform": "translateY(-1px)",
     }))
-    if c["primary"] in hero_bg:
-        # On a hero in the main colour the main button swaps the two colours, and the others are outlined.
-        rules.append(_raw_rule(".ds-hero .ds-btn", {
-            "background-color": "transparent",
-            "border-color": "currentColor",
-            "color": hero_text,
-        }))
-        rules.append(_raw_rule(".ds-hero .ds-btn-primary", {
-            "background": hero_text,
-            "border-color": hero_text,
-            "color": c["primary"],
-        }))
+    # On a hero in the main colour the main button swaps the two colours, or it would melt into it, and the others are
+    # outlined. Written for every hero, so that a new hero colour can change them.
+    on_main = c["primary"] in hero_bg
+    rules.append(_raw_rule(".ds-hero .ds-btn", {
+        "background-color": "transparent" if on_main else c["surface"],
+        "border-color": "currentColor" if on_main else c["border"],
+        "color": hero_text if on_main else c["text"],
+    }))
+    rules.append(_raw_rule(".ds-hero .ds-btn-primary", {
+        "background": hero_text if on_main else btn_primary_bg,
+        "border-color": hero_text if on_main else c["primary"],
+        "color": c["primary"] if on_main else "var(--ds-on-primary)",
+    }))
 
     # --- Notice / alert banner ------------------------------------------
     rules.append(_class_rule("ds-notice", {

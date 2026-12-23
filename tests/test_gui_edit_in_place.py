@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from diagram_handlers.types import gui_nocode_diagram_handler as H
 from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _classes_of
 from schemas import AuthoredSystemGUISpec
 from schemas.gui_diagram import GUIModificationBatchSpec
@@ -237,7 +238,7 @@ def test_a_gradient_does_not_cover_the_new_colour_and_its_text_is_readable(model
 
 def test_the_menu_changes_on_every_page_unless_one_is_named(model):
     everywhere = _edit(model, {"operation": "recolor_section", "sectionTitle": "nav", "color": "#111111"})
-    assert len(everywhere["changedPages"]) == 3 and "**Customers**" in everywhere["message"]
+    assert len(everywhere["changedPages"]) == 3 and everywhere["message"] == "Changed the color of the menu on every page."
     one = _edit(model, {"operation": "recolor_section", "pageName": "Orders", "sectionTitle": "nav", "color": "#111111"})
     assert one["changedPages"] == [_page(model, "Orders")["id"]]
 
@@ -457,6 +458,17 @@ def test_a_link_that_opens_nothing_stays_that_way_and_is_named(model):
                  if n.get("content") in ("Read on", "Our story")}
     assert addresses == {"Read on": "#", "Our story": "#"}
     assert "**Read on**, **Our story** do nothing yet" in result["message"]
+
+
+def test_a_link_that_opened_nothing_before_the_edit_is_left_alone(model):
+    """Its text named a page, so an edit elsewhere pointed it at that page without a word."""
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["href"] = "#"
+    result = _edit(model, {"operation": "rename_section", "pageName": "Customers", "sectionTitle": "Customers",
+                           "newSectionTitle": "People"})
+    link = next(n for n in _nodes(result["model"], "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "#"
+    assert result["changedPages"] == [_page(model, "Customers")["id"]]
 
 
 def test_a_page_chosen_for_a_link_in_the_editor_survives_an_edit(model):
@@ -695,8 +707,28 @@ def test_the_colours_of_a_pie_change(model):
     assert _series(result["model"], "By status")["palette"] == ["#1e3a5f", "#fff"] and "**greenish**" in result["message"]
     green = _series(_edit(result["model"], {**change, "widget": {"color": "dark green"}})["model"], "By status")
     assert green["palette"][0] == green["color"] == "#006400" and len(green["palette"]) > 1
+    # Without chosen slices only the one colour is stored: the app adds the others, and a list would look complete
+    only = _series(_edit(model, {**change, "widget": {"color": "dark green"}})["model"], "By status")
+    assert only["color"] == "#006400" and "palette" not in only
     bars = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"palette": ["navy"]}})
     assert "model" not in bars and "no colors of the slices" in bars["message"]
+
+
+def test_a_palette_shorter_than_the_values_is_said_to_be_short(model):
+    """It was stored without a word. The app gives the other slices colours of their own."""
+    classes = [{**c, "attributes": [
+        {**a, "enumLiterals": ["OPEN", "PAID", "SENT"]} if a["name"] == "status" else a for a in c["attributes"]
+    ]} for c in SHOP]
+    section = _bound("pie_chart", "Order", "By status", labelField="status", aggregation="count", palette=["navy", "greenish"])
+    added = _edit(model, {"operation": "append_section", "pageName": "Home", "section": section}, classes=classes)
+    assert _series(added["model"], "By status")["palette"] == ["#1e3a5f"]
+    assert "**greenish** as a color" in added["message"]
+    assert "**By status** has 3 possible values and 1 color from you" in added["message"]
+    change = {"operation": "update_widget", "sectionTitle": "By status"}
+    two = _edit(added["model"], {**change, "widget": {"palette": ["navy", "red"]}}, classes=classes)
+    assert "3 possible values and 2 colors from you" in two["message"]
+    all_three = _edit(added["model"], {**change, "widget": {"palette": ["navy", "red", "gold"]}}, classes=classes)
+    assert "possible values" not in all_three["message"]
 
 
 def test_a_map_zooms_to_its_data(model):
@@ -716,3 +748,139 @@ def test_the_edit_prompt_shows_the_period_and_the_map(model):
         "labelField": "placed", "groupBy": "year"}})["model"], "Home", "bar-chart")
     assert "group-by: year" in _widget_state(chart, SHOP)
     assert _widget_state({"type": "map", "attributes": {"fit-to-data": False}}, SHOP) == "fit-to-data: False"
+
+
+# -- a request that is no edit --------------------------------------------------------
+
+def _answered(model, answer, *operations):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=list(operations), answer=answer)
+    return handler.generate_modification("ask", copy.deepcopy(model), raw_request="ask", class_metadata=SHOP)
+
+
+def test_a_question_or_an_impossible_request_changes_nothing_and_is_answered(model):
+    """The batch needed at least one operation, so the model had to change something."""
+    result = _answered(model, "Your app has three pages.")
+    assert result["action"] == "assistant_message" and result["message"] == "Your app has three pages."
+    assert "model" not in result
+
+
+def test_the_part_that_cannot_be_done_is_said_after_the_part_that_was(model):
+    result = _answered(model, "Card payments are not possible here.", {
+        "operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})
+    assert result["message"] == "Renamed the **Orders** page to **Sales**.\n\nCard payments are not possible here."
+    assert any(p["name"] == "Sales" for p in result["model"]["pages"])
+
+
+# -- the menu, one thing with a copy on every page ------------------------------------
+
+def _entries(model, page):
+    """The texts in the menu of *page*, the marked entry with a star."""
+    nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
+    return [H._node_text(n) + "*" * H._is_marked(n) for n in H._walk_nodes(nav) if H._is_link(n)]
+
+
+def _old_menus(model):
+    """*model* with the menu of an older assistant: each entry has its look by its id, the list has no class."""
+    for node in _nodes(model):
+        if "assistant-nav-links" in _classes_of(node):
+            node.pop("classes")
+    for i, link in enumerate(n for n in _nodes(model) if "assistant-nav-link" in _classes_of(n)):
+        opened = H._is_marked(link)
+        link.pop("classes")
+        link["attributes"].pop("aria-current", None)
+        link["attributes"]["id"] = f"link{i}"
+        model["styles"].append({"selectors": [f"#link{i}"], "style": {
+            "color": "#2563eb" if opened else "#64748b", "font-weight": "600" if opened else "500"}})
+    return model
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_a_page_added_to_an_app_with_one_page_is_the_only_one_marked_in_its_entries(model, older):
+    """The new entry was a copy of the only one, the marked one: both pages had two marked entries."""
+    def marked(result, page):
+        if not older:
+            return [text[:-1] for text in _entries(result, page) if text.endswith("*")]
+        bold = {r["selectors"][0][1:] for r in result["styles"] if r.get("selectors") and isinstance(r["selectors"][0], str)
+                and r["style"].get("font-weight") == "600"}
+        return [H._node_text(n) for n in _nodes(result, page) if (n.get("attributes") or {}).get("id") in bold]
+
+    one = _edit(_old_menus(model) if older else model, *(
+        {"operation": "remove_page", "pageName": name} for name in ("Orders", "Customers")))["model"]
+    assert marked(one, "Home") == ["Home"]
+    two = _edit(one, {"operation": "add_page", "newPageName": "Reports", "section": {"html": "<h1>Reports</h1>"}})["model"]
+    assert [marked(two, "Home"), marked(two, "Reports")] == [["Home"], ["Reports"]]
+    # Both are in the one list, not in a copy of it
+    nav = next(n for n in _nodes(two, "Reports") if n.get("tagName") == "nav")
+    assert [len(part.get("components") or []) for part in nav["components"]] == [1, 2]
+
+
+@pytest.mark.parametrize("open_in_source", ["home", "orders"])
+def test_an_edit_of_the_menu_reaches_every_page(model, open_in_source):
+    """One page got the new menu, the others kept the old one, and the reply did not say so."""
+    links = "".join(
+        f"<a class='assistant-nav-link{' assistant-nav-link-active' if open_in_source == route else ''}' href='/{route}'>{text}</a>"
+        for route, text in (("home", "Start"), ("orders", "Orders"), ("customers", "People")))
+    section = {"html": f"<nav class='assistant-nav-header'><div class='assistant-nav-links'>{links}</div></nav>"}
+    result = _edit(model, {"operation": "edit_section", "sectionTitle": "nav", "section": section})
+    assert result["message"] == "Updated the menu on every page."
+    assert _entries(result["model"], "Home") == ["Start*", "Orders", "People"]
+    assert _entries(result["model"], "Customers") == ["Start", "Orders", "People*"]
+    result = _edit(model, {"operation": "edit_section", "pageName": "Home", "sectionTitle": "nav", "section": section})
+    assert result["message"] == "Updated the menu on **Home** only." and _entries(result["model"], "Orders")[0] == "Home"
+
+
+@pytest.mark.parametrize("heading", [False, True])
+def test_the_name_in_the_menu_changes_on_every_page(model, heading):
+    """The menu of the assistant has no heading: "call it Corner shop" was refused."""
+    if heading:
+        nav = next(n for n in _nodes(model, "Home") if n.get("tagName") == "nav")
+        nav["components"][0] = {"tagName": "h2", "components": [{"type": "textnode", "content": "Shop"}]}
+        model = _edit(model, {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
+    result = _edit(model, {"operation": "rename_section", "sectionTitle": "nav", "newSectionTitle": "Corner shop"})
+    assert result["message"] == "Changed the title in the menu to **Corner shop** on every page."
+    assert _entries(result["model"], "Orders") == ["Home", "Orders*", "Customers"]
+    names = [H._node_text(n["components"][0]) for n in _nodes(result["model"]) if n.get("tagName") == "nav"]
+    assert names == ["Corner shop"] * 3
+
+
+def test_a_table_that_has_a_search_box_is_not_said_to_get_one(model):
+    search = {"operation": "update_widget", "pageName": "Orders", "sectionTitle": "All orders", "widget": {"searchable": True}}
+    result = _edit(model, search)
+    assert "model" not in result and "This table already has a search box above its rows." in result["message"]
+    without = _edit(model, {**search, "widget": {"searchable": False}})["model"]
+    assert "a search box above its rows" in _edit(without, search)["message"]
+
+
+def test_a_related_record_is_shown_by_a_name_it_inherits():
+    """A trainer's free text was shown where the person's name was meant."""
+    text = {"type": "str", "isString": True, "isNumeric": False}
+    classes = [
+        {"id": "p", "name": "Person", "attributes": [{"id": "p-name", "name": "name", **text}]},
+        {"id": "t", "name": "Trainer", "inheritsFrom": ["Person"], "attributes": [{"id": "t-bio", "name": "bio", **text}]},
+    ]
+    column = H._lookup_column({"role": "coach", "targetClassId": "t"}, classes)
+    assert (column["lookupField"], column["lookupFieldId"]) == ("name", "p-name")
+
+
+def test_a_renamed_page_changes_its_heading_and_its_card_too(model):
+    """The menu said "Clients" and the page itself still "Customers"."""
+    model = _edit(model, {"operation": "append_section", "pageName": "Customers", "position": "top",
+                          "section": {"html": "<h1>Customers</h1>"}})["model"]
+    home = _page(model, "Home")["frames"][0]["component"]
+    home["components"].append({"tagName": "a", "attributes": {"href": "/customers"}, "components": [
+        {"type": "metric-card", "attributes": {"metric-title": "Customers", "data-source": "c-cust"}}]})
+    result = _edit(model, {"operation": "rename_page", "pageName": "Customers", "newPageName": "Clients"})["model"]
+    assert [H._node_text(n) for n in _nodes(result, "Clients") if n.get("tagName") == "h1"] == ["Clients"]
+    assert _entries(result, "Orders") == ["Home", "Orders*", "Clients"]
+    card = next(n for n in _nodes(result, "Home") if n.get("type") == "metric-card")
+    assert card["attributes"]["metric-title"] == "Clients"
+
+
+def test_the_menu_copied_to_a_page_for_one_record_does_not_list_it(model):
+    """A page for one record needs a record to open, so it is in no menu."""
+    model = _edit(model, {"operation": "add_page", "newPageName": "Customer", "recordClass": "Customer"})["model"]
+    result = _edit(model, {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "nav", "color": "navy"},
+                   {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
+    assert _entries(result, "Customer") == ["Home", "Orders", "Customers"]
+    assert _entries(result, "Orders") == ["Home", "Orders*", "Customers"]

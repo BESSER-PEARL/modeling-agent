@@ -690,6 +690,8 @@ converter and web-app generator read. With a ClassDiagram:
 - **Charts.** ``groupBy`` (``day``, ``week``, ``month``, ``year``) puts the dates
   of a chart together, stored as ``group-by`` on its series, only for a
   ``labelField`` that is a date. ``palette`` holds the slice colours of a pie chart.
+  Only the colours that were chosen are stored; when a list of values has more of them,
+  the reply says so.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
@@ -752,10 +754,14 @@ model in place, and only the part they name:
 - A menu is found by its links, not only its labels, so a translated menu follows
   added, removed and moved pages. ``set_texts`` on one page changes the menu and
   footer only for a text the page has nowhere else, and then on every page.
-- A link without a page is written ``#``. ``data-navigate-to`` (``page:<id>``), set in
+  An edit of the menu or footer that names no page is made on every page.
+- ``rename_page`` also renames the page's own heading and its entry in every menu.
+- A link without a page is written ``#``, and an edit leaves the ones it did not make alone. ``data-navigate-to`` (``page:<id>``), set in
   the editor, wins over ``href``.
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
+- A question, or a request no operation can do, comes back as ``answer`` without
+  operations. "undo" is answered with where the button is: the editor takes a change back.
 - When nothing changed the reply is an ``assistant_message`` without a model;
   otherwise it names the ``changedPages`` and ``removedPages``.
 
