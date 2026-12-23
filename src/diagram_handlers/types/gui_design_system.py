@@ -543,6 +543,14 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-bottom": sp["lg"],
     }))
 
+    # A default screen has the space around its content, and between its parts, already.
+    rules.append(_raw_rule(".screen-content > .ds-section", {
+        "padding": f"{sp['sm']} 0",
+    }))
+    rules.append(_raw_rule(".screen-content > .ds-section > .ds-container", {
+        "padding": "0",
+    }))
+
     # --- Navigation ------------------------------------------------------
     rules.append(_class_rule("ds-nav", {
         "display": "flex",
@@ -741,6 +749,18 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "border-color": c["primary"],
         "transform": "translateY(-1px)",
     }))
+    if c["primary"] in hero_bg:
+        # On a hero in the main colour the main button swaps the two colours, and the others are outlined.
+        rules.append(_raw_rule(".ds-hero .ds-btn", {
+            "background-color": "transparent",
+            "border-color": "currentColor",
+            "color": hero_text,
+        }))
+        rules.append(_raw_rule(".ds-hero .ds-btn-primary", {
+            "background": hero_text,
+            "border-color": hero_text,
+            "color": c["primary"],
+        }))
 
     # --- Notice / alert banner ------------------------------------------
     rules.append(_class_rule("ds-notice", {
