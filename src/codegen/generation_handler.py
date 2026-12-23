@@ -983,10 +983,13 @@ def parse_inline_generator_config(
         match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
         if match_container:
             config["containerization"] = match_container.group(1) in ("true", "yes")
-        elif re.search(rf"\b(?:no|without)\s+(?:docker|containeri[sz]|{container})", lower):
+        elif re.search(rf"(?:\b(?:no|without|not use)|n't use)\s+(?:docker|containeri[sz]|{container})", lower):
             config["containerization"] = False
-        elif re.search(r"\bdocker|\bcontaineri[sz]|\b(?:in|with)\s+(?:a\s+)?containers?\b", lower):
+        elif re.search(r"\b(?:in|with|use)\s+(?:docker|(?:a\s+)?containers?)\b", lower):
             config["containerization"] = True
+        elif re.search(r"\bdocker|\bcontaineri[sz]", lower):
+            # Only a mention ("docker is not needed"): it does not reverse a setting already stated.
+            config.setdefault("containerization", True)
 
     elif generator_type == "sql":
         dialect = _resolve_dialect(lower, answering, describes_app)

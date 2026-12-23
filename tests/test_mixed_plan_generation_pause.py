@@ -274,11 +274,22 @@ class TestSettingsOfThePlanMessage:
         session = self._pause(monkeypatch, message, generator)
         assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) == {PLAN_GENERATION_CONFIRM_FLAG: True}
 
-    def test_a_setting_stated_at_the_pause_wins(self, monkeypatch):
+    @pytest.mark.parametrize("reply", ["yes, but with docker", "yes, but use docker"])
+    def test_a_setting_stated_at_the_pause_wins(self, monkeypatch, reply):
         session = self._pause(monkeypatch, "design a shop and generate django without docker", "django")
         _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
-        result = handle_generation_request(session, _make_request("yes, but with docker"))
+        result = handle_generation_request(session, _make_request(reply))
         assert result["config"]["containerization"] is True
+
+    @pytest.mark.parametrize("reply", [
+        "yes generate it, docker is not needed", "yes, call the project docker-shop", "yes, but don't use docker",
+    ])
+    def test_a_mention_of_docker_at_the_pause_does_not_reverse_the_setting(self, monkeypatch, reply):
+        """'without docker', then 'yes generate it, docker is not needed', ran with Docker."""
+        session = self._pause(monkeypatch, "design a shop and generate django without docker", "django")
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+        result = handle_generation_request(session, _make_request(reply))
+        assert result["config"]["containerization"] is False
 
 
 def _model_op(dtype):
