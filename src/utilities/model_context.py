@@ -10,7 +10,7 @@ share the same logic.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from schemas.class_diagram import clean_value_range
+from schemas.class_diagram import clean_value_range, is_text_type
 
 from .whole_part import whole_part_kind
 
@@ -190,6 +190,19 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
     return blocks
 
 
+def attribute_type_text(attribute: Dict[str, Any], attr_type: str) -> str:
+    """``str(50)`` for a str attribute with a maximum length, else the type as it is.
+
+    The same notation the compact class schema reads, so the model the LLM reads
+    and the spec it answers with agree.
+    """
+    length = attribute.get("maxLength")
+    if (is_text_type(attr_type) and isinstance(length, int) and not isinstance(length, bool)
+            and length >= 1):
+        return f"{attr_type}({length})"
+    return attr_type
+
+
 def value_range_suffix(attribute: Dict[str, Any]) -> str:
     """`` [0..130]`` (``[18..]`` / ``[..100]`` with one bound) for an int / float attribute with a range.
 
@@ -250,7 +263,7 @@ def _summarize_class_diagram(
             clean = _clean_attr_name(raw_name)
             if not attr_type and ":" in raw_name:
                 attr_type = raw_name.rsplit(":", 1)[1].strip()
-            type_str = f": {attr_type}" if attr_type else ""
+            type_str = f": {attribute_type_text(el, attr_type)}" if attr_type else ""
             class_data[owner]["attrs"].append(f"{clean}{type_str}{value_range_suffix(el)}")
         elif el_type == "ClassMethod":
             clean = _clean_attr_name(raw_name)

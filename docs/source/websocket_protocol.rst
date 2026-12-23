@@ -401,6 +401,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   a class attribute may carry ``minValue`` / ``maxValue``. The editor stores them
   as the ``minValue`` / ``maxValue`` of the attribute row and ignores a bound on
   any other type; the model the agent receives shows a row's bounds the same way.
+  ``add_attribute`` / ``modify_attribute`` also carry ``changes.maxLength``, the
+  optional maximum number of characters of a ``str`` attribute (``null``: not
+  given), and a class attribute may carry ``maxLength``. The editor stores it as
+  the ``maxLength`` of the attribute row and ignores a length on any other type;
+  the model the agent receives shows it in the type (``name: str(50)``).
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

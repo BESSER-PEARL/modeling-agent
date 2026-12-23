@@ -219,6 +219,19 @@ Features
   is removed from the op, an op left with no change is dropped, and the reply
   says why. ``null`` leaves a bound as it is; removing a range is not an
   assistant action.
+- **Maximum Length:** a ``str`` attribute can carry a maximum number of
+  characters, ``maxLength`` (optional; a whole number of at least 1). The
+  prompts tell the model that a stated character limit on one such attribute
+  ("name is at most 50 characters") is the length of that attribute, not an OCL
+  invariant. ``AttributeSpec`` and ``ClassModificationChanges`` drop a length
+  the attribute's type cannot carry (anything but ``str``, a number below 1)
+  and log a warning for it (``clean_max_length``), the compact encoding writes
+  it after the type (``name: str(50)``), and the model description the LLM reads
+  shows it the same way. Refactorings that move an attribute carry its length.
+  For ``add_attribute`` / ``modify_attribute`` the handler also checks the
+  length against the attribute in the model (its stored type): a length that
+  breaks a rule is removed from the op, an op left with no change is dropped,
+  and the reply says why. ``null`` leaves the length as it is.
 - **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
   values the attribute already has, is dropped and the reply says nothing
   changed, instead of confirming it.
