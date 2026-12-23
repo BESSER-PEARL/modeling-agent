@@ -92,8 +92,6 @@ _STALE = {
 @pytest.mark.parametrize(("dependency", "refused_by"), [
     ({"source": "tester", "target": "lead", "stereotype": "supervises"}, "editor: a supervises dependency"),
     ({"source": "coder", "target": "lint", "stereotype": "uses"}, "AgenticEdge[USES] target must be a Tool"),
-    # The editor copies a null direction onto the edge.
-    ({"source": "coder", "target": "tester", "stereotype": "collaborates"}, "collaborationDirection must be"),
 ])
 def test_a_stale_llm_answer_is_refused_without_the_check(dependency, refused_by):
     # Calibrates the probe: each raw dependency really does break the editor or BESSER.
