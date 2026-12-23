@@ -459,6 +459,17 @@ def test_a_link_that_opens_nothing_stays_that_way_and_is_named(model):
     assert "**Read on**, **Our story** do nothing yet" in result["message"]
 
 
+def test_a_link_that_opened_nothing_before_the_edit_is_left_alone(model):
+    """Its text named a page, so an edit elsewhere pointed it at that page without a word."""
+    link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
+    link["attributes"]["href"] = "#"
+    result = _edit(model, {"operation": "rename_section", "pageName": "Customers", "sectionTitle": "Customers",
+                           "newSectionTitle": "People"})
+    link = next(n for n in _nodes(result["model"], "Home") if n.get("content") == "See orders")
+    assert link["attributes"]["href"] == "#"
+    assert result["changedPages"] == [_page(model, "Customers")["id"]]
+
+
 def test_a_page_chosen_for_a_link_in_the_editor_survives_an_edit(model):
     link = next(n for n in _nodes(model, "Home") if n.get("content") == "See orders")
     link["attributes"].update({"href": "/old", "data-navigate-to": f"page:{_page(model, 'Customers')['id']}"})

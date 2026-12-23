@@ -3228,6 +3228,15 @@ def _typed_addresses(model: Dict[str, Any]) -> frozenset:
     )
 
 
+def _links_without_target(model: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The links of *model* that open nothing: ``#`` or no address, and no page chosen in the editor."""
+    return [
+        node for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        if _is_link(node) and not (node.get("attributes") or {}).get("data-navigate-to")
+        and _clean_text((node.get("attributes") or {}).get("href")) in ("", "#")
+    ]
+
+
 def _pages_by_route(table: List[Tuple[Dict[str, Any], str]]) -> Dict[str, Dict[str, str]]:
     """What a link can open: route -> name, id, record class and route of each page of a route *table*."""
     return {
@@ -3583,11 +3592,13 @@ def _wire_page_actions(
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
     typed: frozenset = frozenset(),
+    idle: Tuple[Dict[str, Any], ...] = (),
 ) -> None:
     """Wire links, buttons and method rows on one page's component tree, in place.
 
     What a new widget asked for and cannot get is added to *notes* for the reply.
-    *typed* are the addresses of no page that links had before an edit: they stay."""
+    What links had before an edit stays: *typed* are the addresses of no page, and
+    *idle* the links that open nothing."""
     classes_by_id = {c["id"]: c for c in (class_metadata or [])}
     all_classes = list(classes_by_id.values())
 
@@ -3728,6 +3739,8 @@ def _wire_page_actions(
                 attrs["href"] = f"#{anchors[_slug(page_ref)]}"
                 node["attributes"] = attrs
         elif tag == "a" or node.get("type") == "link":
+            if any(node is link for link in idle):
+                continue
             href = _clean_text(attrs.get("href"))
             page_ref = attrs.pop("data-page", None)
             if href.startswith("#") and len(href) > 1 and not _find_page(href, page_index, {}):
@@ -4011,6 +4024,7 @@ def _wire_model_actions(
     class_metadata: Optional[List[Dict[str, Any]]],
     notes: Optional[List[str]] = None,
     typed: frozenset = frozenset(),
+    idle: Tuple[Dict[str, Any], ...] = (),
 ) -> None:
     """Run the page action pass over every page of a whole GUI model, in place.
 
@@ -4066,7 +4080,7 @@ def _wire_model_actions(
         lift_actions_from_text(wrapper["components"])
         lift_controls_from_labels(wrapper["components"])
         _wire_page_actions(
-            wrapper["components"], entry, page_index, class_pages, class_metadata, notes, typed,
+            wrapper["components"], entry, page_index, class_pages, class_metadata, notes, typed, idle,
         )
 
 
@@ -5733,7 +5747,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         pages_before = {id(page): page.get("id") for page in _pages_named(model, "")}
         before, looks = _snapshot(model)
         dead_before = _dead_labels(model)
-        typed = _typed_addresses(model)
+        typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
         messages: List[str] = []
         for op in operations[:5]:
@@ -5759,7 +5773,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 combined += "\n" + _UNCHANGED.strip()
             return _with_offers(assistant_message(combined), offers)
         notes = connected
-        self._wire_model_safely(model, class_metadata, notes, typed)
+        self._wire_model_safely(model, class_metadata, notes, typed, idle)
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
@@ -5805,11 +5819,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     @staticmethod
     def _wire_model_safely(
         model: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]],
-        notes: Optional[List[str]] = None, typed: frozenset = frozenset(),
+        notes: Optional[List[str]] = None, typed: frozenset = frozenset(), idle: Tuple[Dict[str, Any], ...] = (),
     ) -> None:
         """Wire links and buttons like generation does; never fails the edit."""
         try:
-            _wire_model_actions(model, class_metadata, notes, typed)
+            _wire_model_actions(model, class_metadata, notes, typed, idle)
         except Exception:
             logger.warning("[GUINoCode] action pass on the GUI model failed", exc_info=True)
 
