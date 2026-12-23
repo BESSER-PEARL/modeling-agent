@@ -821,13 +821,37 @@ def test_an_edit_of_the_menu_reaches_every_page(model, open_in_source):
     assert result["message"] == "Updated the menu on **Home** only." and _entries(result["model"], "Orders")[0] == "Home"
 
 
-def test_the_name_in_the_menu_changes_on_every_page(model):
-    nav = next(n for n in _nodes(model, "Home") if n.get("tagName") == "nav")
-    nav["components"][0] = {"tagName": "h2", "components": [{"type": "textnode", "content": "Shop"}]}
-    model = _edit(model, {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
+@pytest.mark.parametrize("heading", [False, True])
+def test_the_name_in_the_menu_changes_on_every_page(model, heading):
+    """The menu of the assistant has no heading: "call it Corner shop" was refused."""
+    if heading:
+        nav = next(n for n in _nodes(model, "Home") if n.get("tagName") == "nav")
+        nav["components"][0] = {"tagName": "h2", "components": [{"type": "textnode", "content": "Shop"}]}
+        model = _edit(model, {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
     result = _edit(model, {"operation": "rename_section", "sectionTitle": "nav", "newSectionTitle": "Corner shop"})
     assert result["message"] == "Changed the title in the menu to **Corner shop** on every page."
-    assert [H._node_text(n) for n in _nodes(result["model"]) if n.get("tagName") == "h2"].count("Corner shop") == 3
+    assert _entries(result["model"], "Orders") == ["Home", "Orders*", "Customers"]
+    names = [H._node_text(n["components"][0]) for n in _nodes(result["model"]) if n.get("tagName") == "nav"]
+    assert names == ["Corner shop"] * 3
+
+
+def test_a_table_that_has_a_search_box_is_not_said_to_get_one(model):
+    search = {"operation": "update_widget", "pageName": "Orders", "sectionTitle": "All orders", "widget": {"searchable": True}}
+    result = _edit(model, search)
+    assert "model" not in result and "This table already has a search box above its rows." in result["message"]
+    without = _edit(model, {**search, "widget": {"searchable": False}})["model"]
+    assert "a search box above its rows" in _edit(without, search)["message"]
+
+
+def test_a_related_record_is_shown_by_a_name_it_inherits():
+    """A trainer's free text was shown where the person's name was meant."""
+    text = {"type": "str", "isString": True, "isNumeric": False}
+    classes = [
+        {"id": "p", "name": "Person", "attributes": [{"id": "p-name", "name": "name", **text}]},
+        {"id": "t", "name": "Trainer", "inheritsFrom": ["Person"], "attributes": [{"id": "t-bio", "name": "bio", **text}]},
+    ]
+    column = H._lookup_column({"role": "coach", "targetClassId": "t"}, classes)
+    assert (column["lookupField"], column["lookupFieldId"]) == ("name", "p-name")
 
 
 def test_a_renamed_page_changes_its_heading_and_its_card_too(model):

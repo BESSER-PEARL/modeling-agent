@@ -714,9 +714,15 @@ def _section_type(comp: Dict[str, Any]) -> str:
 
 
 def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
-    """Replace a section's title: the text of its first heading, else the title
-    of the first widget in it. Returns True if changed."""
-    heading = next((n for n in _walk_nodes(comp) if n.get("tagName") in ("h1", "h2", "h3") and _node_text(n)), None)
+    """Replace a section's title: the text of its first heading (in a menu: the
+    app name), else the title of the first widget in it. Returns True if changed."""
+    names = [
+        next(iter(n.get("components") or []), {}) for n in _walk_nodes(comp) if "assistant-nav-header" in _classes_of(n)
+    ]
+    heading = next((
+        n for n in names + list(_walk_nodes(comp))
+        if (n in names or n.get("tagName") in ("h1", "h2", "h3")) and _node_text(n)
+    ), None)
     if heading is not None:
         _set_text(heading, new_title)
         return True
@@ -1665,11 +1671,11 @@ def _html_data_table_node(columns: List[str], rows: List[List[str]]) -> Dict[str
     return nodes[0] if nodes else {"tagName": "table", "attributes": {"class": "ds-table"}}
 
 
-def _display_attribute(cls: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The attribute that names a record of *cls* to a reader: ``name`` /
-    ``title`` / ``label``, else its first text attribute, else its natural
-    key. The surrogate id only when the class has nothing else."""
-    attrs = cls.get("attributes", [])
+def _display_attribute(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The attribute that names a record of *cls* to a reader, its own or an
+    inherited one: ``name`` / ``title`` / ``label``, else its first text attribute,
+    else its natural key. The surrogate id only when the class has nothing else."""
+    attrs = _all_attributes(cls, classes)
     for wanted in ("name", "title", "label"):
         named = next((a for a in attrs if str(a.get("name", "")).lower() == wanted), None)
         if named:
@@ -1700,7 +1706,7 @@ def _lookup_column(
     label = _human_label(_end_name(end) or "Related")
     if shown:
         label = f"{label} {_human_label(shown['name']).lower()}"
-    shown = shown or (_display_attribute(target) if target else None) or {
+    shown = shown or (_display_attribute(target, classes) if target else None) or {
         "id": end.get("displayAttributeId"), "name": end.get("displayAttributeName"),
     }
     column = {
@@ -2642,7 +2648,7 @@ def _nav_rules(tokens: Dict[str, Any]) -> List[Dict[str, Any]]:
             "transition": "all 0.2s",
         },
         "assistant-nav-link-active": {
-            "color": active, "font-weight": "600", "box-shadow": f"inset 0 -2px 0 {active}",
+            "color": active, "font-weight": "600", "box-shadow": f"inset 0 -2px 0 {active}", "border-radius": "0",
         },
     }
     return [{"selectors": [{"name": name}], "style": style} for name, style in rules.items()]
@@ -4839,8 +4845,11 @@ def _update_widget(
         done.extend(result[0])
         problems.extend(result[1])
 
-    def switch(key: str, name: str, on: str, off: str) -> None:
-        if key in settings:
+    def switch(key: str, name: str, on: str, off: str, default: str = "false") -> None:
+        now = _read_setting(node, name)
+        if key in settings and settings[key] == (str(default if now in (None, "") else now).lower() == "true"):
+            problems.append(f"This {_widget_word(node)} already has {on if settings[key] else off}.")
+        elif key in settings:
             _set_widget_attribute(node, name, "true" if settings[key] else "false")
             done.append(on if settings[key] else off)
 
@@ -4890,7 +4899,7 @@ def _update_widget(
         done.append(f"{_rows_per_page(settings['rowsPerPage'])} rows per page")
     switch("editable", "action-buttons", "add, edit and delete buttons", "no add, edit and delete buttons")
     switch("stripedRows", "striped-rows", "striped rows", "no striped rows")
-    switch("searchable", "searchable", "a search box", "no search box")
+    switch("searchable", "searchable", "a search box above its rows", "no search box", default="true")
     if "sort" in clear:
         for name in ("sort-field", "sort-direction"):
             _set_widget_attribute(node, name, None)
@@ -4969,6 +4978,8 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
             parts.append(f"{name}: {read(name)}")
     if read("action-buttons") == "true":
         parts.append("editable")
+    if _widget_kind(node) == "table":
+        parts.append("no search box" if read("searchable").lower() == "false" else "search box above its rows")
     return "; ".join(parts)
 
 
@@ -5511,7 +5522,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         was asked for and is not there.
         """
         page_names = [p.get("name", "Page") for p in pages[:5] if isinstance(p, dict)]
-        msg = f"I built **{len(pages)}** screen(s) for your app"
+        msg = f"I built **{len(pages)}** screen{'s' if len(pages) != 1 else ''} for your app"
         if page_names:
             msg += f": {', '.join(f'**{n}**' for n in page_names)}"
             if len(pages) > 5:
