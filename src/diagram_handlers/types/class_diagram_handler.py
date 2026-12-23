@@ -4188,8 +4188,11 @@ class ClassDiagramHandler(BaseDiagramHandler):
         wanted = target.get("relationshipName")
         source, dest, owner = (target.get(k) for k in ("sourceClass", "targetClass", "className"))
         given = [source, dest] if source and dest else [c for c in dict.fromkeys((source, owner, dest)) if c]
+        # "Delete all relationships of Order": the class stays
+        all_of_one = len(given) == 1 and target.get("removeAll") and action == "remove_element" and not (
+            target.get("attributeName") or target.get("methodName") or target.get("constraintName"))
         if len(given) < 2:
-            if not wanted:
+            if not wanted and not all_of_one:
                 return None
             if given:  # the editor looks a relationship of one class up by className
                 target.update(className=given[0], sourceClass=None, targetClass=None)
@@ -4220,7 +4223,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "relationship",
             ("in the diagram", "of **{}**", "between **{}** and **{}**")[len(given)].format(*given),
             {rid: names(rel) for rid, rel in links.items()}, wanted=wanted,
-            ends=given if len(given) == 2 else (), either_way=True,
+            ends=given if len(given) == 2 else (), of=given[0] if all_of_one else None, either_way=True,
             unnamed=[rid for rid, rel in links.items() if goes_by_nothing(rel) and not asks_for_a_kind],
         )
 
