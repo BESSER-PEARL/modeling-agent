@@ -2651,7 +2651,11 @@ def _nav_rules(tokens: Dict[str, Any]) -> List[Dict[str, Any]]:
             "color": active, "font-weight": "600", "box-shadow": f"inset 0 -2px 0 {active}", "border-radius": "0",
         },
     }
-    return [{"selectors": [{"name": name}], "style": style} for name, style in rules.items()]
+    return [{"selectors": [{"name": name}], "style": style} for name, style in rules.items()] + [{
+        # As wide as the content of the centered page below it: 1200px less the page's own padding
+        "selectors": [], "selectorsAdd": ".ds-hero > .ds-container, .ds-footer > .ds-container",
+        "style": {"max-width": "1168px"},
+    }]
 
 
 def _legacy_section_component(section_spec: Dict[str, Any], class_metadata: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
