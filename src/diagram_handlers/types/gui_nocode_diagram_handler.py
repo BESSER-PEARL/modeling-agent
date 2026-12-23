@@ -32,7 +32,7 @@ from .gui_design_system import (
     pick_domain,
     _hex_to_rgba,
 )
-from .gui_theme_edit import change_theme, readable_text, reads_on
+from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
 from llm.model_config import (
     MODEL_GENERATION_GUI,
     MODEL_GENERATION_SMALL,
@@ -578,30 +578,6 @@ def _ensure_page_wrapper(page: Dict[str, Any]) -> Dict[str, Any]:
 # ----------------------------------------------------------------------
 # Page / section lookup + edit helpers (used by generate_modification)
 # ----------------------------------------------------------------------
-
-# Common CSS color names → hex, so requests like "make it red" map to a
-# concrete value. Anything already looking like a CSS color is passed through.
-_NAMED_COLORS = {
-    "red": "#e74c3c", "blue": "#2563eb", "green": "#2ecc71",
-    "yellow": "#f1c40f", "orange": "#e67e22", "purple": "#9b59b6",
-    "pink": "#ff69b4", "teal": "#1abc9c", "cyan": "#00bcd4",
-    "black": "#111827", "white": "#ffffff", "gray": "#6b7280",
-    "grey": "#6b7280", "navy": "#1e3a5f", "indigo": "#4f46e5",
-    "violet": "#8b5cf6", "brown": "#92400e", "gold": "#d4af37",
-    "silver": "#c0c0c0", "maroon": "#800000", "lime": "#84cc16",
-    "magenta": "#d946ef",
-}
-
-
-def _resolve_color(value: Any) -> Optional[str]:
-    """Resolve a color name or CSS color to a concrete CSS color string."""
-    text = _clean_text(value)
-    if not text:
-        return None
-    lowered = text.lower()
-    # A palette name resolves; hex, rgb, hsl and CSS color names pass through.
-    return _NAMED_COLORS.get(lowered, text)
-
 
 def _classes_of(node: Dict[str, Any]) -> List[str]:
     """A component's classes: ``attributes.class`` as the agent writes it, and
@@ -4637,7 +4613,7 @@ def _words_of_filter(stated: Dict[str, Any]) -> str:
 
 
 def _update_widget(
-    node: Dict[str, Any], settings: Dict[str, Any], classes: List[Dict[str, Any]],
+    node: Dict[str, Any], settings: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
 ) -> Tuple[List[str], List[str]]:
     """Change only the given *settings* of a widget, in place: ``(what changed, what could not)``."""
     settings = _stated(settings)
@@ -4677,13 +4653,16 @@ def _update_widget(
     if "filter" in settings or "filter" in clear:
         take(_update_filter(node, settings.get("filter"), "filter" not in settings, cls, classes))
     if "color" in settings:
-        color = _resolve_color(settings["color"])
-        _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
-        series = _read_list(node, "series")
-        if len(series) == 1:
-            series[0]["color"] = color
-            _write_list(node, "series", series)
-        done.append("a new colour")
+        color = resolve_color(settings["color"], model)
+        if color:
+            _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
+            series = _read_list(node, "series")
+            if len(series) == 1:
+                series[0]["color"] = color
+                _write_list(node, "series", series)
+            done.append("a new color")
+        else:
+            problems.append(f"**{settings['color']}** is no color I know.")
     if "rowsPerPage" in settings:
         _set_widget_attribute(node, "rows-per-page", _rows_per_page(settings["rowsPerPage"]))
         done.append(f"{_rows_per_page(settings['rowsPerPage'])} rows per page")
@@ -4759,7 +4738,9 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
-def _keep_widget_settings(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
+def _keep_widget_settings(
+    old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
+) -> None:
     """A widget an edit rebuilt is the old one with what the edit states changed:
     it keeps its id, and every setting the user made, that the edit does not name."""
     if not classes:
@@ -4780,7 +4761,7 @@ def _keep_widget_settings(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[s
             # The table was rebuilt, not its buttons taken away: the ones that went with it come back
             gone = {n.get("method") for n in _walk_nodes(old)} - {n.get("method") for n in _walk_nodes(new)}
             kept["attributes"]["data-method-buttons"] = " ".join(m for m in given.split() if m not in gone)
-        _update_widget(kept, {k: v for k, v in bind.items() if k in _WIDGET_FIELDS}, classes)
+        _update_widget(kept, {k: v for k, v in bind.items() if k in _WIDGET_FIELDS}, classes, model)
         node.clear()
         node.update(kept)
 
@@ -5402,9 +5383,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         # assembled from these tokens, so the whole page (not just the
         # ds-* sections) wears the app's actual identity.
         spec_domain = _clean_text(spec.get("domain")) or domain
-        theme_overrides = spec.get("theme") if isinstance(spec.get("theme"), dict) else None
+        theme_overrides, _unread = resolve_theme(spec.get("theme") or {})
         try:
-            if theme_overrides and any(theme_overrides.values()):
+            if theme_overrides:
                 tokens = merge_theme_overrides(spec_domain, theme_overrides)
             else:
                 tokens = theme_tokens(spec_domain)
@@ -5926,7 +5907,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Renamed the **{query}** section to **{new_title}**."
 
         if operation == "recolor_section":
-            color = _resolve_color(spec.get("color"))
+            color = resolve_color(spec.get("color"), model)
             if not color:
                 return False, "I couldn't determine the requested color."
             # A menu or footer is one band to the user, with a copy on every page
@@ -5938,7 +5919,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Changed the **{query}** section color{where}."
 
         if operation == "recolor_page":
-            color = _resolve_color(spec.get("color"))
+            color = resolve_color(spec.get("color"), model)
             if not color:
                 return False, "I couldn't determine the requested color."
             pages = _pages_named(model, asked_page)
@@ -5950,15 +5931,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return True, f"Changed the background color of {where}."
 
         if operation == "set_theme":
-            theme = {
-                k: _resolve_color(v) if k not in ("radius", "heroBackground") else v
-                for k, v in (spec.get("theme") or {}).items()
-            }
+            asked = spec.get("theme") or {}
+            theme, unread = resolve_theme(asked, model)
             changed = change_theme(model, theme)
-            if not changed:
+            if not theme:
                 return False, "I couldn't read a new color or corner radius from that."
             words = ", ".join(_THEME_WORDS.get(k, k) for k in changed)
-            return True, f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
+            left = ", ".join(f"**{asked[k]}** for the {_THEME_WORDS.get(k, k)}" for k in unread)
+            return True, (
+                f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
+                + (f" I couldn't use {left}." if left else "")
+            )
 
         if operation == "set_texts":
             if asked_page and not _pages_named(model, asked_page):
@@ -5986,7 +5969,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             kept: List[Dict[str, Any]] = []
             components_to_html(comp, kept)
             new = _keep_element(comp, _build_section_component(section, class_metadata, kept))
-            _keep_widget_settings(comp, new, bind, classes)
+            _keep_widget_settings(comp, new, bind, classes, model)
             parent[idx] = new
             return True, _joined([f"Updated the **{query}** section."] + _bind_problems(bind, class_metadata))
 
@@ -6126,7 +6109,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
         name = _widget_title(node) or _section_label(comp)
-        done, problems = _update_widget(node, settings, classes)
+        done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):
             done.insert(0, f"title **{_clean_text(settings['title'])}**")
         if not done:

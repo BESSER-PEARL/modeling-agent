@@ -3,7 +3,14 @@
 import pytest
 
 from diagram_handlers.types.gui_design_system import stylesheet_rules, stylesheet_rules_from_tokens, theme_tokens
-from diagram_handlers.types.gui_theme_edit import change_theme, readable_text, reads_on, rule_key
+from diagram_handlers.types.gui_theme_edit import (
+    change_theme,
+    readable_text,
+    reads_on,
+    resolve_color,
+    resolve_theme,
+    rule_key,
+)
 
 
 def _model(domain="default", styles=None):
@@ -76,7 +83,7 @@ def test_a_value_css_cannot_use_changes_nothing(value):
 
 
 def test_text_that_reads_on_a_colour():
-    assert readable_text("#111827") == "#ffffff" and readable_text("beige") == "#0f172a"
+    assert readable_text("#111827") == "#ffffff" and readable_text("#f5f5dc") == "#0f172a"
     assert readable_text("hsl(1, 2%, 3%)") == ""
     assert not reads_on("#ffffff", "#fef9c3")
 
@@ -88,3 +95,26 @@ def test_a_second_change_starts_from_the_first():
     root = _rule(model, ":root")
     assert root["--ds-primary"] == "#7c2d12" and root["--ds-radius"] == "0px"
     assert root["--ds-background"] == theme_tokens("finance")["palette"]["background"]
+
+
+@pytest.mark.parametrize("asked, css", [
+    ("dark green", "#006400"), ("Dark Green", "#006400"), ("green", "#2ecc71"), ("mint", "#98ff98"),
+    ("#0A0", "#0A0"), ("rgb(1, 2, 3)", "#010203"), ("hsl(120 100% 25%)", "#008000"),
+    ("rgba(1,2,3,.5)", "rgba(1,2,3,.5)"), ("var(--ds-primary)", "#2563eb"),
+    ("greenish", None), ("dad", None), ("red; } body {", None), ("url(x)", None), ("", None), (None, None),
+])
+def test_a_colour_is_one_css_knows_or_none(asked, css):
+    assert resolve_color(asked, _model()) == css
+
+
+@pytest.mark.parametrize("key, asked, css", [
+    ("radius", "0", "0"), ("radius", "12px", "12px"), ("radius", "1.5rem", "1.5rem"), ("radius", "12", "12px"),
+    ("radius", "round", None), ("radius", "red", None), ("primary", "dark green", "#006400"), ("primary", "12px", None),
+    ("heroBackground", "dark blue", "#00008b"), ("heroBackground", "linear-gradient(90deg, red 0%, dark blue)", None),
+    ("heroBackground", "linear-gradient(135deg, #111 0%, rgb(1, 2, 3) 100%)",
+     "linear-gradient(135deg, #111 0%, rgb(1, 2, 3) 100%)"),
+    ("heroBackground", "radial-gradient(circle at top, var(--ds-primary), navy)",
+     "radial-gradient(circle at top, var(--ds-primary), navy)"),
+])
+def test_a_theme_value_is_one_css_can_use_or_is_left_out(key, asked, css):
+    assert resolve_theme({key: asked}, _model()) == (({key: css}, []) if css else ({}, [key]))

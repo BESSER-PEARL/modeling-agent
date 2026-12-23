@@ -506,3 +506,39 @@ def test_a_text_only_the_menu_has_changes_on_every_page(model):
         nav = next(n for n in _nodes(result["model"], page) if n.get("tagName") == "nav")
         assert "Clients" in [n.get("content") for n in _nodes_of(nav)]
     assert "every page" in result["message"]
+
+
+# -- colours -----------------------------------------------------------------
+
+RECOLOR_MENU = {"operation": "recolor_section", "sectionTitle": "nav"}
+
+
+def test_a_colour_of_two_words_is_a_colour(model):
+    """"dark green" is no CSS value: the browser dropped it, and the white menu text stood on white."""
+    menu = next(n for n in _nodes(_edit(model, {**RECOLOR_MENU, "color": "dark green"})["model"]) if n.get("tagName") == "nav")
+    assert menu["style"]["background-color"] == "#006400" and menu["style"]["color"] == "#ffffff"
+    themed = _edit(model, {"operation": "set_theme", "theme": {"primary": "dark green"}})["model"]
+    assert '"--ds-primary": "#006400"' in json.dumps(themed["styles"])
+    chart = {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "dark green"}}
+    assert _widget(_edit(model, chart)["model"], "Home", "bar-chart")["attributes"]["chart-color"] == "#006400"
+
+
+@pytest.mark.parametrize("operation", [
+    {**RECOLOR_MENU, "color": "greenish"},
+    {"operation": "recolor_page", "pageName": "Home", "color": "greenish"},
+    {"operation": "set_theme", "theme": {"primary": "greenish", "radius": "round"}},
+    {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "greenish"}},
+])
+def test_a_colour_css_does_not_know_changes_nothing(model, operation):
+    result = _edit(model, operation)
+    assert "model" not in result and "color" in result["message"]
+
+
+def test_the_theme_changes_what_it_can_and_names_the_rest(model):
+    message = _edit(model, {"operation": "set_theme", "theme": {"primary": "navy", "radius": "round"}})["message"]
+    assert "main color" in message and "**round** for the corners" in message
+
+
+def test_a_new_design_ignores_a_theme_value_css_cannot_use():
+    styles = json.dumps(_generate(PAGES, theme={"primary": "dark green", "radius": "round"})["model"]["styles"])
+    assert '"--ds-primary": "#006400"' in styles and "round" not in styles.replace("background", "")
