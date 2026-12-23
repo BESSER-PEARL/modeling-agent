@@ -884,3 +884,207 @@ def test_the_menu_copied_to_a_page_for_one_record_does_not_list_it(model):
                    {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
     assert _entries(result, "Customer") == ["Home", "Orders", "Customers"]
     assert _entries(result, "Orders") == ["Home", "Orders*", "Customers"]
+
+
+# -- charts and metric cards of a class that inherits its fields ------------
+
+STAFF = [
+    {"id": "c-person", "name": "Person", "methods": [], "inheritsFrom": [], "associationEnds": [],
+     "attributes": [_attr("person", "name"), _attr("person", "salary", "float"), _attr("person", "born", "date")]},
+    {"id": "c-emp", "name": "Employee", "methods": [], "inheritsFrom": ["Person"], "associationEnds": [],
+     "attributes": [_attr("emp", "active", "bool")]},
+]
+
+
+def _staff(*sections):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(
+        projectName="Staff", pages=[{"name": "Home", "sections": list(sections)}])
+    return handler.generate_complete_system("staff", class_metadata=STAFF)
+
+
+def _lines(model, page, title):
+    return json.loads(_widget(model, page, "bar-chart", title)["attributes"]["series"])
+
+
+@pytest.mark.parametrize("fields", [{"labelField": "name", "valueField": "salary"}, {}])
+def test_a_new_chart_reads_inherited_fields(fields):
+    result = _staff(_bound("bar_chart", "Employee", "Pay", aggregation="avg", **fields),
+                    _bound("pie_chart", "Employee", "Share", aggregation="sum", **fields))
+    for kind in ("bar-chart", "pie-chart"):
+        series = json.loads(_widget(result["model"], "Home", kind)["attributes"]["series"])
+        assert [(s["label-field"], s["data-field"]) for s in series] == [("person-name", "person-salary")]
+
+
+def test_a_new_metric_card_reads_an_inherited_number():
+    card = _widget(_staff(_bound("metric_card", "Employee", "Pay", valueField="salary", aggregation="avg"))["model"],
+                   "Home", "metric-card")["attributes"]
+    assert (card["data-field"], card["aggregation"]) == ("person-salary", "avg")
+
+
+def test_a_chart_is_changed_to_inherited_fields():
+    model = _staff(_bound("bar_chart", "Employee", "Pay", aggregation="count"))["model"]
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Pay",
+                           "widget": {"labelField": "born", "valueField": "salary", "aggregation": "sum", "groupBy": "year"}},
+                   classes=STAFF)
+    assert "has no" not in result["message"]
+    assert [(s["label-field"], s["data-field"], s["group-by"]) for s in _lines(result["model"], "Home", "Pay")] == [
+        ("person-born", "person-salary", "year")]
+
+
+@pytest.mark.parametrize("value, said", [
+    ("bonus", "Employee has no **bonus** for the value field of **Pay**."),
+    ("name", "**name** of Employee is not a number, so **Pay** cannot calculate with it."),
+])
+def test_a_value_field_a_new_chart_cannot_show_is_said(value, said):
+    assert said in _staff(_bound("bar_chart", "Employee", "Pay", valueField=value, aggregation="sum"))["message"]
+
+
+# -- a chart of several classes ---------------------------------------------
+
+@pytest.fixture()
+def mixed(model):
+    """The Revenue chart with a series of Customer beside the one of Order, as the editor allows."""
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    order = json.loads(chart["attributes"]["series"])
+    chart["attributes"]["series"] = json.dumps(order + [
+        {"name": "Customers", "color": "#111111", "data-source": "c-cust", "label-field": "cust-name",
+         "data-field": "cust-email", "filter": "email != ''"}])
+    return model
+
+
+@pytest.mark.parametrize("widget", [
+    {"valueField": "number"}, {"labelField": "number"}, {"aggregation": "count"}, {"valueField": "total"},
+    {"filter": {"field": "status", "operator": "==", "value": "open"}}, {"clear": ["filter"]},
+    {"labelField": "placed", "groupBy": "month"},
+])
+def test_changing_a_chart_leaves_the_series_of_other_classes_alone(mixed, widget):
+    before = _lines(mixed, "Home", "Revenue")[1]
+    result = _edit(mixed, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": widget})
+    after = _lines(result.get("model", mixed), "Home", "Revenue")
+    assert after[1:] == [before]
+    if "model" in result:
+        assert "**Customers** shows Customer, so I left it as it was." in result["message"]
+
+
+def test_a_chart_of_two_classes_is_changed_where_the_field_is(mixed):
+    result = _edit(mixed, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"labelField": "email"}})
+    order, customer = _lines(result["model"], "Home", "Revenue")
+    assert (order["label-field"], customer["label-field"]) == ("order-status", "cust-email")
+    assert "**Total** shows Order, so I left it as it was." in result["message"]
+
+
+def test_series_with_filters_of_their_own_stay_apart(model):
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    one = json.loads(chart["attributes"]["series"])[0]
+    chart["attributes"]["series"] = json.dumps(
+        [{**one, "name": "Open", "filter": "status == 'open'"}, {**one, "name": "Paid", "filter": "status == 'paid'"}])
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
+    assert [(s["name"], s["filter"]) for s in _lines(result["model"], "Home", "Revenue")] == [
+        ("Open", "status == 'open'"), ("Paid", "status == 'paid'")]
+
+
+def test_a_calculation_set_on_a_series_is_changed_too(model):
+    """The editor stores the calculation on the series once a chart has more than one."""
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    chart["attributes"]["series"] = json.dumps([{**json.loads(chart["attributes"]["series"])[0], "aggregation": "avg"}])
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "max"}})
+    attrs = _widget(result["model"], "Home", "bar-chart", "Revenue")["attributes"]
+    assert (json.loads(attrs["series"])[0].get("aggregation") or attrs["aggregation"]) == "max"
+
+
+def test_a_chart_that_counts_is_not_named_after_the_number_it_showed(model):
+    assert [s["name"] for s in _lines(model, "Home", "Revenue")] == ["Total"]
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
+    assert [(s["name"], "data-field" in s) for s in _lines(result["model"], "Home", "Revenue")] == [("Order", False)]
+
+
+# -- pages with a long name, and the address of a page ----------------------
+
+LONG = "Orders that are waiting for a payment of the customer"  # longer than the 40 characters a new page gets
+
+
+@pytest.fixture()
+def long_name(model):
+    _page(model, "Orders")["name"] = LONG
+    return model
+
+
+@pytest.mark.parametrize("asked", [LONG, LONG.lower(), "orders-that-are waiting for a payment of the customers"])
+@pytest.mark.parametrize("operation", [
+    {"operation": "append_section", "section": {"html": "<section><h2>New</h2><p>Text</p></section>"}},
+    {"operation": "rename_page", "newPageName": "Waiting"},
+    {"operation": "remove_page"},
+    {"operation": "rename_section", "sectionTitle": "All orders", "newSectionTitle": "Waiting orders"},
+    {"operation": "recolor_page", "color": "#112233"},
+    {"operation": "set_texts", "texts": [{"current": "Good shop.", "new": "Great shop."}]},
+    {"operation": "set_start_page"},
+])
+def test_a_page_with_a_long_name_is_reached(long_name, operation, asked):
+    result = _edit(long_name, {**operation, "pageName": asked})
+    names = [p["name"] for p in result["model"]["pages"]]
+    assert len(names) == (2 if operation["operation"] == "remove_page" else 3), result["message"]
+    if operation["operation"] == "rename_page":
+        assert "Waiting" in names and LONG not in names
+
+
+def test_a_new_page_has_a_short_name_and_is_found_by_the_long_one(model):
+    first = _edit(model, {"operation": "add_page", "newPageName": LONG})["model"]
+    assert first["pages"][-1]["name"] == LONG[:40]
+    again = _edit(first, {"operation": "append_section", "pageName": LONG, "section": {"html": "<section><h2>New</h2></section>"}})
+    assert len(again["model"]["pages"]) == 4
+
+
+def test_no_second_page_of_a_long_name(long_name):
+    for operation in ({"operation": "add_page"}, {"operation": "rename_page", "pageName": "Home"}):
+        result = _edit(long_name, {**operation, "newPageName": LONG})
+        assert "model" not in result and f"There is already a page named **{LONG}**" in result["message"]
+
+
+def test_a_new_section_finds_a_page_named_almost_like_that(model):
+    result = _edit(model, {"operation": "append_section", "pageName": "Order", "section": {"html": "<section><h2>New</h2></section>"}})
+    assert [p["name"] for p in result["model"]["pages"]] == ["Home", "Orders", "Customers"]
+    assert "**Orders** page" in result["message"]
+
+
+@pytest.mark.parametrize("stored", ["/bestellungen", None])
+def test_renaming_a_page_keeps_its_address(model, stored):
+    page = _page(model, "Orders")
+    page.pop("route_path", None)
+    if stored:
+        page["route_path"] = stored
+        for node in _nodes(model):
+            if (node.get("attributes") or {}).get("href") == "/orders":
+                node["attributes"]["href"] = stored
+    renamed = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    address = stored or "/orders"
+    assert _page(renamed, "Sales")["route_path"] == address
+    links = [n for n in _nodes(renamed) if (n.get("attributes") or {}).get("href") == address]
+    assert links and "Orders" not in [H._node_text(n) for n in links]
+
+
+def test_a_new_page_gets_the_address_besser_gives_its_name(model):
+    result = _edit(model, {"operation": "add_page", "newPageName": "Über uns"})
+    assert _page(result["model"], "Über uns")["route_path"] == "/über-uns"
+
+
+def test_a_new_page_does_not_take_the_address_a_renamed_page_kept(model):
+    renamed = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    result = _edit(renamed, {"operation": "add_page", "newPageName": "Orders"})["model"]
+    assert [H._route_table(result)[i][1] for i in (1, 3)] == ["/orders", "/orders-2"]
+
+
+# -- links to an address outside the app ------------------------------------
+
+@pytest.mark.parametrize("request_text, said", [
+    ("add a button to https://example.com/plans", True), ("add a button to our plans", False)])
+def test_a_link_to_an_outside_address_says_where_to_set_it(model, request_text, said):
+    """The user named the address and was asked what the link should do."""
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=[{
+        "operation": "append_section", "pageName": "Home",
+        "section": {"html": "<section><h2>More</h2><a class='ds-btn' href='https://example.com/plans'>Our plans</a></section>"}}])
+    message = handler.generate_modification(request_text, model, raw_request=request_text, class_metadata=SHOP)["message"]
+    assert "**Our plans** does nothing yet" in message
+    assert ("select the link and enter it under **Goes to**" in message) is said
+    assert ("tell me what should happen" in message) is not said

@@ -690,6 +690,9 @@ converter and web-app generator read. With a ClassDiagram:
 - **Charts.** ``groupBy`` (``day``, ``week``, ``month``, ``year``) puts the dates
   of a chart together, stored as ``group-by`` on its series, only for a
   ``labelField`` that is a date. ``palette`` holds the slice colours of a pie chart.
+  Label and value fields may be inherited. A chart may show several classes, one per
+  series: an edit changes the series of the class that has the fields it names, and the
+  reply names the ones it left alone.
   Only the colours that were chosen are stored; when a list of values has more of them,
   the reply says so.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
@@ -711,15 +714,15 @@ converter and web-app generator read. With a ClassDiagram:
   as one ``-``. A route already taken is numbered (``-2``) in page id order,
   a name that leaves no route becomes ``/page-<position>``, and a page
   without a name, or with a blank one, is named ``Page_<n>`` / ``Screen_<n>``
-  first. Renaming or removing a page points every link whose page changed
-  route at its new route.
+  first. Renaming a page keeps its route, as in the editor. Removing a page
+  points every link whose page changed route at its new route.
 - **Static copy.** The design and modification prompts forbid model paths,
   invented values and promised behaviour in authored text.
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
   stays after the rule it refines), up to 160 rules, an animation counting as
   one; the rules past that are not applied, and the log says how many. A
   declaration that loads or runs something (a ``url()`` other than a data
-  image, ``expression()``) is left out, not the sheet. ``--ds-*`` values it sets
+  image, ``expression()``) is left out, not the sheet; an inline style leaves it out too. ``--ds-*`` values it sets
   on ``:root`` move to the theme.
 - **Classes** are written as the editor saves them, in ``classes``: in
   ``attributes`` an element that also has an id lost them on load.
@@ -749,15 +752,18 @@ model in place, and only the part they name:
   or an element stays.
 - A colour is a hex, ``rgb()`` or ``hsl()`` value or a CSS name ("dark green" is
   ``darkgreen``), a corner size is a length. Any other value is left out and named.
-- A page name that no page has changes nothing. ``rowPage`` must be a record page
-  of the class.
+- A page is found by its whole name, else by the one name that differs only in
+  case, separators or a plural; the name of a new page is cut to 40 characters. A name
+  that no page has changes nothing, except that a new section for it comes on a new
+  page of that name, which the reply says. ``rowPage`` must be a record page of the class.
 - A menu is found by its links, not only its labels, so a translated menu follows
   added, removed and moved pages. ``set_texts`` on one page changes the menu and
   footer only for a text the page has nowhere else, and then on every page.
   An edit of the menu or footer that names no page is made on every page.
-- ``rename_page`` also renames the page's own heading and its entry in every menu.
+- ``rename_page`` also renames the page's own heading and its entry in every menu;
+  the page keeps its address.
 - A link without a page is written ``#``, and an edit leaves the ones it did not make alone. ``data-navigate-to`` (``page:<id>``), set in
-  the editor, wins over ``href``.
+  the editor, wins over ``href``. An edit sets no address outside the app: the reply says to enter it in the editor.
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
 - A question, or a request no operation can do, comes back as ``answer`` without

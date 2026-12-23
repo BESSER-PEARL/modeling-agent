@@ -199,11 +199,21 @@ def _split_declarations(style_str: str) -> List[str]:
     return decls
 
 
+_CSS_UNSAFE_VALUE_RE = re.compile(r"expression\s*\(|javascript:|image-set\s*\(|@import|</", re.IGNORECASE)
+_CSS_URL_RE = re.compile(r"url\s*\((?!\s*[\"']?\s*(?:data:image/|#))", re.IGNORECASE)
+
+
+def is_unsafe_css_value(value: str) -> bool:
+    """Whether a CSS value loads something from outside the app, or runs something."""
+    return bool(_CSS_UNSAFE_VALUE_RE.search(value) or _CSS_URL_RE.search(value))
+
+
 def _parse_style(style_str: str) -> Dict[str, str]:
     """Parse an inline ``style="prop: val; prop2: val2"`` into a css dict.
 
     GrapesJS wants ``style`` as a mapping of css-property -> value, mirroring
-    the ``style`` dicts the typed builders emit.
+    the ``style`` dicts the typed builders emit. A value that loads or runs
+    something is left out, as in a stylesheet.
     """
     style: Dict[str, str] = {}
     for decl in _split_declarations(style_str or ""):
@@ -212,7 +222,9 @@ def _parse_style(style_str: str) -> Dict[str, str]:
         prop, _, val = decl.partition(":")  # first colon only (keeps url(http:))
         prop = prop.strip().lower()
         val = val.strip()
-        if prop and val:
+        # An escape outside a string could spell a word the check looks for
+        escaped = "\\" in re.sub(r"\"[^\"]*\"|'[^']*'", "", val)
+        if prop and val and not escaped and not is_unsafe_css_value(val):
             style[prop] = val
     return style
 

@@ -6,19 +6,21 @@ Handles generation of GUINoCodeDiagram models for GrapesJS-based editor.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import re
 import logging
 from datetime import datetime
 from decimal import Decimal
 from html import escape as _html_escape
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
     TEXT_FLATTENED_TAGS,
     components_to_html,
     html_to_components,
+    is_unsafe_css_value,
     restore_kept,
     lift_actions_from_text,
     lift_controls_from_labels,
@@ -229,8 +231,6 @@ _CSS_OPAQUE_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _CSS_STATEMENT_RE = re.compile(r"@(?:import|charset|namespace)\b[^;{}]*;?", re.IGNORECASE)
-_CSS_UNSAFE_VALUE_RE = re.compile(r"expression\s*\(|javascript:|image-set\s*\(|@import|</", re.IGNORECASE)
-_CSS_URL_RE = re.compile(r"url\s*\((?!\s*[\"']?\s*(?:data:image/|#))", re.IGNORECASE)
 _MAX_LLM_CSS_RULES = 160
 
 
@@ -271,7 +271,7 @@ def _parse_llm_css(css: Any) -> List[Dict[str, Any]]:
             # An escape outside a string could spell a word this looks for
             escaped = "\\" in value
             value = shown(value).strip()
-            if escaped or _CSS_UNSAFE_VALUE_RE.search(value) or _CSS_URL_RE.search(value):
+            if escaped or is_unsafe_css_value(value):
                 refused.append(prop)
             elif value and re.match(r"^-{0,2}[a-zA-Z][-\w]*$", prop):
                 style[prop] = value
@@ -1021,7 +1021,7 @@ def _is_required(attr: Dict[str, Any]) -> bool:
     return not (_is_server_owned(attr) or attr.get("isOptional") or attr.get("hasDefault"))
 
 
-def _all_attributes(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _all_attributes(cls: Dict[str, Any], classes: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Own attributes of *cls*, then those it inherits."""
     by_name = {c["name"]: c for c in classes}
     out = list(cls.get("attributes", []))
@@ -1185,19 +1185,19 @@ def _names_match(a: Any, b: Any) -> bool:
     return bool(_name_forms(a) & _name_forms(b))
 
 
-def _find_attribute(cls: Optional[Dict[str, Any]], name: Any) -> Optional[Dict[str, Any]]:
-    """The attribute of *cls* named *name* (fuzzy), or ``None``."""
+def _find_attribute(cls: Optional[Dict[str, Any]], name: Any, classes: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The attribute of *cls* named *name* (fuzzy), its own or an inherited one, or ``None``."""
     if not cls or not _clean_text(name):
         return None
-    for attr in cls.get("attributes", []):
+    for attr in _all_attributes(cls, classes):
         if _names_match(attr.get("name"), name):
             return attr
     return None
 
 
-def _value_attribute(cls: Optional[Dict[str, Any]], name: Any) -> Optional[Dict[str, Any]]:
+def _value_attribute(cls: Optional[Dict[str, Any]], name: Any, classes: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The NUMERIC attribute of *cls* named *name*, or ``None``."""
-    attr = _find_attribute(cls, name)
+    attr = _find_attribute(cls, name, classes)
     return attr if attr and attr.get("isNumeric") else None
 
 
@@ -1205,11 +1205,11 @@ def _is_date(attr: Optional[Dict[str, Any]]) -> bool:
     return str((attr or {}).get("type")).lower() in ("date", "datetime")
 
 
-def _chart_label(cls: Dict[str, Any], spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _chart_label(cls: Dict[str, Any], spec: Dict[str, Any], classes: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The attribute a new chart takes its labels from: the one named, else a date to group by, else a text."""
-    named = _find_attribute(cls, spec.get("labelField"))
-    dates = [a for a in cls.get("attributes", []) if spec.get("groupBy") and _is_date(a)]
-    return named or next(iter(dates), None) or _pick_label_field(cls)
+    named = _find_attribute(cls, spec.get("labelField"), classes)
+    dates = [a for a in _all_attributes(cls, classes) if spec.get("groupBy") and _is_date(a)]
+    return named or next(iter(dates), None) or _pick_label_field(cls, classes)
 
 
 def _period_of(spec: Dict[str, Any], label: Optional[Dict[str, Any]]) -> Dict[str, str]:
@@ -1242,13 +1242,13 @@ def _is_id_like(attr: Dict[str, Any]) -> bool:
     return name == "id" or name.endswith("_id")
 
 
-def _pick_label_field(cls: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _pick_label_field(cls: Dict[str, Any], classes: Iterable[Dict[str, Any]] = ()) -> Optional[Dict[str, Any]]:
     """Pick the best string attribute for chart label-field.
 
     Prefers meaningful string attributes (skipping 'id') so that chart
     labels show human-readable values like 'Nike' instead of 'S001'.
     """
-    attrs = cls.get("attributes", [])
+    attrs = _all_attributes(cls, classes)
     # First pass: skip attributes named 'id'
     for a in attrs:
         if a.get("isString") and a.get("name", "").lower() != "id":
@@ -1260,9 +1260,9 @@ def _pick_label_field(cls: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return attrs[0] if attrs else None
 
 
-def _pick_data_field(cls: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _pick_data_field(cls: Dict[str, Any], classes: Iterable[Dict[str, Any]] = ()) -> Optional[Dict[str, Any]]:
     """Pick the best numeric attribute for chart data-field (an id last)."""
-    attrs = cls.get("attributes", [])
+    attrs = _all_attributes(cls, classes)
     numeric = [a for a in attrs if a.get("isNumeric")]
     for a in numeric:
         if not _is_id_like(a):
@@ -1312,6 +1312,7 @@ def _convert_table_rows_to_chart_data(
     chart_type: str,
     cls: Optional[Dict[str, Any]] = None,
     value_attr_name: Optional[str] = None,
+    classes: Iterable[Dict[str, Any]] = (),
 ) -> Optional[List[Dict[str, Any]]]:
     """Convert table-format rows to chart-format data points.
 
@@ -1334,7 +1335,7 @@ def _convert_table_rows_to_chart_data(
     label_key: Optional[str] = None
     # If we have class metadata, prefer the label-field attribute
     if cls:
-        lf = _pick_label_field(cls)
+        lf = _pick_label_field(cls, classes)
         if lf and lf["name"] in first:
             label_key = lf["name"]
     if not label_key:
@@ -1359,7 +1360,7 @@ def _convert_table_rows_to_chart_data(
                 break
     # Auto-detect from class metadata
     if not value_key and cls:
-        df = _pick_data_field(cls)
+        df = _pick_data_field(cls, classes)
         if df and df["name"] in first:
             value_key = df["name"]
     # Auto-detect first numeric column
@@ -1390,6 +1391,7 @@ def _extract_sample_data(
     section_spec: Dict[str, Any],
     chart_type: str,
     cls: Optional[Dict[str, Any]] = None,
+    classes: Iterable[Dict[str, Any]] = (),
 ) -> Optional[List[Dict[str, Any]]]:
     """Extract LLM-provided sample data from the section spec.
 
@@ -1429,7 +1431,7 @@ def _extract_sample_data(
 
     # --- Fallback: convert table-format rows to chart format ---
     table_rows = [item for item in raw if isinstance(item, dict)]
-    return _convert_table_rows_to_chart_data(table_rows, chart_type, cls)
+    return _convert_table_rows_to_chart_data(table_rows, chart_type, cls, classes=classes)
 
 
 def _build_series(
@@ -1437,13 +1439,14 @@ def _build_series(
     cls: Dict[str, Any],
     section_spec: Dict[str, Any],
     filter_expression: str = "",
+    classes: Iterable[Dict[str, Any]] = (),
 ) -> str:
     """Build the JSON-serialized series array for a chart component."""
-    label_attr = _chart_label(cls, section_spec)
-    value_attr = _value_attribute(cls, section_spec.get("valueField"))
+    label_attr = _chart_label(cls, section_spec, classes)
+    value_attr = _value_attribute(cls, section_spec.get("valueField"), classes)
 
     # Try to use LLM-provided contextual sample data, else generic fallback
-    llm_data = _extract_sample_data(section_spec, chart_type, cls)
+    llm_data = _extract_sample_data(section_spec, chart_type, cls, classes)
     fallback_data = llm_data or _dummy_chart_data(chart_type)
 
     # BESSER reads a chart's filter and period off each series
@@ -1468,12 +1471,12 @@ def _build_series(
     # Each series gets its OWN data extracted from the LLM sample rows
     # so that e.g. the "Size" series shows size values and the "Price"
     # series shows price values (instead of all sharing one column).
-    numeric_attrs = [a for a in cls.get("attributes", []) if a.get("isNumeric")]
+    numeric_attrs = [a for a in _all_attributes(cls, classes) if a.get("isNumeric")]
     numeric_attrs = [a for a in numeric_attrs if not _is_id_like(a)] or numeric_attrs
     if value_attr:
         numeric_attrs = [value_attr]
     if not numeric_attrs:
-        numeric_attrs = cls.get("attributes", [])[:1]
+        numeric_attrs = _all_attributes(cls, classes)[:1]
 
     # Grab raw table-format sampleData once for per-attribute extraction
     raw_sample = section_spec.get("sampleData")
@@ -1489,7 +1492,7 @@ def _build_series(
         per_attr_data = None
         if table_rows:
             per_attr_data = _convert_table_rows_to_chart_data(
-                table_rows, chart_type, cls, value_attr_name=num_attr["name"],
+                table_rows, chart_type, cls, value_attr_name=num_attr["name"], classes=classes,
             )
         s = {
             "name": _human_label(num_attr["name"]),
@@ -1534,8 +1537,9 @@ def _chart_component(
     }
 
     if cls:
-        label_attr = _chart_label(cls, section_spec)
-        data_attr = _value_attribute(cls, section_spec.get("valueField")) or _pick_data_field(cls)
+        label_attr = _chart_label(cls, section_spec, class_metadata)
+        data_attr = (
+            _value_attribute(cls, section_spec.get("valueField"), class_metadata) or _pick_data_field(cls, class_metadata))
         filter_expression = _filter_of(section_spec, cls, class_metadata)
         # Records are grouped by label: counted, or their value field reduced
         aggregation = _aggregation(section_spec.get("aggregation"))
@@ -1550,7 +1554,7 @@ def _chart_component(
             if data_attr and aggregation != "count":
                 chart_attrs["data-field"] = data_attr["id"]
             # Use LLM-provided sample data for pie if available
-            llm_pie = _extract_sample_data(section_spec, "pie-chart", cls)
+            llm_pie = _extract_sample_data(section_spec, "pie-chart", cls, class_metadata)
             pie_series: Dict[str, Any] = {
                 "name": cls["name"],
                 "data-source": cls["id"],
@@ -1570,7 +1574,7 @@ def _chart_component(
             chart_attrs["series"] = json.dumps([pie_series])
         else:
             # For line/bar/radar charts: binding goes inside the series
-            chart_attrs["series"] = _build_series(chart_type, cls, section_spec, filter_expression)
+            chart_attrs["series"] = _build_series(chart_type, cls, section_spec, filter_expression, class_metadata)
     else:
         # No class binding — use LLM sample data or generic fallback
         llm_data = _extract_sample_data(section_spec, chart_type, None)
@@ -1684,7 +1688,7 @@ def _display_attribute(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> Op
     return (
         next((a for a in candidates if a.get("isString")), None)
         or next((a for a in candidates if a.get("isId") or a.get("isExternalId")), None)
-        or _pick_label_field(cls)
+        or _pick_label_field(cls, classes)
     )
 
 
@@ -1968,7 +1972,7 @@ def _dashboard_component(
     components.append(_table_component(table_spec, class_metadata))
 
     if cls:
-        numeric_attrs = [a for a in cls.get("attributes", []) if a.get("isNumeric")]
+        numeric_attrs = [a for a in _all_attributes(cls, class_metadata) if a.get("isNumeric")]
         if numeric_attrs:
             # Bar chart
             chart_spec = dict(section_spec)
@@ -2060,7 +2064,7 @@ def _aggregation(value: Any) -> Optional[str]:
 
 
 def _metric_binding(
-    cls: Dict[str, Any], value_field: Any, aggregation: Any,
+    cls: Dict[str, Any], value_field: Any, aggregation: Any, classes: Iterable[Dict[str, Any]],
 ) -> tuple:
     """``(data attribute or None, aggregation)`` of a metric card on *cls*.
 
@@ -2071,7 +2075,7 @@ def _metric_binding(
     agg = _aggregation(aggregation)
     if agg == "count" or (not _clean_text(value_field) and agg is None):
         return None, "count"
-    attr = _value_attribute(cls, value_field) or _pick_data_field(cls)
+    attr = _value_attribute(cls, value_field, classes) or _pick_data_field(cls, classes)
     if attr and attr.get("isNumeric"):
         return attr, agg or "sum"
     return None, "count"
@@ -2219,7 +2223,7 @@ def _metric_card_component(
     if cls:
         card_attrs["data-source"] = cls["id"]
         data_attr, aggregation = _metric_binding(
-            cls, section_spec.get("valueField"), section_spec.get("aggregation"),
+            cls, section_spec.get("valueField"), section_spec.get("aggregation"), class_metadata,
         )
         if data_attr:
             card_attrs["data-field"] = data_attr["id"]
@@ -2267,9 +2271,9 @@ def _stats_grid_component(
     # than every card showing the same first numeric field.
     numeric_attrs: List[Dict[str, Any]] = []
     if cls:
-        numeric_attrs = [a for a in cls.get("attributes", []) if a.get("isNumeric")]
+        numeric_attrs = [a for a in _all_attributes(cls, class_metadata) if a.get("isNumeric")]
         if not numeric_attrs:
-            fallback_attr = _pick_data_field(cls)
+            fallback_attr = _pick_data_field(cls, class_metadata)
             numeric_attrs = [fallback_attr] if fallback_attr else []
 
     cards: List[Dict[str, Any]] = []
@@ -2317,9 +2321,9 @@ def _stats_grid_component(
 
     if not cards:
         cards = [
-            _stat_placeholder("Total", cls),
-            _stat_placeholder("Active", cls),
-            _stat_placeholder("Growth", cls),
+            _stat_placeholder("Total", cls, class_metadata),
+            _stat_placeholder("Active", cls, class_metadata),
+            _stat_placeholder("Growth", cls, class_metadata),
         ]
 
     col_count = min(len(cards), 4)
@@ -2351,7 +2355,9 @@ def _stats_grid_component(
     }
 
 
-def _stat_placeholder(label: str, cls: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _stat_placeholder(
+    label: str, cls: Optional[Dict[str, Any]] = None, classes: Iterable[Dict[str, Any]] = (),
+) -> Dict[str, Any]:
     """Return a real metric-card component as a placeholder stat card."""
     card_attrs: Dict[str, Any] = {
         "class": "metric-card-component",
@@ -2365,7 +2371,7 @@ def _stat_placeholder(label: str, cls: Optional[Dict[str, Any]] = None) -> Dict[
     }
     if cls:
         card_attrs["data-source"] = cls["id"]
-        data_attr = _pick_data_field(cls)
+        data_attr = _pick_data_field(cls, classes)
         if data_attr:
             card_attrs["data-field"] = data_attr["id"]
     return {
@@ -2897,7 +2903,7 @@ def _node_text(node: Any) -> str:
 
 
 def _widget_fallback_title(
-    kind: str, cls: Optional[Dict[str, Any]], value_field: str, aggregation: Any = None,
+    kind: str, cls: Optional[Dict[str, Any]], value_field: str, aggregation: Any, classes: Iterable[Dict[str, Any]],
 ) -> str:
     """A specific widget title from the bound class when the LLM gave none."""
     if not cls:
@@ -2906,7 +2912,7 @@ def _widget_fallback_title(
     if kind == "table":
         return f"{name} List"
     if kind == "metric_card":
-        attr, _ = _metric_binding(cls, value_field, aggregation)
+        attr, _ = _metric_binding(cls, value_field, aggregation, classes)
         if attr:
             return _human_label(f"{name} {attr['name']}")
         return f"{name} Count"
@@ -2985,7 +2991,7 @@ def _build_bind_widget(
         or _clean_text(section_spec.get("_chromeHeading"))
         or _widget_fallback_title(
             kind, _resolve_class_binding({"className": class_name}, class_metadata)
-            if class_name else None, value_field, bind.get("aggregation"),
+            if class_name else None, value_field, bind.get("aggregation"), class_metadata or [],
         )
     )
 
@@ -3248,6 +3254,15 @@ def _route_table(model: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
     """``(page, route)`` for each page of *model*."""
     pages = [p for p in model.get("pages") or [] if isinstance(p, dict)]
     return list(zip(pages, _model_page_routes(pages)))
+
+
+def _new_route(model: Dict[str, Any], name: str) -> str:
+    """The route of a new page called *name*: the one BESSER derives, numbered when a page has it, also one that was
+    renamed and kept its address."""
+    taken = {route for _page, route in _route_table(model)}
+    base = _page_route(name)
+    base = "/page" if base == "/" else base
+    return next(route for n in itertools.count(1) for route in [base if n == 1 else f"{base}-{n}"] if route not in taken)
 
 
 def _typed_addresses(model: Dict[str, Any]) -> frozenset:
@@ -4670,10 +4685,29 @@ def _write_list(node: Dict[str, Any], name: str, items: List[Dict[str, Any]]) ->
         node[name] = items if isinstance(node[name], list) else json.dumps(items)
 
 
-def _widget_class(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The class a widget shows; a chart may name it on its series only."""
+def _widget_class(
+    node: Dict[str, Any], classes: List[Dict[str, Any]], fields: Iterable[Any] = (),
+) -> Optional[Dict[str, Any]]:
+    """The class a widget shows; a chart may name it on its series only, and more than one: then the first that
+    has all *fields*, else the first."""
     refs = [_read_setting(node, "data-source")] + [s.get("data-source") for s in _read_list(node, "series")]
-    return next((c for ref in refs if ref for c in classes if ref in (c["id"], c["name"])), None)
+    shown = [c for ref in refs if ref for c in classes if ref in (c["id"], c["name"])]
+    return next((c for c in shown if all(_find_attribute(c, f, classes) for f in fields)), next(iter(shown), None))
+
+
+def _series_of(
+    node: Dict[str, Any], cls: Dict[str, Any], classes: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[str]]:
+    """``(all series, the ones that show *cls*, what to say about the others)``; a series that names no class is
+    one of *cls*."""
+    series = _read_list(node, "series")
+    names = {ref: c["name"] for c in classes for ref in (c["name"], c["id"])}
+    others = [s for s in series if (s.get("data-source") or cls["id"]) not in (cls["id"], cls["name"])]
+    said = [
+        f"**{_clean_text(s.get('name'), fallback='Another series')}** shows "
+        f"{names.get(s['data-source'], 'another class')}, so I left it as it was." for s in others
+    ]
+    return series, [s for s in series if not any(s is other for other in others)], said
 
 
 # Which kinds of widget have a setting; the ones not listed are for every kind.
@@ -4769,14 +4803,20 @@ def _update_columns(
     return done, problems
 
 
-def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: Dict[str, Any]) -> Tuple[List[str], List[str]]:
-    """Change what a chart or metric card computes, on its attributes and on each series."""
+# What a series shows, without its name, colour and sample numbers
+_SERIES_BINDING = ("label-field", "data-field", "filter", "group-by", "aggregation")
+
+
+def _update_chart_binding(
+    node: Dict[str, Any], settings: Dict[str, Any], cls: Dict[str, Any], classes: List[Dict[str, Any]],
+) -> Tuple[List[str], List[str]]:
+    """Change what a chart or metric card computes, on its attributes and on each series that shows *cls*."""
     done: List[str] = []
     problems: List[str] = []
     changes: Dict[str, Optional[str]] = {}
-    label = _find_attribute(cls, settings.get("labelField"))
-    series = _read_list(node, "series")
-    value = _value_attribute(cls, settings.get("valueField"))
+    label = _find_attribute(cls, settings.get("labelField"), classes)
+    series, mine, others = _series_of(node, cls, classes)
+    value = _value_attribute(cls, settings.get("valueField"), classes)
     for key, attr, name in (("labelField", label, "label-field"), ("valueField", value, "data-field")):
         if attr:
             changes[name] = attr["id"]
@@ -4790,7 +4830,7 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
         done.append(f"calculation {aggregation}")
         if aggregation == "count":
             changes["data-field"] = None
-    shown = label or next((a for a in cls.get("attributes", []) for s in series if a["id"] == s.get("label-field")), None)
+    shown = label or next((a for a in _all_attributes(cls, classes) for s in mine if a["id"] == s.get("label-field")), None)
     if settings.get("groupBy") and _is_date(shown):
         changes["group-by"] = settings["groupBy"]
         done.append(f"one point per {settings['groupBy']}")
@@ -4801,19 +4841,27 @@ def _update_chart_binding(node: Dict[str, Any], settings: Dict[str, Any], cls: D
         changes["group-by"] = None
         if not label:
             done.append("one point per date")
+    had_value = any(item.get("data-field") for item in mine)
     for name, new in changes.items():
-        if name == "aggregation" or not series or name in (node.get("attributes") or {}):
+        # The calculation of a chart is for all its series: beside another class it goes on the series
+        if not others and (name == "aggregation" or not series or name in (node.get("attributes") or {})):
             _set_widget_attribute(node, name, new)
-        for item in series:
-            if name != "aggregation" and new is None:
+        for item in mine:
+            if new is None or (name == "aggregation" and not others):
                 item.pop(name, None)
-            elif name != "aggregation":
+            else:
                 item[name] = new
-    if series and changes:
-        if value and len(series) == 1:
-            series[0]["name"] = _human_label(value["name"])
-        # A chart of several attributes becomes a chart of the one named
-        _write_list(node, "series", series[:1] if "data-field" in changes else series)
+    if mine and changes:
+        # Series of several attributes that now show the same become one
+        shows = [tuple(item.get(k) for k in _SERIES_BINDING) for item in mine]
+        doubled = {id(item) for i, item in enumerate(mine) if "data-field" in changes and shows[i] in shows[:i]}
+        if len(mine) - len(doubled) == 1:
+            if changes.get("data-field"):
+                mine[0]["name"] = _human_label(value["name"])
+            elif had_value and "data-field" in changes:
+                mine[0]["name"] = cls["name"]
+        _write_list(node, "series", [item for item in series if id(item) not in doubled])
+        problems += others
     return done, problems
 
 
@@ -4823,16 +4871,16 @@ def _update_filter(
     expression = _filter_of({"filter": stated}, cls, classes) if not clear else None
     if not clear and not expression:
         return [], [_unusable_filter_message({"kind": _widget_kind(node)})]
-    series = _read_list(node, "series")
+    series, mine, others = _series_of(node, cls, classes)
     if series:
-        for item in series:
+        for item in mine:
             item.pop("filter", None)
             if expression:
                 item["filter"] = expression
         _write_list(node, "series", series)
     if not series or _read_setting(node, "filter"):
         _set_widget_attribute(node, "filter", expression)
-    return ["no filter" if clear else f"filter {_words_of_filter(stated)}"], []
+    return ["no filter" if clear else f"filter {_words_of_filter(stated)}"], others
 
 
 def _words_of_filter(stated: Dict[str, Any]) -> str:
@@ -4852,7 +4900,8 @@ def _update_widget(
         words = ", ".join(dict.fromkeys(_SETTING_WORDS[k] for k in unfit))
         problems.append(f"A {_widget_word(node)} has no {words} to change.")
         settings = {k: v for k, v in settings.items() if k not in unfit}
-    cls = _widget_class(node, classes)
+    cls = _widget_class(node, classes, [f for f in (
+        settings.get("labelField"), settings.get("valueField"), (settings.get("filter") or {}).get("field")) if f])
     bound = {"columns", "addColumns", "removeColumns", "columnSettings", "filter", "labelField", "valueField",
              "aggregation", "groupBy", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
     if bound and cls is None:
@@ -4880,7 +4929,7 @@ def _update_widget(
     clear = settings.get("clear") or []
     ungroup = "groupBy" in clear and cls and kind in _CHART_TYPES
     if ungroup or {"labelField", "valueField", "aggregation", "groupBy"} & set(settings):
-        take(_update_chart_binding(node, settings, cls))
+        take(_update_chart_binding(node, settings, cls, classes))
     if "filter" in settings or "filter" in clear:
         take(_update_filter(node, settings.get("filter"), "filter" not in settings, cls, classes))
     if "color" in settings:
@@ -4981,10 +5030,11 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     series = _read_list(node, "series")
 
     def read(name: str) -> str:
-        value = next((v for v in [_read_setting(node, name)] + [s.get(name) for s in series] if v not in (None, "")), "")
+        value = next((v for v in [s.get(name) for s in series] + [_read_setting(node, name)] if v not in (None, "")), "")
         return str(names.get(value, value))
 
-    parts = [cls["name"]]
+    others = [c["name"] for c in classes for s in series if s.get("data-source") in (c["id"], c["name"]) and c is not cls]
+    parts = [cls["name"]] + [f"also series of {name}" for name in dict.fromkeys(others)]
     columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "columns")]
     if columns:
         parts.append("columns: " + ", ".join(columns))
@@ -5182,6 +5232,12 @@ def _pages_named(model: Dict[str, Any], name: str) -> List[Dict[str, Any]]:
     ]
 
 
+def _known_page(names: List[str], asked: Any) -> str:
+    """The page of *names* that *asked* is, else ``""``. A new page has the first 40 characters of the name asked for."""
+    wanted = [" ".join(_clean_text(asked).split()).lower(), _sanitize_page_name(asked, fallback="").lower()]
+    return next((name for want in wanted if want for name in names if " ".join(name.split()).lower() == want), "")
+
+
 def _start_page(pages: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The page the app opens with, as BESSER picks it: the marked one, else the first that shows no record."""
     plain = [p for p in pages if not p.get("record_class")] or pages
@@ -5253,7 +5309,7 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
         unknown = _match_columns(bind.get("columns") or [], cls, class_metadata)[1]
         if unknown:
             problems.append(f"{cls['name']} has no " + ", ".join(f"**{u}**" for u in unknown) + f", left out of **{title}**.")
-    label = _chart_label(cls, bind) if kind in _BIND_CHART_KINDS else None
+    label = _chart_label(cls, bind, class_metadata) if kind in _BIND_CHART_KINDS else None
     if label and bind.get("groupBy") and not _is_date(label):
         problems.append(f"**{title}** cannot be grouped by {bind['groupBy']}: {label['name']} is no date.")
     if kind == "pie_chart" and bind.get("palette"):
@@ -5262,6 +5318,13 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
         wanted = _clean_text(bind.get(key))
         if wanted and not any(_names_match(a["name"], wanted) for a in _all_attributes(cls, class_metadata)):
             problems.append(f"{cls['name']} has no **{wanted}** for the {_SETTING_WORDS[key]} of **{title}**.")
+    wanted = _clean_text(bind.get("valueField"))
+    if wanted and (kind in _BIND_CHART_KINDS or kind == "metric_card") and _aggregation(bind.get("aggregation")) != "count":
+        value = _find_attribute(cls, wanted, class_metadata)
+        if value is None:
+            problems.append(f"{cls['name']} has no **{wanted}** for the {_SETTING_WORDS['valueField']} of **{title}**.")
+        elif not value.get("isNumeric"):
+            problems.append(f"**{value['name']}** of {cls['name']} is not a number, so **{title}** cannot calculate with it.")
     return problems
 
 
@@ -5310,12 +5373,18 @@ def _joined(notes: List[str], most: int = 4) -> str:
     return " ".join(notes[:most] + more)
 
 
-def _dead_control_note(labels: List[str]) -> str:
+def _dead_control_note(labels: List[str], request: str = "") -> str:
+    """What the reply says about buttons and links that open nothing. An address outside the app that the *request*
+    names is one an edit leaves out."""
     labels = list(dict.fromkeys(labels))
     if not labels:
         return ""
     shown = ", ".join(f"**{label}**" for label in labels[:4]) + (" and others" if len(labels) > 4 else "")
-    return f"{shown} {'does' if len(labels) == 1 else 'do'} nothing yet: tell me what should happen on a click."
+    then = (
+        "I can't set an address outside the app, so select the link and enter it under **Goes to**."
+        if re.search(r"https?://|mailto:|www\.", request, re.IGNORECASE) else "tell me what should happen on a click."
+    )
+    return f"{shown} {'does' if len(labels) == 1 else 'do'} nothing yet: {then}"
 
 
 _UNCHANGED = " Your GUI is unchanged."
@@ -5326,10 +5395,6 @@ _THEME_WORDS = {
 }
 # Rows that hold nothing but buttons
 _MOSTLY_BUTTONS = {"screen-actions", "assistant-method-buttons"}
-
-
-def _stored_route(name: str) -> str:
-    return f"/{re.sub(r'[^a-z0-9-]+', '-', name.lower()).strip('-') or 'page'}"
 
 
 def _snapshot(model: Dict[str, Any]) -> Tuple[List[Tuple[int, str]], str]:
@@ -5505,7 +5570,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if target_page is None:
             target_page = {
                 "name": _sanitize_page_name(page_name, fallback="Page"),
-                "route_path": _stored_route(page_name),
+                "route_path": _new_route(model, page_name),
                 "frames": [{"component": _new_page_wrapper(model)}],
             }
             pages.append(target_page)
@@ -5874,7 +5939,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
         dead = [label for label in _dead_labels(model) if label not in dead_before]
-        extra = _joined(notes + [_dead_control_note(dead)])
+        extra = _joined(notes + [_dead_control_note(dead, _clean_text(kwargs.get("raw_request")) or user_request)])
         if extra:
             combined += ("\n- " if len(messages) > 1 else " ") + extra
         combined = "\n\n".join(filter(None, [combined, answer]))
@@ -6152,13 +6217,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     ) -> Tuple[bool, str]:
         """Apply one edit to *model*: ``(whether it was done, what to say)``."""
         operation = _clean_text(spec.get("operation"), fallback="append_section")
-        asked_page = _sanitize_page_name(spec["pageName"], fallback="") if _clean_text(spec.get("pageName")) else ""
-        if operation in _SECTION_OPERATIONS and asked_page and not _pages_named(model, asked_page):
+        asked_page = _clean_text(spec.get("pageName"))
+        if asked_page and operation != "add_page":
             near = [name for name in page_names if _names_match(name, asked_page)]
-            if len(near) != 1:
+            known = _known_page(page_names, asked_page) or (near[0] if len(near) == 1 else "")
+            if not known and operation in _SECTION_OPERATIONS:
                 return False, f"There is no page named **{asked_page}**. The app has " + ", ".join(
                     f"**{name}**" for name in page_names) + "."
-            asked_page = near[0]
+            asked_page = known or _sanitize_page_name(asked_page)
         page_name = asked_page or (page_names[0] if len(page_names) == 1 else "")
         classes = class_metadata or []
         query = _clean_text(spec.get("sectionTitle"))
@@ -6181,17 +6247,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 f"Your class diagram has no **{missing}** class, so there would be no records to show. "
                 "I can add the class first."
             )
-        taken = {_clean_text(page.get("name")).lower() for page in _pages_named(model, "")}
 
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
             # Two pages of one name: every later edit would reach only the first.
-            if new_page_name.lower() != page_name.lower() and new_page_name.lower() in taken:
-                return False, f"There is already a page named **{new_page_name}**."
+            same = _known_page(page_names, spec.get("newPageName"))
+            if same and same.lower() != page_name.lower():
+                return False, f"There is already a page named **{same}**."
             for page in _pages_named(model, page_name)[:1] if page_name else []:
                 old_name, before = _clean_text(page.get("name")), _route_table(model)
                 page["name"] = new_page_name
-                page["route_path"] = _stored_route(new_page_name)
+                page["route_path"] = next(route for known, route in before if known is page)  # links from elsewhere stay valid
                 _retarget_links(model, before, page, old_name)
                 title = next((
                     n for _name, _parent, comp in _named_sections(page) if _band_kind(comp) is None
@@ -6205,7 +6271,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"I couldn't find a page named **{page_name or 'that'}** to rename."
 
         if operation == "add_page":
-            return self._add_page(model, spec, page_name, section, taken, classes)
+            return self._add_page(model, spec, page_name, section, page_names, classes)
 
         if operation == "remove_page":
             pages = _pages_named(model, "")
@@ -6380,12 +6446,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
     def _add_page(
         self, model: Dict[str, Any], spec: Dict[str, Any], page_name: str, section: Dict[str, Any],
-        taken: set, classes: List[Dict[str, Any]],
+        page_names: List[str], classes: List[Dict[str, Any]],
     ) -> Tuple[bool, str]:
-        name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
+        known = _known_page(page_names, spec.get("newPageName") or page_name)
+        name = known or _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
         bind = section.get("bind") if isinstance(section.get("bind"), dict) else {}
         notes = _bind_problems(bind, classes)
-        if name.lower() in taken:
+        if known:
             if not section:
                 return False, f"There is already a page named **{name}**."
             self._append_section(model, name, _build_section_component(section, classes))
@@ -6393,7 +6460,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 [f"There is already a page named **{name}**, so I added the new section to it."] + notes)
         page = {
             "name": name,
-            "route_path": _stored_route(name),
+            "route_path": _new_route(model, name),
             "frames": [{"component": _new_page_wrapper(model)}],
         }
         shown = _clean_text(spec.get("recordClass")) or (
