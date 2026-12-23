@@ -368,8 +368,10 @@ Features
   reference catalog for valid class names and attribute types.
 - **Reference Catalog Extraction:** Builds a structured catalog of available
   classes, their attributes, and relationships.
-- **Heuristic Value Generator:** Generates realistic attribute values based on
-  the attribute type and name (e.g., ``email`` gets ``"user@example.com"``).
+- **Heuristic Value Generator:** Fills in the attributes the LLM left out. The
+  attribute type decides the value (an ``int`` id gets ``1``, ``2``, ...); the
+  words of the name are used only for text (e.g., ``email`` gets
+  ``"book1@example.com"``).
 
 AgentDiagramHandler
 -------------------
