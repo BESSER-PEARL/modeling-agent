@@ -810,6 +810,9 @@ def test_a_page_added_to_an_app_with_one_page_is_the_only_one_marked_in_its_entr
     assert marked(one, "Home") == ["Home"]
     two = _edit(one, {"operation": "add_page", "newPageName": "Reports", "section": {"html": "<h1>Reports</h1>"}})["model"]
     assert [marked(two, "Home"), marked(two, "Reports")] == [["Home"], ["Reports"]]
+    # Both are in the one list, not in a copy of it
+    nav = next(n for n in _nodes(two, "Reports") if n.get("tagName") == "nav")
+    assert [len(part.get("components") or []) for part in nav["components"]] == [1, 2]
 
 
 @pytest.mark.parametrize("open_in_source", ["home", "orders"])

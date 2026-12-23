@@ -4180,7 +4180,8 @@ def _single_link(node: Any) -> Optional[Dict[str, Any]]:
 
 def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
     """``(entry, parent list, link, route)`` for each page link in *nav*; the
-    entry is the link or its single-child wrapper."""
+    entry is the link or its single-child wrapper. Around a single link, only a
+    list item belongs to it: anything else is the list, or holds it."""
     found: List[tuple] = []
 
     def _walk(items: Any) -> None:
@@ -4195,6 +4196,12 @@ def _nav_entries(nav: Dict[str, Any], routes: Dict[str, Any]) -> List[tuple]:
                 _walk(item.get("components"))
 
     _walk(nav.get("components"))
+    if len(found) == 1:
+        item, items, link, route = found[0]
+        while item is not link and item.get("tagName") != "li":
+            items = item["components"]
+            item = next(k for k in items if isinstance(k, dict) and k.get("type") != "textnode")
+        found = [(item, items, link, route)]
     return found
 
 
