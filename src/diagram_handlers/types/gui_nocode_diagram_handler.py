@@ -3487,12 +3487,13 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     also inherited) attributes name every field. It is bound only when its
     fields cover every attribute a new record needs, so a search, login or
     lookup form stays a plain form. Binding sets ``data-source`` = the class
-    id and renames each field after its attribute.
+    id and renames each field after its attribute. A form that cannot be bound
+    yet keeps its ``data-class``: it is bound once the class diagram has it.
     """
     attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
     if attrs.get("data-source"):
         return  # already bound
-    class_ref = attrs.pop("data-class", None)
+    class_ref = attrs.get("data-class")
     controls = _form_controls(form)
     if not controls:
         return
@@ -3517,6 +3518,7 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
         logger.info("[GUINoCode] form fields do not cover %s; left unbound", cls["name"])
         return
     attrs["data-source"] = cls["id"]
+    attrs.pop("data-class", None)
     form["attributes"] = attrs
     required_groups = set()
     for node, attr in fields:
@@ -3829,6 +3831,69 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
 
     walk(_ensure_page_wrapper(page), False, None)
     return dead
+
+
+# The button of a form that looks something up or signs in: it keeps no record
+_LOOKUP_LABEL = re.compile(r"(search|find|filter|look ?up|log ?in|sign ?in)\b", re.IGNORECASE)
+
+
+def _form_button(form: Dict[str, Any]) -> str:
+    return next((
+        text for node in _walk_nodes(form) if node.get("tagName") == "button" or "button" in str(node.get("type"))
+        for text in [_node_text(node)] if text
+    ), "The form")
+
+
+def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, str]]]]:
+    """The forms of the app that save nothing: ``(page id, button)`` -> what to say, and the class to offer."""
+    found = {}
+    for page in _pages_named(model, ""):
+        where = _clean_text(page.get("name"))
+        for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
+            attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
+            controls = _form_controls(form)
+            fields = {str((n.get("attributes") or {}).get(k)).lower() for n in _walk_nodes(form) for k in ("type", "name")}
+            button = _form_button(form)
+            if (
+                attrs.get("data-source") or not controls or _LOOKUP_LABEL.match(button)
+                or fields & {"q", "query", "search", "password"}
+            ):
+                continue
+            name = _clean_text(attrs.get("data-class"))
+            cls = _resolve_class_binding({"className": name}, classes) if name else None
+            offer = None
+            if cls:
+                given = [_control_attribute(names, _all_attributes(cls, classes)) for _node, names in controls]
+                needed = [a["name"] for a in _all_attributes(cls, classes) if _is_required(a) and a not in given]
+                why = f"a new {_human_label(cls['name'])} also needs " + ", ".join(f"**{n}**" for n in needed)
+            elif name:
+                why = f"the class diagram has no **{name}** class. I can add it"
+                offer = _class_offer(name, f", and connect the form on the {where} page to it")
+            else:
+                why = "no class keeps what people enter. I can add one"
+                asked = ", ".join(_human_label(names[0]) for _node, names in controls if names)
+                offer = {"label": "Add a class for this form", "prompt": (
+                    f"Add a class to the class diagram for what the form on the {where} page asks ({asked}), "
+                    "and connect the form to it")}
+            found[(page.get("id"), button)] = (f"**{button}** on **{where}** saves nothing yet: {why}.", offer)
+    return found
+
+
+def _connect_open_forms(
+    model: Dict[str, Any], classes: List[Dict[str, Any]], waiting: Dict[Tuple[str, str], Any],
+) -> List[str]:
+    """Bind the *waiting* forms whose class is there by now; what to say about each."""
+    said = []
+    for page in _pages_named(model, "") if classes else []:
+        for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
+            button = _form_button(form)
+            if (page.get("id"), button) not in waiting or (form.get("attributes") or {}).get("data-source"):
+                continue
+            _bind_form(form, classes)
+            cls = next((c for c in classes if c["id"] == (form.get("attributes") or {}).get("data-source")), None)
+            if cls:
+                said.append(f"**{button}** on **{_clean_text(page.get('name'))}** now saves records of **{cls['name']}**.")
+    return said
 
 
 def _class_host_pages(
@@ -4976,6 +5041,8 @@ def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) ->
     name = _clean_text(bind.get("className"))
     cls = _resolve_class_binding({"className": name}, class_metadata) if name else None
     title = _clean_text(bind.get("title"), fallback=kind.replace("_", " "))
+    if kind in _BIND_CHART_KINDS and not name:
+        return [f"**{title}** shows sample numbers here and none in the app: no class holds them."]
     if name and cls is None:
         return [f"There is no **{name}** class, so **{title}** shows sample text, not records."]
     if cls is None:
@@ -5002,6 +5069,32 @@ def _missing_class(op: Dict[str, Any], class_metadata: Optional[List[Dict[str, A
         if name and _resolve_class_binding({"className": name}, class_metadata) is None:
             return name
     return ""
+
+
+def _class_offer(name: str, then: str) -> Dict[str, str]:
+    label = f"Add {_article(name)} {name} class"
+    return {"label": label, "prompt": f"{label} to the class diagram{then}"}
+
+
+def _bind_offers(item: Dict[str, Any], page: str, class_metadata: Optional[List[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """The class to offer for a section or page that asks for records the class diagram does not have."""
+    section = item.get("section") if isinstance(item.get("section"), dict) else {}
+    bind = section.get("bind") if isinstance(section.get("bind"), dict) else {}
+    kind, title = _clean_text(bind.get("kind")).lower(), _clean_text(bind.get("title"))
+    missing = _missing_class(item, class_metadata)
+    if missing:
+        return [_class_offer(missing, f", and show its records on the {page} page" if page else " and a page for it")]
+    if class_metadata and kind in _BIND_CHART_KINDS and not _clean_text(bind.get("className")):
+        what = title or kind.replace("_", " ")
+        return [{"label": f"Add a class for {what}", "prompt": (
+            f"Add a class to the class diagram that holds the numbers of the chart {what}, and bind the chart to it")}]
+    return []
+
+
+def _with_offers(reply: Dict[str, Any], offers: List[Optional[Dict[str, str]]]) -> Dict[str, Any]:
+    """*reply* with up to three different *offers* as buttons."""
+    chosen = list({offer["label"]: offer for offer in offers if offer}.values())[:3]
+    return {**reply, "suggestedActions": chosen} if chosen else reply
 
 
 def _joined(notes: List[str], most: int = 4) -> str:
@@ -5448,7 +5541,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead = [
             label for page, route in zip(pages, _page_routes(all_page_names)) for label in _dead_controls(page, route)
         ]
-        notes.append(_dead_control_note(dead))
+        open_forms = _open_forms({"pages": pages}, class_metadata or [])
+        notes += [note for note, _offer in open_forms.values()] + [_dead_control_note(dead)]
+        offers = [
+            offer for page, entry in zip(pages_spec, page_index)
+            for item in [{"recordClass": page.get("recordClass")}] + [{"section": sc} for sc in page.get("sections") or []]
+            for offer in _bind_offers(item, entry["name"], class_metadata)
+        ] + [offer for _note, offer in open_forms.values()]
         for page in pages:
             _class_lists(_ensure_page_wrapper(page))
 
@@ -5460,12 +5559,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             "version": DEFAULT_GUI_VERSION,
         }
 
-        return model_reply(
+        return _with_offers(model_reply(
             Action.INJECT_COMPLETE_SYSTEM,
             self.get_diagram_type(),
             model,
             self._build_gui_system_message(pages, left_out, _joined(notes)),
-        )
+        ), offers)
 
     def _system_failure_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
         if kwargs.get("images"):
@@ -5532,6 +5631,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         before, looks = _snapshot(model)
         dead_before = _dead_labels(model)
         typed = _typed_addresses(model)
+        forms_before = _open_forms(model, class_metadata or [])
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -5541,6 +5641,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 model, op, page_names, class_metadata,
             )
             messages.append(message)
+        connected = _connect_open_forms(model, class_metadata or [], forms_before)
+        offers = [
+            offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
+        ]
         changed = _snapshot(model) != (before, looks)
         if len(messages) > 1 or changed:
             messages = [m.removesuffix(_UNCHANGED) for m in messages]
@@ -5550,13 +5654,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             # undo what the user did in the editor meanwhile.
             if not combined.endswith(_UNCHANGED):
                 combined += "\n" + _UNCHANGED.strip()
-            missing = next((name for op in operations for name in [_missing_class(op, class_metadata)] if name), "")
-            return assistant_message(combined, **({"suggestedActions": [{
-                "label": f"Add {_article(missing)} {missing} class",
-                "prompt": f"Add {_article(missing)} {missing} class to the class diagram and a page for it",
-            }]} if missing else {}))
-        notes: List[str] = []
+            return _with_offers(assistant_message(combined), offers)
+        notes = connected
         self._wire_model_safely(model, class_metadata, notes, typed)
+        open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
+        notes += [note for note, _offer in open_forms]
+        offers += [offer for _note, offer in open_forms]
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead)])
         if extra:
@@ -5566,14 +5669,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         for page in _pages_named(model, ""):
             _class_lists(_ensure_page_wrapper(page))
         kept = {id(page) for page in _pages_named(model, "")}
-        return {
+        return _with_offers({
             **model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, combined),
             # The editor takes over these pages only, so work on the others survives
             "changedPages": [
                 page.get("id") for page, (key, content) in zip(_pages_named(model, ""), after) if was.get(key) != content
             ],
             "removedPages": [page_id for key, page_id in pages_before.items() if key not in kept],
-        }
+        }, offers)
 
     def _modification_failure_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:
         if isinstance(exc, ModelRefusal):

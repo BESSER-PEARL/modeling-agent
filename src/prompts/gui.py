@@ -71,8 +71,9 @@ def interactions_block(has_classes: bool) -> str:
     form_rule = (
         "- A form that creates a record: <form data-class='ClassName'> with one input "
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
-        "the exact attribute name, with a <label>. Search, login and contact forms get "
-        "no data-class.\n"
+        "the exact attribute name, with a <label>. A form for something no class holds (contact, "
+        "waitlist, booking) names the class it needs, like data-class='ContactMessage': the user "
+        "is then asked to add it. Search and login forms get no data-class.\n"
         "- A button that creates, edits or deletes a record, whatever its label: <button "
         "data-action='create|update|delete' data-class='ClassName'>.\n"
         "- A bound table already searches, sorts and filters in its header: no search box, filter "

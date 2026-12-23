@@ -542,3 +542,79 @@ def test_the_theme_changes_what_it_can_and_names_the_rest(model):
 def test_a_new_design_ignores_a_theme_value_css_cannot_use():
     styles = json.dumps(_generate(PAGES, theme={"primary": "dark green", "radius": "round"})["model"]["styles"])
     assert '"--ds-primary": "#006400"' in styles and "round" not in styles.replace("background", "")
+
+
+# -- forms and charts without a class ------------------------------------------
+
+INVOICE_FORM = ("<section><h2>New invoice</h2><form data-class='Invoice'><label>Number</label><input name='number'>"
+                "<button>Save invoice</button></form></section>")
+CONTACT_FORM = ("<section><h2>Contact</h2><form><label>Email</label><input name='email'>"
+                "<label>Message</label><textarea name='message'></textarea><button>Send</button></form></section>")
+INVOICE = {"id": "c-inv", "name": "Invoice", "methods": [], "associationEnds": [], "inheritsFrom": [],
+           "attributes": [_attr("inv", "number")]}
+
+
+def _forms(model, page):
+    return [n for n in _nodes(model, page) if n.get("tagName") == "form"]
+
+
+def test_a_new_form_for_a_missing_class_says_so_and_offers_it(model):
+    result = _edit(model, {"operation": "add_page", "newPageName": "Invoices", "section": {"html": INVOICE_FORM}})
+    assert "**Save invoice** on **Invoices** saves nothing yet: the class diagram has no **Invoice** class" in result["message"]
+    assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
+
+
+def test_the_form_is_connected_once_its_class_is_there(model):
+    added = _edit(model, {"operation": "add_page", "newPageName": "Invoices", "section": {"html": INVOICE_FORM}})["model"]
+    result = _edit(added, {"operation": "rename_page", "pageName": "Invoices", "newPageName": "Invoices"},
+                   classes=SHOP + [INVOICE])
+    form = _forms(result["model"], "Invoices")[0]["attributes"]
+    assert form["data-source"] == "c-inv" and "data-class" not in form
+    assert "**Save invoice** on **Invoices** now saves records of **Invoice**" in result["message"]
+
+
+def test_a_contact_form_offers_a_class_for_what_people_enter(model):
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {"html": CONTACT_FORM}})
+    assert "**Send** on **Home** saves nothing yet: no class keeps what people enter" in result["message"]
+    offer, = result["suggestedActions"]
+    assert offer["label"] == "Add a class for this form" and "Email, Message" in offer["prompt"]
+    again = _edit(result["model"], {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})
+    assert "Send" not in again["message"] and "suggestedActions" not in again  # said once
+
+
+@pytest.mark.parametrize("form", [
+    "<form><input type='search' name='q'><button>Go</button></form>",
+    "<form><input name='title'><button>Find</button></form>",
+    "<form><input name='email'><input type='password' name='password'><button>Sign in</button></form>",
+])
+def test_search_and_login_forms_need_no_class(model, form):
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {"html": f"<section><h2>x</h2>{form}</section>"}})
+    assert "saves nothing" not in result["message"] and "suggestedActions" not in result
+
+
+def test_a_form_that_leaves_out_what_a_record_needs_names_it(model):
+    classes = copy.deepcopy(SHOP)
+    classes[1]["attributes"][0]["isId"] = True
+    result = _edit(model, {"operation": "append_section", "pageName": "Home", "section": {
+        "html": "<section><h2>x</h2><form data-class='Order'><input name='status'><button>Save</button></form></section>"}},
+        classes=classes)
+    assert "**Save** on **Home** saves nothing yet: a new Order also needs" in result["message"]
+    assert "**number**" in result["message"] and "suggestedActions" not in result
+
+
+def test_a_new_design_names_what_has_no_class():
+    result = _generate([{"name": "Home", "sections": [
+        {"html": INVOICE_FORM}, {"html": CONTACT_FORM}, _bound("table", "Supplier", "Suppliers"),
+        {"bind": {"kind": "bar_chart", "title": "Visits", "sampleData": [{"name": "Mon", "value": 3}]}}]}])
+    message = result["message"]
+    assert "**Save invoice** on **Home** saves nothing yet" in message and "**Send** on **Home** saves nothing yet" in message
+    assert "**Visits** shows sample numbers here and none in the app" in message
+    assert [a["label"] for a in result["suggestedActions"]] == [
+        "Add a Supplier class", "Add a class for Visits", "Add an Invoice class"]
+
+
+def test_the_offer_also_comes_with_an_edit_that_worked(model):
+    result = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"},
+                   {"operation": "append_section", "pageName": "Home", "section": _bound("table", "Invoice", "Invoices")})
+    assert "model" in result and "I can add the class first" in result["message"]
+    assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
