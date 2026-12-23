@@ -270,7 +270,10 @@ def test_added_page_gets_the_sibling_header_with_itself_active():
     reports_nav = _page(after, "Reports")["frames"][0]["component"]["components"][0]
     links = lambda nav: {l["attributes"]["href"]: l for l in _links_in(nav)}
     # Active look moves from the sibling's own entry to the new page's entry.
-    look = lambda link: (_classes_of(link), link["attributes"].get("aria-current"))
+
+    def look(link):
+        return _classes_of(link), link["attributes"].get("aria-current")
+
     assert look(links(reports_nav)["/reports"]) == look(links(tasks_nav)["/tasks"])
     assert look(links(reports_nav)["/tasks"]) == look(links(tasks_nav)["/overview"])
     assert look(links(reports_nav)["/reports"]) != look(links(reports_nav)["/tasks"])
