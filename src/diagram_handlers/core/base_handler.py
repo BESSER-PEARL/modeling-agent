@@ -176,7 +176,7 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
     # Generation template. Each public entry point runs the handler's
     # ``_prepare_*`` hook (everything before the LLM call: prompts, model
-    # normalisation), then its ``_build_*`` hook (LLM call, repair, layout,
+    # normalisation), then its ``_build_*`` hook (LLM call, repair,
     # reply) inside the failure handling. An exception from ``_prepare_*``
     # propagates to the caller, whose error reply answers it; from
     # ``_build_*``, an ``LLMPredictionError`` (refusals included) becomes the
@@ -224,7 +224,7 @@ class BaseDiagramHandler(ABC):
     def _build_system(
         self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
     ) -> Dict[str, Any]:
-        """LLM → repair → layout → reply envelope for a complete diagram."""
+        """LLM → repair → reply envelope for a complete diagram."""
 
     def _system_failure_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,

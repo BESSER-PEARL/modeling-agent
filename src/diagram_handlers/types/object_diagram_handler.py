@@ -479,7 +479,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_system(self, user_request: str, existing_model: Dict[str, Any] = None,
                                 reference_diagram: Dict[str, Any] = None, *, prepared=None,
                                 **kwargs) -> Dict[str, Any]:
-        """Generate a complete object diagram with deterministic positioning."""
+        """Generate a complete object diagram."""
         classes, class_relationships, enum_literals, system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).

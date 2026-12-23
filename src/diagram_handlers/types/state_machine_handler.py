@@ -151,8 +151,8 @@ class StateMachineHandler(BaseDiagramHandler):
         prepared=None,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete state machine with two-pass structured outputs, pattern injection,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete state machine with two-pass structured outputs, pattern injection
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path

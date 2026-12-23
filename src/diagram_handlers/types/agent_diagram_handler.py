@@ -83,7 +83,7 @@ class AgentDiagramHandler(BaseDiagramHandler):
     def _build_system(
         self, user_request: str, existing_model: Dict[str, Any] = None, *, prepared=None, **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete agent conversation flow with deterministic positioning."""
+        """Generate a complete agent conversation flow."""
         system_prompt, user_request_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).

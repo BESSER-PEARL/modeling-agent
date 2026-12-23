@@ -129,8 +129,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete class diagram with two-pass structured outputs, domain patterns,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete class diagram with two-pass structured outputs, domain patterns
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path
