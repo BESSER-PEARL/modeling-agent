@@ -12,6 +12,7 @@ from ..core.base_handler import (
     ModelRefusal,
     ReplyNow,
     _after_transport_retries,
+    record_rename,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
@@ -129,8 +130,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete class diagram with two-pass structured outputs, domain patterns,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete class diagram with two-pass structured outputs, domain patterns
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path
@@ -350,10 +351,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
             f"{len(system_spec.get('relationships', []))} relationships"
         )
 
-        # Strip any LLM-hallucinated positions, then apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for cls in system_spec.get("classes", []):
             cls.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         message = self._build_system_message(
             system_spec, relaxations, renamed=renamed_ends, mismatched=mismatched)
@@ -2635,8 +2635,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "relationships": [],
         }
 
-        self.apply_system_layout(system_spec, existing_model)
-
         return inject_complete_system(
             system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure, left_out),
         )
@@ -2980,16 +2978,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if not isinstance(mod, dict):
                 continue
             target = mod.get("target")
+            changes = mod.get("changes")
+            if mod.get("action") == "add_class":
+                # The new class has the name from here on.
+                added = changes.get("className") if isinstance(changes, dict) else None
+                renames.pop(str(added or "").strip().lower(), None)
+                continue
             if isinstance(target, dict) and renames:
                 for key in ("className", "sourceClass", "targetClass"):
                     value = target.get(key)
                     if isinstance(value, str) and value.strip().lower() in renames:
                         target[key] = renames[value.strip().lower()]
-            changes = mod.get("changes")
             if (mod.get("action") == "modify_class" and isinstance(target, dict)
                     and isinstance(changes, dict) and isinstance(changes.get("name"), str)
                     and changes["name"].strip() and isinstance(target.get("className"), str)):
-                renames[target["className"].strip().lower()] = changes["name"].strip()
+                record_rename(renames, target["className"].strip(), changes["name"].strip())
 
     def _drop_phantom_target_ops(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],

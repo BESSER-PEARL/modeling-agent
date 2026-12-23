@@ -22,7 +22,7 @@ from routing.unified_classifier import (
     get_or_classify,
 )
 
-from tests.conftest import FakeSession
+from tests.conftest import FakeSession, make_v2_payload
 
 CREATE = "create_complete_system_intent"
 MODIFY = "modify_model_intent"
@@ -402,6 +402,28 @@ def test_a_failed_classification_leaves_no_verdict_behind():
          patch.object(sb, "get_or_classify", side_effect=RuntimeError("boom")):
         assert sb._ensure_unified_classification(session) is False
     assert session.get(UNIFIED_CLASSIFICATION) is None
+
+
+def test_a_message_without_text_does_not_answer_with_the_previous_verdict(monkeypatch):
+    """Blank text is not classified, but the previous message's verdict stayed
+    cached: after "replace" for one diagram, a blank message at the next
+    replace/keep question replaced that diagram too."""
+    from app import confirmation
+    from common import pending_dialogs
+
+    session = FakeSession(make_v2_payload(""))
+    session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+        intent="create_complete_system_intent", pending_flow_action="answer",
+        pending_flow_answer="replace", reason="previous message"))
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        "message": "design a shop", "diagram_type": "StateMachineDiagram", "operation": {}})
+    built = []
+    monkeypatch.setattr(confirmation, "execute_model_operation", lambda **kw: built.append(kw))
+
+    assert sb._ensure_unified_classification(session) is False
+    confirmation.resume_pending(session)
+
+    assert built == []
 
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ Version 8.4.0 (unreleased)
 
 This release goes with the BESSER and web editor changes that add a maximum
 length to ``str`` attributes. Every new field is optional: an editor that does
-not send or read ``maxLength`` gets the behavior of v8.3.0.
+not send or read ``maxLength`` gets the behavior of v8.3.2.
 
 Features
 --------

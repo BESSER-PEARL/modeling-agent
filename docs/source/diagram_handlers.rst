@@ -59,7 +59,7 @@ Abstract Methods (must override)
    * - ``get_system_prompt() -> str``
      - Return the LLM system prompt for this handler
    * - ``_build_system(request, model, *, prepared, **kw) -> dict``
-     - LLM call, repair, layout and reply envelope for a complete diagram
+     - LLM call, repair and reply envelope for a complete diagram
    * - ``_build_modification(request, model, *, prepared, **kw) -> dict``
      - LLM call, validation and ``modify_model`` envelope for an edit
 
@@ -69,7 +69,7 @@ Template Methods
 The public entry points are template methods on the base class. Each runs
 the handler's ``_prepare_*`` hook (everything before the LLM call: prompts,
 model normalisation) and then its ``_build_*`` hook (LLM call, repair,
-layout, reply), and turns the failures of ``_build_*`` into replies, so a
+reply), and turns the failures of ``_build_*`` into replies, so a
 handler only writes the part that differs. An exception raised by
 ``_prepare_*`` is not caught: it propagates to ``model_operations``, whose
 error reply answers it. ``_prepare_*`` returns what ``_build_*`` needs, which
@@ -134,8 +134,6 @@ Shared Concrete Methods
      - Two-pass generation: free-text reasoning, then a structured pass.
        Skips the reasoning pass for raw requests shorter than
        ``_TWO_PASS_MIN_LENGTH`` (250 chars).
-   * - ``apply_system_layout()``
-     - Layout positioning for complete systems
    * - ``_error_response()``
      - Standard error format with ``retryable`` flag
 
@@ -383,8 +381,10 @@ Features
   reference catalog for valid class names and attribute types.
 - **Reference Catalog Extraction:** Builds a structured catalog of available
   classes, their attributes, and relationships.
-- **Heuristic Value Generator:** Generates realistic attribute values based on
-  the attribute type and name (e.g., ``email`` gets ``"user@example.com"``).
+- **Heuristic Value Generator:** Fills in the attributes the LLM left out. The
+  attribute type decides the value (an ``int`` id gets ``1``, ``2``, ...); the
+  words of the name are used only for text (e.g., ``email`` gets
+  ``"book1@example.com"``).
 
 AgentDiagramHandler
 -------------------
@@ -413,9 +413,7 @@ Elements
    ``agentComponents`` map; all three are merged when reading
    (``agent_model_elements()`` in ``src/utilities/model_context.py``, in the
    order ``elements``, ``agentComponents``, ``components``; later sections win
-   on duplicate ids). The layout engine reserves an
-   intent row on the canvas only for old-format models that already have
-   ``AgentIntent`` elements.
+   on duplicate ids).
 
 Reply Types
 ~~~~~~~~~~~
@@ -569,6 +567,16 @@ their fields in ``changes``.
      "changes": {"provider": "openai", "num_previous_messages": 3}
    }
 
+``_validate_modifications`` checks a batch in the order the editor applies it:
+new states and intents first, transitions last. An operation may use a name that
+an earlier one adds or renames. A name means the element that has it at that
+moment; an old name that no element has any more is replaced by the new one. A
+new state or intent may take a name that the same batch frees by a rename or a
+removal, and is then added after that operation. The reply names every operation
+that was left out, for example a transition to a state that does not exist. The
+one exception is an ``add_state`` or ``add_intent`` that repeats an existing
+element without content.
+
 The model summary sent to the LLM (``_summarize_agent_diagram()`` in
 ``src/utilities/model_context.py``) lists states, every component type, and
 transitions, so modifications can reference existing components by name.
@@ -579,7 +587,9 @@ Features
 - **Rich Normalization Pipeline:** 7 normalizers ensure well-formed output:
 
   1. Ensure all states have replies
-  2. Ensure all intents have training phrases
+  2. Leave out intents without training phrases; a transition that waited for one
+     becomes ``when_no_intent_matched``, or is left out when its state already has
+     such a transition, and the reply says so
   3. Remove duplicate transitions
   4. Validate source/target references
   5. Ensure unique element names
@@ -728,7 +738,7 @@ Features
   start event or out of an end event), ``_normalize_pool_refs`` and
   ``_place_nodes_in_pools`` fix pool/lane membership (every node of a pooled
   process gets a pool, and a lane when its pool has lanes;
-  ``_place_added_nodes`` gives added nodes a lane),
+  ``_place_added_nodes`` gives added nodes a lane, or a pool without lanes),
   ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a message
   flow inside one pool, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
@@ -875,60 +885,12 @@ Features
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
 
-Layout Engine
--------------
+Positions
+---------
 
-**Location:** ``src/diagram_handlers/core/layout_engine.py``
-
-Deterministic canvas positioning engine. LLMs never emit element positions —
-the layout engine runs after every generation.
-
-Algorithm
-~~~~~~~~~
-
-1. Collect existing element positions from the model
-2. Compute dynamic canvas bounds (expand for large diagrams)
-3. Calculate ideal grid shape (approximately square)
-4. Assign grid positions, snapped to 20px grid
-5. Check collision against all previously placed rectangles
-6. Fall back to extending grid if no free position found
-
-Parameters
-~~~~~~~~~~
-
-.. list-table::
-   :header-rows: 1
-   :widths: 30 30 40
-
-   * - Parameter
-     - Default Value
-     - Description
-   * - Canvas X range
-     - -900 to 900
-     - Horizontal bounds (expanded dynamically by element count)
-   * - Canvas Y range
-     - -500 to 500
-     - Vertical bounds (expanded dynamically by element count)
-   * - ``H_GAP``
-     - 100px
-     - Horizontal gap between elements
-   * - ``V_GAP``
-     - 80px
-     - Vertical gap between elements
-   * - ``MARGIN``
-     - 40px
-     - Minimum clearance from any occupied rectangle
-   * - ``GRID_SNAP``
-     - 20px
-     - Coordinates snap to multiples of this value
-
-Class diagrams get a dedicated layered layout rather than a plain grid:
-``layout_class_system()`` runs a Sugiyama pipeline (build graph → remove
-cycles → assign layers → minimize crossings → assign coordinates) so
-inheritance and association structure is legible. Per-type entry points
-exist for each handler — ``layout_class_system``, ``layout_object_system``,
-``layout_state_system``, ``layout_agent_system``, ``layout_user_system`` —
-dispatched by the public ``apply_layout()``.
+Specs carry no positions. The LLM is told not to produce any, the handlers drop
+those it makes up, and the editor arranges a generated diagram with its own
+auto-layout (the one behind its auto-layout button).
 
 DiagramHandlerFactory
 ---------------------

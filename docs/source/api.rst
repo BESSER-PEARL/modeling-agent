@@ -281,23 +281,7 @@ Diagram Handlers
   - ``generate_complete_system`` / ``generate_modification`` — template
     methods over the ``_prepare_*`` and ``_build_system`` /
     ``_build_modification`` hooks
-  - ``apply_system_layout(...)``
   - ``LLMPredictionError``, ``validate_spec``
-
-``src/diagram_handlers/core/layout_engine.py``
-  Deterministic canvas layout. Public entry point plus per-type layouts:
-
-  - ``apply_layout(...)`` — dispatches by diagram type
-  - ``layout_class_system`` (Sugiyama layered layout)
-  - ``layout_object_system``
-  - ``layout_state_system``
-  - ``layout_agent_system``
-  - ``layout_user_system``
-  - ``estimate_class_size`` / ``estimate_object_size`` / ``estimate_state_size`` /
-    ``estimate_agent_element_size``
-  - ``extract_occupied_rects(...)``
-  - Constants: ``H_GAP``, ``V_GAP``, ``MARGIN``, ``GRID_SNAP``,
-    ``CANVAS_MIN_X`` … ``CANVAS_MAX_Y``
 
 ``src/prompts/``
   The prompt text, one module per diagram type or state (``class_diagram``,
@@ -399,7 +383,7 @@ LLM (``src/llm/``)
 ``src/llm/byok.py``
   Per-request bring-your-own-key routing:
 
-  - ``set_current(provider, api_key, model, base_url)`` / ``reset_current(token)``
+  - ``set_current(provider, api_key, model, base_url, session_id)`` / ``reset_current(token)``
   - ``get_active_client()`` — the per-request client, or ``None``
   - ``active_vision_model()`` — the model the active key reads images with, or ``None``
     when vision runs on the server key

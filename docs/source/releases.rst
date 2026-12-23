@@ -5,6 +5,8 @@ Release Notes
    :maxdepth: 1
 
    releases/v8.4.0
+   releases/v8.3.2
+   releases/v8.3.1
    releases/v8.3.0
    releases/v8.2.0
    releases/v8.1.5

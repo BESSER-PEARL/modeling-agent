@@ -75,6 +75,9 @@ SUPPORTED_PROVIDERS = ("openai", "anthropic", "mistral", "nebius")
 # How a provider is named to the user.
 PROVIDER_NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "mistral": "Mistral", "nebius": "Nebius"}
 
+# A gateway may refuse a completion without a session id: one value per conversation.
+SESSION_HEADER = "X-Session-Id"
+
 # Mistral speaks the OpenAI Chat Completions protocol at this endpoint.
 MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
 # Nebius Token Factory is OpenAI-compatible too (same endpoint BESSER uses).
@@ -198,13 +201,16 @@ def set_current(
     api_key: Optional[str],
     model: Optional[str] = None,
     base_url: Optional[str] = None,
+    session_id: Optional[str] = None,
 ) -> "contextvars.Token":
     """Set the per-request BYOK config from raw session values.
 
     A missing key/provider (or an unsupported provider) clears BYOK so the
-    request falls back to the shared server LLM. Returns the token to pass
-    to :func:`reset_current`.
+    request falls back to the shared server LLM. ``session_id`` is the
+    conversation's id for the gateway (default: a new one). Returns the token
+    to pass to :func:`reset_current`.
     """
+    session = {"session_id": session_id} if session_id else {}
     provider_norm = (provider or "").strip().lower()
     key = (api_key or "").strip()
     base = (base_url or "").strip() or None
@@ -214,7 +220,7 @@ def set_current(
         # operator's endpoint, so no SSRF gate and any request URL is ignored.
         cfg = BYOKConfig(
             provider="openai", api_key=key,
-            model=(model or "").strip() or None, base_url=gateway,
+            model=(model or "").strip() or None, base_url=gateway, **session,
         )
         logger.info("BYOK active for this request (gateway %s): %s",
                     provider_norm, cfg.redacted())
@@ -238,6 +244,7 @@ def set_current(
         api_key=key,
         model=(model or "").strip() or None,
         base_url=base,
+        **session,
     )
     logger.info("BYOK active for this request: %s", cfg.redacted())
     return current_byok.set(cfg)
@@ -325,6 +332,7 @@ class BYOKClient:
         api_key: str,
         model: Optional[str] = None,
         base_url: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> None:
         self.provider = (provider or "").strip().lower()
         self._user_model = (model or "").strip() or None
@@ -347,6 +355,8 @@ class BYOKClient:
                 # A catalog gateway (e.g. PIA) or the 'local' provider: a
                 # custom OpenAI-compatible endpoint.
                 client_kwargs["base_url"] = base_url
+                if session_id:
+                    client_kwargs["default_headers"] = {SESSION_HEADER: session_id}
             elif self.provider == "mistral":
                 client_kwargs["base_url"] = MISTRAL_BASE_URL
             elif self.provider == "nebius":
@@ -645,4 +655,4 @@ def get_active_client() -> Optional[BYOKClient]:
     cfg = current_byok.get()
     if cfg is None:
         return None
-    return BYOKClient(cfg.provider, cfg.api_key, cfg.model, cfg.base_url)
+    return BYOKClient(cfg.provider, cfg.api_key, cfg.model, cfg.base_url, cfg.session_id)

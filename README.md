@@ -231,7 +231,7 @@ modeling-agent/
     routing/                       # ONE classification call per message (routing brain) + signals
     memory/                        # Conversation memory + rolling summary
     diagram_handlers/
-      core/                        # Base handlers + deterministic layout
+      core/                        # Base handlers
       types/                       # Concrete per-diagram handlers
       registry/                    # Factory + metadata registry
     prompts/                       # Prompt text, one module per diagram type or state

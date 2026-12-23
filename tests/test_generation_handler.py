@@ -112,10 +112,72 @@ class TestParseInlineConfig:
         config = parse_inline_generator_config("sqlalchemy", request.message, request)
         assert config["dbms"] == "mysql"
 
+    @pytest.mark.parametrize("message, dialect", [
+        ("generate postgres sql for our mysql servers", "postgresql"),
+        ("we run oracle today, generate sql for a sql server database", "mssql"),
+        ("generate sql for our mysql servers", "mysql"),
+        ("generate sql, we moved from mysql to postgres", None),
+    ])
+    def test_the_dialect_asked_for_wins_over_another_database_named(self, message, dialect):
+        """'generate postgres sql for our mysql servers' generated MySQL: the exact
+        names were tried before the aliases, wherever they stood."""
+        config = parse_inline_generator_config("sql", message, _make_request(message))
+        assert config.get("dialect") == dialect
+
     def test_jsonschema_mode(self):
         request = _make_request("generate json schema smart")
         config = parse_inline_generator_config("jsonschema", request.message, request)
         assert config["mode"] == "smart_data"
+
+    @pytest.mark.parametrize("message, mode", [
+        ("generate a JSON schema for my smart home", None),
+        ("generate a json schema for smartphones", None),
+        ("json schema for regular customers and smart lockers", None),
+        ("generate the json schema smart home needs", None),
+        ("generate a smart data JSON schema", "smart_data"),
+        ("generate jsonschema mode=smart_data", "smart_data"),
+        ("generate jsonschema in smart mode", "smart_data"),
+        ("generate jsonschema, mode: regular", "regular"),
+        ("generate a regular JSON schema", "regular"),
+    ])
+    def test_jsonschema_mode_is_not_a_word_of_the_domain(self, message, mode):
+        """'generate a JSON schema for my smart home' ran in smart_data mode
+        without asking: the code looked for the letters "smart"."""
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message))
+        assert config.get("mode") == mode
+
+    @pytest.mark.parametrize("message, mode", [
+        ("generate json schema: regular", "regular"),
+        ("json schema, regular please", "regular"),
+        ("generate json schema regular please", "regular"),
+        ("mode is smart", "smart_data"),
+        ("generate json schema (smart)", "smart_data"),
+        ("generate json schema - smart", "smart_data"),
+        ("generate json schema: smart home devices", None),
+        ("generate json schema - regular customers", None),
+    ])
+    def test_a_mode_stated_after_the_generator_is_read(self, message, mode):
+        """'generate json schema: regular' was asked which mode to use."""
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message))
+        assert config.get("mode") == mode
+
+    @pytest.mark.parametrize("message, mode", [
+        ("smart", "smart_data"), ("the smart one please", "smart_data"),
+        ("smart_data", "smart_data"), ("regular", "regular"),
+    ])
+    def test_a_bare_word_answers_the_open_mode_question(self, message, mode):
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message), answering=True)
+        assert config["mode"] == mode
+
+    @pytest.mark.parametrize("generator, message, expected", [
+        ("sql", "generate sql for Maria's bakery", {}),
+        ("sql", "generate sql for maria db", {"dialect": "mariadb"}),
+        ("django", "generate django for my container shipping system", {}),
+        ("backend", "generate the backend for my flasks and vials shop", {}),
+        ("smartdata", "generate smart data for my jsonnet files", {}),
+    ])
+    def test_settings_match_whole_words(self, generator, message, expected):
+        assert parse_inline_generator_config(generator, message, _make_request(message)) == expected
 
     def test_qiskit_backend_and_shots(self):
         request = _make_request("generate qiskit backend=aer_simulator shots=2048")
@@ -255,6 +317,26 @@ class TestHandleGenerationRequest:
         # Without a project snapshot the handler returns an assistant message
         # prompting the user (no model to generate from).
         assert result["action"] == "assistant_message"
+
+    def test_the_mode_is_asked_then_read_from_the_answer(self):
+        """The request repeated at the open question is still no answer to it."""
+        from common.session_keys import UNIFIED_CLASSIFICATION
+        from routing.unified_classifier import UnifiedClassification
+
+        session = FakeSession()
+
+        def turn(message, flow_action):
+            session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+                intent="generation_intent", generation_route="deterministic", generator_type="jsonschema",
+                pending_flow_action=flow_action, reason="test"))
+            return handle_generation_request(session, _make_request(message))
+
+        for flow_action in (None, "new_request"):
+            asked = turn("generate a JSON schema for my smart home", flow_action)
+            assert "JSON Schema mode" in asked["message"]
+        result = turn("the smart one", "answer")
+        assert result["action"] == "trigger_generator"
+        assert result["config"] == {"mode": "smart_data"}
 
     def test_unknown_generator(self):
         request = _make_request("do something")

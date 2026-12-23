@@ -286,43 +286,6 @@ def _system_spec():
     }
 
 
-def test_layout_new_format_gives_intents_no_position():
-    from diagram_handlers.core.layout_engine import layout_agent_system
-    spec = _system_spec()
-    spec["intents"][0]["position"] = {"x": 5, "y": 5}  # hallucinated — must be stripped
-    new_format_model = {"elements": {}, "relationships": {}, "components": {}}
-    layout_agent_system(spec, new_format_model)
-    assert all("position" not in i for i in spec["intents"])
-    initial_y = spec["initialNode"]["position"]["y"]
-    state_ys = [s["position"]["y"] for s in spec["states"]]
-    # States start right below the initial node — no reserved intent band.
-    assert min(state_ys) - initial_y < 250
-
-
-def test_layout_without_existing_model_is_new_format():
-    from diagram_handlers.core.layout_engine import layout_agent_system
-    spec = _system_spec()
-    layout_agent_system(spec, None)
-    assert all("position" not in i for i in spec["intents"])
-    assert all("position" in s for s in spec["states"])
-
-
-def test_layout_old_format_still_places_intents_above_states():
-    from diagram_handlers.core.layout_engine import layout_agent_system
-    old_model = {
-        "elements": {
-            "i0": {"type": "AgentIntent", "name": "Existing", "owner": None,
-                   "bounds": {"x": -2000, "y": -2000, "width": 160, "height": 100}},
-        },
-        "relationships": {},
-    }
-    spec = _system_spec()
-    layout_agent_system(spec, old_model)
-    assert all("position" in i for i in spec["intents"])
-    max_intent_y = max(i["position"]["y"] for i in spec["intents"])
-    assert min(s["position"]["y"] for s in spec["states"]) > max_intent_y
-
-
 def test_modify_prompt_documents_transition_target_fields():
     from prompts.agent_diagram import MODIFY_SYSTEM_PROMPT_AGENT
     for line_start in ("- add_transition:", "- remove_transition:"):

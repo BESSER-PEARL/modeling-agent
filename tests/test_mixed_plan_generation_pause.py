@@ -116,7 +116,7 @@ def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system",
+            session, _empty_project_request(), "complete_system",
         )
     return prompt, session
 
@@ -220,6 +220,76 @@ def _run_real_plan(plan, results, monkeypatch):
             session, request, "complete_system",
         )
     return session, called
+
+
+class TestSettingsOfThePlanMessage:
+    """'design a shop and generate postgres sql', then 'generate', asked for the
+    SQL dialect; 'generate django without docker' ran with Docker files."""
+
+    def _pause(self, monkeypatch, message, generator):
+        """The message through the real planner, up to the pause."""
+        from routing.unified_classifier import UnifiedClassification
+
+        _install_handlers({}, monkeypatch)
+        session = FakeSession()
+        session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+            intent="create_complete_system_intent", target_diagram_type="ClassDiagram",
+            then_generate=generator, reason="test"))
+        request = _empty_project_request()
+        request.message = message
+        planning.execute_planned_operations(session, request, "complete_system")
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == generator
+        return session
+
+    @pytest.mark.parametrize("message, generator, setting", [
+        ("design a shop and generate postgres sql", "sql", {"dialect": "postgresql"}),
+        ("design a shop and generate sqlalchemy for mysql", "sqlalchemy", {"dbms": "mysql"}),
+        # Ran with mysql, the database the app is about.
+        ("design an inventory of our mysql servers and generate postgres sql", "sql", {"dialect": "postgresql"}),
+        ("design a shop and generate json schema in smart mode", "jsonschema", {"mode": "smart_data"}),
+        ("design a shop and generate django without docker", "django", {"containerization": False}),
+        ("design a shop and generate django, project_name=corner", "django", {"project_name": "corner"}),
+    ])
+    def test_a_stated_setting_reaches_the_generator(self, monkeypatch, message, generator, setting):
+        session = self._pause(monkeypatch, message, generator)
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+
+        result = handle_generation_request(session, _make_request("generate"))
+
+        assert result["action"] == "trigger_generator"
+        assert setting.items() <= result["config"].items()
+        assert PLAN_GENERATION_CONFIRM_FLAG not in result["config"]
+
+    @pytest.mark.parametrize("message, generator", [
+        ("design a smart city and generate json schema", "jsonschema"),
+        ("design a smart data platform and generate json schema", "jsonschema"),
+        ("design a thermostat with a smart mode and generate json schema", "jsonschema"),
+        ("design an app for Maria's bakery and generate sql", "sql"),
+        ("design an app that imports orders from our oracle database and generate sql", "sql"),
+        ("design an inventory of our mysql servers and generate sqlalchemy", "sqlalchemy"),
+        ("design a port app: no container leaves without a ship, and generate django", "django"),
+        ("design this project: hotels and rooms, and generate django", "django"),
+    ])
+    def test_words_that_describe_the_app_set_nothing(self, monkeypatch, message, generator):
+        session = self._pause(monkeypatch, message, generator)
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) == {PLAN_GENERATION_CONFIRM_FLAG: True}
+
+    @pytest.mark.parametrize("reply", ["yes, but with docker", "yes, but use docker"])
+    def test_a_setting_stated_at_the_pause_wins(self, monkeypatch, reply):
+        session = self._pause(monkeypatch, "design a shop and generate django without docker", "django")
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+        result = handle_generation_request(session, _make_request(reply))
+        assert result["config"]["containerization"] is True
+
+    @pytest.mark.parametrize("reply", [
+        "yes generate it, docker is not needed", "yes, call the project docker-shop", "yes, but don't use docker",
+    ])
+    def test_a_mention_of_docker_at_the_pause_does_not_reverse_the_setting(self, monkeypatch, reply):
+        """'without docker', then 'yes generate it, docker is not needed', ran with Docker."""
+        session = self._pause(monkeypatch, "design a shop and generate django without docker", "django")
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+        result = handle_generation_request(session, _make_request(reply))
+        assert result["config"]["containerization"] is False
 
 
 def _model_op(dtype):
@@ -622,3 +692,62 @@ def test_a_crash_while_applying_the_answer_keeps_the_question_open(monkeypatch, 
 
     assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) == pending
     assert "**new tab**" in session.replies[-1]
+
+
+# ---------------------------------------------------------------------------
+# A plan the user cancels leaves no generator armed
+# ---------------------------------------------------------------------------
+
+def _answer_plan_question(message, *, intent="create_complete_system_intent", flow_action="answer",
+                          flow_answer="cancel", **pending):
+    """Answer the open question of a 'design X and generate django' plan."""
+    from app import confirmation
+
+    session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": message,
+                           "context": {"activeDiagramType": "ClassDiagram"}})
+    _cache_verdict(session, intent, flow_action=flow_action, flow_answer=flow_answer)
+    _arm_paused_generation(session, "django")
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        "message": "design a shop", "operation": _model_op("ClassDiagram"), **pending})
+    confirmation.handle_pending_system_confirmation(session)
+    assert not pending_dialogs.is_open(session, pending_dialogs.SYSTEM_CONFIRMATION)
+    return session
+
+
+class TestCancelledPlan:
+    def test_cancelling_the_replace_question_disarms_the_generator(self):
+        """'design a shop and generate django', then 'cancel': Django stayed armed
+        and the next 'ok' generated it from the model the user had kept."""
+        session = _answer_plan_question("cancel", diagram_type="ClassDiagram")
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_cancelling_a_destructive_edit_disarms_the_generator(self):
+        """The same with 'delete everything except Book and generate django'."""
+        session = _answer_plan_question(
+            "cancel", intent="modify_model_intent", diagram_type="ClassDiagram",
+            destructive_modify=True, precomputed_payload={"action": "modify_model"})
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_an_edit_typed_at_the_replace_question_disarms_the_generator(self):
+        """The edit abandons the planned build, so its generator goes with it."""
+        session = _answer_plan_question(
+            "add a Member class", intent="modify_model_intent", flow_answer="keep", diagram_type="ClassDiagram")
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    @pytest.mark.parametrize("intent, armed", [("out_of_scope_intent", False), ("generation_intent", True)])
+    def test_another_request_at_the_replace_question(self, intent, armed):
+        """Only a generation request may still want the paused generator."""
+        session = _answer_plan_question("x", intent=intent, flow_action="new_request", diagram_type="ClassDiagram")
+        assert pending_dialogs.is_open(session, pending_dialogs.GENERATOR) is armed
+
+    def test_cancelling_a_question_drops_the_steps_queued_behind_it(self):
+        """The class step waited behind the state machine's question: Django has
+        no model from this plan either."""
+        session = _answer_plan_question(
+            "cancel", diagram_type="StateMachineDiagram", remaining_operations=[_model_op("ClassDiagram")])
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_cancelling_a_later_step_keeps_the_generator_of_the_built_model(self):
+        """The class diagram was built and its reply asked to continue with Django."""
+        session = _answer_plan_question("cancel", diagram_type="StateMachineDiagram")
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"

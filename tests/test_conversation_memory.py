@@ -121,6 +121,16 @@ def test_get_memory_same_instance():
 # 11. cleanup_stale_memories
 # ------------------------------------------------------------------
 
+def test_the_summarizer_reaches_a_memory_created_without_one():
+    """The classifier reads the memory before the first turn is recorded, and
+    created it without a summarizer: long conversations never got a summary."""
+    get_memory("s1")
+    mem = get_memory("s1", summarizer=lambda text: "SUMMARY")
+    for i in range(40):
+        mem.add_user(f"message {i}")
+    assert mem.get_summary() == "SUMMARY"
+
+
 def test_cleanup_stale_memories():
     mem = get_memory("stale-session")
     mem.add_user("old message")

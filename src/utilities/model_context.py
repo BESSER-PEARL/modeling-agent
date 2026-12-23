@@ -812,12 +812,14 @@ def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
     lines: List[str] = []
     names: Dict[str, str] = {}
     lane_names: Dict[str, str] = {}
+    pool_names: Dict[str, str] = {}
 
     # Pools first: this makes the hierarchy visible before its nodes.
     for eid, el in elements.items():
         if not isinstance(el, dict) or el.get("type") != "BPMNPool":
             continue
         name = el.get("name") or ""
+        pool_names[eid] = name
         display = f" {name}" if name else ""
         lines.append(f"Pool: [{eid}]{display}")
 
@@ -861,6 +863,8 @@ def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
         owner = el.get("owner")
         if isinstance(owner, str) and owner in lane_names:
             details.append(f"lane={lane_names[owner] or owner}")
+        elif isinstance(owner, str) and owner in pool_names:
+            details.append(f"pool={pool_names[owner] or owner}")
 
         if el.get("isAgentic") is True:
             details.append("agentic=true")

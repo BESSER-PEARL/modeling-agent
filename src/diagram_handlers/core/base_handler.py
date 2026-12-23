@@ -2,9 +2,8 @@
 Base Diagram Handler
 Provides common functionality for all diagram type handlers.
 
-Positions are computed **after** the LLM returns semantic content by the
-deterministic :pymod:`layout_engine` – the LLM is never asked to produce
-pixel coordinates.
+Specs carry no positions: the LLM is never asked for pixel coordinates, and
+the editor arranges a generated diagram with its own auto-layout.
 """
 
 import copy
@@ -25,7 +24,6 @@ from llm.model_config import MODEL_GENERATION_SMALL
 from llm.provider import LLMProvider, OutputTruncated
 from llm.retry import is_transient
 from llm.tracking import call_site
-from .layout_engine import apply_layout
 from common.errors import (
     ErrorCode, LLMPredictionError, ModelRefusal, build_error_response,
     is_key_rejection, non_recoverable_cause, _RECOVERY_HINTS,
@@ -93,6 +91,18 @@ def validate_spec(
 
 # Start of the partial-validation note; handlers that rebuild the message keep it.
 SKIPPED_PARTS_NOTE = "\n\nNote: I skipped"
+
+
+def record_rename(renames: Dict[str, str], old: str, new: str) -> None:
+    """Add the rename of *old* to *new* to *renames* (lowercased old name -> current name).
+
+    A name taken again means its new holder, so it is no longer an old name.
+    """
+    for earlier, current in renames.items():
+        if current.lower() == old.lower():
+            renames[earlier] = new
+    renames.pop(new.lower(), None)
+    renames[old.lower()] = new
 
 
 # Reusable required-key dicts for the most common specs -----------------
@@ -178,7 +188,7 @@ class BaseDiagramHandler(ABC):
     # ------------------------------------------------------------------
     # Generation template. Each public entry point runs the handler's
     # ``_prepare_*`` hook (everything before the LLM call: prompts, model
-    # normalisation), then its ``_build_*`` hook (LLM call, repair, layout,
+    # normalisation), then its ``_build_*`` hook (LLM call, repair,
     # reply) inside the failure handling. An exception from ``_prepare_*``
     # propagates to the caller, whose error reply answers it; from
     # ``_build_*``, an ``LLMPredictionError`` (refusals included) becomes the
@@ -226,7 +236,7 @@ class BaseDiagramHandler(ABC):
     def _build_system(
         self, user_request: str, existing_model: Optional[Dict[str, Any]], *, prepared: Any = None, **kwargs,
     ) -> Dict[str, Any]:
-        """LLM → repair → layout → reply envelope for a complete diagram."""
+        """LLM → repair → reply envelope for a complete diagram."""
 
     def _system_failure_reply(
         self, exc: Exception, user_request: str, existing_model: Optional[Dict[str, Any]], **kwargs,
@@ -930,16 +940,6 @@ class BaseDiagramHandler(ABC):
                 "Please check the name and try again.",
             )
         return result
-
-    # ------------------------------------------------------------------
-    # Layout helpers – deterministic positioning after LLM generation
-    # ------------------------------------------------------------------
-
-    def apply_system_layout(
-        self, system_spec: Dict[str, Any], existing_model: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """Apply the deterministic layout engine to a complete-system spec."""
-        return apply_layout(system_spec, self.get_diagram_type(), existing_model=existing_model)
 
     # ------------------------------------------------------------------
     # LLM call with retry

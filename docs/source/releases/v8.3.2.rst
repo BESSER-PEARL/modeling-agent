@@ -1,0 +1,19 @@
+Version 8.3.2
+=============
+
+This patch release goes with BESSER v9.0.3.
+
+Before you upgrade
+------------------
+
+Some model endpoints refuse a request without a session id from 23 December
+2026, 00:00 UTC. If your installation uses such an endpoint, deploy this release
+before then.
+
+Changes
+-------
+
+* **The model calls of a chat carry one session id.** It is a random value made
+  for each chat connection. It goes to OpenAI-compatible gateways only, not to a
+  vendor's own API
+  (`#136 <https://github.com/BESSER-PEARL/modeling-agent/pull/136>`_).

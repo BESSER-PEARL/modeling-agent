@@ -108,8 +108,8 @@ def test_complete_system_resolves_ids_operators_and_drops_unknowns():
     assert next(a for a in lang["attributes"] if a["name"] == "level")["type"] == "CEFR"
     pi = next(p for p in profiles if p["className"] == "Personal_Information")
     assert pi["attributes"][0]["operator"] == ">="
-    # Layout assigned positions.
-    assert all("position" in p for p in profiles)
+    # The editor places the boxes.
+    assert not any("position" in p for p in profiles)
 
     # Structure is a tree rooted at the single User box, wired via the
     # metamodel associations: User->Personal_Information, User->Competence,

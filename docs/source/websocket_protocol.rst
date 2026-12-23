@@ -85,7 +85,10 @@ Not every message from the frontend is a ``user_message``:
      - Base64 audio, transcribed by OpenAI speech-to-text. The workspace
        context is sent just before it as a ``_voice_context`` session
        variable, because the transcript arrives as plain text with no JSON
-       context of its own.
+       context of its own. The transcript is echoed as a ``user_message``
+       before the reply. A clip with no words, or one whose transcription
+       failed, gets an ``agent_error`` that asks the user to try again: no
+       echo is sent and no turn starts.
    * - ``user_set_variable``
      - Sets a BAF session variable, to pass ``_voice_context``, and carries
        the keep-alive heartbeat (``{"__heartbeat": <ms>}``, with the tab's
@@ -377,8 +380,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   In a process with pools every flow node carries a ``poolId``, and a ``laneId``
   when its pool has lanes; a node outside the pools lands in another BPMN
   process and every sequence flow to it fails validation. In a process with
-  lanes, ``add_task`` / ``add_gateway`` / ``add_event`` name their lane id in
-  ``changes.owner``, which both editors resolve.
+  pools or lanes, ``add_task`` / ``add_gateway`` / ``add_event`` /
+  ``add_data_object`` name in ``changes.owner`` their lane, or the pool when it
+  has no lanes, by id or name. An editor that only looks for a lane refuses a
+  pool there ("Lane 'Shop' not found"), so the editor is deployed before the
+  agent.
   Both editors turn a flow between pools into a message flow, so a flow that
   cannot be one (a gateway end, a start event sending, an end event
   receiving) is kept inside one pool: its stray end moves, or the two pools

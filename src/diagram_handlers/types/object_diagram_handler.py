@@ -77,43 +77,49 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         enum_literals: Dict[str, List[str]],
     ) -> str:
         normalized_type = (attr_type or "").strip().lower()
-        key = (attr_name or "").strip().lower()
+        # Whole words: "paid" and "width" contain "id", "country" contains "count".
+        words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", attr_name or "")}
+        is_price = bool(words & {"price", "amount", "cost"})
+        is_count = bool(words & {"count", "quantity", "copies", "stock"})
 
         # Check if the attribute type is an enumeration — pick a valid literal
         if attr_type and attr_type in enum_literals and enum_literals[attr_type]:
             literals = enum_literals[attr_type]
             return literals[index % len(literals)]
 
-        if "id" in key:
-            prefix = re.sub(r"[^A-Za-z]", "", class_name).upper()[:3] or "OBJ"
-            return f"{prefix}{index:03d}"
-        if "name" in key:
-            return f"{class_name}{index}"
-        if "email" in key:
-            return f"{class_name.lower()}{index}@example.com"
-        if "date" in key:
-            return "2026-01-01"
-        if "time" in key:
-            return "10:00:00"
-        if "price" in key or "amount" in key or "cost" in key:
-            return "99.99"
-        if "count" in key or "quantity" in key or "copies" in key or "stock" in key:
-            return "10"
-        if "status" in key:
-            return "active"
-
+        # The type decides first: the backend refuses a value that does not fit it.
         if normalized_type in {"int", "integer", "long"}:
-            return str(index)
+            return "10" if is_count else str(index)
         if normalized_type in {"float", "double", "decimal"}:
-            return "1.0"
+            return "99.99" if is_price else "10" if is_count else "1.0"
         if normalized_type in {"bool", "boolean"}:
             return "true"
-        if normalized_type in {"date"}:
+        if normalized_type == "date":
             return "2026-01-01"
-        if normalized_type in {"time"}:
+        if normalized_type == "time":
             return "10:00:00"
         if normalized_type in {"datetime", "timestamp"}:
             return "2026-01-01T10:00:00"
+        if normalized_type == "timedelta":
+            return "1:00:00"
+
+        if "id" in words:
+            prefix = re.sub(r"[^A-Za-z]", "", class_name).upper()[:3] or "OBJ"
+            return f"{prefix}{index:03d}"
+        if "name" in words:
+            return f"{class_name}{index}"
+        if "email" in words:
+            return f"{class_name.lower()}{index}@example.com"
+        if "date" in words:
+            return "2026-01-01"
+        if "time" in words:
+            return "10:00:00"
+        if is_price:
+            return "99.99"
+        if is_count:
+            return "10"
+        if "status" in words:
+            return "active"
         return f"sample_{attr_name or 'value'}_{index}"
 
     def _extract_reference_catalog(
@@ -473,7 +479,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_system(self, user_request: str, existing_model: Dict[str, Any] = None,
                                 reference_diagram: Dict[str, Any] = None, *, prepared=None,
                                 **kwargs) -> Dict[str, Any]:
-        """Generate a complete object diagram with deterministic positioning."""
+        """Generate a complete object diagram."""
         classes, class_relationships, enum_literals, system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).
@@ -488,10 +494,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 system_spec, classes, class_relationships, enum_literals,
             )
             
-        # Strip any hallucinated positions and apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for obj in system_spec.get("objects", []):
             obj.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
             
         mode_note = " from structural model" if classes else ""
         return inject_complete_system(

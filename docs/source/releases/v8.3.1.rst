@@ -1,0 +1,20 @@
+Version 8.3.1
+=============
+
+This patch release goes with BESSER v9.0.1.
+
+Before you upgrade
+------------------
+
+Deploy the BESSER v9.0.1 editor first, or both together. An older editor puts
+the elements of a generated object, state machine, agent or user diagram on a
+plain grid.
+
+Changes
+-------
+
+* **The editor places the elements of a generated diagram.** The agent's own
+  layout engine is removed and its specs carry no positions. Two layouts had to
+  agree on the size of each box, and states with long replies were placed more
+  than a thousand pixels apart
+  (`#133 <https://github.com/BESSER-PEARL/modeling-agent/pull/133>`_).
