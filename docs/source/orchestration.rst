@@ -55,7 +55,8 @@ What the planner adds
   when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``: the
   classifier's ``_PLAN_GENERATOR_TYPES``).
   ``export``, ``deploy`` and ``github`` are never a plan step. The step
-  pauses for the user's go-ahead after the model is built.
+  pauses for the user's go-ahead after the model is built, with the settings
+  the message named ("generate postgres sql", "django without docker").
 - **The app update.** ``then_generate="smart"`` (modify only) is not a plan
   step: once the whole edit is applied, the turn ends on the Spec-Driven
   Agent's card. When a step asks for a confirmation first, the card follows

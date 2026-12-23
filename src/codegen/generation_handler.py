@@ -884,16 +884,17 @@ def _resolve_dialect(lower_message: str, answering: bool) -> Optional[str]:
     return "mariadb" if answering and _names("maria", lower_message) else None
 
 
-def _resolve_schema_mode(lower_message: str, answering: bool) -> Optional[str]:
+def _resolve_schema_mode(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
     """Return the MODE_VALUES name *lower_message* asks for, or ``None``.
 
     "smart" and "regular" are also words of the user's domain ("smart home",
     "regular customers"): alone they count only in an answer to the mode question.
+    So is "smart data" in a message that describes the app.
     """
-    if re.search(r"\bsmart[\s_-]?data\b", lower_message):
+    if re.search(r"\bsmart_data\b" if describes_app else r"\bsmart[\s_-]?data\b", lower_message):
         return "smart_data"
-    for word, mode in (("smart", "smart_data"), ("regular", "regular")):
-        if answering and _names(word, lower_message):
+    for word, mode in ((r"smart(?:[\s-]?data)?", "smart_data"), ("regular", "regular")):
+        if answering and re.search(rf"\b{word}\b", lower_message):
             return mode
         if re.search(
             rf"\b{word}[\s-]mode\b|\bmode\s*[:=]?\s*{word}\b|\b{word}\s+json[\s_-]?schema\b"
@@ -941,31 +942,37 @@ def parse_inline_generator_config(
     existing_config: Optional[Dict[str, Any]] = None,
     *,
     answering: bool = False,
+    describes_app: bool = False,
 ) -> Dict[str, Any]:
     """*existing_config* completed with the settings *message* names.
 
     ``answering``: the message answers this generator's open settings question,
-    so a bare "smart" is the setting and not a word of the user's domain."""
+    so a bare "smart" is the setting and not a word of the user's domain.
+    ``describes_app``: the message also describes the app to design, so "an app:
+    orders and customers" is no app name."""
     config = dict(existing_config or {})
     lower = (message or "").lower()
 
     if generator_type == "django":
-        match_project = re.search(r"(?:project[_\s]?name|project)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        # "project_name: x", "project = x"; "project: x" only outside a description.
+        assigned = r"(?:[_\s]?name\s*[:=]|\s*=)" if describes_app else r"(?:[_\s]?name)?\s*[:=]"
+        match_project = re.search(rf"project{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_project:
             config["project_name"] = _sanitize_identifier(match_project.group(1), "besser_project")
 
-        match_app = re.search(r"(?:app[_\s]?name|app)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        match_app = re.search(rf"app{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_app:
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
-        if "containerization" not in config:
-            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
-            if match_container:
-                config["containerization"] = match_container.group(1) in ("true", "yes")
-            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
-                config["containerization"] = False
-            elif re.search(r"\bdocker|\bcontaineri[sz]|\b(?:in|with)\s+(?:a\s+)?containers?\b", lower):
-                config["containerization"] = True
+        # In a description "no container leaves the port" is about the domain.
+        container = r"containers?\s*(?:$|[.,;!?])" if describes_app else "container"
+        match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+        if match_container:
+            config["containerization"] = match_container.group(1) in ("true", "yes")
+        elif re.search(rf"\b(?:no|without)\s+(?:docker|containeri[sz]|{container})", lower):
+            config["containerization"] = False
+        elif re.search(r"\bdocker|\bcontaineri[sz]|\b(?:in|with)\s+(?:a\s+)?containers?\b", lower):
+            config["containerization"] = True
 
     elif generator_type == "sql":
         dialect = _resolve_dialect(lower, answering)
@@ -978,7 +985,7 @@ def parse_inline_generator_config(
             config["dbms"] = dbms
 
     elif generator_type == "jsonschema":
-        mode = _resolve_schema_mode(lower, answering)
+        mode = _resolve_schema_mode(lower, answering, describes_app)
         if mode:
             config["mode"] = mode
 

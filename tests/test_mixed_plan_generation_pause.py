@@ -116,7 +116,7 @@ def _run_plan(plan, model_op_result="ClassDiagram", model_op_raises=False):
          patch.object(planning, "_report_progress"), \
          patch.object(planning, "build_request_for_target", side_effect=lambda r, t: r):
         planning.execute_planned_operations(
-            session, MagicMock(), "complete_system",
+            session, _empty_project_request(), "complete_system",
         )
     return prompt, session
 
@@ -220,6 +220,59 @@ def _run_real_plan(plan, results, monkeypatch):
             session, request, "complete_system",
         )
     return session, called
+
+
+class TestSettingsOfThePlanMessage:
+    """'design a shop and generate postgres sql', then 'generate', asked for the
+    SQL dialect; 'generate django without docker' ran with Docker files."""
+
+    def _pause(self, monkeypatch, message, generator):
+        """The message through the real planner, up to the pause."""
+        from routing.unified_classifier import UnifiedClassification
+
+        _install_handlers({}, monkeypatch)
+        session = FakeSession()
+        session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+            intent="create_complete_system_intent", target_diagram_type="ClassDiagram",
+            then_generate=generator, reason="test"))
+        request = _empty_project_request()
+        request.message = message
+        planning.execute_planned_operations(session, request, "complete_system")
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == generator
+        return session
+
+    @pytest.mark.parametrize("message, generator, setting", [
+        ("design a shop and generate postgres sql", "sql", {"dialect": "postgresql"}),
+        ("design a shop and generate sqlalchemy for mysql", "sqlalchemy", {"dbms": "mysql"}),
+        ("design a shop and generate django without docker", "django", {"containerization": False}),
+        ("design a shop and generate django, project_name=corner", "django", {"project_name": "corner"}),
+    ])
+    def test_a_stated_setting_reaches_the_generator(self, monkeypatch, message, generator, setting):
+        session = self._pause(monkeypatch, message, generator)
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+
+        result = handle_generation_request(session, _make_request("generate"))
+
+        assert result["action"] == "trigger_generator"
+        assert setting.items() <= result["config"].items()
+        assert PLAN_GENERATION_CONFIRM_FLAG not in result["config"]
+
+    @pytest.mark.parametrize("message, generator", [
+        ("design a smart city and generate json schema", "jsonschema"),
+        ("design a smart data platform and generate json schema", "jsonschema"),
+        ("design an app for Maria's bakery and generate sql", "sql"),
+        ("design a port app: no container leaves without a ship, and generate django", "django"),
+        ("design this project: hotels and rooms, and generate django", "django"),
+    ])
+    def test_words_that_describe_the_app_set_nothing(self, monkeypatch, message, generator):
+        session = self._pause(monkeypatch, message, generator)
+        assert pending_dialogs.get(session, PENDING_GENERATOR_CONFIG) == {PLAN_GENERATION_CONFIRM_FLAG: True}
+
+    def test_a_setting_stated_at_the_pause_wins(self, monkeypatch):
+        session = self._pause(monkeypatch, "design a shop and generate django without docker", "django")
+        _cache_verdict(session, "generation_intent", flow_action="answer", flow_answer="confirm")
+        result = handle_generation_request(session, _make_request("yes, but with docker"))
+        assert result["config"]["containerization"] is True
 
 
 def _model_op(dtype):
