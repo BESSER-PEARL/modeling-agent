@@ -365,6 +365,9 @@ class WebSocketPlatform(Platform):
                             _stop_charging(_cap_token)
                             _reset_request_byok(_byok_token)
                     elif payload.action == PayloadAction.USER_VOICE.value:
+                        # As for USER_MESSAGE: the replies go to the tab that asked.
+                        self._claim_slot(str(session_key), conn, tab_id, sender=True)
+                        self._flush_outbox(str(session_key), conn)
                         # Checked before the transcription, which is a provider call too.
                         if self._refused_over_cap(session, cap_accounts, None, socket_byok):
                             continue
@@ -644,7 +647,7 @@ class WebSocketPlatform(Platform):
     def _flush_outbox(self, session_id: str, conn: ServerConnection) -> None:
         """Redeliver buffered replies to a freshly-(re)claimed live connection.
 
-        Called at every slot reclaim (USER_MESSAGE / __heartbeat) so a reply
+        Called at every slot reclaim (USER_MESSAGE, USER_VOICE, __heartbeat) so a reply
         buffered during a reconnect gap reaches the browser on its next beat.
         """
         with self._outbox_lock:
