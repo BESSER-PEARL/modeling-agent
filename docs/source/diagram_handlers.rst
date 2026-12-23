@@ -690,6 +690,9 @@ converter and web-app generator read. With a ClassDiagram:
 - **Charts.** ``groupBy`` (``day``, ``week``, ``month``, ``year``) puts the dates
   of a chart together, stored as ``group-by`` on its series, only for a
   ``labelField`` that is a date. ``palette`` holds the slice colours of a pie chart.
+  Label and value fields may be inherited. A chart may show several classes, one per
+  series: an edit changes the series of the class that has the fields it names, and the
+  reply names the ones it left alone.
   Only the colours that were chosen are stored; when a list of values has more of them,
   the reply says so.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new

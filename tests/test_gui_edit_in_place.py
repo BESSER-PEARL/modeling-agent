@@ -884,3 +884,116 @@ def test_the_menu_copied_to_a_page_for_one_record_does_not_list_it(model):
                    {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
     assert _entries(result, "Customer") == ["Home", "Orders", "Customers"]
     assert _entries(result, "Orders") == ["Home", "Orders*", "Customers"]
+
+
+# -- charts and metric cards of a class that inherits its fields ------------
+
+STAFF = [
+    {"id": "c-person", "name": "Person", "methods": [], "inheritsFrom": [], "associationEnds": [],
+     "attributes": [_attr("person", "name"), _attr("person", "salary", "float"), _attr("person", "born", "date")]},
+    {"id": "c-emp", "name": "Employee", "methods": [], "inheritsFrom": ["Person"], "associationEnds": [],
+     "attributes": [_attr("emp", "active", "bool")]},
+]
+
+
+def _staff(*sections):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(
+        projectName="Staff", pages=[{"name": "Home", "sections": list(sections)}])
+    return handler.generate_complete_system("staff", class_metadata=STAFF)
+
+
+def _lines(model, page, title):
+    return json.loads(_widget(model, page, "bar-chart", title)["attributes"]["series"])
+
+
+@pytest.mark.parametrize("fields", [{"labelField": "name", "valueField": "salary"}, {}])
+def test_a_new_chart_reads_inherited_fields(fields):
+    result = _staff(_bound("bar_chart", "Employee", "Pay", aggregation="avg", **fields),
+                    _bound("pie_chart", "Employee", "Share", aggregation="sum", **fields))
+    for kind in ("bar-chart", "pie-chart"):
+        series = json.loads(_widget(result["model"], "Home", kind)["attributes"]["series"])
+        assert [(s["label-field"], s["data-field"]) for s in series] == [("person-name", "person-salary")]
+
+
+def test_a_new_metric_card_reads_an_inherited_number():
+    card = _widget(_staff(_bound("metric_card", "Employee", "Pay", valueField="salary", aggregation="avg"))["model"],
+                   "Home", "metric-card")["attributes"]
+    assert (card["data-field"], card["aggregation"]) == ("person-salary", "avg")
+
+
+def test_a_chart_is_changed_to_inherited_fields():
+    model = _staff(_bound("bar_chart", "Employee", "Pay", aggregation="count"))["model"]
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Pay",
+                           "widget": {"labelField": "born", "valueField": "salary", "aggregation": "sum", "groupBy": "year"}},
+                   classes=STAFF)
+    assert "has no" not in result["message"]
+    assert [(s["label-field"], s["data-field"], s["group-by"]) for s in _lines(result["model"], "Home", "Pay")] == [
+        ("person-born", "person-salary", "year")]
+
+
+@pytest.mark.parametrize("value, said", [
+    ("bonus", "Employee has no **bonus** for the value field of **Pay**."),
+    ("name", "**name** of Employee is not a number, so **Pay** cannot calculate with it."),
+])
+def test_a_value_field_a_new_chart_cannot_show_is_said(value, said):
+    assert said in _staff(_bound("bar_chart", "Employee", "Pay", valueField=value, aggregation="sum"))["message"]
+
+
+# -- a chart of several classes ---------------------------------------------
+
+@pytest.fixture()
+def mixed(model):
+    """The Revenue chart with a series of Customer beside the one of Order, as the editor allows."""
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    order = json.loads(chart["attributes"]["series"])
+    chart["attributes"]["series"] = json.dumps(order + [
+        {"name": "Customers", "color": "#111111", "data-source": "c-cust", "label-field": "cust-name",
+         "data-field": "cust-email", "filter": "email != ''"}])
+    return model
+
+
+@pytest.mark.parametrize("widget", [
+    {"valueField": "number"}, {"labelField": "number"}, {"aggregation": "count"}, {"valueField": "total"},
+    {"filter": {"field": "status", "operator": "==", "value": "open"}}, {"clear": ["filter"]},
+    {"labelField": "placed", "groupBy": "month"},
+])
+def test_changing_a_chart_leaves_the_series_of_other_classes_alone(mixed, widget):
+    before = _lines(mixed, "Home", "Revenue")[1]
+    result = _edit(mixed, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": widget})
+    after = _lines(result.get("model", mixed), "Home", "Revenue")
+    assert after[1:] == [before]
+    if "model" in result:
+        assert "**Customers** shows Customer, so I left it as it was." in result["message"]
+
+
+def test_a_chart_of_two_classes_is_changed_where_the_field_is(mixed):
+    result = _edit(mixed, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"labelField": "email"}})
+    order, customer = _lines(result["model"], "Home", "Revenue")
+    assert (order["label-field"], customer["label-field"]) == ("order-status", "cust-email")
+    assert "**Total** shows Order, so I left it as it was." in result["message"]
+
+
+def test_series_with_filters_of_their_own_stay_apart(model):
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    one = json.loads(chart["attributes"]["series"])[0]
+    chart["attributes"]["series"] = json.dumps(
+        [{**one, "name": "Open", "filter": "status == 'open'"}, {**one, "name": "Paid", "filter": "status == 'paid'"}])
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
+    assert [(s["name"], s["filter"]) for s in _lines(result["model"], "Home", "Revenue")] == [
+        ("Open", "status == 'open'"), ("Paid", "status == 'paid'")]
+
+
+def test_a_calculation_set_on_a_series_is_changed_too(model):
+    """The editor stores the calculation on the series once a chart has more than one."""
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    chart["attributes"]["series"] = json.dumps([{**json.loads(chart["attributes"]["series"])[0], "aggregation": "avg"}])
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "max"}})
+    attrs = _widget(result["model"], "Home", "bar-chart", "Revenue")["attributes"]
+    assert (json.loads(attrs["series"])[0].get("aggregation") or attrs["aggregation"]) == "max"
+
+
+def test_a_chart_that_counts_is_not_named_after_the_number_it_showed(model):
+    assert [s["name"] for s in _lines(model, "Home", "Revenue")] == ["Total"]
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
+    assert [(s["name"], "data-field" in s) for s in _lines(result["model"], "Home", "Revenue")] == [("Order", False)]
