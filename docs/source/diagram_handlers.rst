@@ -98,8 +98,9 @@ takes the entry point's arguments.
 
 An LLM failure is any ``LLMPredictionError``, model refusals included
 (``_error_response`` turns a refusal into the ``model_refusal`` reply). The
-Quantum Circuit and GUI modification replies, failures included, carry the
-model being edited, which their reply hooks take from ``prepared``. Handlers
+Quantum Circuit modification replies, failures included, carry the model
+being edited, which their reply hooks take from ``prepared``; a GUI
+modification carries it only when it changed something. Handlers
 are singletons shared by every session, so per-request values travel through
 ``prepared`` and locals, never handler attributes. Reply envelopes are built
 with ``protocol.actions`` (see :doc:`websocket_protocol`).
@@ -627,8 +628,8 @@ Features
   values are stripped.
 - **Widget splicing:** the LLM writes only the page *chrome*, leaving a
   ``<!--WIDGET:kind-->`` marker where data should go. The server splices the
-  real, data-bound widget (table, bar/pie/line/radar chart, metric card,
-  form, dashboard) into that slot from typed Python builders. LLM markup can
+  real, data-bound widget (table, card list, record details, bar/pie/line/radar
+  chart, metric card, form, dashboard) into that slot from typed Python builders. LLM markup can
   never masquerade as a widget — ``data-gjs-type``/``data-source`` attributes
   are dropped on parse.
 - **Class Metadata Injection:** Extracts class attributes and types to
@@ -662,7 +663,16 @@ converter and web-app generator read. With a ClassDiagram:
   split into words (``dueDate`` → "Due date"), and a related record is shown
   by its ``name`` / ``title`` / ``label``, else its first text attribute,
   else its natural key.
-- **Metric cards.** A card over only some records carries a ``filter``: one
+- **Relations.** Both classes of an association know it, by the role at the
+  other end (without one, by the name of the class it leads to), so a table
+  can show the related record whichever class the line was drawn from.
+- **Record pages.** A page with ``recordClass`` shows one record: a
+  ``record-details`` widget, an edit form, tables of related records. It is
+  saved as ``record_class`` on the page, stays out of the menus, and opens from
+  the table or card list whose ``rowPage`` names it; when none does, from every
+  table and card list of the class.
+- **Filters.** A table, card list, chart or metric card over only some records
+  carries a ``filter``: one
   attribute compared with a fixed value (enumeration literal, boolean,
   number, ISO date, text). It is checked against the class diagram and
   written as the widget's ``filter`` attribute, in the grammar the generated
@@ -670,12 +680,18 @@ converter and web-app generator read. With a ClassDiagram:
   written out in full; a value the text grammar would split (``,``, ``;``,
   ``&&``, ``and``, or ``in`` / ``contains`` before more text) is written in
   the JSON form the app also reads
-  (``{"field": ..., "op": ..., "value": ...}``). A card whose filter cannot
+  (``{"field": ..., "op": ..., "value": ...}``). A widget whose filter cannot
   be used is left out, and the reply names it.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
   record.
+- **Buttons.** ``data-action="create|update|delete"`` with ``data-class`` says
+  what a button does whatever its label; ``data-page`` naming the id of a
+  section on the same page makes it jump there. The methods of a class get
+  buttons under its editable table only.
+- **What the design asked for and did not get** (an unknown class, column or
+  method, a button without an action) is said in the reply, at most four notes.
 - **Links and routes.** A page's route is the one BESSER assigns: its stored
   ``route_path`` when it is URL-safe and free, else ``/`` and the name in
   lower case, each run of characters that are not letters, digits or ``_``
@@ -687,8 +703,13 @@ converter and web-app generator read. With a ClassDiagram:
 - **Static copy.** The design and modification prompts forbid model paths,
   invented values and promised behaviour in authored text.
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
-  stays after the rule it refines), up to 160 rules; the rules past that are
-  not applied, and the log says how many.
+  stays after the rule it refines), up to 160 rules, an animation counting as
+  one; the rules past that are not applied, and the log says how many. A
+  declaration that loads or runs something (a ``url()`` other than a data
+  image, ``expression()``) is left out, not the sheet. ``--ds-*`` values it sets
+  on ``:root`` move to the theme.
+- **Classes** are written as the editor saves them, in ``classes``: in
+  ``attributes`` an element that also has an id lost them on load.
 - **Nested grids.** A multi-column grid that is a direct item of another
   multi-column grid and has fewer children than columns gets one column per
   child (``_fit_nested_grids``), so a card is not squeezed to a fraction of
@@ -697,6 +718,25 @@ converter and web-app generator read. With a ClassDiagram:
   class gets a ``<class>--fit-<k>`` class whose rules copy that class's media
   rules, so it still drops to the class's phone layout; a grid with inline
   columns gets inline columns. Compound selectors are not read.
+
+Editing a GUI
+~~~~~~~~~~~~~
+
+An edit is one to five operations (``GUIModificationSpec``). They change the
+model in place, and only the part they name:
+
+- A section, or a widget by its own title, is found by its exact name. Several
+  matches are a question in the reply, never a guess; the outline numbers
+  sections of one name (``Reviews (2)``).
+- ``update_widget`` changes settings of an existing table, chart, card list,
+  metric card or form and keeps the rest. A table that ``edit_section``
+  rebuilds keeps its id and every setting the edit does not state.
+- ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
+  values of the design system that repeat them; a colour the user gave a rule
+  or an element stays.
+- A class the class diagram does not have is not faked: the reply offers to add it.
+- When nothing changed the reply is an ``assistant_message`` without a model;
+  otherwise it names the ``changedPages`` and ``removedPages``.
 
 GUINoCodeDiagram Generation Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

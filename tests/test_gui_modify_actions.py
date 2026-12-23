@@ -10,7 +10,7 @@ no-op on content that is already wired.
 
 import copy
 
-from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _classes_of
 from schemas import AuthoredSystemGUISpec
 from schemas.gui_diagram import GUIModificationBatchSpec
 
@@ -115,15 +115,13 @@ def test_added_table_gets_one_method_row():
         assert buttons[0]["attributes"]["data-instance-source"] == table_id
 
 
+RECOLOR = [{"operation": "recolor_page", "color": "red"}]
+
+
 def test_restyle_after_add_page_changes_no_wiring():
     once = _modify(_generate(), ADD_REPORTS)
-    # Deterministic recolor path: must not add rows or move ids.
-    handler = _handler()
-    res = handler.generate_modification(
-        "change the color to red", copy.deepcopy(once),
-        raw_request="change the color to red", class_metadata=TASK_METADATA,
-    )
-    again = res["model"]
+    # Must not add rows or move ids.
+    again = _modify(once, RECOLOR)
     for name in ("Overview", "Tasks", "Reports"):
         for method_id in ("m-complete", "m-archive"):
             assert len(_method_buttons(_nodes(again, name), method_id)) == len(
@@ -222,20 +220,12 @@ def test_an_edit_leaves_the_saved_sections_of_a_design_as_they_are():
     saved = handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]
     # A button the user added in the editor after the design was built.
     _main_sections(saved, "Desk")[-1]["components"].append(
-        {"tagName": "button", "attributes": {"class": "app-later"},
+        {"tagName": "button", "attributes": {}, "classes": ["app-later"],
          "components": [{"type": "textnode", "content": "Later"}]}
     )
 
-    def _no_llm(*args, **kwargs):
-        raise AssertionError("the request needs no LLM call")
-
-    no_llm = _handler()
-    no_llm.predict_structured = _no_llm
     edited = [
-        no_llm.generate_modification(
-            "change the color to red", copy.deepcopy(saved),
-            raw_request="change the color to red", class_metadata=TASK_METADATA,
-        )["model"],
+        _modify(saved, [{"operation": "recolor_section", "sectionTitle": "nav", "color": "red"}]),
         _modify(saved, [{
             "operation": "append_section", "pageName": "Desk",
             "section": {"html": "<section class='app-new'><h2>Notes</h2><button>Pin</button></section>"},
@@ -253,7 +243,7 @@ def _nav_routes(model, page_name):
     """Hrefs of the auto-injected nav header on *page_name*, in order."""
     page = _page(model, page_name)
     comps = page["frames"][0]["component"]["components"]
-    nav = next(c for c in comps if "assistant-nav-header" in c.get("attributes", {}).get("class", ""))
+    nav = next(c for c in comps if "assistant-nav-header" in _classes_of(c))
     out = []
 
     def _walk(n):
@@ -280,8 +270,13 @@ def test_added_page_gets_the_sibling_header_with_itself_active():
     reports_nav = _page(after, "Reports")["frames"][0]["component"]["components"][0]
     links = lambda nav: {l["attributes"]["href"]: l for l in _links_in(nav)}
     # Active look moves from the sibling's own entry to the new page's entry.
-    assert links(reports_nav)["/reports"]["style"] == links(tasks_nav)["/tasks"]["style"]
-    assert links(reports_nav)["/tasks"]["style"] == links(tasks_nav)["/overview"]["style"]
+
+    def look(link):
+        return _classes_of(link), link["attributes"].get("aria-current")
+
+    assert look(links(reports_nav)["/reports"]) == look(links(tasks_nav)["/tasks"])
+    assert look(links(reports_nav)["/tasks"]) == look(links(tasks_nav)["/overview"])
+    assert look(links(reports_nav)["/reports"]) != look(links(reports_nav)["/tasks"])
 
 
 def _links_in(node):
@@ -301,10 +296,7 @@ def test_nav_entries_are_not_duplicated_on_rerun():
     again = copy.deepcopy(after)
     _wire_model_actions(again, TASK_METADATA)
     assert again == after
-    restyled = _handler().generate_modification(
-        "change the color to red", copy.deepcopy(after),
-        raw_request="change the color to red", class_metadata=TASK_METADATA,
-    )["model"]
+    restyled = _modify(after, RECOLOR)
     assert _nav_routes(restyled, "Tasks") == ["/overview", "/tasks", "/projects", "/reports"]
 
 
@@ -325,7 +317,7 @@ def test_authored_nav_listing_pages_gets_the_new_page():
     assert [_links_in(li)[0]["attributes"]["href"] for li in tabs["components"]] == [
         "/overview", "/tasks", "/reports"
     ]
-    assert tabs["components"][-1]["attributes"]["class"] == "tab"
+    assert _classes_of(tabs["components"][-1]) == ["tab"]
     assert _text(tabs["components"][-1]) == "Reports"
 
 
@@ -440,7 +432,7 @@ def test_nav_of_task_links_is_not_treated_as_a_page_list():
     before = handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]
     after = _modify(before, ADD_REPORTS)
     guest = next(n for n in _nodes(after, "Overview") if n.get("tagName") == "nav"
-                 and n["attributes"].get("class") == "guest-nav")
+                 and _classes_of(n) == ["guest-nav"])
     assert [l["attributes"]["href"] for l in _links_in(guest)] == ["/tasks", "/projects"]
 
 

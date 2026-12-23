@@ -55,6 +55,10 @@ class WorkspaceContext:
     # generated code) or "model" (the diagrams). The editor sends it only while
     # the project has a generated app; None otherwise and from older editors.
     change_target: Optional[str] = None
+    # Where the user is in the GUI editor (``context.guiFocus``): ``pageName``,
+    # and ``path``, the place of the selected element in the component tree of
+    # that page ([] without a selection). None when another editor is open.
+    gui_focus: Optional[Dict[str, Any]] = None
 
     def get_active_index(self, diagram_type: str) -> int:
         """Return the active tab index for the given diagram type (default 0)."""

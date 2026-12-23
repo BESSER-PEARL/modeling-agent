@@ -169,7 +169,7 @@ class TestEditsGoThroughTheBatch:
         result = handler.generate_modification(
             request, copy.deepcopy(model), raw_request=request, class_metadata=None,
         )
-        assert _page_names(result["model"]) == ["Page Management", "Home"]
+        assert "model" not in result and "unchanged" in result["message"]
 
 
 class TestSimpleEditSpecs:
@@ -183,7 +183,8 @@ class TestSimpleEditSpecs:
     def test_recolor_page(self, handler, model):
         spec = {"operation": "recolor_page", "pageName": "Home", "color": "red"}
         applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
-        assert _page_bg(applied) == "#e74c3c"
+        assert _page_bg(applied, 1) == "#e74c3c"
+        assert _page_bg(applied, 0) == "var(--ds-background, #f8fafc)"  # the page it did not name
 
     def test_recolor_specific_section(self, handler, model):
         spec = {"operation": "recolor_section", "pageName": "Page Management",
@@ -265,7 +266,6 @@ class TestModificationSafety:
             raise LLMPredictionError("simulated 400 BadRequest")
 
         handler.predict_structured = boom
-        original_labels = _section_labels(model, "Page Management")
 
         result = handler.generate_modification(
             "please make the dashboard fancier somehow",
@@ -274,10 +274,8 @@ class TestModificationSafety:
             class_metadata=None,
         )
 
-        assert result["action"] == "modify_model"
-        # Model is intact — same pages and sections, nothing emptied.
-        assert len(result["model"]["pages"]) == len(model["pages"])
-        assert _section_labels(result["model"], "Page Management") == original_labels
+        # No model: loading one would undo what the user did in the meantime.
+        assert result["action"] == "assistant_message" and "model" not in result
         # Message is informative, not the old generic "rephrase".
         assert "unchanged" in result["message"].lower()
 
@@ -293,7 +291,7 @@ class TestModificationSafety:
             request, copy.deepcopy(model), raw_request=request, class_metadata=None,
         )
 
-        assert result["action"] == "modify_model"
+        assert result["action"] == "assistant_message"
         assert "unchanged" in result["message"].lower()
         assert "try again" in result["message"].lower()
         assert "specific" not in result["message"]
@@ -509,7 +507,7 @@ class TestAppendPlacement:
         applied, _ = handler._apply_modification_spec(m, spec, ["Home"], None)
         reports = next(p for p in applied["pages"] if p["name"] == "Reports")
         wrapper = _ensure_page_wrapper(reports)
-        assert wrapper["style"]["background-color"] == "#101820"
+        assert wrapper["style"]["background-color"] == "var(--ds-background, #101820)"
         assert wrapper["style"]["font-family"] == "'Lora', serif"
         assert [c.get("tagName") for c in wrapper["components"]] == ["main"]
 

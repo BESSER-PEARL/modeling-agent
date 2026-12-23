@@ -116,6 +116,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
             ],
             "associationEnds": [
                 {"relationshipId": "rid", "targetClassId": "cid", "targetClassName": "Other",
+                 "role": "others", "isMany": True,
                  "displayAttributeId": "aid", "displayAttributeName": "name"},
                 ...
             ]
@@ -239,32 +240,49 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
                             classes[child_id]["inheritsFrom"] = []
                         classes[child_id]["inheritsFrom"].append(parent_name)
                 continue
-            source = rel.get("source")
-            target = rel.get("target")
-            if not isinstance(source, dict) or not isinstance(target, dict):
-                continue
-            source_id = source.get("element")
-            target_id = target.get("element")
-            if source_id in classes and target_id in classes:
-                target_cls = classes[target_id]
-                # Find first string-ish attribute in target class for display
-                display_attr = None
-                for attr in target_cls.get("attributes", []):
-                    if attr.get("isString"):
-                        display_attr = attr
-                        break
-                if not display_attr and target_cls.get("attributes"):
-                    display_attr = target_cls["attributes"][0]
-
-                classes[source_id]["associationEnds"].append({
-                    "relationshipId": rid,
-                    "targetClassId": target_id,
-                    "targetClassName": target_cls["name"],
-                    "displayAttributeId": display_attr["id"] if display_attr else None,
-                    "displayAttributeName": display_attr["name"] if display_attr else None,
-                })
+            _add_association_ends(classes, rid, rel)
 
     return list(classes.values())
+
+
+# As the editor's NAVIGABLE_ASSOCIATION_TYPES: other links (OCL, realization) lead to no record.
+_ASSOCIATION_TYPES = {"ClassBidirectional", "ClassUnidirectional", "ClassComposition", "ClassAggregation"}
+
+
+def _add_association_ends(classes: Dict[str, Dict[str, Any]], rid: str, rel: Dict[str, Any]) -> None:
+    """Give each class of an association the end it can navigate to, as the
+    editor's ``getEndsByClassId`` does. An end without a role is called after
+    the class it leads to."""
+    source, target = rel.get("source"), rel.get("target")
+    kind = rel.get("type")
+    if kind not in _ASSOCIATION_TYPES or not isinstance(source, dict) or not isinstance(target, dict):
+        return
+    to_source = source.get("navigable", kind != "ClassUnidirectional") or kind == "ClassComposition"
+    to_target = target.get("navigable", True) or not to_source
+    for owner, end, navigable in ((source, target, to_target), (target, source, to_source)):
+        owner_cls, end_cls = classes.get(owner.get("element")), classes.get(end.get("element"))
+        if not navigable or not owner_cls or not end_cls:
+            continue
+        role = str(end.get("role") or "").strip() or end_cls["name"]
+        # Without roles, both ends of a class linked to itself have the same name
+        if any(e["relationshipId"] == rid and e["role"] == role for e in owner_cls["associationEnds"]):
+            continue
+        attributes = end_cls["attributes"]
+        shown = next((a for a in attributes if a.get("isString")), attributes[0] if attributes else {})
+        owner_cls["associationEnds"].append({
+            "relationshipId": rid,
+            "targetClassId": end_cls["id"],
+            "targetClassName": end_cls["name"],
+            "role": role,
+            "isMany": _is_many(end.get("multiplicity")),
+            "displayAttributeId": shown.get("id"),
+            "displayAttributeName": shown.get("name"),
+        })
+
+
+def _is_many(multiplicity: Any) -> bool:
+    upper = str(multiplicity or "1").split("..")[-1].strip()
+    return upper in ("*", "n") or (upper.isdigit() and int(upper) > 1)
 
 
 def added_class_metadata(modifications: Any) -> List[Dict[str, Any]]:
@@ -323,7 +341,7 @@ def format_class_metadata_for_prompt(class_metadata: List[Dict[str, Any]]) -> st
         Available classes from the Class Diagram:
         - Class "Book" (id: abc123): name (str), pages (int), price (float)
           Methods: getTitle(), calculateDiscount(percent)
-          Relationships → Author
+          Relationships → authors (many Author)
         - Class "Author" (id: def456): firstName (str), lastName (str), age (int)
     """
     if not class_metadata:
@@ -366,7 +384,10 @@ def format_class_metadata_for_prompt(class_metadata: List[Dict[str, Any]]) -> st
 
         ends = cls.get("associationEnds", [])
         if ends:
-            target_names = list(dict.fromkeys(e["targetClassName"] for e in ends))
-            lines.append(f"  Relationships → {', '.join(target_names)}")
+            described = [
+                f"{e.get('role') or e['targetClassName']} ({'many ' if e.get('isMany') else ''}{e['targetClassName']})"
+                for e in ends
+            ]
+            lines.append(f"  Relationships → {', '.join(described)}")
 
     return "\n".join(lines)

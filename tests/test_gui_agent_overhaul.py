@@ -9,7 +9,7 @@ import pytest
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUI_COMPLETE_SYSTEM_MAX_TOKENS,
     GUINoCodeDiagramHandler,
-    _nav_header_component,
+    _nav_rules,
     _parse_llm_css,
 )
 from diagram_handlers.types.gui_design_system import (
@@ -179,8 +179,8 @@ class TestModification:
             "please adjust several things", current_model=model,
             raw_request="please adjust several things",
         )
-        assert result["action"] == "modify_model"
-        assert result["model"]["pages"], "original model must be preserved"
+        # A plain message: no model that would replace what the editor shows
+        assert result["action"] == "assistant_message" and "model" not in result
 
 
 class TestThemeMerging:
@@ -235,11 +235,7 @@ class TestFreeAuthorship:
     def test_nav_header_wears_theme_tokens(self):
         from diagram_handlers.types.gui_design_system import theme_tokens
         tokens = theme_tokens("finance")
-        nav = _nav_header_component(
-            page_names=["Home", "Trades"], active_page="Home",
-            project_name="Meridian", tokens=tokens,
-        )
-        blob = str(nav)
+        blob = str(_nav_rules(tokens))
         assert "#0e5c43" in blob      # finance primary on the active link
         assert "#2563eb" not in blob  # the old hardcoded blue is gone
         # The font must be the THEME's stack (which now leads with the shipped
@@ -254,7 +250,7 @@ class TestFreeAuthorship:
         )
         result = handler.generate_complete_system("a trading terminal")
         wrapper = result["model"]["pages"][0]["frames"][0]["component"]
-        assert wrapper["style"]["background-color"] == "#eef1f0"  # finance bg
+        assert wrapper["style"]["background-color"] == "var(--ds-background, #eef1f0)"  # finance bg
 
     def test_parse_llm_css_media_queries(self):
         rules = _parse_llm_css(

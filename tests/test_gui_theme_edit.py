@@ -1,0 +1,90 @@
+"""``set_theme`` restyles an existing app: a new design, one saved by the editor, and old default screens."""
+
+import pytest
+
+from diagram_handlers.types.gui_design_system import stylesheet_rules, stylesheet_rules_from_tokens, theme_tokens
+from diagram_handlers.types.gui_theme_edit import change_theme, readable_text, reads_on, rule_key
+
+
+def _model(domain="default", styles=None):
+    return {"styles": styles if styles is not None else stylesheet_rules(domain), "pages": []}
+
+
+def _rule(model, key):
+    return next(r["style"] for r in model["styles"] if rule_key(r) == (key, ""))
+
+
+def _resolved(model, key, prop):
+    value, root = _rule(model, key)[prop], _rule(model, ":root")
+    for name, held in root.items():
+        value = value.replace(f"var({name})", held)
+    return value
+
+
+def test_every_rule_of_the_kit_follows_the_new_colour():
+    model = _model()
+    old = theme_tokens("default")["palette"]["primary"]
+    assert change_theme(model, {"primary": "#7c2d12"}) == ["primary"]
+    assert _rule(model, ":root")["--ds-primary"] == "#7c2d12"
+    assert old not in str(model["styles"])
+
+
+def test_a_stylesheet_saved_by_the_editor_follows_too():
+    # The editor writes rgb() and longhands, and names the class as text
+    styles = [{"selectors": [], "selectorsAdd": ":root", "style": dict(_rule(_model(), ":root"))},
+              {"selectors": ["ds-badge"], "style": {"border-top-left-radius": "4px"}},
+              {"selectors": ["ds-card"], "style": {"background-color": "rgb(255, 255, 255)"}},
+              {"selectors": ["mine"], "style": {"background-color": "rgb(255, 255, 255)"}}]
+    model = _model(styles=styles)
+    change_theme(model, {"surface": "#fef9c3"})
+    assert _resolved(model, ".ds-card", "background-color") == "#fef9c3"
+    assert _rule(model, ".mine") == {"background-color": "rgb(255, 255, 255)"}
+
+
+def test_a_value_the_user_gave_a_rule_stays():
+    model = _model()
+    _rule(model, ".ds-card")["background-color"] = "#123456"
+    change_theme(model, {"surface": "#fef9c3"})
+    assert _rule(model, ".ds-card")["background-color"] == "#123456"
+
+
+def test_a_dark_background_brings_readable_colours():
+    model = _model()
+    change_theme(model, {"background": "#0b1220"})
+    root = _rule(model, ":root")
+    assert reads_on(root["--ds-text"], "#0b1220") and reads_on(root["--ds-text"], root["--ds-surface"])
+    assert reads_on(root["--ds-muted"], "#0b1220")
+
+
+def test_old_default_screens_take_the_theme():
+    model = _model(styles=[
+        {"selectors": ["screen-nav"], "style": {"background-image": "linear-gradient(135deg, #4b3c82, #5a3d91)", "color": "white"}},
+        {"selectors": ["screen-content"], "style": {"background-color": "#f5f5f5"}},
+    ])
+    change_theme(model, {"primary": "#7c2d12"})
+    nav = _rule(model, ".screen-nav")
+    assert nav["background-color"] == "var(--ds-primary)" and nav["color"] == "var(--ds-on-primary)"
+    assert _rule(model, ".screen-content") == {"background-color": "#f5f5f5"}  # not asked
+
+
+@pytest.mark.parametrize("value", ["", None, "red; } body { display: none", "url(https://x.example)"])
+def test_a_value_css_cannot_use_changes_nothing(value):
+    model = _model()
+    before = stylesheet_rules("default")
+    assert change_theme(model, {"primary": value}) == []
+    assert model["styles"] == before
+
+
+def test_text_that_reads_on_a_colour():
+    assert readable_text("#111827") == "#ffffff" and readable_text("beige") == "#0f172a"
+    assert readable_text("hsl(1, 2%, 3%)") == ""
+    assert not reads_on("#ffffff", "#fef9c3")
+
+
+def test_a_second_change_starts_from_the_first():
+    model = _model("finance", stylesheet_rules_from_tokens(theme_tokens("finance")))
+    change_theme(model, {"primary": "#7c2d12"})
+    change_theme(model, {"radius": "0px"})
+    root = _rule(model, ":root")
+    assert root["--ds-primary"] == "#7c2d12" and root["--ds-radius"] == "0px"
+    assert root["--ds-background"] == theme_tokens("finance")["palette"]["background"]
