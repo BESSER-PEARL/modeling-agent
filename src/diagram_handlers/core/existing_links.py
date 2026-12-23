@@ -38,7 +38,7 @@ class ExistingLinks:
 
     def matches(self) -> List[str]:
         """Ids of the links ``wanted`` names, the closest spelling only; all of them when it is no name."""
-        if not self.wanted:
+        if not self.wanted or not self.names:
             return list(self.names)
         key = link_key(self.wanted)
         for fits in (
@@ -111,7 +111,7 @@ def removed_element_ids(mods: List[Dict[str, Any]], elements: Dict[str, Any]) ->
     """Ids of the elements that *mods* remove; their links go with them."""
     removed: set = set()
     for mod in mods:
-        given = {k: v for k, v in (mod.get("target") or {}).items() if v}
+        given = {k: v for k, v in (mod.get("target") or {}).items() if v and k != "removeAll"}
         if mod.get("action") == "remove_element" and given and set(given) <= set(_ELEMENT_KEYS):
             removed.update(i for ref in given.values() for i in element_ids(elements, ref))
     return removed

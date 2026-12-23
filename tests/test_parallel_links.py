@@ -333,6 +333,7 @@ def test_a_role_name_finds_its_association():
 @pytest.mark.parametrize("handler, link, wanted", [
     # Each of these deleted the link once. The first ones: the user wrote the name in another language or form.
     (StateMachineHandler, {"name": "approve"}, "cancel"),
+    (StateMachineHandler, {"name": "approve"}, "reject"),
     (StateMachineHandler, {"name": "approve"}, "rejection"),
     (StateMachineHandler, {"name": "approve"}, "deny"),
     (StateMachineHandler, {"name": "approve"}, "no event"),
@@ -485,6 +486,39 @@ class TestOneBatch:
         assert [m["action"] for m in mods] == ["remove_transition", "add_transition", "modify_transition"]
         assert "transitionId" not in mods[2]["target"]
 
+    def test_a_relationship_can_be_reversed_and_edited(self):
+        ends = {"sourceClass": "Person", "targetClass": "Order"}
+        model = _orders()
+        del model["relationships"]["r-seller"]
+        _, mods = _modify(ClassDiagramHandler, ClassModificationResponse, model, [
+            {"action": "remove_element", "target": {
+                "sourceClass": "Order", "targetClass": "Person", "relationshipName": "buyer"}},
+            {"action": "add_relationship", "target": ends, "changes": {"relationshipType": "Association", "name": "buyer"}},
+            {"action": "modify_relationship", "target": {**ends, "relationshipName": "buyer"},
+             "changes": {"targetMultiplicity": "0..1"}},
+        ])
+        assert [m["action"] for m in mods] == ["remove_element", "add_relationship", "modify_relationship"]
+        assert not mods[2]["target"].get("relationshipId")
+
+    @pytest.mark.parametrize("handler, schema, model, incomplete, valid", [
+        (StateMachineHandler, StateMachineModificationResponse, _review(),
+         {"action": "remove_element", "target": {"transitionName": "approve"}},
+         {"action": "modify_state", "target": {"stateName": "Draft"}, "changes": {"name": "Sketch"}}),
+        (AgentDiagramHandler, AgentModificationResponse, _agent(),
+         {"action": "remove_transition", "target": {"sourceStateName": "ask", "transitionName": "RejectIntent"}},
+         {"action": "modify_state", "target": {"stateName": "ask"}, "changes": {"name": "question"}}),
+        (BPMNDiagramHandler, BPMNModificationResponse, _bpmn(),
+         {"action": "remove_flow", "target": {}, "changes": {"target": "Ship", "label": "back order"}},
+         {"action": "modify_node", "target": {"nodeName": "Ship"}, "changes": {"name": "Send"}}),
+    ])
+    def test_a_name_without_both_ends_keeps_the_other_changes(self, handler, schema, model, incomplete, valid):
+        _, mods = _modify(handler, schema, model, [incomplete, valid])
+        assert valid["action"] in [m["action"] for m in mods]
+
+    def test_remove_all_on_a_state_does_not_hide_that_it_goes(self):
+        spec, mods = _sm([_rm(), {"action": "remove_element", "target": {"stateName": "Done", "removeAll": True}}])
+        assert [m["target"].get("stateName") for m in mods] == ["Done"] and "Which one" not in spec["message"]
+
     def test_a_link_added_and_renamed_can_be_removed(self):
         add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "later"}}
         _, mods = _sm([add, _edit("later", trigger="never"), _rm("never")])
@@ -540,6 +574,9 @@ def test_remove_all_removes_each_link_between_the_two(handler, schema, model, mo
 @pytest.mark.parametrize("request_text", [
     # The word "all" is about something else in each of them.
     "Delete the transition from Review to Done, all other transitions are fine",
+    "Delete the approve transition from Review to Done and keep all other transitions",
+    "Delete the transition ask to end, all other transitions stay",
+    "Remove the flow from Check to Ship, every other flow stays",
     "For all users the transition from Review to Done is wrong, delete it",
     "Delete the transition from Review to Done. Leave both transitions from Draft to Review alone",
     "Delete one of the two transitions, I drew each transition twice",
@@ -547,6 +584,7 @@ def test_remove_all_removes_each_link_between_the_two(handler, schema, model, mo
     "Remove the dependency from Web to Db, all other dependencies stay",
     "Remove the association between Order and Person, all other relationships stay",
     "Lösche den Link von Review nach Done, all die anderen Links bleiben",
+    "Laesch de Link vun Review op Done, all déi aner Links bleiwen",
 ])
 def test_the_words_of_the_request_never_mean_all(handler, schema, model, mod, ids, request_text):
     spec, mods = _modify(handler, schema, model, [mod], request_text)
