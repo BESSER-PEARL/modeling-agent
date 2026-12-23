@@ -381,3 +381,17 @@ def test_a_built_section_takes_its_colours_from_the_theme(component):
     collect(component)
     assert any("var(--ds-" in str(v) for v in styles)
     assert [v for v in styles if "#" in str(v) and "var(--ds-" not in str(v)] == []
+
+
+def test_the_main_button_stands_out_from_a_hero_in_the_main_colour():
+    # "Get started" had nearly the colour of the hero it stands on.
+    from diagram_handlers.types.gui_design_system import stylesheet_rules_from_tokens
+
+    def rules(domain):
+        return {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules_from_tokens(theme_tokens(domain))}
+
+    main = rules("default")[".ds-hero .ds-btn-primary"]
+    assert (main["background"], main["color"]) == ("var(--ds-on-primary)", "var(--ds-primary)")
+    assert rules("default")[".ds-hero .ds-btn"]["background-color"] == "transparent"
+    # The buttons of a light hero of its own stand out as they are
+    assert ".ds-hero .ds-btn-primary" not in rules("health")
