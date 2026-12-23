@@ -159,9 +159,11 @@ def test_stylesheet_rules_include_a_base_reset_rule():
 
 def test_stylesheet_rules_differ_between_domains():
     """The whole point: two domains must not share one skin."""
-    gov = {r["style"].get("background-color") for r in stylesheet_rules("government")}
-    startup = {r["style"].get("background-color") for r in stylesheet_rules("startup")}
-    assert gov != startup
+    def root(domain):
+        return next(r["style"] for r in stylesheet_rules(domain) if r.get("selectorsAdd") == ":root")
+
+    assert root("government")["--ds-primary"] != root("startup")["--ds-primary"]
+    assert root("government")["--ds-background"] != root("startup")["--ds-background"]
 
 
 # ---------------------------------------------------------------------------
@@ -282,3 +284,38 @@ def test_a_hero_not_drawn_in_the_brand_colours_keeps_its_look():
         theme_tokens("health")["hero_bg"], theme_tokens("health")["hero_text"])
     finance = merge_theme_overrides("finance", {"primary": "#0f766e"})
     assert finance["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #1f2933 100%)"
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_only_the_root_rule_holds_the_theme(domain):
+    # :root declared --ds-primary while .ds-btn-primary repeated #2563eb: changing the variable changed nothing.
+    theme = theme_tokens(domain)
+    values = {*theme["palette"].values(), theme["radius"], theme["font"], theme["font_heading"]} - {"#ffffff"}
+    for rule in stylesheet_rules(domain):
+        if rule.get("selectorsAdd") == ":root":
+            continue
+        for prop, value in rule["style"].items():
+            # A hero with a look of its own (health's pale wash) keeps its literal colours.
+            if "hero" in str(rule) and "var(" not in value:
+                continue
+            literals = [v for v in values if v == value or (v.startswith("#") and v in value)]
+            assert not literals, (rule, prop)
+
+
+def test_label_on_a_pale_primary_colour_is_dark():
+    from diagram_handlers.types.gui_design_system import merge_theme_overrides, stylesheet_rules_from_tokens
+
+    rules = stylesheet_rules_from_tokens(merge_theme_overrides("default", {"primary": "#fde68a"}))
+    root = next(r["style"] for r in rules if r.get("selectorsAdd") == ":root")
+    button = next(r["style"] for r in rules if r.get("selectors") == [{"name": "ds-btn-primary"}])
+    assert root["--ds-on-primary"] == "#0f172a"
+    assert button["color"] == "var(--ds-on-primary)"
+
+
+def test_stylesheet_css_is_the_rules_as_text():
+    from diagram_handlers.types.gui_design_system import stylesheet_css
+
+    css = stylesheet_css()
+    assert ":root { --ds-primary: #2563eb;" in css
+    assert "@media (max-width: 768px) { .ds-grid-2 { grid-template-columns: 1fr; } }" in css
+    assert len(css.splitlines()) == len(stylesheet_rules("default"))
