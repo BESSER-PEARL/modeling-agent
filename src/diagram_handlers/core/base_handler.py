@@ -12,7 +12,7 @@ import logging
 import random
 import sys
 import time
-from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Type
+from typing import Callable, Dict, Any, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Type
 from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
@@ -32,6 +32,7 @@ from common.errors import (
 from utilities.image_inputs import content_text, openai_content
 from utilities.json_repair import loads_tolerant, validate_llm_json
 from protocol.actions import Action, assistant_message
+from .existing_links import ExistingLinks
 
 logger = logging.getLogger(__name__)
 
@@ -534,8 +535,10 @@ class BaseDiagramHandler(ABC):
         rel_target = target.get('targetClass')
 
         # Relationship target
+        link_name = target.get('transitionName') or target.get('relationshipName')
+        named = f" ({link_name})" if link_name else ""
         if rel_source and rel_target:
-            return f"{rel_source} → {rel_target}"
+            return f"{rel_source} → {rel_target}{named}"
         src_obj, tgt_obj = target.get('sourceObject'), target.get('targetObject')
         if src_obj and tgt_obj:
             return f"{src_obj} → {tgt_obj}"
@@ -545,8 +548,8 @@ class BaseDiagramHandler(ABC):
         tgt_state = target.get('targetStateName') or target.get('targetState')
         if src_state and tgt_state:
             if action == 'remove_element':
-                return f"transition {src_state} → {tgt_state}"
-            return f"{src_state} → {tgt_state}"
+                return f"transition {src_state} → {tgt_state}{named}"
+            return f"{src_state} → {tgt_state}{named}"
         if src_state or tgt_state:
             return src_state or tgt_state
 
@@ -604,7 +607,11 @@ class BaseDiagramHandler(ABC):
         if isinstance(prepared, ReplyNow):
             return prepared.reply
         try:
-            return self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
+            spec = self._build_modification(user_request, current_model, prepared=prepared, **kwargs)
+            link_notes = spec.pop("_link_notes", None)
+            if link_notes:
+                spec["message"] = "\n\n".join([spec.get("message") or "", *link_notes]).strip()
+            return spec
         except LLMPredictionError as exc:
             _raise_if_provider_fault(exc)
             logger.error(f"[{tag}] generate_modification LLM FAILED: {exc}")
@@ -662,6 +669,7 @@ class BaseDiagramHandler(ABC):
         post_processor: Optional[Callable[[list], list]] = None,
         spec_processor: Optional[Callable[["BaseDiagramHandler", Dict[str, Any]], Dict[str, Any]]] = None,
         elements: Optional[Dict[str, Any]] = None,
+        current_model: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Execute a structured modification LLM call and build the response spec.
 
@@ -684,6 +692,7 @@ class BaseDiagramHandler(ABC):
                 Signature: ``(handler, spec) -> spec``.
             elements: The current model's element map, used to name elements
                 referenced by id in the friendly reply message.
+            current_model: The model whose links :meth:`_identify_links` looks up.
 
         Returns:
             Modification spec dict ready to send to the frontend.
@@ -701,7 +710,9 @@ class BaseDiagramHandler(ABC):
         if not getattr(parsed, 'elementFound', True):
             return assistant_message(getattr(parsed, 'message', 'The requested element was not found.'))
 
-        mod_list = parsed.model_dump()["modifications"]
+        mod_list, link_notes = self._identify_links(parsed.model_dump()["modifications"], current_model)
+        if link_notes and not mod_list:
+            return assistant_message("\n\n".join(link_notes))
 
         # Handler-specific cleanup of the raw modification list
         if post_processor is not None:
@@ -759,6 +770,9 @@ class BaseDiagramHandler(ABC):
                 no_changes + modification_spec.get('_skipped_modifications', [])
             )
 
+        if link_notes:  # added to the reply by generate_modification
+            modification_spec['_link_notes'] = link_notes
+
         modification_spec.setdefault('action', Action.MODIFY_MODEL)
         modification_spec.setdefault('diagramType', self.get_diagram_type())
 
@@ -786,6 +800,47 @@ class BaseDiagramHandler(ABC):
                 f"parse — the rest were applied."
             )
             modification_spec['message'] = (existing + note).strip()
+
+    # ------------------------------------------------------------------
+    # Several links between the same two elements (opt-in per handler)
+    # ------------------------------------------------------------------
+
+    #: Target key for the id of an existing link, and the one the LLM names it with, if any.
+    _LINK_ID_KEY: str = ""
+    _LINK_NAME_KEY: Optional[str] = None
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        """The links of *model* that *mod* may mean; ``None`` when it changes no existing link."""
+        return None
+
+    def _identify_links(
+        self, mods: List[Dict[str, Any]], model: Optional[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """Give each change to an existing link the id of the link it means.
+
+        The id also holds when an earlier change of the batch adds a link between the same two
+        elements. A change that leaves open which one is dropped, with a note that lists them. One to a
+        link *model* does not have keeps the name it was given, for the editor to look up.
+        """
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        for mod in mods:
+            target = mod.get("target")
+            if isinstance(target, dict) and not target.get(self._LINK_NAME_KEY):
+                target.pop(self._LINK_NAME_KEY, None)
+            links = self._existing_links(mod, model) if isinstance(model, dict) else None
+            if links and links.names:
+                link_id, note = links.choose()
+                if link_id is None:
+                    logger.info(f"[{self.get_diagram_type()}] Unclear which {links.what} is meant: {note}")
+                    notes.append(note)
+                    continue
+                mod["target"] = target = target or {}
+                target[self._LINK_ID_KEY] = link_id
+                if self._LINK_NAME_KEY and (links.wanted or len(links.names) > 1):
+                    target[self._LINK_NAME_KEY] = links.names[link_id][0]
+            kept.append(mod)
+        return kept, notes
 
     # ------------------------------------------------------------------
     # Server-side reference guardrail (opt-in per handler)

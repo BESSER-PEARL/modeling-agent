@@ -88,7 +88,9 @@ class DeploymentModificationChanges(BaseModel):
     owner: Optional[str] = Field(default=None, description="add_artifact: the existing node name/id that hosts the artifact.")
     source: Optional[str] = Field(default=None, description="Source element name/id for add_dependency/remove_dependency.")
     target: Optional[str] = Field(default=None, description="Target element name/id for add_dependency/remove_dependency.")
-    label: Optional[str] = Field(default=None, max_length=40, description="Optional label for add_dependency.")
+    label: Optional[str] = Field(default=None, max_length=40, description=(
+        "Optional label for add_dependency; for remove_dependency, the label of the existing one if it has one."
+    ))
 
 
 class DeploymentModification(BaseModel):

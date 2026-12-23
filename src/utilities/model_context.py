@@ -149,6 +149,12 @@ def _clean_attr_name(raw: str) -> str:
 
 # Edges in a class diagram that are not associations between classes.
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
+_GENERALIZATION_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
+_RELATIONSHIP_KINDS = {
+    "ClassComposition": "composition", "ClassAggregation": "aggregation",
+    "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
+    "ClassDependency": "dependency", "ClassAssociation": "association",
+}
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
 _OCL_HEADER_RE = re.compile(
@@ -295,12 +301,6 @@ def _summarize_class_diagram(
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
-    _GEN_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
-    _REL_LABEL = {
-        "ClassComposition": "composition", "ClassAggregation": "aggregation",
-        "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
-        "ClassDependency": "dependency", "ClassAssociation": "association",
-    }
     gens: List[str] = []
     assocs: List[str] = []
     if isinstance(relationships, dict):
@@ -314,11 +314,11 @@ def _summarize_class_diagram(
             src_name = names.get(source.get("element", ""), source.get("element", ""))
             tgt_name = names.get(target.get("element", ""), target.get("element", ""))
             rtype = rel.get("type", "ClassBidirectional")
-            if rtype in _GEN_TYPES:
+            if rtype in _GENERALIZATION_TYPES:
                 # Apollon inheritance arrow points child -> parent.
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
-                label = _REL_LABEL.get(rtype, "association")
+                label = _RELATIONSHIP_KINDS.get(rtype, "association")
                 # The v4 editor sends a directed association as ClassBidirectional with one end
                 # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
                 if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
@@ -369,6 +369,14 @@ def _capped(lines: List[str], noun: str) -> List[str]:
     if len(lines) <= _SECTION_CAP:
         return lines
     return lines[:_SECTION_CAP] + [f"  …and {len(lines) - _SECTION_CAP} more {noun}"]
+
+
+def relationship_kind(rel: Dict[str, Any]) -> str:
+    """What a user calls a class-diagram relationship of this type; "" for a line that is none (an OCL link)."""
+    kind = rel.get("type")
+    if kind in _NON_ASSOCIATION_LINKS:
+        return ""
+    return "inheritance" if kind in _GENERALIZATION_TYPES else _RELATIONSHIP_KINDS.get(kind, "association")
 
 
 def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = _SECTION_CAP) -> List[str]:
@@ -663,6 +671,16 @@ def _reasoning_note(el: Dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
+def agent_transition_trigger(rel: Dict[str, Any]) -> str:
+    """What an agent transition waits for, named as in the summary: its intent, condition or event; "" if none."""
+    predefined = rel.get("predefined") if isinstance(rel.get("predefined"), dict) else {}
+    kind, value = predefined.get("predefinedType"), predefined.get("conditionValue")
+    if kind == "when_variable_operation_matched" and isinstance(value, dict):
+        return " ".join(str(value.get(key) or "?") for key in ("variable", "operator", "targetValue"))
+    custom = rel.get("custom") if isinstance(rel.get("custom"), dict) else {}
+    return predefined.get("intentName") or kind or custom.get("event") or ""
+
+
 def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
     """Summarize an AgentDiagram model: states (with reply bodies), intents
     (with training phrases), the other components (LLMs, RAG DBs, tools,
@@ -779,16 +797,10 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
             src_name = source.get("name") or ("initial" if source.get("type") == "StateInitialNode" else "?")
             tgt_name = target.get("name") or "?"
             predefined = rel.get("predefined")
-            predefined_type = predefined.get("predefinedType", "") if isinstance(predefined, dict) else ""
-            intent_name = predefined.get("intentName", "") if isinstance(predefined, dict) else ""
-            if intent_name:
-                detail = f" (on intent: {intent_name})"
-            elif predefined_type == "auto":
-                detail = " (auto)"
-            elif predefined_type:
-                detail = f" ({predefined_type})"
-            else:
-                detail = ""
+            trigger = agent_transition_trigger(rel)
+            if isinstance(predefined, dict) and predefined.get("intentName"):
+                trigger = f"on intent: {trigger}"
+            detail = f" ({trigger})" if trigger else ""
             transitions.append(f"{src_name} -> {tgt_name}{detail}")
         if transitions:
             trans_str = "; ".join(transitions[:_SECTION_CAP])
@@ -1203,7 +1215,8 @@ def _summarize_deployment_diagram(model: Dict[str, Any]) -> List[str]:
             t_id = target.get("element", "") if isinstance(target, dict) else ""
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
-            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
+            label = f" [{rel['name']}]" if rel.get("name") else ""
+            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}{label}")
 
     if dependencies:
         lines.append(f"Dependencies ({len(dependencies)}):")

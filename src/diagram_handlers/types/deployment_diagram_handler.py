@@ -9,9 +9,10 @@ Positions are NOT generated here — the WME converter places the elements.
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from ..core.architecture_handler import ArchitectureDiagramHandler
+from ..core.existing_links import ExistingLinks, element_ids, links_between
 from prompts import deployment_diagram as deployment_prompts
 from schemas import DeploymentModificationResponse, SystemDeploymentSpec
 
@@ -33,6 +34,21 @@ class DeploymentDiagramHandler(ArchitectureDiagramHandler):
         "add_component": "DeploymentComponent",
     }
     _REF_NAMED_TYPES = frozenset({"DeploymentNode", "DeploymentArtifact", "DeploymentComponent"})
+
+    _LINK_ID_KEY = "relationshipId"
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") != "remove_dependency":
+            return None
+        elements, changes = model.get("elements") or {}, mod.get("changes") or {}
+        source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
+        # The user knows an element by its name; the LLM may give its id.
+        shown = [(elements[ids[0]].get("name") if ids else None) or "?" for ids in (source, target)]
+        return ExistingLinks(
+            "dependency", f"from **{shown[0]}** to **{shown[1]}**",
+            {rid: [rel.get("name") or "no label"] for rid, rel in links_between(model, source, target).items()},
+            wanted=changes.get("label"),
+        )
 
     def get_diagram_type(self) -> str:
         return "DeploymentDiagram"

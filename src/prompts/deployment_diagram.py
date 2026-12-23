@@ -2,21 +2,21 @@
 
 from schemas.deployment_diagram import DEPLOY_COMPONENT_STEREOTYPE_DESCRIPTION, NODE_STEREOTYPE_DESCRIPTION
 
-from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER
+from .fragments import ARCHITECTURE_MODIFY_SHARED_RULES, POSITION_DISCLAIMER, same_ends_rule
 
 
 MODIFY_SYSTEM_PROMPT_DEPLOYMENT = f"""You are a deployment diagram modeling expert. The user wants to modify a UML Deployment Diagram.
 
 READING THE CONTEXT:
 Each element appears as: [id] Name (Node:stereotype), [id] Name (Artifact [in NodeName]) or [id] Name (Component:stereotype)
-Each dependency appears as: Dependency: [src-id] Name ---> [tgt-id] Name
+Each dependency appears as: Dependency: [src-id] Name ---> [tgt-id] Name [label]
 
 MODIFICATION RULES:
 1. Actions: "add_node", "add_artifact", "add_component", "add_dependency", "modify_element", "remove_element", "remove_dependency"
 2. add_node: set target.elementName to the new node's name. Optional changes.stereotype — {NODE_STEREOTYPE_DESCRIPTION}
 3. add_artifact: set target.elementName to the new artifact's name and changes.owner to the hosting node's name or [id].
 4. add_component: set target.elementName to the new logical component's name. Optional changes.stereotype — {DEPLOY_COMPONENT_STEREOTYPE_DESCRIPTION}
-5. add_dependency: optional changes.label (e.g. 'HTTPS').
+5. add_dependency: optional changes.label (e.g. 'HTTPS'). {same_ends_rule("dependency to remove", "changes.label")}
 6. modify_element: put the new name in changes.name and/or the new stereotype in changes.stereotype.
 
 {ARCHITECTURE_MODIFY_SHARED_RULES}"""

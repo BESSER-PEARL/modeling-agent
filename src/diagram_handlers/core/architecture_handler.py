@@ -97,6 +97,7 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         elements, user_prompt = prepared
         result = self._execute_modification(
             user_prompt, self._MODIFY_SYSTEM_PROMPT, self._MODIFICATION_SCHEMA, elements=elements,
+            current_model=current_model,
         )
         return self._validate_mod_refs(result, elements)
 

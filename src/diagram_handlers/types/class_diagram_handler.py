@@ -16,6 +16,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
+from ..core.existing_links import ExistingLinks, element_ids, link_end, links_between
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -34,7 +35,7 @@ from schemas.compact_class_diagram import (
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_context import detailed_model_summary, ocl_constraint_blocks, relationship_kind
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
@@ -4069,6 +4070,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 post_processor=_strip_spurious_relationship_mods,
                 spec_processor=_expand_refactoring,
                 elements=elements,
+                current_model=current_model,
             )
             if modification_spec.get("action") != Action.MODIFY_MODEL:
                 break  # element-not-found short-circuit etc. — not a whiff
@@ -4154,6 +4156,38 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return modification_spec
     
+    _LINK_ID_KEY = "relationshipId"
+    _LINK_NAME_KEY = "relationshipName"
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") not in ("modify_relationship", "remove_element"):
+            return None
+        target = mod.get("target") or {}
+        wanted = target.get("relationshipName")
+        source, dest = target.get("sourceClass"), target.get("targetClass")
+        classes = self._existing_classes(model)
+        if source and dest:
+            # An association reads either way, and the LLM names its ends in either order.
+            links = links_between(
+                model, element_ids(classes, source), element_ids(classes, dest), either_way=True)
+            where = f"between **{source}** and **{dest}**"
+        elif wanted and not target.get("className"):
+            links, where = links_between(model, list(classes), list(classes)), "in the diagram"
+        else:
+            return None
+
+        def names(rel: Dict[str, Any]) -> List[str]:
+            kind = relationship_kind(rel)
+            name = rel.get("name") or kind
+            ends = " → ".join(classes[link_end(rel, end)]["name"] for end in ("source", "target"))
+            return [name if source and dest else f"{name} ({ends})", name, kind]
+
+        named = {rid: names(rel) for rid, rel in links.items() if relationship_kind(rel)}
+        if not (source and dest):  # only the name to go by: the others are not worth listing
+            named = {rid: n for rid, n in named.items() if wanted.strip().casefold() == n[1].casefold()}
+        return ExistingLinks(
+            "relationship", where, named, wanted=wanted, new_name=(mod.get("changes") or {}).get("name"))
+
     def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:
         """Keep an op on a missing element: ``_drop_phantom_target_ops`` names it
         and, when every op misses, samples again."""

@@ -21,6 +21,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler
+from ..core.existing_links import ExistingLinks, element_ids, links_between
 from prompts import bpmn as bpmn_prompts
 from schemas import SystemBPMNSpec, BPMNModificationResponse
 from utilities.governance_dsl import (
@@ -755,8 +756,24 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             user_prompt, system_prompt, BPMNModificationResponse,
             post_processor=_normalize_bpmn_mods,
             elements=elements,
+            current_model=current_model,
         )
         return self._validate_mod_refs(result, elements)
+
+    _LINK_ID_KEY = "flowId"
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") != "remove_flow":
+            return None
+        elements, changes = model.get("elements") or {}, mod.get("changes") or {}
+        source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
+        # An unnamed node is given by its id: the reply says its kind instead.
+        ends = self._build_mod_target_name("remove_flow", {}, mod, elements=elements)
+        return ExistingLinks(
+            "flow", f"on **{ends}**",
+            {rid: [rel.get("name") or "no label", rid] for rid, rel in links_between(model, source, target).items()},
+            wanted=changes.get("label") or (mod.get("target") or {}).get("flowId"),
+        )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
         return assistant_message(

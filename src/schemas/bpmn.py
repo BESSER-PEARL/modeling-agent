@@ -387,7 +387,10 @@ class BPMNModificationChanges(BaseModel):
     label: Optional[str] = Field(
         default=None,
         max_length=40,
-        description="Optional flow label for add_flow (branch condition).",
+        description=(
+            "Optional flow label for add_flow (branch condition). For remove_flow, "
+            "the label of the existing flow if it has one."
+        ),
     )
     # Agentic attributes. The WME modifier keeps its `*_swimlane` action
     # spelling; generated pool specifications always use `lanes`.

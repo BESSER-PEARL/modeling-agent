@@ -529,9 +529,14 @@ their fields in ``changes``.
    * - ``add_intent``
      - ``target.intentName``; ``changes.trainingPhrases``,
        ``changes.intentDescription``
-   * - ``add_transition``, ``remove_transition``
+   * - ``add_transition``
      - ``target.sourceStateName``, ``target.targetStateName``;
        ``changes.condition``, ``changes.intentName``
+   * - ``remove_transition``
+     - ``target.sourceStateName``, ``target.targetStateName``;
+       ``target.transitionName`` (its intent or condition) when more than one
+       transition joins the two states, see
+       :ref:`several-links-between-two-elements`
    * - ``add_state_body``
      - ``target.stateName``; ``changes.text``, ``changes.replyType`` and the
        reply type's fields
@@ -867,6 +872,12 @@ batch is dropped instead of being applied to a substitute, and the reply
 notes how many changes were skipped. The element map is
 passed to it explicitly per request — handlers are singletons shared by every
 session, so no request state is kept on the handler.
+
+A handler whose diagram can have several links between the same two elements
+returns the candidates from ``_existing_links``
+(``src/diagram_handlers/core/existing_links.py``). The base handler then puts
+the id of the one the request names on the modification, or drops it and lists
+the candidates (:ref:`several-links-between-two-elements`).
 
 QuantumCircuitDiagramHandler
 ----------------------------

@@ -920,8 +920,8 @@ on ``target.sourceState`` / ``target.targetState`` (not the agent diagram's
 also repeats the endpoints and trigger in ``changes.source`` /
 ``changes.target`` / ``changes.label``, where the v3 editor reads them. The LLM
 removes a transition with ``remove_element`` naming the two endpoints; the
-handler turns that into one ``remove_transition`` per matching transition,
-keyed by ``target.transitionId``:
+handler turns that into a ``remove_transition`` keyed by
+``target.transitionId``:
 
 .. code-block:: json
 
@@ -933,6 +933,46 @@ keyed by ``target.transitionId``:
     "changes": {"trigger": "payOrder", "guard": "amount > 0"}}
    {"action": "remove_transition",
     "target": {"sourceState": "Paid", "targetState": "Created", "transitionId": "t-42"}}
+
+.. _several-links-between-two-elements:
+
+**Several links between the same two elements** (``approve`` and ``reject``
+both from *Review* to *Done*) are told apart by an optional id. The agent takes
+it from the model the editor sent:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 24 40
+
+   * - Nested action
+     - Id sent
+     - What the LLM names the existing link with
+   * - State machine ``modify_transition``, ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the event, with its ``[guard]`` if any
+   * - Agent diagram ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the intent or condition
+   * - Class diagram ``modify_relationship``, ``remove_element``
+     - ``target.relationshipId``
+     - ``target.relationshipName``: the name, or the kind of an unnamed one
+   * - BPMN ``remove_flow``
+     - ``target.flowId``
+     - ``changes.label``
+   * - Deployment ``remove_dependency``
+     - ``target.relationshipId``
+     - ``changes.label``
+   * - Component ``remove_dependency``
+     - none; the editor looks it up
+     - ``changes.dependencyStereotype``
+   * - Object / user ``remove_element`` of a link
+     - none; the editor looks it up
+     - ``changes.relationshipType``: the link name
+
+When it stays open which one is meant, the change is not sent: the reply lists
+the existing links and asks. A link that is not in the model the agent has is
+sent with its name only. An editor that does not know a field ignores it and
+finds the link by its two ends, as before.
 
 assistant_message
 ~~~~~~~~~~~~~~~~~
