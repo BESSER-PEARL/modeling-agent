@@ -11,6 +11,7 @@ handler is imported lazily so the pre-existing collection errors of
 baf-dependent test modules stay untouched.
 """
 
+import json
 import sys
 import types
 
@@ -180,8 +181,9 @@ def test_mismatch_dialog_keeps_its_generate_anyway_sentence():
     assert by_label["Generate anyway"] == "generate anyway with my current model"
 
 
-@pytest.mark.parametrize("reply", ["yes", "Yes, please!", "run it now"])
+@pytest.mark.parametrize("reply", ["yes", "Yes, please!", "run it now", "okay", "Oui !", "ja", "sí", "Jo."])
 def test_natural_confirmation_fires_trigger(monkeypatch, reply):
+    """Only English phrases confirmed: a bare "oui" or "okay" dropped the prepared run."""
     gen_mod = _gen_handler()
     from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
 
@@ -313,7 +315,7 @@ def test_stash_freshness_helper():
 # ---------------------------------------------------------------------
 
 
-def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
+def _turn(session, message, intent, *, flow_action=None, flow_answer=None, **verdict):
     """A new message with its verdict, then the preamble's resume_pending."""
     from app.confirmation import resume_pending
     from common.session_keys import UNIFIED_CLASSIFICATION
@@ -323,6 +325,7 @@ def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
     session.event = _FakeEvent(make_v2_payload(message))
     session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
         intent=intent, pending_flow_action=flow_action, pending_flow_answer=flow_answer, reason="t",
+        **verdict,
     ))
     return resume_pending(session)
 
@@ -385,6 +388,69 @@ def test_an_expired_run_stops_being_the_open_question(monkeypatch):
 
     assert _turn(session, "what does the Book class hold?", "describe_model_intent",
                  flow_action="answer", flow_answer="other_answer") is False
+    assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+@pytest.mark.parametrize("intent", [
+    "generation_intent", "hello_intent", "fallback_intent",
+    "create_complete_system_intent", "modify_model_intent",
+])
+def test_a_yes_off_the_phrase_list_asks_again_and_keeps_the_run(intent):
+    """'yes, do it' at the Continue card is a confirm for the classifier but not
+    an exact phrase: it got the generator menu (or a replace/keep question, or a
+    model edit), the prepared run was dropped and a following 'yes' started nothing."""
+    session = _armed_session()
+
+    assert _turn(session, "yes, do it", intent, flow_action="answer", flow_answer="confirm") is True
+
+    assert not _fired(session)
+    [reply] = session.replies
+    assert [a["prompt"] for a in json.loads(reply)["suggestedActions"]] == ["continue with the generation"]
+
+    _turn(session, "yes", "generation_intent", flow_action="answer", flow_answer="confirm")
+    assert _fired(session)
+
+
+@pytest.mark.parametrize("rebuild_prompt", [None, "create a class diagram for a recipe app"])
+def test_a_yes_that_adds_a_requirement_rebuilds_the_card(monkeypatch, rebuild_prompt):
+    """'yes, and customers must be able to log in' was only asked for a clear yes, and
+    the next 'yes' started the paid run without the login."""
+    gen_mod = _gen_handler()
+    monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+    session = _armed_session(rebuild_prompt)
+    message = "yes, and customers must be able to log in"
+
+    assert _turn(session, message, "generation_intent", flow_action="answer", flow_answer="confirm",
+                 generation_route="smart", refined_instructions="A shop where customers log in") is False
+    card = gen_mod.handle_generation_request(session, _make_request(message))
+    assert card["action"] == "assistant_message"
+    assert "Do you want to continue?" in card["message"]
+
+    assert _turn(session, "yes", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+    run = session.last_reply_json()
+    assert run["action"] == "trigger_smart_generator"
+    assert "customers must be able to log in" in json.dumps(run)
+
+
+def test_a_yes_that_states_nothing_new_keeps_the_prepared_run():
+    session = _armed_session()
+
+    assert _turn(session, "yes, do it", "generation_intent", flow_action="answer", flow_answer="confirm",
+                 generation_route="smart", refined_instructions="Build it", states_requirements=False) is True
+    assert not _fired(session)
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+def test_a_yes_off_the_phrase_list_does_not_reopen_an_expired_run(monkeypatch):
+    gen_mod = _gen_handler()
+    from common.pending_dialogs import PENDING_SMART_GEN_TIMESTAMP
+
+    session = _armed_session()
+    stashed_ts = pending_dialogs.get(session, PENDING_SMART_GEN_TIMESTAMP)
+    monkeypatch.setattr(gen_mod.time, "time", lambda: stashed_ts + gen_mod._SMART_GEN_STASH_TTL_SECONDS + 1)
+
+    assert _turn(session, "yes, do it", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+    assert "expired" in session.last_reply_json()["message"]
     assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
 
 
@@ -491,8 +557,6 @@ def test_a_bare_yes_at_the_mismatch_card_starts_nothing(monkeypatch, answer):
 
 def test_a_bare_yes_at_the_mismatch_card_is_asked_back_before_routing(monkeypatch):
     """The same 'ok' through the preamble (resume_pending) fired the run too."""
-    import json
-
     from common.pending_dialogs import PENDING_SMART_GEN_INSTRUCTIONS
 
     _, session = _mismatch_card(monkeypatch)
@@ -502,6 +566,22 @@ def test_a_bare_yes_at_the_mismatch_card_is_asked_back_before_routing(monkeypatc
     assert "trigger_smart_generator" not in replies
     assert "Generate anyway" in replies
     assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+
+
+def test_a_yes_off_the_phrase_list_at_the_mismatch_card_asks_which_one():
+    session = _armed_session(rebuild_prompt="create a class diagram for a recipe app")
+
+    assert _turn(session, "yes, do it", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+    assert "Update model + generate" in session.last_reply_json()["message"]
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+@pytest.mark.parametrize("message", ["create a class diagram for a recipe app", "Update model + generate"])
+def test_the_mismatch_rebuild_read_as_a_confirm_is_not_asked_back(message):
+    session = _armed_session(rebuild_prompt="create a class diagram for a recipe app")
+
+    assert _turn(session, message, "generation_intent", flow_action="answer", flow_answer="confirm") is False
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
 
 
 @pytest.mark.parametrize("answer", ["generate anyway", "generate anyway with my current model"])

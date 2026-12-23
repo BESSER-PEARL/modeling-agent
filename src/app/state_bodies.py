@@ -157,6 +157,8 @@ def _ensure_unified_classification(session: Session) -> bool:
             except Exception as exc:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
+            # The previous message's verdict must not answer an open question.
+            session.set(UNIFIED_CLASSIFICATION, None)
             return False
         if getattr(request, "action", None) != Action.FRONTEND_EVENT and usage_caps.turn_refusal() is not None:
             return True
