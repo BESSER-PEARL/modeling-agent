@@ -16,10 +16,14 @@ Pure functions — no LLM client is touched.
 
 import pytest
 
+from diagram_handlers.types import gui_nocode_diagram_handler as handler
 from diagram_handlers.types.gui_design_system import (
     DOMAINS,
     THEMES,
+    _rgb,
+    merge_theme_overrides,
     stylesheet_rules,
+    stylesheet_rules_from_tokens,
     block_exemplars,
     pick_domain,
     theme_tokens,
@@ -319,3 +323,61 @@ def test_stylesheet_css_is_the_rules_as_text():
     assert ":root { --ds-primary: #2563eb;" in css
     assert "@media (max-width: 768px) { .ds-grid-2 { grid-template-columns: 1fr; } }" in css
     assert len(css.splitlines()) == len(stylesheet_rules("default"))
+
+
+def _contrast_of_the_footer(rules):
+    styles = {r.get("selectorsAdd") or r["selectors"][0]["name"]: r["style"] for r in rules}
+    background, text = (
+        styles[":root"][styles["ds-footer"][prop].removeprefix("var(").rstrip(")")] for prop in ("background-color", "color"))
+
+    def luminance(color):
+        channels = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in _rgb(color))]
+        return sum(share * v for share, v in zip((0.2126, 0.7152, 0.0722), channels))
+
+    dark, light = sorted((luminance(background), luminance(text)))
+    return background, (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+@pytest.mark.parametrize("overrides", [
+    {}, {"primary": "#14532d", "accent": "#f59e0b"}, {"primary": "#fde047"}, {"primary": "#14532d", "secondary": "#facc15"},
+])
+def test_the_footer_can_be_read_and_has_a_colour_of_the_brand(domain, overrides):
+    """A green brand on the startup preset ended with a bright blue footer, its white text at a contrast of 2.8."""
+    background, contrast = _contrast_of_the_footer(stylesheet_rules_from_tokens(merge_theme_overrides(domain, overrides)))
+    assert contrast >= 3.5
+    if "secondary" in overrides:
+        assert background == overrides["secondary"]
+    elif domain in ("startup", "health"):
+        assert background == overrides.get("primary", THEMES[domain]["palette"]["primary"])
+    else:
+        assert background == THEMES[domain]["palette"]["secondary"]
+
+
+def test_the_menu_shows_the_open_page_and_the_footer_its_links():
+    rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
+    assert rules['.ds-nav a:not(.ds-btn)[aria-current="page"]'] == {"color": "var(--ds-primary)", "font-weight": "600"}
+    assert rules[".ds-nav a:not([class])"] == rules[".ds-footer a:not([class])"] == {"color": "inherit"}
+
+
+@pytest.mark.parametrize("component", [
+    handler._hero_component("Welcome", "Text", "Start"),
+    handler._feature_list_component("Why", ["Fast"]),
+    handler._content_component("About", "Text"),
+    handler._dashboard_component({"title": "Numbers"}, None),
+    handler._card_wrap("Books", {"tagName": "div"}),
+    handler._stats_grid_component({"title": "Numbers"}, None),
+    handler._two_column_component({"title": "Both"}, None),
+], ids=lambda c: c["attributes"]["class"])
+def test_a_built_section_takes_its_colours_from_the_theme(component):
+    """On a dark theme these sections stayed white boxes with dark titles."""
+    styles = []
+
+    def collect(node):
+        styles.extend(v for k, v in (node.get("style") or {}).items() if k != "box-shadow")
+        for child in node.get("components") or []:
+            collect(child)
+
+    collect(component)
+    assert any("var(--ds-" in str(v) for v in styles)
+    assert [v for v in styles if "#" in str(v) and "var(--ds-" not in str(v)] == []

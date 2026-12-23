@@ -48,6 +48,15 @@ def test_a_value_the_user_gave_a_rule_stays():
     assert _rule(model, ".ds-card")["background-color"] == "#123456"
 
 
+def test_the_footer_of_a_bright_preset_follows_the_brand():
+    model = _model("startup")
+    change_theme(model, {"primary": "#14532d"})
+    assert _resolved(model, ".ds-footer", "background-color") == "#14532d"
+    model = _model()
+    change_theme(model, {"secondary": "#facc15"})
+    assert _resolved(model, ".ds-footer", "color") == "#0f172a"
+
+
 def test_a_dark_background_brings_readable_colours():
     model = _model()
     change_theme(model, {"background": "#0b1220"})

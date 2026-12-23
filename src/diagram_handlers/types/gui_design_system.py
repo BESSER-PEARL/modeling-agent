@@ -173,6 +173,7 @@ THEMES: Dict[str, Dict] = {
         "font_mono": _MONO,
         "hero_bg": "linear-gradient(160deg, #e8f7f6 0%, #d2efee 100%)",
         "hero_text": "#1d3a3a",
+        "footer": "primary",
         "container": "1160px",
     },
     # Startup — vivid gradient accent, large hero type, playful. Big radii, a
@@ -209,6 +210,7 @@ THEMES: Dict[str, Dict] = {
         "gradient": "linear-gradient(135deg, #6d28d9 0%, #ec4899 100%)",
         "hero_bg": "linear-gradient(135deg, #6d28d9 0%, #ec4899 100%)",
         "hero_text": "#ffffff",
+        "footer": "primary",
         "container": "1200px",
     },
     # Default — clean neutral blue. The safe, product-neutral fallback skin.
@@ -378,12 +380,13 @@ def _rgb(hex_color: str) -> Optional[tuple]:
 
 
 def _readable_on(color: str) -> str:
-    """White or near-black text, whichever reads on *color* (white when unknown)."""
+    """White or near-black text, whichever reads on *color* (white when unknown): the rule of the editor's Theme panel."""
     rgb = _rgb(color)
     if not rgb:
         return "#ffffff"
-    r, g, b = rgb
-    return "#0f172a" if (0.299 * r + 0.587 * g + 0.114 * b) > 160 else "#ffffff"
+    r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in rgb))
+    contrast_of_white = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
+    return "#ffffff" if contrast_of_white >= 3.5 else "#0f172a"
 
 
 # CSS-value sanitizer for LLM-supplied theme overrides: colors, gradients and
@@ -438,6 +441,8 @@ def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
             lambda m: _hex_to_rgba(primary, float(m.group(1))) if _rgb(primary) else m.group(0),
             t["shadow"],
         )
+    if t["palette"]["secondary"] != preset["palette"]["secondary"]:
+        t.pop("footer", None)
     if hero_bg:
         t["hero_bg"] = hero_bg
     if hero_text:
@@ -480,6 +485,7 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
             "--ds-primary": p["primary"],
             "--ds-on-primary": on_primary,
             "--ds-secondary": p["secondary"],
+            "--ds-on-secondary": _readable_on(p["secondary"]),
             "--ds-accent": p["accent"],
             "--ds-surface": p["surface"],
             "--ds-background": p["background"],
@@ -549,6 +555,13 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-right": sp["md"],
         "background-color": c["surface"],
         "border-bottom": f"1px solid {c['border']}",
+    }))
+
+    rules.append(_raw_rule(".ds-nav a:not([class])", {"color": "inherit"}))
+    # The link to the open page, unless it is a button with colours of its own.
+    rules.append(_raw_rule('.ds-nav a:not(.ds-btn)[aria-current="page"]', {
+        "color": c["primary"],
+        "font-weight": "600",
     }))
 
     # --- Hero ------------------------------------------------------------
@@ -782,12 +795,15 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
     }))
 
     # --- Footer ----------------------------------------------------------
+    # The secondary colour, dark in most themes. A theme with a bright one names the main colour instead.
+    footer = t.get("footer", "secondary")
     rules.append(_class_rule("ds-footer", {
-        "background-color": c["secondary"],
-        "color": "#ffffff",
+        "background-color": c[footer],
+        "color": f"var(--ds-on-{footer})",
         "padding": f"{sp['xl']} {sp['md']}",
         "font-size": ts["small"]["size"],
     }))
+    rules.append(_raw_rule(".ds-footer a:not([class])", {"color": "inherit"}))
 
     return rules
 
