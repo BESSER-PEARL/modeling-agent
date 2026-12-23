@@ -147,6 +147,21 @@ class TestParseInlineConfig:
         assert config.get("mode") == mode
 
     @pytest.mark.parametrize("message, mode", [
+        ("generate json schema: regular", "regular"),
+        ("json schema, regular please", "regular"),
+        ("generate json schema regular please", "regular"),
+        ("mode is smart", "smart_data"),
+        ("generate json schema (smart)", "smart_data"),
+        ("generate json schema - smart", "smart_data"),
+        ("generate json schema: smart home devices", None),
+        ("generate json schema - regular customers", None),
+    ])
+    def test_a_mode_stated_after_the_generator_is_read(self, message, mode):
+        """'generate json schema: regular' was asked which mode to use."""
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message))
+        assert config.get("mode") == mode
+
+    @pytest.mark.parametrize("message, mode", [
         ("smart", "smart_data"), ("the smart one please", "smart_data"),
         ("smart_data", "smart_data"), ("regular", "regular"),
     ])

@@ -900,16 +900,19 @@ def _resolve_schema_mode(lower_message: str, answering: bool, describes_app: boo
 
     "smart" and "regular" are also words of the user's domain ("smart home",
     "regular customers"): alone they count only in an answer to the mode question.
-    So is "smart data" in a message that describes the app.
+    So are "smart data" and "smart mode" in a message that describes the app.
     """
     if re.search(r"\bsmart_data\b" if describes_app else r"\bsmart[\s_-]?data\b", lower_message):
         return "smart_data"
+    schema = r"json[\s_-]?schema"
+    # "mode: smart", "smart mode"; in a description only the assignment.
+    mode_word = r"\bmode\s*[:=]\s*{0}\b" if describes_app else r"\b{0}[\s-]mode\b|\bmode\s*(?:[:=]|is\s)?\s*{0}\b"
     for word, mode in ((r"smart(?:[\s-]?data)?", "smart_data"), ("regular", "regular")):
         if answering and re.search(rf"\b{word}\b", lower_message):
             return mode
         if re.search(
-            rf"\b{word}[\s-]mode\b|\bmode\s*[:=]?\s*{word}\b|\b{word}\s+json[\s_-]?schema\b"
-            rf"|\bjson[\s_-]?schema,?\s+{word}\s*(?:$|[.,;!?])",
+            rf"{mode_word.format(word)}|\b{word}\s+{schema}\b"
+            rf"|\b{schema}\s*[,:=(-]?\s*(?:(?:in|with)\s+)?{word}(?:[\s-]mode)?(?:\s+please)?\s*(?:$|[.,;!?)])",
             lower_message,
         ):
             return mode
