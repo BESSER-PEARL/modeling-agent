@@ -16,6 +16,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
+from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -34,12 +35,20 @@ from schemas.compact_class_diagram import (
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_context import detailed_model_summary, ocl_constraint_blocks, relationship_kind
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
 
 logger = logging.getLogger(__name__)
+
+# What else a relationship of a kind is called.
+_KIND_ALIASES = {
+    "inheritance": ("generalization", "extends", "realization"),
+    "directed association": ("association",),
+    "composition": ("association",),
+    "aggregation": ("association",),
+}
 
 # Compact structured output for complete-system generation: same model, same
 # modeling rules, ~2.4x faster (see schemas/compact_class_diagram.py). Kill switch for rollback without a code
@@ -3714,6 +3723,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not adds or not isinstance(current_model, dict):
             return
 
+        # The ends of a relationship that this batch removes are free again.
+        removed = {
+            (m.get("target") or {}).get("relationshipId") for m in mods
+            if isinstance(m, dict) and m.get("action") == "remove_element"
+        }
+        relationships = current_model.get("relationships")
+        if isinstance(relationships, dict):
+            current_model = {
+                **current_model,
+                "relationships": {rid: rel for rid, rel in relationships.items() if rid not in removed},
+            }
+
         ids_by_name = self._class_ids_by_name(current_model)
         name_by_id = {
             eid: name for name, eids in ids_by_name.items() for eid in eids
@@ -3917,36 +3938,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """Generate modifications for existing class diagram elements."""
         _dup_errors, system_prompt, user_prompt = prepared
 
-        def _strip_spurious_relationship_mods(mod_list):
-            """Strip the modify_relationship echoes of a modify_class rename
-            (relationships are linked by ID and update automatically): an op
-            on the renamed class that changes nothing but a name built from a
-            renamed class ('ClientOrder'), not one of its own ('submits')."""
-            renamed: set = set()
-            for m in mod_list:
-                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
-                    renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
-            renamed.discard(None)
-
-            def _is_rename_echo(m):
-                if m.get("action") != "modify_relationship":
-                    return False
-                target = m.get("target") or {}
-                ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
-                changes = m.get("changes") or {}
-                names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
-                return bool(ends & renamed) and all(
-                    v is None for k, v in changes.items() if k not in ("name", "className")
-                ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
-
-            if renamed:
-                before = len(mod_list)
-                mod_list = [m for m in mod_list if not _is_rename_echo(m)]
-                if len(mod_list) < before:
-                    logger.info(
-                        f"[ClassDiagram] Stripped {before - len(mod_list)} "
-                        "spurious modify_relationship entries from class rename"
-                    )
+        def _normalize_class_mods(mod_list):
             self._rewrite_renamed_class_refs(mod_list)
 
             # Normalize remove_element targets — some LLMs misplace the class
@@ -4066,9 +4058,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         for attempt in (1, 2):
             modification_spec = self._execute_modification(
                 user_prompt, system_prompt, ClassModificationResponse,
-                post_processor=_strip_spurious_relationship_mods,
+                post_processor=_normalize_class_mods,
                 spec_processor=_expand_refactoring,
                 elements=elements,
+                links=kwargs.get("links"),
             )
             if modification_spec.get("action") != Action.MODIFY_MODEL:
                 break  # element-not-found short-circuit etc. — not a whiff
@@ -4154,6 +4147,83 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return modification_spec
     
+    _LINK_ID_KEY = "relationshipId"
+    _LINK_NAME_KEY = "relationshipName"
+    _LINK_END_KEYS = ("sourceClass", "targetClass")
+
+    def _drop_echoes(self, mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Strip the modify_relationship echoes of a modify_class rename
+        (relationships are linked by ID and update automatically): an op
+        on the renamed class that changes nothing but a name built from a
+        renamed class ('ClientOrder'), not one of its own ('submits')."""
+        renamed: set = set()
+        for m in mods:
+            if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
+                renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
+        renamed.discard(None)
+
+        def _is_rename_echo(m):
+            if m.get("action") != "modify_relationship":
+                return False
+            target = m.get("target") or {}
+            ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
+            changes = m.get("changes") or {}
+            names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
+            return bool(ends & renamed) and all(
+                v is None for k, v in changes.items() if k not in ("name", "className")
+            ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
+
+        kept = [m for m in mods if not _is_rename_echo(m)]
+        if len(kept) < len(mods):
+            logger.info(
+                f"[ClassDiagram] Stripped {len(mods) - len(kept)} "
+                "spurious modify_relationship entries from class rename"
+            )
+        return kept
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        action, target, changes = mod.get("action"), mod.get("target") or {}, mod.get("changes") or {}
+        if action not in ("modify_relationship", "remove_element"):
+            return None
+        wanted = target.get("relationshipName")
+        source, dest, owner = (target.get(k) for k in ("sourceClass", "targetClass", "className"))
+        given = [source, dest] if source and dest else [c for c in dict.fromkeys((source, owner, dest)) if c]
+        if len(given) < 2:
+            if not wanted:
+                return None
+            if given:  # the editor looks a relationship of one class up by className
+                target.update(className=given[0], sourceClass=None, targetClass=None)
+        elif action == "modify_relationship" and link_key(wanted) == link_key(changes.get("relationshipType")):
+            wanted = target["relationshipName"] = None  # the kind it gets does not say which one
+        classes = self._existing_classes(model)
+        # An association reads either way, and the LLM names its ends in either order.
+        source, dest = [element_ids(classes, name) for name in given] + [list(classes)] * (2 - len(given))
+        links = {rid: rel for rid, rel in links_between(model, source, dest, either_way=True).items()
+                 if relationship_kind(rel)}
+
+        def names(rel: Dict[str, Any]) -> List[str]:
+            kind = relationship_kind(rel)
+            name = rel.get("name") or kind
+            ends = [classes[link_end(rel, end)]["name"] for end in ("source", "target")]
+            roles = [rel[end]["role"] for end in ("source", "target") if rel[end].get("role")]
+            full = f"{name} ({' → '.join(ends)})"
+            others = [name, kind, f"{name} ({kind})", *_KIND_ALIASES.get(kind, ()), *roles]
+            return [*others, full] if len(given) == 2 else [full, *others, " → ".join(ends)]
+
+        def goes_by_nothing(rel: Dict[str, Any]) -> bool:
+            has_role = any(rel[end].get("role") for end in ("source", "target"))
+            return not rel.get("name") and not has_role and relationship_kind(rel) != "inheritance"
+
+        asks_for_a_kind = link_key(wanted) in {link_key(k) for kind, more in _KIND_ALIASES.items() for k in (kind, *more)}
+
+        return ExistingLinks(
+            "relationship",
+            ("in the diagram", "of **{}**", "between **{}** and **{}**")[len(given)].format(*given),
+            {rid: names(rel) for rid, rel in links.items()}, wanted=wanted,
+            ends=given if len(given) == 2 else (), either_way=True,
+            unnamed=[rid for rid, rel in links.items() if goes_by_nothing(rel) and not asks_for_a_kind],
+        )
+
     def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:
         """Keep an op on a missing element: ``_drop_phantom_target_ops`` names it
         and, when every op misses, samples again."""

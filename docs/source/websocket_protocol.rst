@@ -920,8 +920,8 @@ on ``target.sourceState`` / ``target.targetState`` (not the agent diagram's
 also repeats the endpoints and trigger in ``changes.source`` /
 ``changes.target`` / ``changes.label``, where the v3 editor reads them. The LLM
 removes a transition with ``remove_element`` naming the two endpoints; the
-handler turns that into one ``remove_transition`` per matching transition,
-keyed by ``target.transitionId``:
+handler turns that into a ``remove_transition`` keyed by
+``target.transitionId``:
 
 .. code-block:: json
 
@@ -933,6 +933,64 @@ keyed by ``target.transitionId``:
     "changes": {"trigger": "payOrder", "guard": "amount > 0"}}
    {"action": "remove_transition",
     "target": {"sourceState": "Paid", "targetState": "Created", "transitionId": "t-42"}}
+
+.. _several-links-between-two-elements:
+
+**Several links between the same two elements** (``approve`` and ``reject``
+both from *Review* to *Done*) are told apart by an optional id. The agent takes
+it from the model the editor sent:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 24 40
+
+   * - Nested action
+     - Id sent
+     - What the LLM names the existing link with
+   * - State machine ``modify_transition``, ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the event, with its ``[guard]`` if any
+   * - Agent diagram ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the intent or condition
+   * - Class diagram ``modify_relationship``, ``remove_element``
+     - ``target.relationshipId``
+     - ``target.relationshipName``: the name, or the kind of an unnamed one
+   * - BPMN ``remove_flow``
+     - ``target.flowId``
+     - ``changes.label``
+   * - Deployment ``remove_dependency``
+     - ``target.relationshipId``
+     - ``changes.label``
+   * - Component ``remove_dependency``
+     - none; the editor looks it up
+     - ``changes.dependencyStereotype``
+   * - Object / user ``remove_element`` of a link
+     - none; the editor looks it up
+     - ``changes.relationshipType``: the link name
+
+The LLM sees no ids. Its name for a link is compared without case, spaces,
+underscores and ``()``; signs and operators count. The closest spelling wins:
+the name as shown, then the same in another spelling, then other printed forms
+(``on intent: Buy``, ``[guard]``), the kind of a relationship and its roles. The
+id sent is always the one of the model. The words of the user's request are not
+read.
+
+* **No name**, or a word that is none (``none``, the kind of link, the two
+  elements): the only link between the two elements is taken. With several, the
+  change is not sent, and the reply lists them and asks.
+* **A name that no link has**: the change is not sent. The reply lists the
+  links, or names the only one: *Say "delete approve" if you mean that one.*
+  Only a link that has no name itself is taken anyway.
+* **All of them**: the LLM sets ``target.removeAll`` when the user asks to
+  remove every link between two elements. The agent sends one removal per link,
+  without that field. It does not apply to a relationship given only by its name.
+* **Within one batch**: a link renamed earlier also goes by its new name. A link
+  added earlier has no id yet, so its change is sent with the name only. A
+  removal said twice, or of a link that goes with a removed element, is left out.
+
+The editor changes nothing when the id it gets is no longer in the diagram. An
+editor that does not know a field ignores it and finds the link by its two ends.
 
 assistant_message
 ~~~~~~~~~~~~~~~~~

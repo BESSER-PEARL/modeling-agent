@@ -1,6 +1,6 @@
 """BPMN prompts: base process design, modification, and the agentic (agent swarm) extension."""
 
-from .fragments import EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
+from .fragments import EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE, same_ends_rule
 
 
 MODIFY_SYSTEM_PROMPT_BPMN = f"""You are a BPMN modeling expert. The user wants to modify a BPMN process diagram.
@@ -8,7 +8,7 @@ MODIFY_SYSTEM_PROMPT_BPMN = f"""You are a BPMN modeling expert. The user wants t
 READING THE CONTEXT:
 Each node appears as:  [id] Name (type)   ← named node
                        [id] (type)         ← unnamed node — MUST reference by id
-Each flow appears as:  Flow: [src-id] Name -> [tgt-id] Name
+Each flow appears as:  Flow: [src-id] Name -> [tgt-id] Name [label]
 
 MODIFICATION RULES:
 1. Actions available: "add_task", "add_gateway", "add_event", "add_data_object", "add_flow", "modify_node", "remove_flow", "remove_element"
@@ -19,7 +19,7 @@ MODIFICATION RULES:
 6. Never put flow endpoints inside add_task/add_gateway/add_event. Connections must be emitted as separate add_flow actions.
 7. modify_node: {EXACT_NAMES_RULE} For unnamed nodes set target.nodeId to the exact [id] from the context. Put the new name in changes.name (and/or changes.taskType / changes.gatewayType).
 8. {REMOVE_ELEMENT_RULE} For remove_element: use target.nodeName for named nodes; for UNNAMED nodes set target.nodeId to the exact [id] from the context. Connected flows are removed automatically.
-9. remove_flow: set changes.source and changes.target to the node IDs or names of the flow endpoints.
+9. remove_flow: set changes.source and changes.target to the node IDs or names of the flow endpoints. {same_ends_rule("flow", "changes.label")}
 10. For NAMED nodes you may use the display name. For UNNAMED nodes (no name shown before the type) you MUST use the exact id from [id].
 11. If the user asks for "a second", "another", or "one more" task, add exactly ONE new task unless they explicitly ask for two or more.
 12. When the process has pools or lanes, every add_task, add_gateway, add_event and add_data_object sets changes.owner to a lane's name or [id], or, for a pool without lanes, to the pool's name or [id]: normally the lane= or pool= of the node it connects to. A node without an owner falls outside its pool and breaks every flow to it.

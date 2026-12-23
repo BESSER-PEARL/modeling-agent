@@ -719,7 +719,7 @@ class TestAgentModificationTarget:
         assert t.intentName is None
         assert t.sourceStateName is None
         assert t.targetStateName is None
-        assert t.transitionId is None
+        assert t.transitionName is None
 
 
 class TestAgentModificationChanges:
