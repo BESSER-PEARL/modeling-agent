@@ -519,6 +519,15 @@ class TestOneBatch:
         spec, mods = _sm([_rm(), {"action": "remove_element", "target": {"stateName": "Done", "removeAll": True}}])
         assert [m["target"].get("stateName") for m in mods] == ["Done"] and "Which one" not in spec["message"]
 
+    def test_the_new_name_of_a_single_transition_does_not_stop_its_rename(self):
+        ends = {"sourceState": "Draft", "targetState": "Review", "transitionName": "send"}
+        _, mods = _sm([{"action": "modify_transition", "changes": {"trigger": "send"}, "target": ends}])
+        assert mods[0]["target"]["transitionName"] == "submit" and mods[0]["changes"]["trigger"] == "send"
+
+    def test_the_new_name_does_not_choose_between_two_transitions(self):
+        spec, _ = _sm([_edit("send", trigger="send")])
+        assert "**approve**" in spec["message"] and "**reject**" in spec["message"]
+
     def test_a_link_added_and_renamed_can_be_removed(self):
         add = {"action": "add_transition", "target": _review_to_done(), "changes": {"trigger": "later"}}
         _, mods = _sm([add, _edit("later", trigger="never"), _rm("never")])

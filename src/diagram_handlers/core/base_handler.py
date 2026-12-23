@@ -34,7 +34,7 @@ from common.errors import (
 from utilities.image_inputs import content_text, openai_content
 from utilities.json_repair import loads_tolerant, validate_llm_json
 from protocol.actions import Action, assistant_message
-from .existing_links import ExistingLinks, LinkRequest, link_end, removed_element_ids
+from .existing_links import ExistingLinks, LinkRequest, link_end, link_key, removed_element_ids
 
 logger = logging.getLogger(__name__)
 
@@ -883,6 +883,11 @@ class BaseDiagramHandler(ABC):
                 else:
                     chosen = []
             else:
+                changes = mod.get("changes") or {}
+                if not matches and links.ends and len(links.names) == 1 and link_key(links.wanted) in (
+                    link_key(changes[k]) for k in ("trigger", "name") if changes.get(k)
+                ):
+                    left = [i for i in links.names if i not in removed]  # the LLM repeats the new name as the old one
                 chosen = left if len(left) == 1 else []
             if not chosen:
                 if matches and not left:
@@ -899,7 +904,6 @@ class BaseDiagramHandler(ABC):
             if is_removal(mod):
                 removed.update(chosen)
             else:
-                changes = mod.get("changes") or {}
                 renamed.setdefault(chosen[0], []).extend(changes[k] for k in ("trigger", "name") if changes.get(k))
         return kept
 
