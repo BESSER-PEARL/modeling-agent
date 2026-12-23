@@ -507,6 +507,7 @@ class GUIModificationSpec(BaseModel):
     )
     pageName: Optional[str] = Field(
         default=None,
+        min_length=1,
         description=(
             "Name of the target page to modify (or the page to act on). Omit it only "
             "for a change to every page: recolor_section of 'nav' or 'footer', "

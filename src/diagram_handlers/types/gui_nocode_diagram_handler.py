@@ -3772,6 +3772,8 @@ def _resolve_widget_pages(
             continue
         ends = _ends_between(record_cls, cls, classes)
         chosen = [e for e in ends if _names_match(_end_name(e), relationship)] if relationship else ends
+        if len(ends) == 1:
+            chosen = ends  # one way is the way meant, also when named by its other role
         if len(chosen) == 1 or (relationship and chosen):
             _set_widget_attribute(node, "context-end", _end_name(chosen[0]))
         elif ends:

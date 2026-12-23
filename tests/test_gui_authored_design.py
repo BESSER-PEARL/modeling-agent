@@ -197,7 +197,8 @@ def test_a_catalogue_opens_a_page_for_one_record():
         {"name": "Customer", "recordClass": "Customer", "sections": [
             _bound("record_details", "Customer", "Details", columns=["name", "email"]),
             _bound("form", "Customer", "Change", formMode="edit", successPage="Customers", successMessage="Saved."),
-            _bound("table", "Order", "Orders")]},
+            # The only relation between the two, named by the role at the wrong end.
+            _bound("table", "Order", "Orders", relationship="customer")]},
         {"name": "About", "sections": [{"html": "<section><h2>About</h2></section>"}]},
     ])
     model = result["model"]
@@ -217,6 +218,7 @@ def test_a_catalogue_opens_a_page_for_one_record():
     home = _page(model, "Customers")["id"]
     assert (form["data-mode"], form["data-success-screen"], form["data-success-message"]) == ("edit", f"page:{home}", "Saved.")
     assert _widget(model, "Customer", "table")["attributes"]["context-end"] == "orders"
+    assert "several ways" not in result["message"]
     assert _menu(model, "About") == ["/customers", "/about"]
     assert not [n for n in _nodes(model) if any(k.startswith("data-new-") for k in n.get("attributes") or {})]
 
