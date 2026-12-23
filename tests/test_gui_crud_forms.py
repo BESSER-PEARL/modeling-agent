@@ -21,6 +21,7 @@ import pytest
 from diagram_handlers.types.gui_html_converter import html_to_components
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUINoCodeDiagramHandler,
+    _class_lists,
     _node_text,
     _wire_model_actions,
 )
@@ -78,7 +79,7 @@ def test_add_button_next_to_the_table_creates_through_it():
     assert btn["attributes"]["data-entity-class"] == "cls-book"
     assert btn["attributes"]["data-instance-source"] == _table_id(nodes, "cls-book")
     assert btn["action-type"] == "create" and btn["entity-class"] == "cls-book"
-    assert btn["attributes"]["class"] == "app-btn"  # authored look kept
+    assert btn["classes"] == ["app-btn"]  # authored look kept
 
 
 def test_edit_and_delete_act_on_the_selected_row():
@@ -135,7 +136,7 @@ def test_prompt_rules_out_dead_filter_inputs_next_to_a_bound_table():
     from prompts import gui as gui_prompts
 
     rules = gui_prompts.interactions_block(True)
-    assert "already sorts and filters" in rules
+    assert "already searches, sorts and filters" in rules
     assert "no search box, filter input or sort control" in rules
 
 def test_add_to_a_list_is_not_a_record_button():
@@ -376,7 +377,8 @@ def test_designed_form_of_a_record_that_needs_a_parent_stays_a_form():
     authored, = html_to_components(LINE_FORM)
     # Bound to its class; only the two inputs gain their attribute's name, and
     # the quantity a line needs is required.
-    assert form["attributes"] == {"class": "app-form", "data-source": "c-line"}
+    assert form["attributes"] == {"data-source": "c-line"} and form["classes"] == ["app-form"]
+    _class_lists(authored)
     authored["attributes"] = form["attributes"]
     authored["components"][3]["attributes"].update(name="quantity", required="required")
     authored["components"][5]["attributes"]["name"] = "note"

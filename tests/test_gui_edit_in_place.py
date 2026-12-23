@@ -1,0 +1,388 @@
+"""Editing a GUI by chat: one named section or widget changes, the rest stays, and the reply is true.
+
+Live findings: "delete the Customers table" removed a section that only
+contained the word, adding a column rebuilt the table without its filter and
+its buttons, a request the class diagram cannot serve got a made-up page, and a
+reply that changed nothing still carried a model that undid the user's work.
+"""
+
+import copy
+import json
+
+import pytest
+
+from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _classes_of
+from schemas import AuthoredSystemGUISpec
+from schemas.gui_diagram import GUIModificationBatchSpec
+
+
+def _attr(cid, name, type_="str"):
+    return {"id": f"{cid}-{name}", "name": name, "type": type_, "isNumeric": type_ in ("int", "float"),
+            "isString": type_ == "str"}
+
+
+def _end(role, target, many):
+    return {"id": f"{role}-{target}", "name": role, "role": role, "targetClassName": target, "isMany": many}
+
+
+SHOP = [
+    {"id": "c-cust", "name": "Customer", "methods": [], "inheritsFrom": [],
+     "attributes": [_attr("cust", "name"), _attr("cust", "email"), _attr("cust", "photo")],
+     "associationEnds": [_end("orders", "Order", True)]},
+    {"id": "c-order", "name": "Order", "inheritsFrom": [],
+     "methods": [{"id": "m-ship", "name": "ship", "parameters": []}],
+     "attributes": [_attr("order", "number"), _attr("order", "status"), _attr("order", "total", "float"),
+                    _attr("order", "placed", "date")],
+     "associationEnds": [_end("customer", "Customer", False)]},
+]
+
+
+def _bound(kind, class_name, title, **bind):
+    return {"bind": {"kind": kind, "className": class_name, "title": title, **bind}}
+
+
+PAGES = [
+    {"name": "Home", "sections": [
+        {"html": "<section class='ds-hero'><h1>Customers first</h1><p>We care.</p>"
+                 "<a class='ds-btn' href='/orders'>See orders</a></section>"},
+        _bound("bar_chart", "Order", "Revenue", labelField="status", valueField="total", aggregation="sum"),
+    ]},
+    {"name": "Orders", "sections": [
+        {"bind": {"kind": "table", "className": "Order", "title": "All orders",
+                  "columns": ["number", "status", "customer"], "editable": True,
+                  "filter": {"field": "status", "operator": "==", "value": "open"}},
+         "html": "<section class='ds-section'><h2>All orders</h2><!--WIDGET:table--></section>"},
+        {"html": "<section class='ds-section'><h2>Reviews</h2><p>Good shop.</p></section>"},
+        {"html": "<section class='ds-section'><h2>Reviews</h2><p>Fast.</p></section>"},
+    ]},
+    {"name": "Customers", "sections": [
+        _bound("table", "Customer", "Customers", editable=True),
+        _bound("metric_card", "Order", "Open orders", aggregation="count"),
+        _bound("metric_card", "Customer", "All customers", aggregation="count"),
+    ]},
+]
+
+
+@pytest.fixture()
+def model():
+    return _generate(PAGES)["model"]
+
+
+def _generate(pages, **spec):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Shop", pages=pages, **spec)
+    return handler.generate_complete_system("a shop", class_metadata=SHOP)
+
+
+def _edit(model, *operations, classes=SHOP, **kwargs):
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=list(operations))
+    return handler.generate_modification(
+        "edit", copy.deepcopy(model), raw_request="edit", class_metadata=classes, **kwargs)
+
+
+def _page(model, name):
+    return next(p for p in model["pages"] if p["name"] == name)
+
+
+def _nodes(model, page=None):
+    out = []
+
+    def walk(node):
+        out.append(node)
+        for child in node.get("components") or []:
+            walk(child)
+
+    for p in [_page(model, page)] if page else model["pages"]:
+        walk(p["frames"][0]["component"])
+    return out
+
+
+def _widget(model, page, kind, title=None):
+    return next(n for n in _nodes(model, page) if n.get("type") == kind and (
+        title is None or title in (n["attributes"].get("chart-title"), n["attributes"].get("metric-title"))))
+
+
+def _labels(model, page):
+    return [c["label"] for c in json.loads(_widget(model, page, "table")["attributes"]["columns"])]
+
+
+def _texts(model, page=None):
+    return [n["content"] for n in _nodes(model, page) if n.get("content")]
+
+
+# -- the one section that is named ------------------------------------------
+
+def test_a_table_is_found_by_its_title_and_not_a_heading_that_contains_it(model):
+    result = _edit(model, {"operation": "remove_section", "sectionTitle": "Customers"})
+    assert "Customers first" in _texts(result["model"], "Home")
+    assert not [n for n in _nodes(result["model"], "Customers") if n.get("type") == "table"]
+    assert result["changedPages"] == [_page(model, "Customers")["id"]]
+
+
+def test_a_longer_request_does_not_match_a_heading_it_contains(model):
+    result = _edit(model, {"operation": "remove_section", "pageName": "Orders", "sectionTitle": "Reviews by region"})
+    assert "model" not in result
+    assert "All orders" in result["message"] and "Reviews (2)" in result["message"]
+
+
+@pytest.mark.parametrize("operation", ["remove_section", "edit_section", "rename_section", "reorder_section"])
+def test_two_sections_of_one_name_are_a_question(model, operation):
+    result = _edit(model, {"operation": operation, "pageName": "Orders", "sectionTitle": "Reviews",
+                           "newSectionTitle": "Opinions", "section": {"html": "<section><h2>x</h2></section>"}})
+    assert "model" not in result
+    assert "**Reviews (1)**" in result["message"] and "**Reviews (2)**" in result["message"]
+
+
+def test_the_number_names_one_of_them(model):
+    result = _edit(model, {"operation": "remove_section", "pageName": "Orders", "sectionTitle": "Reviews (2)"})
+    texts = _texts(result["model"], "Orders")
+    assert "Good shop." in texts and "Fast." not in texts
+
+
+def test_one_card_of_a_row_can_go(model):
+    result = _edit(model, {"operation": "remove_section", "pageName": "Customers", "sectionTitle": "Open orders"})
+    left = [n["attributes"]["metric-title"] for n in _nodes(result["model"], "Customers") if n.get("type") == "metric-card"]
+    assert left == ["All customers"]
+
+
+# -- settings of a widget ----------------------------------------------------
+
+def test_adding_a_column_keeps_everything_else(model):
+    before = _widget(model, "Orders", "table")
+    result = _edit(model, {"operation": "update_widget", "pageName": "Orders", "sectionTitle": "All orders",
+                           "widget": {"addColumns": ["total"], "rowsPerPage": 20,
+                                      "columnSettings": [{"column": "total", "format": "currency"}]}})
+    after = _widget(result["model"], "Orders", "table")
+    assert _labels(result["model"], "Orders") == ["Number", "Status", "Customer", "Total"]
+    assert json.loads(after["attributes"]["columns"])[-1]["format"] == "currency"
+    assert after["attributes"]["rows-per-page"] in (20, "20")
+    same = {k: v for k, v in before["attributes"].items() if k not in ("columns", "rows-per-page")}
+    assert {k: after["attributes"][k] for k in same} == same
+
+
+def test_a_widget_saved_by_the_editor_is_changed_in_both_places(model):
+    table = _widget(model, "Orders", "table")
+    table["columns"] = json.loads(table["attributes"]["columns"])
+    table["rows-per-page"] = 5
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "All orders",
+                           "widget": {"removeColumns": ["status"], "rowsPerPage": 10}})
+    table = _widget(result["model"], "Orders", "table")
+    assert [c["label"] for c in table["columns"]] == _labels(result["model"], "Orders") == ["Number", "Customer"]
+    assert int(table["rows-per-page"]) == int(table["attributes"]["rows-per-page"]) == 10
+
+
+def test_a_rebuilt_table_keeps_the_settings_the_edit_does_not_name(model):
+    before = _widget(model, "Orders", "table")["attributes"]
+    result = _edit(model, {"operation": "edit_section", "pageName": "Orders", "sectionTitle": "All orders",
+                           "section": {"bind": {"kind": "table", "className": "Order", "title": "All orders",
+                                                "columns": ["number", "status", "customer", "placed"]},
+                                       "html": "<section class='ds-section'><h2>All orders</h2><!--WIDGET:table--></section>"}})
+    after = _widget(result["model"], "Orders", "table")["attributes"]
+    assert _labels(result["model"], "Orders") == ["Number", "Status", "Customer", "Placed"]
+    assert (after["id"], after["filter"]) == (before["id"], before["filter"])
+    ship = [n for n in _nodes(result["model"], "Orders") if n.get("method") == "m-ship"]
+    assert [b["attributes"]["data-instance-source"] for b in ship] == [after["id"]]
+
+
+def test_a_button_whose_table_is_gone_acts_on_the_one_there_now(model):
+    ship = next(n for n in _nodes(model, "Orders") if n.get("method") == "m-ship")
+    ship["instance-source"] = ship["attributes"]["data-instance-source"] = "table-from-before"
+    result = _edit(model, {"operation": "rename_page", "pageName": "Home", "newPageName": "Start"})
+    ship = next(n for n in _nodes(result["model"], "Orders") if n.get("method") == "m-ship")
+    table = _widget(result["model"], "Orders", "table")["attributes"]["id"]
+    assert ship["instance-source"] == ship["attributes"]["data-instance-source"] == table
+
+
+@pytest.mark.parametrize("page, title, kind", [("Home", "Revenue", "bar-chart"), ("Customers", "Customers", "table")])
+def test_a_filter_on_a_chart_or_a_table(model, page, title, kind):
+    field = "status" if kind == "bar-chart" else "email"
+    result = _edit(model, {"operation": "update_widget", "pageName": page, "sectionTitle": title,
+                           "widget": {"filter": {"field": field, "operator": "==", "value": "x"}}})
+    attrs = _widget(result["model"], page, kind)["attributes"]
+    where = json.loads(attrs["series"])[0] if kind == "bar-chart" else attrs
+    assert field in where["filter"]
+    cleared = _edit(result["model"], {"operation": "update_widget", "pageName": page, "sectionTitle": title,
+                                      "widget": {"clear": ["filter"]}})
+    attrs = _widget(cleared["model"], page, kind)["attributes"]
+    assert "filter" not in (json.loads(attrs["series"])[0] if kind == "bar-chart" else attrs)
+
+
+def test_a_setting_that_cannot_be_is_said(model):
+    result = _edit(model, {"operation": "update_widget", "pageName": "Orders", "sectionTitle": "All orders",
+                           "widget": {"addColumns": ["total", "weight"], "layout": "cards"}})
+    assert _labels(result["model"], "Orders")[-1] == "Total"
+    assert "**weight**" in result["message"] and "no layout" in result["message"]
+
+
+def test_a_chart_changes_what_it_computes(model):
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
+    attrs = _widget(result["model"], "Home", "bar-chart")["attributes"]
+    assert attrs["aggregation"] == "count"
+    assert json.loads(attrs["series"])[0]["label-field"] == "order-status"
+
+
+# -- colours -------------------------------------------------------------------
+
+def test_a_gradient_does_not_cover_the_new_colour_and_its_text_is_readable(model):
+    result = _edit(model, {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "Customers first",
+                           "color": "#fef9c3"})
+    hero = next(n for n in _nodes(result["model"], "Home") if "ds-hero" in _classes_of(n))
+    assert hero["style"]["background-color"] == "#fef9c3" and hero["style"]["background-image"] == "none"
+    heading = next(n for n in hero["components"] if n.get("tagName") == "h1")
+    assert heading["style"]["color"] == hero["style"]["color"] == "#0f172a"
+    button = next(n for n in hero["components"] if n.get("tagName") == "a")
+    assert "color" not in button.get("style", {})  # it has a ground of its own
+
+
+def test_the_menu_changes_on_every_page_unless_one_is_named(model):
+    everywhere = _edit(model, {"operation": "recolor_section", "sectionTitle": "nav", "color": "#111111"})
+    assert len(everywhere["changedPages"]) == 3 and "**Customers**" in everywhere["message"]
+    one = _edit(model, {"operation": "recolor_section", "pageName": "Orders", "sectionTitle": "nav", "color": "#111111"})
+    assert one["changedPages"] == [_page(model, "Orders")["id"]]
+
+
+def test_the_theme_changes_for_the_whole_app(model):
+    result = _edit(model, {"operation": "set_theme", "theme": {"primary": "#7c2d12"}})
+    root = next(r for r in result["model"]["styles"] if r.get("selectorsAdd") == ":root")
+    assert root["style"]["--ds-primary"] == "#7c2d12"
+    assert result["changedPages"] == []  # only the style sheet
+
+
+# -- order, place, wording -------------------------------------------------------
+
+def test_a_section_goes_next_to_another_one(model):
+    result = _edit(model, {"operation": "reorder_section", "pageName": "Orders", "sectionTitle": "Reviews (2)",
+                           "position": "beside", "anchor": "All orders"})
+    row = next(n for n in _nodes(result["model"], "Orders") if "ds-grid-2" in _classes_of(n))
+    assert len(row["components"]) == 2
+    # Both stay sections of their own, and a row of one is no row
+    again = _edit(result["model"], {"operation": "remove_section", "pageName": "Orders", "sectionTitle": "Reviews (1)"})
+    assert not [n for n in _nodes(again["model"], "Orders") if "ds-grid-2" in _classes_of(n)]
+    assert _widget(again["model"], "Orders", "table")
+
+
+def test_a_new_section_goes_where_it_was_asked(model):
+    result = _edit(model, {"operation": "append_section", "pageName": "Orders", "position": "before",
+                           "anchor": "All orders", "section": {"html": "<section><h2>Note</h2></section>"}})
+    texts = _texts(result["model"], "Orders")
+    assert texts.index("Note") < texts.index("Good shop.")
+    assert "before **All orders**" in result["message"]
+
+
+def test_texts_are_translated_wherever_they_are(model):
+    result = _edit(model, {"operation": "set_texts", "texts": [
+        {"current": "All orders", "new": "Toutes les commandes"}, {"current": "Number", "new": "Numéro"},
+        {"current": "Ship", "new": "Expédier"}, {"current": "See orders", "new": "Voir"}, {"current": "Nope", "new": "x"},
+    ]})
+    after = result["model"]
+    assert _widget(after, "Orders", "table")["attributes"]["chart-title"] == "Toutes les commandes"
+    assert _labels(after, "Orders")[0] == "Numéro"
+    ship = next(n for n in _nodes(after, "Orders") if n.get("method") == "m-ship")
+    assert ship["button-label"] == ship["attributes"]["data-button-label"] == "Expédier"
+    assert "Voir" in _texts(after, "Home")
+    assert "**Nope**" in result["message"]
+
+
+def test_a_table_is_renamed_by_its_own_title(model):
+    result = _edit(model, {"operation": "rename_section", "pageName": "Customers", "sectionTitle": "Customers",
+                           "newSectionTitle": "Clients"})
+    assert _widget(result["model"], "Customers", "table")["attributes"]["chart-title"] == "Clients"
+
+
+def _menu(model, page):
+    nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
+    return [l["attributes"]["href"] for l in _links(nav)]
+
+
+def _links(node):
+    out = [node] if node.get("type") == "link" or node.get("tagName") == "a" else []
+    for child in node.get("components") or []:
+        out += _links(child)
+    return out
+
+
+def test_a_page_moves_in_every_menu(model):
+    result = _edit(model, {"operation": "reorder_page", "pageName": "Customers", "position": "before", "anchor": "Orders"})
+    after = result["model"]
+    assert [p["name"] for p in after["pages"]] == ["Home", "Customers", "Orders"]
+    assert {tuple(_menu(after, p)) for p in ("Home", "Orders", "Customers")} == {("/home", "/customers", "/orders")}
+    assert {p["route_path"] for p in after["pages"]} == {p["route_path"] for p in model["pages"]}
+
+
+def test_the_start_page_is_one_page(model):
+    _page(model, "Home")["is_main_page"] = True
+    after = _edit(model, {"operation": "set_start_page", "pageName": "Orders"})["model"]
+    assert [p["name"] for p in after["pages"] if p.get("is_main_page")] == ["Orders"]
+
+
+def test_moving_the_first_page_back_keeps_the_start_page(model):
+    after = _edit(model, {"operation": "reorder_page", "pageName": "Home", "position": "last"})["model"]
+    assert [p["name"] for p in after["pages"] if p.get("is_main_page")] == ["Home"]
+
+
+# -- a record page ------------------------------------------------------------------
+
+def test_a_page_for_one_record_is_opened_from_the_table(model):
+    result = _edit(model, {"operation": "add_page", "newPageName": "Customer details", "recordClass": "Customer"},
+                   {"operation": "append_section", "pageName": "Customer details",
+                    "section": _bound("table", "Order", "Their orders")})
+    page = _page(result["model"], "Customer details")
+    assert page["record_class"] == "c-cust"
+    assert [n["type"] for n in _nodes(result["model"], page["name"]) if n.get("type") in ("record-details", "table")] == [
+        "record-details", "table"]
+    table = _widget(result["model"], "Customers", "table")
+    assert table["attributes"]["row-screen"] == f"page:{page['id']}"
+    assert _widget(result["model"], page["name"], "table")["attributes"]["context-end"] == "orders"
+    assert "/customer-details" not in _menu(result["model"], "Home")
+    assert "opens it on **Customer details**" in result["message"]
+
+
+# -- what cannot be done ----------------------------------------------------------------
+
+@pytest.mark.parametrize("operation", [
+    {"operation": "add_page", "newPageName": "Invoices", "section": _bound("table", "Invoice", "Invoices")},
+    {"operation": "append_section", "pageName": "Home", "section": _bound("bar_chart", "Invoice", "Invoices")},
+])
+def test_a_class_that_is_not_there_is_offered(model, operation):
+    result = _edit(model, operation)
+    assert result["action"] == "assistant_message" and "**Invoice**" in result["message"]
+    assert [a["label"] for a in result["suggestedActions"]] == ["Add an Invoice class"]
+    assert "model" in _edit(model, operation, classes=None)  # a GUI on its own keeps its written table
+
+
+def test_a_reply_without_a_change_carries_no_model(model):
+    result = _edit(model, {"operation": "rename_page", "pageName": "Nowhere", "newPageName": "X"})
+    assert result["action"] == "assistant_message" and "unchanged" in result["message"]
+
+
+def test_only_the_changed_pages_are_named(model):
+    result = _edit(model, {"operation": "rename_section", "pageName": "Home", "sectionTitle": "Customers first",
+                           "newSectionTitle": "Welcome"},
+                   {"operation": "rename_section", "pageName": "Home", "sectionTitle": "Nope", "newSectionTitle": "X"})
+    assert result["changedPages"] == [_page(model, "Home")["id"]] and result["removedPages"] == []
+    assert "unchanged" not in result["message"]
+    gone = _edit(model, {"operation": "remove_page", "pageName": "Orders"})
+    assert gone["removedPages"] == [_page(model, "Orders")["id"]]
+
+
+def test_the_buttons_of_a_removed_table_go_with_it(model):
+    result = _edit(model, {"operation": "remove_section", "pageName": "Orders", "sectionTitle": "All orders"})
+    assert not [n for n in _nodes(result["model"], "Orders") if n.get("type") == "action-button"]
+
+
+def test_the_edit_sees_the_settings_and_where_the_user_is(model):
+    handler, seen = GUINoCodeDiagramHandler(None), {}
+
+    def predict(prompt, *args, **kwargs):
+        seen["prompt"] = prompt
+        return GUIModificationBatchSpec(operations=[{"operation": "rename_page", "pageName": "Orders", "newPageName": "O"}])
+
+    handler.predict_structured = predict
+    main = next(i for i, n in enumerate(_page(model, "Orders")["frames"][0]["component"]["components"])
+                if n.get("tagName") == "main" or "assistant-main" in _classes_of(n))
+    handler.generate_modification("make this blue", model, raw_request="make this blue", class_metadata=SHOP,
+                                  gui_focus={"pageName": "Orders", "path": [main, 1, 1]})
+    assert 'The user has the page "Orders" open and selected the p "Good shop." in its section "Reviews (1)".' in seen["prompt"]
+    assert "columns: Number, Status, Customer; " in seen["prompt"]
+    assert seen["prompt"].index("## Orders /") < seen["prompt"].index("## Home /")

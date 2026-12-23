@@ -39,10 +39,12 @@ The module is pure/standalone — it never imports the handler.
 from __future__ import annotations
 
 import copy
+import hashlib
 import html as html_lib
+import json
 import re
 from html.parser import HTMLParser
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Whitelists
@@ -58,7 +60,7 @@ SAFE_TAGS = frozenset({
     # text / inline
     "p", "span", "a", "ul", "ol", "li", "img", "button", "label",
     "strong", "em", "b", "i", "small", "br", "hr", "blockquote",
-    "figure", "figcaption",
+    "figure", "figcaption", "details", "summary", "dl", "dt", "dd", "cite",
     # form controls (static mockup fields — GrapesJS renders them editable)
     "form", "fieldset", "legend", "input", "textarea", "select", "option",
     "optgroup",
@@ -68,11 +70,18 @@ SAFE_TAGS = frozenset({
     "table", "thead", "tbody", "tr", "td", "th",
 })
 
+#: Kept inside an ``<svg>`` only. Not here for safety: use, image,
+#: foreignObject, animate, set.
+_SVG_ONLY_TAGS = frozenset({
+    "ellipse", "defs", "lineargradient", "radialgradient", "stop", "clippath",
+    "mask", "pattern", "symbol", "tspan", "title",
+})
+
 #: Tags that never have children — treated as self-closing so the parser's
 #: lack of HTML void-element knowledge doesn't leave them "open".
 VOID_TAGS = frozenset({
     "img", "br", "hr", "input",
-    "path", "circle", "rect", "line", "polyline", "polygon",
+    "path", "circle", "rect", "line", "polyline", "polygon", "ellipse", "stop",
 })
 
 #: Content of these tags is dropped entirely (not flattened).
@@ -101,11 +110,27 @@ _URL_ATTRS = frozenset({"src", "xlink:href", "srcset", "poster", "background"})
 #: Form targets: forms are wired by the handler, never by markup.
 _FORM_TARGET_ATTRS = frozenset({"action", "formaction"})
 
-#: html.parser lowercases attribute names; restore the few camelCase SVG
-#: attributes that are case-sensitive so icons still render correctly.
+#: html.parser lowercases names; restore the camelCase SVG tags and
+#: attributes, which are case-sensitive, so drawings still render correctly.
+_SVG_TAG_CASE = {
+    "lineargradient": "linearGradient",
+    "radialgradient": "radialGradient",
+    "clippath": "clipPath",
+}
 _SVG_ATTR_CASE = {
     "viewbox": "viewBox",
     "preserveaspectratio": "preserveAspectRatio",
+    "gradientunits": "gradientUnits",
+    "gradienttransform": "gradientTransform",
+    "spreadmethod": "spreadMethod",
+    "clippathunits": "clipPathUnits",
+    "maskunits": "maskUnits",
+    "maskcontentunits": "maskContentUnits",
+    "patternunits": "patternUnits",
+    "patterncontentunits": "patternContentUnits",
+    "patterntransform": "patternTransform",
+    "textlength": "textLength",
+    "lengthadjust": "lengthAdjust",
 }
 
 #: Node ``type`` used for a widget splice point the caller fills in later.
@@ -234,7 +259,7 @@ class _ComponentTreeBuilder(HTMLParser):
         """Finalise any unclosed tags and return the root component list."""
         while len(self._stack) > 1:
             self._pop()
-        return self._root
+        return _without_loose_blanks(self._root)
 
     # -- element attribute → node ------------------------------------------
 
@@ -305,7 +330,13 @@ class _ComponentTreeBuilder(HTMLParser):
             return
         collapsed = re.sub(r"\s+", " ", data)
         if not collapsed.strip():
-            return  # pure formatting whitespace between tags
+            # Formatting whitespace between tags shows only between inline
+            # neighbours; ``_pop`` drops it when the next one is not.
+            siblings = self._stack[-1].children
+            if not siblings or not _is_inline(siblings[-1]) or any(
+                frame.tag in _NO_BLANK_TAGS for frame in self._stack[-1:] + [f for f in self._stack if f.tag == "svg"]
+            ):
+                return
         self._stack[-1].children.append({"type": "textnode", "content": collapsed})
 
     def handle_comment(self, data: str) -> None:
@@ -341,13 +372,14 @@ class _ComponentTreeBuilder(HTMLParser):
                     self._stack.append(_Frame(tag, None, parent.children))
                 return
 
-        if tag in SAFE_TAGS:
-            node = self._build_node(tag, attrs)
+        in_svg = any(frame.tag == "svg" for frame in self._stack)
+        if tag in SAFE_TAGS or (in_svg and tag in _SVG_ONLY_TAGS):
+            node = self._build_node(_SVG_TAG_CASE.get(tag, tag), attrs)
             # GrapesJS builds untyped nodes as HTML elements, which draw nothing
             # inside an <svg>; its svg types create them in the SVG namespace.
             if tag == "svg":
                 node["type"] = "svg"
-            elif any(frame.tag == "svg" for frame in self._stack):
+            elif in_svg:
                 node["type"] = "svg-in"
             parent.children.append(node)
             if not self_closing and tag not in VOID_TAGS:
@@ -362,7 +394,7 @@ class _ComponentTreeBuilder(HTMLParser):
         node = frame.node
         if node is None:  # root or flattened tag — children already placed
             return
-        children = frame.children
+        children = frame.children = _without_loose_blanks(frame.children)
         if not children:
             return
         # Single text child → ``content`` (matches the typed builders); mixed or
@@ -371,6 +403,70 @@ class _ComponentTreeBuilder(HTMLParser):
             node["content"] = children[0]["content"]
         else:
             node["components"] = children
+        if frame.tag == "svg":
+            _own_drawing_ids(node)
+
+
+_INLINE_TAGS = frozenset({
+    "a", "span", "strong", "em", "b", "i", "small", "cite", "button", "input", "label", "img", "svg",
+})
+#: Extra text in these is invalid or breaks their layout.
+_NO_BLANK_TAGS = frozenset({
+    "table", "thead", "tbody", "tr", "ul", "ol", "dl", "select", "optgroup", "svg",
+})
+
+
+def _is_blank(node: Dict[str, Any]) -> bool:
+    return node.get("type") == "textnode" and node.get("content") == " "
+
+
+def _is_inline(node: Dict[str, Any]) -> bool:
+    return node.get("tagName") in _INLINE_TAGS
+
+
+def _without_loose_blanks(children: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """*children* with only the blanks that separate two inline neighbours."""
+    return [
+        child for i, child in enumerate(children)
+        if not _is_blank(child) or (0 < i < len(children) - 1 and _is_inline(children[i + 1]))
+    ]
+
+
+_DRAWING_REF_RE = re.compile(r"url\(\s*['\"]?#([^)'\"\s]+)['\"]?\s*\)")
+
+
+def _own_drawing_ids(svg: Dict[str, Any]) -> None:
+    """Make the ids an ``<svg>`` points to (gradients, clips) its own, in place:
+    of two drawings that both call theirs "g", the second would use the first's."""
+    nodes: List[Dict[str, Any]] = [svg]
+    for node in nodes:
+        nodes += node.get("components") or []
+    text = json.dumps(svg, sort_keys=True)
+    used = {m for m in _DRAWING_REF_RE.findall(text)} | set(re.findall(r'"(?:xlink:)?href": "#([^"]+)"', text))
+    mark = hashlib.sha256(text.encode("utf-8")).hexdigest()[:6]
+    new = {
+        node["attributes"]["id"]: f"{node['attributes']['id']}-{mark}" for node in nodes
+        if (node.get("attributes") or {}).get("id") in used
+        and not re.search(r"-[0-9a-f]{6}$", node["attributes"]["id"])  # done when it was first authored
+    }
+    if not new:
+        return
+
+    def repoint(value: Any) -> Any:
+        return _DRAWING_REF_RE.sub(lambda m: f"url(#{new.get(m.group(1), m.group(1))})", value) if (
+            isinstance(value, str)) else value
+
+    for node in nodes:
+        attrs = node.get("attributes") or {}
+        for name, value in attrs.items():
+            attrs[name] = repoint(value)
+        for name in ("href", "xlink:href"):
+            if str(attrs.get(name) or "")[1:] in new:
+                attrs[name] = f"#{new[attrs[name][1:]]}"
+        if attrs.get("id") in new:
+            attrs["id"] = new[attrs["id"]]
+        for name, value in (node.get("style") or {}).items():
+            node["style"][name] = repoint(value)
 
 
 # ---------------------------------------------------------------------------
@@ -415,12 +511,13 @@ def _is_kept(node: Dict[str, Any]) -> bool:
 
 def components_to_html(
     node: Any, kept: List[Dict[str, Any]], class_names: Optional[Dict[str, str]] = None,
+    describe: Optional[Callable[[Dict[str, Any]], str]] = None,
 ) -> str:
     """The markup of a component, as ``html_to_components`` reads it back.
     A form bound to a class of *class_names* (id -> name) states it as ``data-class``.
 
     A live widget or wired button is written as ``<!--WIDGET:keep-N kind
-    "title"-->`` and appended to *kept* at index N: ``restore_kept`` puts the
+    "title" (settings)-->``, the settings as *describe* puts them, and appended to *kept* at index N: ``restore_kept`` puts the
     very same node back where an edit left the marker.
     """
     if not isinstance(node, dict):
@@ -431,7 +528,10 @@ def components_to_html(
     if _is_kept(node):
         kept.append(node)
         title = attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("data-button-label") or ""
-        label = f"{node.get('type')} \"{title}\"".replace("--", "-") if title else str(node.get("type"))
+        label = f"{node.get('type')} \"{title}\"" if title else str(node.get("type"))
+        state = describe(node) if describe else ""
+        label = f"{label} ({state})" if state else label
+        label = label.replace("--", "-")
         return f"<!--WIDGET:keep-{len(kept) - 1} {label}-->"
     tag = node.get("tagName") or _TYPE_TAGS.get(node.get("type") or "", "div")
     classes = (attrs.get("class") or "").split() if isinstance(attrs.get("class"), str) else []
@@ -456,7 +556,7 @@ def components_to_html(
     opening = "<" + " ".join(parts) + ">"
     if tag in VOID_TAGS:
         return opening
-    inner = "".join(components_to_html(child, kept, class_names) for child in node.get("components") or [])
+    inner = "".join(components_to_html(child, kept, class_names, describe) for child in node.get("components") or [])
     if not inner and isinstance(node.get("content"), str):
         inner = html_lib.escape(node["content"], quote=False)
     return f"{opening}{inner}</{tag}>"

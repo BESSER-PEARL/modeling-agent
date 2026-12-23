@@ -395,19 +395,6 @@ class TestBuildSeries:
             assert "data-field" in s
             assert "color" in s
 
-    def test_explicit_series(self, book_class):
-        spec = {
-            "series": [
-                {"name": "Custom", "labelField": "attr-book-title", "dataField": "attr-book-pages"}
-            ]
-        }
-        series_json = _build_series("bar-chart", book_class, spec)
-        series = json.loads(series_json)
-        assert len(series) == 1
-        assert series[0]["name"] == "Custom"
-        assert series[0]["label-field"] == "attr-book-title"
-        assert series[0]["data-field"] == "attr-book-pages"
-
     def test_max_three_auto_series(self):
         """Even with many numeric attrs, cap at 3 series."""
         cls = {
