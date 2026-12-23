@@ -622,3 +622,55 @@ def test_a_crash_while_applying_the_answer_keeps_the_question_open(monkeypatch, 
 
     assert pending_dialogs.get(session, pending_dialogs.PENDING_COMPLETE_SYSTEM) == pending
     assert "**new tab**" in session.replies[-1]
+
+
+# ---------------------------------------------------------------------------
+# A plan the user cancels leaves no generator armed
+# ---------------------------------------------------------------------------
+
+def _answer_plan_question(message, *, intent="create_complete_system_intent", flow_answer="cancel", **pending):
+    """Answer the open question of a 'design X and generate django' plan."""
+    from app import confirmation
+
+    session = FakeSession({"action": "user_message", "protocolVersion": "2.0", "message": message,
+                           "context": {"activeDiagramType": "ClassDiagram"}})
+    _cache_verdict(session, intent, flow_action="answer", flow_answer=flow_answer)
+    _arm_paused_generation(session, "django")
+    pending_dialogs.put(session, pending_dialogs.PENDING_COMPLETE_SYSTEM, {
+        "message": "design a shop", "operation": _model_op("ClassDiagram"), **pending})
+    confirmation.handle_pending_system_confirmation(session)
+    assert not pending_dialogs.is_open(session, pending_dialogs.SYSTEM_CONFIRMATION)
+    return session
+
+
+class TestCancelledPlan:
+    def test_cancelling_the_replace_question_disarms_the_generator(self):
+        """'design a shop and generate django', then 'cancel': Django stayed armed
+        and the next 'ok' generated it from the model the user had kept."""
+        session = _answer_plan_question("cancel", diagram_type="ClassDiagram")
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_cancelling_a_destructive_edit_disarms_the_generator(self):
+        """The same with 'delete everything except Book and generate django'."""
+        session = _answer_plan_question(
+            "cancel", intent="modify_model_intent", diagram_type="ClassDiagram",
+            destructive_modify=True, precomputed_payload={"action": "modify_model"})
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_an_edit_typed_at_the_replace_question_disarms_the_generator(self):
+        """The edit abandons the planned build, so its generator goes with it."""
+        session = _answer_plan_question(
+            "add a Member class", intent="modify_model_intent", flow_answer="keep", diagram_type="ClassDiagram")
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_cancelling_a_question_drops_the_steps_queued_behind_it(self):
+        """The class step waited behind the state machine's question: Django has
+        no model from this plan either."""
+        session = _answer_plan_question(
+            "cancel", diagram_type="StateMachineDiagram", remaining_operations=[_model_op("ClassDiagram")])
+        assert not pending_dialogs.is_open(session, pending_dialogs.GENERATOR)
+
+    def test_cancelling_a_later_step_keeps_the_generator_of_the_built_model(self):
+        """The class diagram was built and its reply asked to continue with Django."""
+        session = _answer_plan_question("cancel", diagram_type="StateMachineDiagram")
+        assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) == "django"

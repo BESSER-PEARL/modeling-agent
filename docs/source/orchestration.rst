@@ -305,6 +305,10 @@ conversation after another tab changed it) closes every open dialog
 (``follow_conversation``) and drops the last suggested prompts. A Spec-Driven
 card closed this way gives back the request it replaced, as a cancel does.
 
+Cancelling a replace/keep or destructive-modify question also drops the rest of
+its plan: the queued steps, and the paused generator when it needs one of the
+diagrams that are not made.
+
 A plan's model operations on independent diagram types run in parallel, but
 open at most one replace/keep, GUI-choice or destructive-modify question
 (``pending_dialogs.one_per_plan``): an operation whose question would come

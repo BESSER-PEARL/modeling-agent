@@ -411,6 +411,15 @@ _APPLY_ANSWER_FAILED = (
 )
 
 
+def _abandon_plan(session: Session, pending: dict) -> None:
+    """Close the question and the plan behind it: a generator the plan paused goes
+    too, unless it is built from none of the diagrams that are now not made."""
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    queued = [op.get('diagramType') for op in pending.get('remaining_operations') or [] if isinstance(op, dict)]
+    for diagram_type in [pending.get('diagram_type'), *queued]:
+        _clear_paused_plan_generation(session, diagram_type)
+
+
 def handle_pending_system_confirmation(session: Session) -> bool:
     """Process a pending complete-system confirmation, if one exists.
 
@@ -459,7 +468,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Modify-intent verdict at the replace/keep "
             "prompt — treating as a PIVOT, abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False
     # With a verdict its answer decides; one that is no answer to this question
     # asks it again. The keywords below are only the outage fallback.
@@ -482,7 +491,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     else:
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
     if wants_cancel:
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         reply_message(session, "Cancelled. Your existing model is unchanged.")
         return True
 
@@ -516,7 +525,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             "[PendingConfirm] Message doesn't match replace/keep/new-tab/cancel — "
             "treating as new request, clearing pending state"
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False  # Let normal state body handle the new request
 
     # --- User answered: execute the stored creation -----------------------
@@ -702,7 +711,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
 
     logger.info("[PendingConfirm] User declined destructive modify_model — discarding plan")
     reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
-    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    _abandon_plan(session, pending)
     return True
 
 

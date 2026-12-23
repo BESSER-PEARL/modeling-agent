@@ -62,7 +62,7 @@ def _classify_error(error: Exception) -> str:
 
 
 def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] = None) -> None:
-    """Drop a plan-paused generation stash after a model-op failure.
+    """Drop a plan-paused generation stash after a model-op failure or a cancel.
 
     Only clears the pending-generation state when it carries the plan-pause
     marker — a user-driven config flow (no marker) is never touched. A
@@ -77,7 +77,7 @@ def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] =
             return
         pending_dialogs.put(session, PENDING_GENERATOR_TYPE, None)
         pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, None)
-        logger.info("[PlannedOps] Cleared paused generation after a model-op failure")
+        logger.info("[PlannedOps] Cleared the plan's paused generation: its model step was not built")
 
 
 # ------------------------------------------------------------------
