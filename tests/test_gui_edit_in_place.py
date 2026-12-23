@@ -1072,3 +1072,19 @@ def test_a_new_page_does_not_take_the_address_a_renamed_page_kept(model):
     renamed = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
     result = _edit(renamed, {"operation": "add_page", "newPageName": "Orders"})["model"]
     assert [H._route_table(result)[i][1] for i in (1, 3)] == ["/orders", "/orders-2"]
+
+
+# -- links to an address outside the app ------------------------------------
+
+@pytest.mark.parametrize("request_text, said", [
+    ("add a button to https://example.com/plans", True), ("add a button to our plans", False)])
+def test_a_link_to_an_outside_address_says_where_to_set_it(model, request_text, said):
+    """The user named the address and was asked what the link should do."""
+    handler = GUINoCodeDiagramHandler(None)
+    handler.predict_structured = lambda *a, **k: GUIModificationBatchSpec(operations=[{
+        "operation": "append_section", "pageName": "Home",
+        "section": {"html": "<section><h2>More</h2><a class='ds-btn' href='https://example.com/plans'>Our plans</a></section>"}}])
+    message = handler.generate_modification(request_text, model, raw_request=request_text, class_metadata=SHOP)["message"]
+    assert "**Our plans** does nothing yet" in message
+    assert ("select the link and enter it under **Goes to**" in message) is said
+    assert ("tell me what should happen" in message) is not said

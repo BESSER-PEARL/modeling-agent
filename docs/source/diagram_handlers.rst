@@ -763,7 +763,7 @@ model in place, and only the part they name:
 - ``rename_page`` also renames the page's own heading and its entry in every menu;
   the page keeps its address.
 - A link without a page is written ``#``, and an edit leaves the ones it did not make alone. ``data-navigate-to`` (``page:<id>``), set in
-  the editor, wins over ``href``.
+  the editor, wins over ``href``. An edit sets no address outside the app: the reply says to enter it in the editor.
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
 - A question, or a request no operation can do, comes back as ``answer`` without

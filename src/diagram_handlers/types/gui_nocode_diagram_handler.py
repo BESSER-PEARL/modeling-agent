@@ -5374,12 +5374,18 @@ def _joined(notes: List[str], most: int = 4) -> str:
     return " ".join(notes[:most] + more)
 
 
-def _dead_control_note(labels: List[str]) -> str:
+def _dead_control_note(labels: List[str], request: str = "") -> str:
+    """What the reply says about buttons and links that open nothing. An address outside the app that the *request*
+    names is one an edit leaves out."""
     labels = list(dict.fromkeys(labels))
     if not labels:
         return ""
     shown = ", ".join(f"**{label}**" for label in labels[:4]) + (" and others" if len(labels) > 4 else "")
-    return f"{shown} {'does' if len(labels) == 1 else 'do'} nothing yet: tell me what should happen on a click."
+    then = (
+        "I can't set an address outside the app, so select the link and enter it under **Goes to**."
+        if re.search(r"https?://|mailto:|www\.", request, re.IGNORECASE) else "tell me what should happen on a click."
+    )
+    return f"{shown} {'does' if len(labels) == 1 else 'do'} nothing yet: {then}"
 
 
 _UNCHANGED = " Your GUI is unchanged."
@@ -5934,7 +5940,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
         dead = [label for label in _dead_labels(model) if label not in dead_before]
-        extra = _joined(notes + [_dead_control_note(dead)])
+        extra = _joined(notes + [_dead_control_note(dead, _clean_text(kwargs.get("raw_request")) or user_request)])
         if extra:
             combined += ("\n- " if len(messages) > 1 else " ") + extra
         combined = "\n\n".join(filter(None, [combined, answer]))
