@@ -377,7 +377,8 @@ Emit 1-5 operations — ONE per distinct edit in the request (most requests need
 - append_section — add a NEW section to a page (author it in "section"); "position" with "anchor" (an existing section) puts it before, after or beside that one
 - edit_section — change the content of an existing section in place: author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button, with its settings: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
 - reorder_section — move a section: "position" top / bottom / up / down, or before / after / beside the section in "anchor"; to another page with "targetPages"
-- rename_section / remove_section / recolor_section ("nav" or "footer" without a pageName: on every page)
+- rename_section / remove_section / recolor_section
+- "nav" and "footer" in edit_section, rename_section, remove_section and recolor_section: leave "pageName" out, so the change is made on every page; name a page only when the user wants that page to differ
 - copy_section — put an EXISTING section on other pages as it is: "pageName" is the page that has it, "targetPages" the pages that get it (omit for every other page). The navigation bar / menu / header of a page is listed as "nav" and its footer as "footer": "add the menu to all pages" or "same header on every page" is ONE copy_section with "sectionTitle": "nav" from the page that has the menu
 - rename_page / add_page / remove_page — a new page gets the app's navigation bar and footer by itself; with "recordClass" it is a page for one record
 - reorder_page — move a page in the menu ("position" first / last, or before / after the page in "anchor"); set_start_page — the page the app opens with

@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from diagram_handlers.types import gui_nocode_diagram_handler as H
 from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _classes_of
 from schemas import AuthoredSystemGUISpec
 from schemas.gui_diagram import GUIModificationBatchSpec
@@ -237,7 +238,7 @@ def test_a_gradient_does_not_cover_the_new_colour_and_its_text_is_readable(model
 
 def test_the_menu_changes_on_every_page_unless_one_is_named(model):
     everywhere = _edit(model, {"operation": "recolor_section", "sectionTitle": "nav", "color": "#111111"})
-    assert len(everywhere["changedPages"]) == 3 and "**Customers**" in everywhere["message"]
+    assert len(everywhere["changedPages"]) == 3 and everywhere["message"] == "Changed the color of the menu on every page."
     one = _edit(model, {"operation": "recolor_section", "pageName": "Orders", "sectionTitle": "nav", "color": "#111111"})
     assert one["changedPages"] == [_page(model, "Orders")["id"]]
 
@@ -727,3 +728,87 @@ def test_the_edit_prompt_shows_the_period_and_the_map(model):
         "labelField": "placed", "groupBy": "year"}})["model"], "Home", "bar-chart")
     assert "group-by: year" in _widget_state(chart, SHOP)
     assert _widget_state({"type": "map", "attributes": {"fit-to-data": False}}, SHOP) == "fit-to-data: False"
+
+
+# -- the menu, one thing with a copy on every page ------------------------------------
+
+def _entries(model, page):
+    """The texts in the menu of *page*, the marked entry with a star."""
+    nav = next(n for n in _nodes(model, page) if n.get("tagName") == "nav")
+    return [H._node_text(n) + "*" * H._is_marked(n) for n in H._walk_nodes(nav) if H._is_link(n)]
+
+
+def _old_menus(model):
+    """*model* with the menu of an older assistant: each entry has its look by its id."""
+    for i, link in enumerate(n for n in _nodes(model) if "assistant-nav-link" in _classes_of(n)):
+        opened = H._is_marked(link)
+        link.pop("classes")
+        link["attributes"].pop("aria-current", None)
+        link["attributes"]["id"] = f"link{i}"
+        model["styles"].append({"selectors": [f"#link{i}"], "style": {
+            "color": "#2563eb" if opened else "#64748b", "font-weight": "600" if opened else "500"}})
+    return model
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_a_page_added_to_an_app_with_one_page_is_the_only_one_marked_in_its_entries(model, older):
+    """The new entry was a copy of the only one, the marked one: both pages had two marked entries."""
+    def marked(result, page):
+        if not older:
+            return [text[:-1] for text in _entries(result, page) if text.endswith("*")]
+        bold = {r["selectors"][0][1:] for r in result["styles"] if r.get("selectors") and isinstance(r["selectors"][0], str)
+                and r["style"].get("font-weight") == "600"}
+        return [H._node_text(n) for n in _nodes(result, page) if (n.get("attributes") or {}).get("id") in bold]
+
+    one = _edit(_old_menus(model) if older else model, *(
+        {"operation": "remove_page", "pageName": name} for name in ("Orders", "Customers")))["model"]
+    assert marked(one, "Home") == ["Home"]
+    two = _edit(one, {"operation": "add_page", "newPageName": "Reports", "section": {"html": "<h1>Reports</h1>"}})["model"]
+    assert [marked(two, "Home"), marked(two, "Reports")] == [["Home"], ["Reports"]]
+
+
+@pytest.mark.parametrize("open_in_source", ["home", "orders"])
+def test_an_edit_of_the_menu_reaches_every_page(model, open_in_source):
+    """One page got the new menu, the others kept the old one, and the reply did not say so."""
+    links = "".join(
+        f"<a class='assistant-nav-link{' assistant-nav-link-active' if open_in_source == route else ''}' href='/{route}'>{text}</a>"
+        for route, text in (("home", "Start"), ("orders", "Orders"), ("customers", "People")))
+    section = {"html": f"<nav class='assistant-nav-header'><div class='assistant-nav-links'>{links}</div></nav>"}
+    result = _edit(model, {"operation": "edit_section", "sectionTitle": "nav", "section": section})
+    assert result["message"] == "Updated the menu on every page."
+    assert _entries(result["model"], "Home") == ["Start*", "Orders", "People"]
+    assert _entries(result["model"], "Customers") == ["Start", "Orders", "People*"]
+    result = _edit(model, {"operation": "edit_section", "pageName": "Home", "sectionTitle": "nav", "section": section})
+    assert result["message"] == "Updated the menu on **Home** only." and _entries(result["model"], "Orders")[0] == "Home"
+
+
+def test_the_name_in_the_menu_changes_on_every_page(model):
+    nav = next(n for n in _nodes(model, "Home") if n.get("tagName") == "nav")
+    nav["components"][0] = {"tagName": "h2", "components": [{"type": "textnode", "content": "Shop"}]}
+    model = _edit(model, {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
+    result = _edit(model, {"operation": "rename_section", "sectionTitle": "nav", "newSectionTitle": "Corner shop"})
+    assert result["message"] == "Changed the title in the menu to **Corner shop** on every page."
+    assert [H._node_text(n) for n in _nodes(result["model"]) if n.get("tagName") == "h2"].count("Corner shop") == 3
+
+
+def test_a_renamed_page_changes_its_heading_and_its_card_too(model):
+    """The menu said "Clients" and the page itself still "Customers"."""
+    model = _edit(model, {"operation": "append_section", "pageName": "Customers", "position": "top",
+                          "section": {"html": "<h1>Customers</h1>"}})["model"]
+    home = _page(model, "Home")["frames"][0]["component"]
+    home["components"].append({"tagName": "a", "attributes": {"href": "/customers"}, "components": [
+        {"type": "metric-card", "attributes": {"metric-title": "Customers", "data-source": "c-cust"}}]})
+    result = _edit(model, {"operation": "rename_page", "pageName": "Customers", "newPageName": "Clients"})["model"]
+    assert [H._node_text(n) for n in _nodes(result, "Clients") if n.get("tagName") == "h1"] == ["Clients"]
+    assert _entries(result, "Orders") == ["Home", "Orders*", "Clients"]
+    card = next(n for n in _nodes(result, "Home") if n.get("type") == "metric-card")
+    assert card["attributes"]["metric-title"] == "Clients"
+
+
+def test_the_menu_copied_to_a_page_for_one_record_does_not_list_it(model):
+    """A page for one record needs a record to open, so it is in no menu."""
+    model = _edit(model, {"operation": "add_page", "newPageName": "Customer", "recordClass": "Customer"})["model"]
+    result = _edit(model, {"operation": "recolor_section", "pageName": "Home", "sectionTitle": "nav", "color": "navy"},
+                   {"operation": "copy_section", "pageName": "Home", "sectionTitle": "nav"})["model"]
+    assert _entries(result, "Customer") == ["Home", "Orders", "Customers"]
+    assert _entries(result, "Orders") == ["Home", "Orders*", "Customers"]

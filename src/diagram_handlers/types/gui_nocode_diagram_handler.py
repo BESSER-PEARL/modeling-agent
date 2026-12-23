@@ -727,6 +727,11 @@ def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
     return True
 
 
+def _section_words(query: str) -> str:
+    """The section *query* names, as the reply calls it."""
+    return {"nav": "the menu", "footer": "the footer"}.get(query.lower(), f"the **{query}** section")
+
+
 def _set_text(node: Dict[str, Any], text: str) -> None:
     if node.get("components"):
         # Typed in the editor: the text is in text nodes.
@@ -4225,6 +4230,33 @@ def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
             ba["aria-current"] = current_a
 
 
+# The entry of the open page in the menus of the editor's default screens and of the assistant
+_CURRENT_CLASSES = {"screen-link-current", "assistant-nav-link-active"}
+# Until its menu had class rules, the assistant gave each entry a look of its own; this is the one of the others
+_OLD_PLAIN_LOOK = {"color": "var(--ds-muted, #64748b)", "font-weight": "500", "background-color": "transparent"}
+
+
+def _is_marked(link: Dict[str, Any]) -> bool:
+    """Whether a menu shows *link* as the open page."""
+    return bool(_CURRENT_CLASSES & set(_classes_of(link)) or (link.get("attributes") or {}).get("aria-current"))
+
+
+def _unmark(link: Dict[str, Any], nav: Dict[str, Any], model: Dict[str, Any]) -> None:
+    """Take the look of the open page off *link*, an entry of *nav* that has no other entry to copy a look from."""
+    attrs = link["attributes"]
+    attrs.pop("aria-current", None)
+    if isinstance(attrs.get("class"), str):
+        attrs["class"] = " ".join(name for name in attrs["class"].split() if name not in _CURRENT_CLASSES)
+    if link.get("classes"):
+        link["classes"] = [
+            c for c in link["classes"] if (c.get("name") if isinstance(c, dict) else c) not in _CURRENT_CLASSES
+        ]
+    if "assistant-nav-header" in _classes_of(nav):
+        for own in _own_styles(link, model):
+            if str(own.get("font-weight")) == "600":
+                own.update(_OLD_PLAIN_LOOK)
+
+
 def _list_pages(
     nav: Dict[str, Any], routes: Dict[str, Any], current_route: str, new_pages: List[Dict[str, str]],
     model: Optional[Dict[str, Any]] = None,
@@ -4238,7 +4270,7 @@ def _list_pages(
         return
     listed = {route for *_, route in _nav_entries(nav, routes)}
     # Copy an entry for another page so the active look stays put.
-    item, parent, *_ = next((e for e in reversed(entries) if e[3] != current_route), entries[-1])
+    item, parent, _, copied = next((e for e in reversed(entries) if e[3] != current_route), entries[-1])
     pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
     for page in new_pages:
         if page["route"] in listed:
@@ -4247,6 +4279,8 @@ def _list_pages(
         _point_link(_single_link(clone), page)
         if model is not None:
             _fresh_ids(clone, model)
+        if copied == current_route:
+            _unmark(_single_link(clone), nav, model or {})
         pos += 1
         parent.insert(pos, clone)
 
@@ -4291,7 +4325,8 @@ def _add_new_pages_to_navs(
 
 def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_route: str) -> Dict[str, Any]:
     """A copy of *src* for another page: the look of the entry of its own page
-    (the active one) moves to the entry of the page it goes to."""
+    (the active one) moves to the entry of the page it goes to. On a page the
+    menu does not list, no entry is the active one."""
     twin = copy.deepcopy(src)
     links = {route: link for _, _, link, route in _nav_entries(twin, routes)}
     if src_route in links and dst_route in links:
@@ -4300,6 +4335,13 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
         # A look kept in ``#id`` style rules moves with the id.
         if a["attributes"].get("id") and b["attributes"].get("id"):
             a["attributes"]["id"], b["attributes"]["id"] = b["attributes"]["id"], a["attributes"]["id"]
+    elif src_route in links and len(links) > 1:
+        plain = next(link for route, link in links.items() if route != src_route)
+        twin_look = copy.deepcopy(plain)
+        _swap_look(links[src_route], twin_look)
+        if twin_look["attributes"].get("id"):
+            # Two entries of one id until they get their own, each with these rules
+            links[src_route]["attributes"]["id"] = twin_look["attributes"]["id"]
     return twin
 
 
@@ -4516,6 +4558,10 @@ def _retarget_links(
         if page:
             _point_link(node, {"name": _clean_text(page.get("name")), "id": page.get("id"), "route": after[id(page)]},
                         relabel=page is renamed and _node_text(node) == old_name)
+            for card in _walk_nodes(node) if page is renamed else ():
+                # The start page of the default screens opens each list from a card with its name
+                if card.get("type") == "metric-card" and _widget_title(card) == old_name:
+                    _set_widget_attribute(card, "metric-title", _clean_text(page.get("name")))
             return
         for child in node.get("components") or []:
             _walk(child)
@@ -6065,6 +6111,15 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         page_name = asked_page or (page_names[0] if len(page_names) == 1 else "")
         classes = class_metadata or []
         query = _clean_text(spec.get("sectionTitle"))
+        shared: List[str] = []
+        if operation in ("edit_section", "rename_section") and query.lower() in ("nav", "footer"):
+            # One band to the user, with a copy per page: the change is made once and copied
+            shared = [
+                _clean_text(page.get("name")) for page in _pages_named(model, asked_page)
+                if _page_band(_ensure_page_wrapper(page), query.lower())
+            ]
+            page_name = shared[0] if shared else page_name
+        where = "" if not shared else " on every page" if not asked_page else f" on **{asked_page}** only"
         section = spec.get("section") if isinstance(spec.get("section"), dict) else {}
         bind = section.get("bind") if isinstance(section.get("bind"), dict) else {}
         if _has_unusable_filter(bind, class_metadata):
@@ -6087,6 +6142,12 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 page["name"] = new_page_name
                 page["route_path"] = _stored_route(new_page_name)
                 _retarget_links(model, before, page, old_name)
+                title = next((
+                    n for _name, _parent, comp in _named_sections(page) if _band_kind(comp) is None
+                    for n in _walk_nodes(comp) if n.get("tagName") == "h1" and _node_text(n) == old_name
+                ), None)
+                if title:
+                    _set_text(title, new_page_name)
                 return True, f"Renamed the **{page_name}** page to **{new_page_name}**."
             # Don't claim success when no page matched (a real source of
             # "it said it renamed but nothing changed" reports).
@@ -6129,7 +6190,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if not found:
                 return False, problem
             if not new_title or not _set_section_heading(found[1], new_title):
-                return False, f"The **{query}** section has no title to change."
+                return False, f"I found no title to change in {_section_words(query)}."
+            if len(shared) > 1:
+                self._copy_section(model, page_name, query, shared[1:])
+            if shared:
+                return True, f"Changed the title in {_section_words(query)} to **{new_title}**{where}."
             return True, f"Renamed the **{query}** section to **{new_title}**."
 
         if operation == "recolor_section":
@@ -6141,8 +6206,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             pages = self._recolor_section(model, asked_page if band else page_name, query, color) if query else []
             if not pages:
                 return False, self._locate(model, page_name, query, "recolor")[1]
-            where = f" on {', '.join(f'**{p}**' for p in pages)}" if len(pages) > 1 or band else ""
-            return True, f"Changed the **{query}** section color{where}."
+            on = f" on {', '.join(f'**{p}**' for p in pages)}" if len(pages) > 1 or band else ""
+            if band and len(pages) == len(_pages_named(model, "")) > 1:
+                on = " on every page"
+            return True, f"Changed the color of {_section_words(query)}{on}."
 
         if operation == "recolor_page":
             color = resolve_color(spec.get("color"), model)
@@ -6195,9 +6262,19 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             kept: List[Dict[str, Any]] = []
             components_to_html(comp, kept)
             new = _keep_element(comp, _build_section_component(section, class_metadata, kept))
+            if shared:
+                # The markup may come from the menu of another page, with that page's entry marked
+                table = _route_table(model)
+                routes = _pages_by_route(table)
+                here = next(route for page, route in table if _clean_text(page.get("name")) == page_name)
+                marked = next((r for nav in _navs(new) for *_, link, r in _nav_entries(nav, routes) if _is_marked(link)), here)
+                if marked != here:
+                    new = _band_copy(new, routes, marked, here)
             _keep_widget_settings(comp, new, bind, classes, model)
             parent[idx] = new
-            return True, _joined([f"Updated the **{query}** section."] + _bind_problems(bind, class_metadata))
+            if len(shared) > 1:
+                self._copy_section(model, page_name, query, shared[1:])
+            return True, _joined([f"Updated {_section_words(query)}{where}."] + _bind_problems(bind, class_metadata))
 
         if operation == "remove_section":
             if query.lower() in ("nav", "footer") and not asked_page:
@@ -6218,7 +6295,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             also = (
                 " Its buttons went with it: " + ", ".join(f"**{label}**" for label in orphans) + "." if orphans else ""
             )
-            return True, f"Removed the **{query}** section.{also}"
+            everywhere = " from every page" if len(bands) > 1 else ""
+            return True, f"Removed {_section_words(query)}{everywhere}.{also}"
 
         # Default: append_section
         page_name = page_name or (page_names[0] if page_names else "Home")
@@ -6430,10 +6508,15 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             wrapper = _ensure_page_wrapper(page)
             # A page the nav does not list (one of this batch, or one it left
             # out) gets an entry, so the active look has one to move to.
+            # A page for one record is in no menu: it keeps the list it belongs to marked.
             seed = copy.deepcopy(src)
-            for nav in _navs(seed):
-                _list_pages(nav, routes, src_route, [routes[route]])
-            twin = _band_copy(seed, routes, src_route, route)
+            shown = route
+            if routes[route].get("record_class"):
+                shown = next((r for nav in _navs(wrapper) for *_, link, r in _nav_entries(nav, routes) if _is_marked(link)), "")
+            else:
+                for nav in _navs(seed):
+                    _list_pages(nav, routes, src_route, [routes[route]])
+            twin = _band_copy(seed, routes, src_route, shown)
             old = _page_band(wrapper, kind) if kind else next(
                 ((parent, comp) for parent, _i, comp in _iter_section_components(wrapper)
                  if label and _section_has_heading(comp) and _section_label(comp).lower() == label),
