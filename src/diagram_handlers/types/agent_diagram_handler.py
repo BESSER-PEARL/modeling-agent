@@ -126,6 +126,12 @@ class AgentDiagramHandler(BaseDiagramHandler):
         if component_counts:
             parts.append(f", components: {', '.join(component_counts)}")
         parts.append(". Feel free to ask me to add more conversation flows or modify existing ones!")
+        dropped = self._intents_without_phrases(system_spec)
+        if dropped:
+            parts.append(
+                f"\n\nNote: I left out {', '.join(f'**{n}**' for n in dropped)}: "
+                "an intent needs at least one training phrase."
+            )
         message = "".join(parts)
 
         return inject_complete_system(normalized_system, self.get_diagram_type(), message)
@@ -192,6 +198,13 @@ class AgentDiagramHandler(BaseDiagramHandler):
             normalized_intent["position"] = position
         return normalized_intent
 
+    def _intents_without_phrases(self, spec: Dict[str, Any]) -> List[str]:
+        """Names of the intents of *spec* that are dropped because nothing can trigger them."""
+        return [
+            intent["intentName"] for intent in spec.get("intents", [])
+            if intent.get("intentName") and self._normalize_intent_spec(intent) is None
+        ]
+
     def _normalize_reply_list(
         self, replies: Any, default_text: str, name_hint: str = "custom_action",
     ) -> List[Dict[str, Any]]:
@@ -250,10 +263,16 @@ class AgentDiagramHandler(BaseDiagramHandler):
             for state_spec in spec.get("states", [])
         ]
 
+        dropped_intents = {name.strip().lower() for name in self._intents_without_phrases(spec)}
         transitions: List[Dict[str, Any]] = []
         for transition in spec.get("transitions", []):
             if not transition:
                 continue
+            if (
+                transition.get("condition") == "when_intent_matched"
+                and str(transition.get("conditionValue") or "").strip().lower() in dropped_intents
+            ):
+                transition = {**transition, "conditionValue": ""}
             normalized = self._normalize_transition_spec(transition, states)
             if normalized:
                 transitions.append(normalized)

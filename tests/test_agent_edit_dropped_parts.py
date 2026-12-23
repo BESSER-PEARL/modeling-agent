@@ -128,3 +128,22 @@ def test_a_new_agent_keeps_every_training_phrase(monkeypatch):
     monkeypatch.setattr(AgentDiagramHandler, "predict_structured", lambda self, *a, **k: spec)
     reply = AgentDiagramHandler(None).generate_complete_system("a quiz agent")
     assert reply["systemSpec"]["intents"][0]["trainingPhrases"] == phrases
+
+
+def test_no_transition_waits_for_an_intent_that_was_left_out(monkeypatch):
+    """An intent without training phrases is dropped; its transition was kept and the backend
+    refused the agent ("references intent 'Maybe' which is not defined")."""
+    spec = SystemAgentSpec.model_validate({
+        "systemName": "Quiz",
+        "intents": [{"intentName": "Yes", "trainingPhrases": ["yes"]}, {"intentName": "Maybe", "trainingPhrases": []}],
+        "states": [{"stateName": name, "replies": [{"text": name}]} for name in ("question", "end", "other")],
+        "transitions": [
+            {"source": "question", "target": "end", "condition": "when_intent_matched", "conditionValue": "Yes"},
+            {"source": "question", "target": "other", "condition": "when_intent_matched", "conditionValue": "Maybe"},
+        ],
+    })
+    monkeypatch.setattr(AgentDiagramHandler, "predict_structured", lambda self, *a, **k: spec)
+    reply = AgentDiagramHandler(None).generate_complete_system("a quiz agent")
+    assert [(t["target"], t["condition"], t["conditionValue"]) for t in reply["systemSpec"]["transitions"]] == [
+        ("question", "auto", ""), ("end", "when_intent_matched", "Yes"), ("other", "when_no_intent_matched", "")]
+    assert "I left out **Maybe**: an intent needs at least one training phrase." in reply["message"]
