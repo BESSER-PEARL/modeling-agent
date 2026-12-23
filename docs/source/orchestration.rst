@@ -285,7 +285,7 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
    * - ``SMART_GEN``
      - Run the Spec-Driven Agent? (exact phrases confirm; the classifier may
        only cancel, and a yes it reads in other words is asked again with the
-       run kept; a new request, except the mismatch card's rebuild or an
+       run kept, or gets a new card when it adds a requirement; a new request, except the mismatch card's rebuild or an
        off-topic aside, and an expired run close it)
      - ``handle_pending_smart_gen_confirmation``
    * - ``GENERATOR``

@@ -1148,10 +1148,18 @@ def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     return not _is_mismatch_rebuild(session, message)
 
 
+def _adds_to_prepared_run(verdict: Any) -> bool:
+    """True when the verdict on a yes also carries work for the Spec-Driven Agent ("yes, and add a login")."""
+    return (getattr(verdict, "intent", None) == "generation_intent"
+            and generation_route(verdict) == "smart"
+            and verdict.states_requirements is not False
+            and bool((verdict.refined_instructions or "").strip()))
+
+
 def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     """Answer the open Spec-Driven card: a reply text, a reply payload (the run's
     trigger, or the question again), or None when the message is neither a yes
-    nor a no to it."""
+    nor a no to it, or a yes that adds a requirement (the card is then rebuilt)."""
     decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
     if decision == "ask":
         return _MISMATCH_WHICH_ONE
@@ -1196,6 +1204,8 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         _clear_pending_state(session)
         return "That generation request expired — please ask again and I'll prepare a fresh run."
     if decision == "unclear_yes":
+        if _adds_to_prepared_run(_uc):
+            return None
         if pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
             return _MISMATCH_WHICH_ONE
         return {

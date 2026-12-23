@@ -315,7 +315,7 @@ def test_stash_freshness_helper():
 # ---------------------------------------------------------------------
 
 
-def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
+def _turn(session, message, intent, *, flow_action=None, flow_answer=None, **verdict):
     """A new message with its verdict, then the preamble's resume_pending."""
     from app.confirmation import resume_pending
     from common.session_keys import UNIFIED_CLASSIFICATION
@@ -325,6 +325,7 @@ def _turn(session, message, intent, *, flow_action=None, flow_answer=None):
     session.event = _FakeEvent(make_v2_payload(message))
     session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
         intent=intent, pending_flow_action=flow_action, pending_flow_answer=flow_answer, reason="t",
+        **verdict,
     ))
     return resume_pending(session)
 
@@ -408,6 +409,36 @@ def test_a_yes_off_the_phrase_list_asks_again_and_keeps_the_run(intent):
 
     _turn(session, "yes", "generation_intent", flow_action="answer", flow_answer="confirm")
     assert _fired(session)
+
+
+@pytest.mark.parametrize("rebuild_prompt", [None, "create a class diagram for a recipe app"])
+def test_a_yes_that_adds_a_requirement_rebuilds_the_card(monkeypatch, rebuild_prompt):
+    """'yes, and customers must be able to log in' was only asked for a clear yes, and
+    the next 'yes' started the paid run without the login."""
+    gen_mod = _gen_handler()
+    monkeypatch.setattr(gen_mod, "_active_project_id", lambda s: "proj-1")
+    session = _armed_session(rebuild_prompt)
+    message = "yes, and customers must be able to log in"
+
+    assert _turn(session, message, "generation_intent", flow_action="answer", flow_answer="confirm",
+                 generation_route="smart", refined_instructions="A shop where customers log in") is False
+    card = gen_mod.handle_generation_request(session, _make_request(message))
+    assert card["action"] == "assistant_message"
+    assert "Do you want to continue?" in card["message"]
+
+    assert _turn(session, "yes", "generation_intent", flow_action="answer", flow_answer="confirm") is True
+    run = session.last_reply_json()
+    assert run["action"] == "trigger_smart_generator"
+    assert "customers must be able to log in" in json.dumps(run)
+
+
+def test_a_yes_that_states_nothing_new_keeps_the_prepared_run():
+    session = _armed_session()
+
+    assert _turn(session, "yes, do it", "generation_intent", flow_action="answer", flow_answer="confirm",
+                 generation_route="smart", refined_instructions="Build it", states_requirements=False) is True
+    assert not _fired(session)
+    assert pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
 
 
 def test_a_yes_off_the_phrase_list_does_not_reopen_an_expired_run(monkeypatch):
