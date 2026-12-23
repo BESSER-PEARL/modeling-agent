@@ -6,6 +6,7 @@ Handles generation of GUINoCodeDiagram models for GrapesJS-based editor.
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import re
 import logging
@@ -3256,6 +3257,15 @@ def _route_table(model: Dict[str, Any]) -> List[Tuple[Dict[str, Any], str]]:
     return list(zip(pages, _model_page_routes(pages)))
 
 
+def _new_route(model: Dict[str, Any], name: str) -> str:
+    """The route of a new page called *name*: the one BESSER derives, numbered when a page has it, also one that was
+    renamed and kept its address."""
+    taken = {route for _page, route in _route_table(model)}
+    base = _page_route(name)
+    base = "/page" if base == "/" else base
+    return next(route for n in itertools.count(1) for route in [base if n == 1 else f"{base}-{n}"] if route not in taken)
+
+
 def _typed_addresses(model: Dict[str, Any]) -> frozenset:
     """The in-app addresses of links that no page of *model* has."""
     routes = {route for _page, route in _route_table(model)}
@@ -5223,6 +5233,12 @@ def _pages_named(model: Dict[str, Any], name: str) -> List[Dict[str, Any]]:
     ]
 
 
+def _known_page(names: List[str], asked: Any) -> str:
+    """The page of *names* that *asked* is, else ``""``. A new page has the first 40 characters of the name asked for."""
+    wanted = [" ".join(_clean_text(asked).split()).lower(), _sanitize_page_name(asked, fallback="").lower()]
+    return next((name for want in wanted if want for name in names if " ".join(name.split()).lower() == want), "")
+
+
 def _start_page(pages: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The page the app opens with, as BESSER picks it: the marked one, else the first that shows no record."""
     plain = [p for p in pages if not p.get("record_class")] or pages
@@ -5374,10 +5390,6 @@ _THEME_WORDS = {
 }
 # Rows that hold nothing but buttons
 _MOSTLY_BUTTONS = {"screen-actions", "assistant-method-buttons"}
-
-
-def _stored_route(name: str) -> str:
-    return f"/{re.sub(r'[^a-z0-9-]+', '-', name.lower()).strip('-') or 'page'}"
 
 
 def _snapshot(model: Dict[str, Any]) -> Tuple[List[Tuple[int, str]], str]:
@@ -5553,7 +5565,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if target_page is None:
             target_page = {
                 "name": _sanitize_page_name(page_name, fallback="Page"),
-                "route_path": _stored_route(page_name),
+                "route_path": _new_route(model, page_name),
                 "frames": [{"component": _new_page_wrapper(model)}],
             }
             pages.append(target_page)
@@ -6200,13 +6212,14 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     ) -> Tuple[bool, str]:
         """Apply one edit to *model*: ``(whether it was done, what to say)``."""
         operation = _clean_text(spec.get("operation"), fallback="append_section")
-        asked_page = _sanitize_page_name(spec["pageName"], fallback="") if _clean_text(spec.get("pageName")) else ""
-        if operation in _SECTION_OPERATIONS and asked_page and not _pages_named(model, asked_page):
+        asked_page = _clean_text(spec.get("pageName"))
+        if asked_page and operation != "add_page":
             near = [name for name in page_names if _names_match(name, asked_page)]
-            if len(near) != 1:
+            known = _known_page(page_names, asked_page) or (near[0] if len(near) == 1 else "")
+            if not known and operation in _SECTION_OPERATIONS:
                 return False, f"There is no page named **{asked_page}**. The app has " + ", ".join(
                     f"**{name}**" for name in page_names) + "."
-            asked_page = near[0]
+            asked_page = known or _sanitize_page_name(asked_page)
         page_name = asked_page or (page_names[0] if len(page_names) == 1 else "")
         classes = class_metadata or []
         query = _clean_text(spec.get("sectionTitle"))
@@ -6229,17 +6242,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 f"Your class diagram has no **{missing}** class, so there would be no records to show. "
                 "I can add the class first."
             )
-        taken = {_clean_text(page.get("name")).lower() for page in _pages_named(model, "")}
 
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
             # Two pages of one name: every later edit would reach only the first.
-            if new_page_name.lower() != page_name.lower() and new_page_name.lower() in taken:
-                return False, f"There is already a page named **{new_page_name}**."
+            same = _known_page(page_names, spec.get("newPageName"))
+            if same and same.lower() != page_name.lower():
+                return False, f"There is already a page named **{same}**."
             for page in _pages_named(model, page_name)[:1] if page_name else []:
                 old_name, before = _clean_text(page.get("name")), _route_table(model)
                 page["name"] = new_page_name
-                page["route_path"] = _stored_route(new_page_name)
+                page["route_path"] = next(route for known, route in before if known is page)  # links from elsewhere stay valid
                 _retarget_links(model, before, page, old_name)
                 title = next((
                     n for _name, _parent, comp in _named_sections(page) if _band_kind(comp) is None
@@ -6253,7 +6266,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"I couldn't find a page named **{page_name or 'that'}** to rename."
 
         if operation == "add_page":
-            return self._add_page(model, spec, page_name, section, taken, classes)
+            return self._add_page(model, spec, page_name, section, page_names, classes)
 
         if operation == "remove_page":
             pages = _pages_named(model, "")
@@ -6428,12 +6441,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
 
     def _add_page(
         self, model: Dict[str, Any], spec: Dict[str, Any], page_name: str, section: Dict[str, Any],
-        taken: set, classes: List[Dict[str, Any]],
+        page_names: List[str], classes: List[Dict[str, Any]],
     ) -> Tuple[bool, str]:
-        name = _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
+        known = _known_page(page_names, spec.get("newPageName") or page_name)
+        name = known or _sanitize_page_name(spec.get("newPageName") or page_name, fallback="Page")
         bind = section.get("bind") if isinstance(section.get("bind"), dict) else {}
         notes = _bind_problems(bind, classes)
-        if name.lower() in taken:
+        if known:
             if not section:
                 return False, f"There is already a page named **{name}**."
             self._append_section(model, name, _build_section_component(section, classes))
@@ -6441,7 +6455,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 [f"There is already a page named **{name}**, so I added the new section to it."] + notes)
         page = {
             "name": name,
-            "route_path": _stored_route(name),
+            "route_path": _new_route(model, name),
             "frames": [{"component": _new_page_wrapper(model)}],
         }
         shown = _clean_text(spec.get("recordClass")) or (

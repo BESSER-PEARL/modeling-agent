@@ -144,13 +144,13 @@ def test_page_pass_is_a_no_op_on_a_wired_model():
     assert twice == modified
 
 
-def test_renamed_page_keeps_its_incoming_links():
+def test_renamed_page_keeps_its_address_and_incoming_links():
     before = _generate()
     after = _modify(before, [{"operation": "rename_page", "pageName": "Tasks", "newPageName": "Task Board"}],
                     "rename Tasks to Task Board")
     assert _page(after, "Task Board")["id"] == _page(before, "Tasks")["id"]
     link = _by_text(_nodes(after, "Overview"), "Open tasks")
-    assert link["attributes"]["href"] == "/task-board"
+    assert link["attributes"]["href"] == _page(after, "Task Board")["route_path"] == "/tasks"
 
 
 def test_modification_drops_a_stray_widget_marker():
@@ -337,7 +337,7 @@ def test_renamed_page_is_renamed_in_every_nav():
     )
     for name in ("Overview", "Tasks", "Portfolio"):
         links = _links_in(_page(after, name)["frames"][0]["component"]["components"][0])
-        assert [(l["attributes"]["href"], _text(l)) for l in links][-1] == ("/portfolio", "Portfolio")
+        assert [(l["attributes"]["href"], _text(l)) for l in links][-1] == ("/projects", "Portfolio")
 
 
 # Two pages whose names give one route: the app numbers the second one.
@@ -360,14 +360,14 @@ def _nav_entries_of(model, page_name):
     return [(link["attributes"]["href"], _text(link)) for link in _links_in(nav)]
 
 
-def test_renaming_a_page_with_a_numbered_route_retargets_only_its_links():
+def test_renaming_a_page_with_a_numbered_route_keeps_it_and_the_links():
     # The route was computed from the name alone: renaming 'Q-A' ('/q-a-2')
     # moved the links of 'Q&A' ('/q-a') and left its own nav entry behind.
     model = _same_route_model()
     assert _nav_entries_of(model, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Q-A")]
     after = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
                     "rename the second help page")
-    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
+    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Done")]
 
 
 def test_removing_a_page_with_a_numbered_route_leaves_every_nav():

@@ -997,3 +997,78 @@ def test_a_chart_that_counts_is_not_named_after_the_number_it_showed(model):
     assert [s["name"] for s in _lines(model, "Home", "Revenue")] == ["Total"]
     result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
     assert [(s["name"], "data-field" in s) for s in _lines(result["model"], "Home", "Revenue")] == [("Order", False)]
+
+
+# -- pages with a long name, and the address of a page ----------------------
+
+LONG = "Orders that are waiting for a payment of the customer"  # longer than the 40 characters a new page gets
+
+
+@pytest.fixture()
+def long_name(model):
+    _page(model, "Orders")["name"] = LONG
+    return model
+
+
+@pytest.mark.parametrize("asked", [LONG, LONG.lower(), "orders-that-are waiting for a payment of the customers"])
+@pytest.mark.parametrize("operation", [
+    {"operation": "append_section", "section": {"html": "<section><h2>New</h2><p>Text</p></section>"}},
+    {"operation": "rename_page", "newPageName": "Waiting"},
+    {"operation": "remove_page"},
+    {"operation": "rename_section", "sectionTitle": "All orders", "newSectionTitle": "Waiting orders"},
+    {"operation": "recolor_page", "color": "#112233"},
+    {"operation": "set_texts", "texts": [{"current": "Good shop.", "new": "Great shop."}]},
+    {"operation": "set_start_page"},
+])
+def test_a_page_with_a_long_name_is_reached(long_name, operation, asked):
+    result = _edit(long_name, {**operation, "pageName": asked})
+    names = [p["name"] for p in result["model"]["pages"]]
+    assert len(names) == (2 if operation["operation"] == "remove_page" else 3), result["message"]
+    if operation["operation"] == "rename_page":
+        assert "Waiting" in names and LONG not in names
+
+
+def test_a_new_page_has_a_short_name_and_is_found_by_the_long_one(model):
+    first = _edit(model, {"operation": "add_page", "newPageName": LONG})["model"]
+    assert first["pages"][-1]["name"] == LONG[:40]
+    again = _edit(first, {"operation": "append_section", "pageName": LONG, "section": {"html": "<section><h2>New</h2></section>"}})
+    assert len(again["model"]["pages"]) == 4
+
+
+def test_no_second_page_of_a_long_name(long_name):
+    for operation in ({"operation": "add_page"}, {"operation": "rename_page", "pageName": "Home"}):
+        result = _edit(long_name, {**operation, "newPageName": LONG})
+        assert "model" not in result and f"There is already a page named **{LONG}**" in result["message"]
+
+
+def test_a_new_section_finds_a_page_named_almost_like_that(model):
+    result = _edit(model, {"operation": "append_section", "pageName": "Order", "section": {"html": "<section><h2>New</h2></section>"}})
+    assert [p["name"] for p in result["model"]["pages"]] == ["Home", "Orders", "Customers"]
+    assert "**Orders** page" in result["message"]
+
+
+@pytest.mark.parametrize("stored", ["/bestellungen", None])
+def test_renaming_a_page_keeps_its_address(model, stored):
+    page = _page(model, "Orders")
+    page.pop("route_path", None)
+    if stored:
+        page["route_path"] = stored
+        for node in _nodes(model):
+            if (node.get("attributes") or {}).get("href") == "/orders":
+                node["attributes"]["href"] = stored
+    renamed = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    address = stored or "/orders"
+    assert _page(renamed, "Sales")["route_path"] == address
+    links = [n for n in _nodes(renamed) if (n.get("attributes") or {}).get("href") == address]
+    assert links and "Orders" not in [H._node_text(n) for n in links]
+
+
+def test_a_new_page_gets_the_address_besser_gives_its_name(model):
+    result = _edit(model, {"operation": "add_page", "newPageName": "Über uns"})
+    assert _page(result["model"], "Über uns")["route_path"] == "/über-uns"
+
+
+def test_a_new_page_does_not_take_the_address_a_renamed_page_kept(model):
+    renamed = _edit(model, {"operation": "rename_page", "pageName": "Orders", "newPageName": "Sales"})["model"]
+    result = _edit(renamed, {"operation": "add_page", "newPageName": "Orders"})["model"]
+    assert [H._route_table(result)[i][1] for i in (1, 3)] == ["/orders", "/orders-2"]

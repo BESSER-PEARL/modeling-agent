@@ -714,8 +714,8 @@ converter and web-app generator read. With a ClassDiagram:
   as one ``-``. A route already taken is numbered (``-2``) in page id order,
   a name that leaves no route becomes ``/page-<position>``, and a page
   without a name, or with a blank one, is named ``Page_<n>`` / ``Screen_<n>``
-  first. Renaming or removing a page points every link whose page changed
-  route at its new route.
+  first. Renaming a page keeps its route, as in the editor. Removing a page
+  points every link whose page changed route at its new route.
 - **Static copy.** The design and modification prompts forbid model paths,
   invented values and promised behaviour in authored text.
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
@@ -752,13 +752,16 @@ model in place, and only the part they name:
   or an element stays.
 - A colour is a hex, ``rgb()`` or ``hsl()`` value or a CSS name ("dark green" is
   ``darkgreen``), a corner size is a length. Any other value is left out and named.
-- A page name that no page has changes nothing. ``rowPage`` must be a record page
-  of the class.
+- A page is found by its whole name, else by the one name that differs only in
+  case, separators or a plural; the name of a new page is cut to 40 characters. A name
+  that no page has changes nothing, except that a new section for it comes on a new
+  page of that name, which the reply says. ``rowPage`` must be a record page of the class.
 - A menu is found by its links, not only its labels, so a translated menu follows
   added, removed and moved pages. ``set_texts`` on one page changes the menu and
   footer only for a text the page has nowhere else, and then on every page.
   An edit of the menu or footer that names no page is made on every page.
-- ``rename_page`` also renames the page's own heading and its entry in every menu.
+- ``rename_page`` also renames the page's own heading and its entry in every menu;
+  the page keeps its address.
 - A link without a page is written ``#``, and an edit leaves the ones it did not make alone. ``data-navigate-to`` (``page:<id>``), set in
   the editor, wins over ``href``.
 - A class the class diagram does not have is not faked: the reply offers to add it
