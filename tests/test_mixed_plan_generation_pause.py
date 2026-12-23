@@ -244,6 +244,8 @@ class TestSettingsOfThePlanMessage:
     @pytest.mark.parametrize("message, generator, setting", [
         ("design a shop and generate postgres sql", "sql", {"dialect": "postgresql"}),
         ("design a shop and generate sqlalchemy for mysql", "sqlalchemy", {"dbms": "mysql"}),
+        # Ran with mysql, the database the app is about.
+        ("design an inventory of our mysql servers and generate postgres sql", "sql", {"dialect": "postgresql"}),
         ("design a shop and generate django without docker", "django", {"containerization": False}),
         ("design a shop and generate django, project_name=corner", "django", {"project_name": "corner"}),
     ])
@@ -261,6 +263,8 @@ class TestSettingsOfThePlanMessage:
         ("design a smart city and generate json schema", "jsonschema"),
         ("design a smart data platform and generate json schema", "jsonschema"),
         ("design an app for Maria's bakery and generate sql", "sql"),
+        ("design an app that imports orders from our oracle database and generate sql", "sql"),
+        ("design an inventory of our mysql servers and generate sqlalchemy", "sqlalchemy"),
         ("design a port app: no container leaves without a ship, and generate django", "django"),
         ("design this project: hotels and rooms, and generate django", "django"),
     ])

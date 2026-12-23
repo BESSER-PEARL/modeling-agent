@@ -112,6 +112,18 @@ class TestParseInlineConfig:
         config = parse_inline_generator_config("sqlalchemy", request.message, request)
         assert config["dbms"] == "mysql"
 
+    @pytest.mark.parametrize("message, dialect", [
+        ("generate postgres sql for our mysql servers", "postgresql"),
+        ("we run oracle today, generate sql for a sql server database", "mssql"),
+        ("generate sql for our mysql servers", "mysql"),
+        ("generate sql, we moved from mysql to postgres", None),
+    ])
+    def test_the_dialect_asked_for_wins_over_another_database_named(self, message, dialect):
+        """'generate postgres sql for our mysql servers' generated MySQL: the exact
+        names were tried before the aliases, wherever they stood."""
+        config = parse_inline_generator_config("sql", message, _make_request(message))
+        assert config.get("dialect") == dialect
+
     def test_jsonschema_mode(self):
         request = _make_request("generate json schema smart")
         config = parse_inline_generator_config("jsonschema", request.message, request)

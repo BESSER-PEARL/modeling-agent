@@ -868,20 +868,31 @@ def _names(word: str, lower_message: str) -> bool:
     return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
 
 
-def _resolve_dialect(lower_message: str, answering: bool) -> Optional[str]:
-    """Return the canonical DIALECT_VALUES name mentioned in *lower_message*.
+def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
+    """Return the one DIALECT_VALUES name *lower_message* asks for, or ``None``.
 
-    Checks exact ``DIALECT_VALUES`` first, then the common aliases above.
+    A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
+    is the one asked for. Any other name counts only when it is the only one, and
+    not in a message that describes the app ("imports from our oracle database").
     "maria" alone is also a first name, so it counts only in an answer to the
-    dialect question. Returns ``None`` when no dialect/DBMS is named.
+    dialect question.
     """
-    for dialect in DIALECT_VALUES:
-        if _names(dialect, lower_message):
-            return dialect
-    for alias, canonical in _DIALECT_ALIASES.items():
-        if _names(alias, lower_message):
-            return canonical
-    return "mariadb" if answering and _names("maria", lower_message) else None
+    names = {**{dialect: dialect for dialect in DIALECT_VALUES}, **_DIALECT_ALIASES}
+    if answering:
+        names["maria"] = "mariadb"
+    named = {name: dialect for name, dialect in names.items() if _names(name, lower_message)}
+    generator = r"\b(?:sql(?:alchemy)?|dialect|dbms)\b"
+    asked_for = {
+        dialect for name, dialect in named.items()
+        if re.search(
+            rf"\b{name}\s+{generator}"
+            rf"|{generator}(?:\s+(?:code|schema|script|ddl|database|models?|tables))?\s*[:=(-]?\s*"
+            rf"(?:(?:for|in|using|with|is|as)\s+)?(?:an?\s+)?{name}\b",
+            lower_message,
+        )
+    }
+    candidates = asked_for or (set() if describes_app else set(named.values()))
+    return candidates.pop() if len(candidates) == 1 else None
 
 
 def _resolve_schema_mode(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
@@ -975,12 +986,12 @@ def parse_inline_generator_config(
             config["containerization"] = True
 
     elif generator_type == "sql":
-        dialect = _resolve_dialect(lower, answering)
+        dialect = _resolve_dialect(lower, answering, describes_app)
         if dialect:
             config["dialect"] = dialect
 
     elif generator_type == "sqlalchemy":
-        dbms = _resolve_dialect(lower, answering)
+        dbms = _resolve_dialect(lower, answering, describes_app)
         if dbms:
             config["dbms"] = dbms
 
