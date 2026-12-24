@@ -562,6 +562,8 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-left": sp["md"],
         "padding-right": sp["md"],
         "background-color": c["surface"],
+        # Of its own: in a hero the menu inherited white, on its white bar
+        "color": c["text"],
         "border-bottom": f"1px solid {c['border']}",
     }))
 

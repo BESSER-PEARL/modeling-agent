@@ -358,6 +358,9 @@ def test_the_menu_shows_the_open_page_and_the_footer_its_links():
     rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
     assert rules['.ds-nav a:not(.ds-btn)[aria-current="page"]'] == {"color": "var(--ds-primary)", "font-weight": "600"}
     assert rules[".ds-nav a:not([class])"] == rules[".ds-footer a:not([class])"] == {"color": "inherit"}
+    # On its own light bar: in a hero it would take the hero's white
+    nav = next(r["style"] for r in stylesheet_rules("default") if r.get("selectors") == [{"name": "ds-nav"}])
+    assert (nav["color"], nav["background-color"]) == ("var(--ds-text)", "var(--ds-surface)")
 
 
 @pytest.mark.parametrize("component", [
