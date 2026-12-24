@@ -1088,3 +1088,34 @@ def test_a_link_to_an_outside_address_says_where_to_set_it(model, request_text, 
     assert "**Our plans** does nothing yet" in message
     assert ("select the link and enter it under **Goes to**" in message) is said
     assert ("tell me what should happen" in message) is not said
+
+
+@pytest.mark.parametrize("name, asked", [
+    ("Заказы 2026", "Отчёт 2026"), ("注文 1", "顧客 1"), ("की 1", "का 1"), ("📦 2026", "📊 2026"), ("Größe", "Gre"),
+])
+@pytest.mark.parametrize("operation", [{"operation": "remove_page"}, {"operation": "rename_page", "newPageName": "Waiting"}])
+def test_no_page_is_changed_that_shares_only_a_number_with_the_name(model, operation, name, asked):
+    _page(model, "Orders")["name"] = name
+    result = _edit(model, {**operation, "pageName": asked})
+    assert "model" not in result and f"**{asked}**" in result["message"]
+
+
+@pytest.mark.parametrize("name, asked", [
+    ("Заказы 2026", "заказы-2026"), ("Übersicht", "ÜBERSICHT!"), ("Pedidos de España", "pedidos_de_españa"), ("📦️ Orders", "order"), ("📦 2026", "📦2026"),
+])
+def test_a_page_is_found_by_almost_its_name_in_any_script(model, name, asked):
+    _page(model, "Orders")["name"] = name
+    result = _edit(model, {"operation": "remove_page", "pageName": asked})
+    assert [p["name"] for p in result["model"]["pages"]] == ["Home", "Customers"]
+
+
+def test_a_link_opens_the_page_it_names_in_any_script():
+    pages = [{"name": name, "id": f"p{n}", "route": f"/{n}"} for n, name in enumerate(("Home", "Заказы 2026", "Отчёт 2026"))]
+    assert H._find_page("отчёт-2026", pages, {}) is pages[2]
+    assert H._page_from_label("Открыть отчёт 2026", pages, {}, pages[0]) is pages[2]
+
+
+def test_a_filter_takes_no_other_value_in_another_script():
+    states = {"name": "state", "type": "State", "enumLiterals": ["OPEN", "Новый"]}
+    assert H._filter_value(states, "Закрыт", True) is None
+    assert H._filter_value(states, "новый", True) == "Новый"

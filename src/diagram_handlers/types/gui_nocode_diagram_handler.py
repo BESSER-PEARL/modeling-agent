@@ -10,6 +10,7 @@ import itertools
 import json
 import re
 import logging
+import unicodedata
 from datetime import datetime
 from decimal import Decimal
 from html import escape as _html_escape
@@ -1166,9 +1167,18 @@ def _resolve_class_binding(
     return None
 
 
+def _name_words(text: Any, kinds: str = "LMN") -> List[str]:
+    """The words of *text* in lowercase: its letters of any script with their marks, and its digits."""
+    # An emoji can end with a sign that nobody sees
+    name = unicodedata.normalize("NFC", str(text or "")).lower().replace("\ufe0f", "")
+    return "".join(c if unicodedata.category(c)[0] in kinds else " " for c in name).split()
+
+
 def _name_forms(text: Any) -> set:
-    """Comparable forms of a name: lowercase alphanumerics, plus singulars."""
-    key = re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+    """Comparable forms of a name: lowercase letters and digits, plus singulars."""
+    key = "".join(_name_words(text))
+    if not any(c.isalpha() for c in key):
+        key = "".join(_name_words(text, "LMNS"))  # only the signs tell "📦 2026" from "📊 2026"
     forms = {key}
     if key.endswith("ies") and len(key) > 4:
         forms.add(key[:-3] + "y")
@@ -2127,7 +2137,7 @@ def _filter_value(attr: Dict[str, Any], raw: Any, equality: bool) -> Optional[st
     attr_type = str(attr.get("type", "")).lower()
     if attr.get("enumLiterals"):
         def key(name: str) -> str:
-            return re.sub(r"[^a-z0-9]", "", name.lower())
+            return "".join(_name_words(name))
 
         literals = attr["enumLiterals"]
         hits = [lit for lit in literals if lit.lower() == text.lower()] or [
@@ -3314,7 +3324,7 @@ def _build_page_index(page_names: List[str]) -> List[Dict[str, str]]:
 
 def _words(text: Any) -> List[str]:
     spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text or ""))
-    return re.findall(r"[a-z0-9]+", spaced.lower())
+    return _name_words(spaced)
 
 
 def _contains_phrase(words: List[str], phrase: List[str]) -> bool:
