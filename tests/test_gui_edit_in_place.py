@@ -973,6 +973,20 @@ def test_a_page_of_one_record_is_still_found_by_its_own_name(reference):
     assert H._find_page(f"{reference}s", [page], {"Order": page}) is None
 
 
+@pytest.mark.parametrize("first", [False, True])
+def test_a_page_added_beside_a_page_of_one_record_is_not_marked_there(model, first):
+    """That page marks its list in the menu. The new entry copied the mark when the list was the last one."""
+    model = _edit(model, {"operation": "add_page", "newPageName": "Customer", "recordClass": "Customer"})["model"]
+    record, listed = (next(n for n in _nodes(model, page) if n.get("tagName") == "nav") for page in ("Customer", "Customers"))
+    record["components"] = copy.deepcopy(listed["components"])
+    if first:
+        model["pages"].insert(0, model["pages"].pop())
+    result = _edit(model, {"operation": "add_page", "newPageName": "Reports", "section": {"html": "<h1>Reports</h1>"}})["model"]
+    assert _entries(result, "Customer") == ["Home", "Orders", "Customers*", "Reports"]
+    assert _entries(result, "Reports") == ["Home", "Orders", "Customers", "Reports*"]
+    assert _entries(result, "Home") == ["Home*", "Orders", "Customers", "Reports"]
+
+
 # -- charts and metric cards of a class that inherits its fields ------------
 
 STAFF = [

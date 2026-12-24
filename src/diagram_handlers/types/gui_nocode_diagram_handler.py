@@ -3395,7 +3395,7 @@ def _page_from_label(
     best, best_len = None, 0
     for page in page_index:
         phrase = _words(page["name"])
-        if page is not current and len(phrase) > best_len and _contains_phrase(words, phrase):
+        if page is not current and len(phrase) > best_len and _contains_phrase(words, phrase, bool(page.get("record_class"))):
             best, best_len = page, len(phrase)
     if best:
         return best
@@ -4352,8 +4352,9 @@ def _list_pages(
     if not entries:
         return
     listed = {route for *_, route in _nav_entries(nav, routes)}
-    # Copy an entry for another page so the active look stays put.
-    item, parent, _, copied = next((e for e in reversed(entries) if e[3] != current_route), entries[-1])
+    # Copy an entry for another page so the active look stays put. A page for one record marks the list it belongs to.
+    item, parent, _, copied = next(
+        (e for e in reversed(entries) if e[3] != current_route and not _is_marked(e[2])), entries[-1])
     pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
     for page in new_pages:
         if page["route"] in listed:
@@ -4362,7 +4363,7 @@ def _list_pages(
         _point_link(_single_link(clone), page)
         if model is not None:
             _fresh_ids(clone, model)
-        if copied == current_route:
+        if copied == current_route or _is_marked(_single_link(clone)):
             _unmark(_single_link(clone), nav, model or {})
         pos += 1
         parent.insert(pos, clone)
@@ -4412,6 +4413,8 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
     menu does not list, no entry is the active one."""
     twin = copy.deepcopy(src)
     links = {route: link for _, _, link, route in _nav_entries(twin, routes)}
+    if src_route not in links:  # a page for one record marks the list it belongs to
+        src_route = next((route for route, link in links.items() if _is_marked(link)), src_route)
     if src_route in links and dst_route in links:
         a, b = links[src_route], links[dst_route]
         _swap_look(a, b)
