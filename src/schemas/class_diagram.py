@@ -25,6 +25,7 @@ class MethodParameterSpec(BaseModel):
 
 _INT_TYPE_NAMES = {"int", "integer", "long", "short", "byte", "biginteger"}
 _FLOAT_TYPE_NAMES = {"float", "double", "decimal", "number", "bigdecimal", "real"}
+_STR_TYPE_NAMES = {"str", "string"}
 
 
 def numeric_kind(type_name: Optional[str]) -> Optional[str]:
@@ -71,6 +72,46 @@ def clean_value_range(type_name: Optional[str], minimum, maximum):
     return low, high
 
 
+def _as_length(value) -> Optional[int]:
+    """A whole number of at least 1 stays an int (50.0 -> 50); anything else -> None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        value = int(value)
+    return value if value >= 1 else None
+
+
+def is_text_type(type_name: Optional[str]) -> bool:
+    """Whether an attribute type is the editor's ``str`` (the only type that carries a maximum length)."""
+    return isinstance(type_name, str) and type_name.strip().lower() in _STR_TYPE_NAMES
+
+
+def clean_max_length(type_name: Optional[str], length):
+    """The maximum length the metamodel accepts for an attribute of ``type_name``.
+
+    Only a str attribute carries one, and it is a whole number of at least 1: a
+    length that does not fit is dropped (None) rather than sent on, because the
+    editor's backend refuses the whole model for it. A dropped length is logged.
+    """
+    kept = _as_length(length) if is_text_type(type_name) else None
+    if length is not None and kept is None:
+        logger.warning("[MaxLength] dropped a length that does not fit: type %r, maxLength %r", type_name, length)
+    return kept
+
+
+_LENGTH_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z_]\w*)\s*\(\s*(?P<length>\d+)\s*\)$")
+
+
+def split_length(type_):
+    """Cut a '(n)' length off a str type: 'str(50)' -> ('str', 50). Any other type is kept as it is."""
+    m = _LENGTH_TYPE_RE.match(type_ or "")
+    if not m or not is_text_type(m.group("base")):
+        return type_, None
+    return m.group("base"), int(m.group("length"))
+
+
 class AttributeSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
     type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
@@ -83,10 +124,15 @@ class AttributeSpec(BaseModel):
     minValue: Optional[float] = Field(default=None, description="Inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Null when the user states none, and always null for any other type. Whole number on an int attribute.")
     maxValue: Optional[float] = Field(default=None, description="Inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Null when the user states none, and always null for any other type. Whole number on an int attribute.")
 
+    maxLength: Optional[int] = Field(default=None, description="Maximum number of characters of a str attribute (name is at most 50 characters => 50). Null when the user states none, and always null for any other type. A whole number of at least 1.")
+
     @model_validator(mode='after')
     def _keep_valid_value_range(self) -> 'AttributeSpec':
-        """Drop a range the attribute's type cannot carry (see ``clean_value_range``)."""
+        """Drop a range or a length the attribute's type cannot carry (see ``clean_value_range``, ``clean_max_length``)."""
+        self.type, length = split_length(self.type)
+        self.maxLength = length if self.maxLength is None else self.maxLength
         self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
+        self.maxLength = clean_max_length(self.type, self.maxLength)
         return self
 
 
@@ -300,8 +346,16 @@ class ClassModificationTarget(BaseModel):
         "with className = the constraint's context class; null otherwise. Removing a constraint "
         "never removes its class."
     ))
+    relationshipName: Optional[str] = Field(default=None, description=(
+        "Name of the EXISTING relationship to modify or remove, copied from the quotes in the current model; "
+        "its kind (association, composition, inheritance, ...) when it has no name. Never its new name."
+    ))
     sourceClass: Optional[str] = Field(default=None, description="Source class for relationship modifications")
     targetClass: Optional[str] = Field(default=None, description="Target class for relationship modifications")
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="Removal of a relationship: true only when the user asks to remove EVERY relationship between these two elements.",
+    )
 
     @model_validator(mode='after')
     def strip_json_artifacts(self) -> 'ClassModificationTarget':
@@ -310,6 +364,7 @@ class ClassModificationTarget(BaseModel):
         self.attributeName = _clean_name(self.attributeName)
         self.methodName = _clean_name(self.methodName)
         self.constraintName = _clean_name(self.constraintName)
+        self.relationshipName = _clean_name(self.relationshipName)
         self.sourceClass = _clean_name(self.sourceClass)
         self.targetClass = _clean_name(self.targetClass)
         return self
@@ -353,6 +408,7 @@ class ClassModificationChanges(BaseModel):
     isExternalId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true marks the attribute as an identifier the user names (natural key: room number, ISBN), false removes that mark. Null leaves it as it is.")
     minValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Whole number on an int attribute. Null leaves it as it is.")
     maxValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Whole number on an int attribute. Null leaves it as it is.")
+    maxLength: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the maximum number of characters of a str attribute (name is at most 50 characters => 50). A whole number of at least 1; 0 removes the maximum length the attribute has. Null leaves it as it is.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")
@@ -384,6 +440,9 @@ class ClassModificationChanges(BaseModel):
         """
         self.name = _clean_name(self.name)
         self.className = _clean_name(self.className)
+        removes_length = self.maxLength == 0
+        self.type, length = split_length(self.type)
+        self.maxLength = length if self.maxLength is None else self.maxLength
         # A range is checked against a type only when the change names one; for
         # a change that keeps the attribute's type, the handler checks the
         # bounds against the attribute in the model.
@@ -391,6 +450,14 @@ class ClassModificationChanges(BaseModel):
             self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
         else:
             self.minValue, self.maxValue = _as_number(self.minValue), _as_number(self.maxValue)
+        # Same for a length: checked against the type only when the change names one; a number
+        # that is not a whole number of at least 1 is never usable, except 0: it removes the length.
+        if removes_length and (self.type is None or is_text_type(self.type)):
+            self.maxLength = 0
+        elif self.type is not None:
+            self.maxLength = clean_max_length(self.type, self.maxLength)
+        else:
+            self.maxLength = _as_length(self.maxLength)
         if self.attributes:
             self.attributes = [a for a in self.attributes if not _is_placeholder(a.name)]
         if self.methods:

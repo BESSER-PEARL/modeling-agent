@@ -72,3 +72,28 @@ def test_a_session_id_the_editor_sends_is_kept():
     request = _voice_turn({"activeDiagramType": "ClassDiagram", "sessionId": "conv-from-editor"})
 
     assert request.session_id == "conv-from-editor"
+
+
+@pytest.mark.parametrize("transcript", ["", "\n", None])
+def test_a_voice_message_with_no_words_starts_no_turn(transcript):
+    """BAF turns every transcription error (too short, quota, network) into "".
+    The blank turn then ran on the previous message's verdict: a second
+    generator run, or a diagram replaced without the user's answer."""
+    platform = wp.WebSocketPlatform(_Agent(), use_ui=False)
+    platform.running = True
+    turns, frames = [], []
+    platform._agent.nlp_engine = types.SimpleNamespace(speech2text=lambda session, audio: transcript)
+    platform._agent.receive_event = turns.append
+    platform._agent.process = lambda session, message, is_user_message: message
+    platform._agent.session._agent = platform._agent
+    conn = _Conn([{"action": PayloadAction.USER_VOICE.value, "user_id": "tab-session-123", "message": ""}])
+    conn.send = lambda data: frames.append(json.loads(data))
+
+    platform._message_handler(conn)
+
+    assert turns == []
+    [frame] = frames  # no echo: the editor removes its "Transcribing" bubble on an agent_error
+    assert frame["action"] == PayloadAction.AGENT_REPLY_STR.value
+    reply = json.loads(frame["message"])
+    assert reply["action"] == "agent_error"
+    assert "try again" in reply["message"]

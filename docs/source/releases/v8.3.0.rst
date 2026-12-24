@@ -1,12 +1,38 @@
-Version 8.3.0 (unreleased)
-==========================
+Version 8.3.0
+=============
 
-This release goes with BESSER v8.12.0. The new fields are optional: an editor
-that does not send or read them gets the behavior of v8.2.0.
+This release goes with BESSER v9.0.0. It reads the new v4 diagram format as well
+as the old one, so deploy it first, before the backend and the editor.
+
+Before you upgrade
+------------------
+
+* **New default models.** ``BESSER_AGENT_MODEL_GENERATION_LARGE`` and
+  ``BESSER_AGENT_MODEL_REASONING`` default to ``gpt-6-luna``, because OpenAI
+  retired ``gpt-5-mini``. Remove any setting that still names the old model. On a
+  user's own key with no model chosen, these two tiers now use that provider's
+  small model
+  (`#124 <https://github.com/BESSER-PEARL/modeling-agent/pull/124>`_).
+* **Chat caps on the server key are on by default.** A connection may use 1200
+  model calls and 10 USD an hour. Past the cap the user gets a ``usage_cap``
+  error with the time to wait; a user with their own key is not capped. Change
+  the caps with ``BESSER_AGENT_CHAT_CAP_*`` (``0`` turns one off). The cap per
+  address works only when ``BESSER_TRUSTED_PROXIES`` is set. See
+  :ref:`chat-caps`
+  (`#118 <https://github.com/BESSER-PEARL/modeling-agent/pull/118>`_).
 
 Features
 --------
 
+* **React Flow diagrams.** The agent reads v4 ``{nodes, edges}`` models of every
+  diagram type in the request context. A request whose active diagram cannot be
+  read fails with an error instead of being treated as an empty diagram. See
+  :doc:`../websocket_protocol`
+  (`#42 <https://github.com/BESSER-PEARL/modeling-agent/pull/42>`_).
+* **Where a change goes.** The editor can say whether the next change is for the
+  model or for the generated app (``context.changeTarget``), and a question about
+  the app is answered instead of starting a run
+  (`#116 <https://github.com/BESSER-PEARL/modeling-agent/pull/116>`_).
 * **Value ranges on numeric attributes.** An ``int`` or ``float`` attribute
   can have an inclusive range (``age`` in ``0..130``), which BESSER's B-UML
   ``Property`` and the web editor now carry as ``minValue`` / ``maxValue``.
@@ -26,19 +52,20 @@ Features
   only. A refactoring that moves an attribute (``extract_class``,
   ``split_class``, ``merge_classes``, a push-down to subclasses) moves its
   range with it. See :doc:`../diagram_handlers`.
+
 Fixes
 -----
 
-* **A web app is recognised from what the user describes, not from the word
-  "web".** The classifier added the GUI diagram only when a message said "web
-  app" or "website", or named screens, pages or a UI, so "i want an app to
-  manage my tasks" got a class diagram alone. It now judges the meaning, in any
-  language: software people sign into, browse or work in (managing tasks,
-  booking a table, voting in a book club) gets the class diagram, then the
-  screens, then the confirmation to generate the web app. A request for a
-  diagram or a model, one that only lists data, "only the data model", an API
-  or backend, or a non-web platform stays a class diagram. After a class
-  diagram built without screens, the replies offer a **Create the screens**
-  chip, unless the project already has a GUI diagram or targets a non-web
-  platform. Only a platform the user states is remembered as the project's
-  target. (modeling-agent#129)
+* **A model that is not available gives a clear error** (``model_unavailable``)
+  instead of a request to rephrase
+  (`#124 <https://github.com/BESSER-PEARL/modeling-agent/pull/124>`_).
+* **Identifiers.** Asking to make an attribute the identifier or primary key
+  changes the model, and an edit with nothing to change says so
+  (`#121 <https://github.com/BESSER-PEARL/modeling-agent/issues/121>`_). A new
+  class gets one identifier: the attribute its users know an object by
+  (`#120 <https://github.com/BESSER-PEARL/modeling-agent/pull/120>`_).
+* **Edits stay where they belong.** Changing an attribute of a subclass no longer
+  changes its parent and siblings, and removing a connection the model does not
+  have is reported as not found
+  (`#115 <https://github.com/BESSER-PEARL/modeling-agent/pull/115>`_).
+* **Screens** can use a class that was added in the same request.

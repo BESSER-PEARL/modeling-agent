@@ -98,7 +98,7 @@ WorkspaceContext
        "name": "MyProject",
        "diagrams": {
          "ClassDiagram": [
-           { "id": "diag-1", "title": "Main", "model": { "elements": {}, "relationships": {} } }
+           { "id": "diag-1", "title": "Main", "model": { "version": "4.0.0", "nodes": [], "edges": [] } }
          ],
          "StateMachineDiagram": []
        }
@@ -163,10 +163,10 @@ Response Schemas
 
 .. important::
 
-   The agent emits its own **simple** spec format, not the editor's Apollon
-   element/relationship maps. The frontend's ``ConverterFactory`` translates
-   between them — it generates UUIDs, bounds and Apollon type names. Nothing
-   below carries editor UUIDs or bounds.
+   The agent emits its own **simple** spec format, not the editor's v4
+   ``nodes`` and ``edges``. The frontend's ``ConverterFactory`` translates
+   between them — it generates UUIDs, positions and node types. Nothing
+   below carries editor UUIDs or positions.
 
 inject_element
 ~~~~~~~~~~~~~~
@@ -521,8 +521,8 @@ ObjectDiagram Elements
 AgentDiagram Elements
 ~~~~~~~~~~~~~~~~~~~~~
 
-The agent handler emits specs (not editor JSON). States and the initial node
-get canvas positions from the layout engine; intents and the other components
+The agent handler emits specs (not editor JSON), without positions: the editor
+arranges the states and the initial node. Intents and the other components
 (LLMs, RAG databases, tools, skills, workspaces, GUIs) go to the editor's
 ``components`` section without bounds.
 
@@ -798,7 +798,7 @@ ClassDiagram Schemas
    * - ``SystemClassSpec``
      - Complete class diagram (list of ``SingleClassSpec`` + ``RelationshipSpec``)
    * - ``AttributeSpec``
-     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId, minValue, maxValue (the optional inclusive range of an ``int`` or ``float`` attribute)
+     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId, minValue, maxValue (the optional inclusive range of an ``int`` or ``float`` attribute), maxLength (the optional maximum number of characters of a ``str`` attribute)
    * - ``MethodSpec``
      - Method with name (max 50), returnType, parameters, visibility, implementationType, code
    * - ``RelationshipSpec``
@@ -854,7 +854,9 @@ StateMachine Schemas
    * - ``SystemStateMachineSpec``
      - Complete state machine (states + transitions + codeBlocks)
    * - ``StateMachineModification``
-     - Literal actions: ``add_state``, ``modify_state``, ``add_transition``, ``modify_transition``, ``add_code_block``, ``remove_element``
+     - Literal actions: ``add_state``, ``modify_state``, ``add_transition``, ``modify_transition``, ``add_code_block``, ``remove_element``.
+       ``target.transitionName`` is the event of an existing transition;
+       ``target.removeAll`` removes every transition between two states
 
 ObjectDiagram Schemas
 ~~~~~~~~~~~~~~~~~~~~~
@@ -924,7 +926,7 @@ AgentDiagram Schemas
        ``skills``, ``workspaces``, ``guis``
    * - ``AgentModificationTarget``
      - ``stateName``, ``intentName``, ``sourceStateName``,
-       ``targetStateName``, ``transitionId``, and ``name`` (component name for
+       ``targetStateName``, ``transitionName``, ``removeAll``, and ``name`` (component name for
        the ``add_*`` component actions)
    * - ``AgentModificationChanges``
      - ``AgentReplyFields`` + ``name``, ``replies``, ``trainingPhrases``,

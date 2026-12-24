@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..core.base_handler import (
     BaseDiagramHandler,
 )
+from ..core.existing_links import ExistingLinks, links_between
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_REASONING
 from prompts import state_machine as state_machine_prompts
 from schemas import SystemStateMachineSpec, StateMachineModificationResponse
@@ -85,7 +86,7 @@ def _name_transition_endpoints_in_changes(mods: List[Dict[str, Any]], current_mo
     return mods
 
 
-def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _resolve_transition_removals(mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Turn transition removals into ``remove_transition`` ops keyed by id.
 
     The LLM removes a transition as ``remove_element`` naming its endpoints. The
@@ -95,9 +96,6 @@ def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Opti
     the endpoint names stay for the reply and the v4 editor's own lookup. A
     ``remove_element`` with no state name and no endpoints is dropped.
     """
-    model = current_model if isinstance(current_model, dict) else {}
-    elements = model.get("elements") if isinstance(model.get("elements"), dict) else {}
-    relationships = model.get("relationships") if isinstance(model.get("relationships"), dict) else {}
     out: List[Dict[str, Any]] = []
     for mod in mods:
         target = (mod.get("target") or {}) if isinstance(mod, dict) else {}
@@ -108,19 +106,22 @@ def _resolve_transition_removals(mods: List[Dict[str, Any]], current_model: Opti
         if not (source and dest):
             logger.warning(f"[StateMachine] Dropping remove_element with no state or transition: {target}")
             continue
-        sources, dests = set(_find_state_ids(elements, source)), set(_find_state_ids(elements, dest))
-        ids = [
-            rid for rid, rel in relationships.items()
-            if isinstance(rel, dict) and rel.get("type") == "StateTransition"
-            and (rel.get("source") or {}).get("element") in sources
-            and (rel.get("target") or {}).get("element") in dests
-        ]
-        endpoints = {"sourceState": source, "targetState": dest}
-        if not ids:
-            out.append({"action": "remove_transition", "target": endpoints, "changes": None})
-        for rid in ids:
-            out.append({"action": "remove_transition", "target": {**endpoints, "transitionId": rid}, "changes": None})
+        named = {key: target.get(key) for key in ("transitionId", "transitionName")}  # set by _identify_links
+        out.append({
+            "action": "remove_transition", "changes": None,
+            "target": {"sourceState": source, "targetState": dest, **{k: v for k, v in named.items() if v}},
+        })
     return out
+
+
+def _transitions_between(
+    current_model: Optional[Dict[str, Any]], source: Optional[str], target: Optional[str],
+) -> Dict[str, Dict[str, Any]]:
+    """The transitions from the state *source* names to the one *target* names, by id."""
+    model = current_model if isinstance(current_model, dict) else {}
+    elements = model.get("elements") if isinstance(model.get("elements"), dict) else {}
+    links = links_between(model, _find_state_ids(elements, source), _find_state_ids(elements, target))
+    return {rid: rel for rid, rel in links.items() if rel.get("type") == "StateTransition"}
 
 
 class StateMachineHandler(BaseDiagramHandler):
@@ -128,6 +129,9 @@ class StateMachineHandler(BaseDiagramHandler):
 
     _SYSTEM_FAILURE_MESSAGE = "I couldn't generate that state machine. Please try again or rephrase your request."
     _LLM_FAILURE_CODE = "llm_failure"
+    _LINK_ID_KEY = "transitionId"
+    _LINK_NAME_KEY = "transitionName"
+    _LINK_END_KEYS = ("sourceState", "targetState")
 
     def get_diagram_type(self) -> str:
         return "StateMachineDiagram"
@@ -151,8 +155,8 @@ class StateMachineHandler(BaseDiagramHandler):
         prepared=None,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete state machine with two-pass structured outputs, pattern injection,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete state machine with two-pass structured outputs, pattern injection
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path
@@ -184,10 +188,9 @@ class StateMachineHandler(BaseDiagramHandler):
         # --- Validation-feedback loop for state machine quality ---
         system_spec = self._validate_and_refine_state_machine(system_spec, user_request)
 
-        # Strip any hallucinated positions and apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for s in system_spec.get("states", []):
             s.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         return inject_complete_system(
             system_spec,
@@ -221,8 +224,7 @@ class StateMachineHandler(BaseDiagramHandler):
         state_names = {s.get("stateName") for s in states}
 
         # Validate transition endpoints: a transition referencing a state that
-        # doesn't exist is dropped; otherwise it could appear as a phantom node
-        # when the layout engine builds the graph.
+        # doesn't exist is dropped.
         valid_transitions = []
         for t in transitions:
             src = t.get("source")
@@ -353,8 +355,31 @@ class StateMachineHandler(BaseDiagramHandler):
         return self._execute_modification(
             user_prompt, system_prompt, StateMachineModificationResponse,
             post_processor=lambda mods: _name_transition_endpoints_in_changes(
-                _resolve_transition_removals(mods, current_model), current_model,
+                _resolve_transition_removals(mods), current_model,
             ),
+            links=kwargs.get("links"),
+        )
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        target = mod.get("target") or {}
+        source, dest = target.get("sourceState"), target.get("targetState")
+        is_removal = mod.get("action") == "remove_element" and not (target.get("stateName") or "").strip()
+        if not is_removal and mod.get("action") != "modify_transition":
+            return None
+
+        def names(rel: Dict[str, Any]) -> List[str]:
+            event, guard, effect = rel.get("name") or "", rel.get("guard") or "", rel.get("effect") or ""
+            in_brackets = f"[{guard or 'no guard'}]"
+            shown = f"{event or 'no event'} {in_brackets if guard else ''}".strip()
+            printed = f"{event} {in_brackets if guard else ''} {'/' if effect else ''}{effect}"  # in the summary
+            others = (event, printed, f"{event} {in_brackets}", in_brackets, guard, effect)
+            return [shown, *(name for name in others if name.strip())]
+
+        links = _transitions_between(model, source, dest)
+        return ExistingLinks(
+            "transition", f"from **{source}** to **{dest}**", {rid: names(rel) for rid, rel in links.items()},
+            wanted=target.get("transitionName"), ends=(source, dest),
+            unnamed=[rid for rid, rel in links.items() if not (rel.get("name") or rel.get("guard") or rel.get("effect"))],
         )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:

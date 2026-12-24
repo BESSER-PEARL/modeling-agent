@@ -21,6 +21,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler
+from ..core.existing_links import ExistingLinks, element_ids, links_between
 from prompts import bpmn as bpmn_prompts
 from schemas import SystemBPMNSpec, BPMNModificationResponse
 from utilities.governance_dsl import (
@@ -755,8 +756,26 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             user_prompt, system_prompt, BPMNModificationResponse,
             post_processor=_normalize_bpmn_mods,
             elements=elements,
+            links=kwargs.get("links"),
         )
         return self._validate_mod_refs(result, elements)
+
+    _LINK_ID_KEY = "flowId"
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        if mod.get("action") != "remove_flow":
+            return None
+        elements, changes = model.get("elements") or {}, mod.get("changes") or {}
+        source, target = (element_ids(elements, changes.get(end)) for end in ("source", "target"))
+        links = links_between(model, source, target)
+        # An unnamed node is given by its id: the reply says its kind instead.
+        ends = self._build_mod_target_name("add_flow", {}, mod, elements=elements)
+        return ExistingLinks(
+            "flow", f"on **{ends}**",
+            {rid: [rel.get("name") or "no label", f"[{rel.get('name')}]"] for rid, rel in links.items()},
+            wanted=changes.get("label"), ends=(changes.get("source"), changes.get("target")),
+            unnamed=[rid for rid, rel in links.items() if not rel.get("name")],
+        )
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
         return assistant_message(
@@ -767,41 +786,59 @@ class BPMNDiagramHandler(BaseDiagramHandler):
 
     @classmethod
     def _place_added_nodes(cls, mod_list: List[Dict[str, Any]], elements: Dict[str, Any]) -> None:
-        """Give each added task/gateway/event without ``changes.owner`` a lane (mutates *mod_list*).
+        """Give each added node without ``changes.owner`` a lane, or its pool when that has no lanes (mutates *mod_list*).
 
-        Both editors leave a node without an owner outside every lane, i.e. in
-        another process than the laned nodes it connects to. The lane comes from
-        a node it is connected to in this batch; failing that, the first lane,
-        but only when every pool has lanes (a node of a lane-less pool has none).
+        The editor leaves a node without an owner outside every pool, i.e. in
+        another process than the nodes it connects to. The owner comes from a
+        node it is connected to in this batch; failing that, the first lane or
+        pool, unless the process itself runs outside the pools.
         """
-        lanes = [eid for eid, el in elements.items() if isinstance(el, dict) and el.get("type") == "BPMNSwimlane"]
-        if not lanes:
+        def of_type(*types: str) -> List[str]:
+            return [eid for eid, el in elements.items() if isinstance(el, dict) and el.get("type") in types]
+
+        lanes, pools = of_type("BPMNSwimlane"), of_type("BPMNPool")
+        home = {lane: lane for lane in lanes}  # lane or pool id -> where a new node goes
+        for pool in pools:
+            home[pool] = next((lane for lane in lanes if elements[lane].get("owner") == pool), pool)
+        if not home:
             return
-        pending = {
-            (mod["target"].get("nodeName") or "").strip().lower(): mod
-            for mod in mod_list
-            if isinstance(mod, dict) and mod.get("action") in ("add_task", "add_gateway", "add_event")
-            and isinstance(mod.get("target"), dict) and (mod["target"].get("nodeName") or "").strip()
-            and not (mod.get("changes") or {}).get("owner")
-        }
+        pending: Dict[str, Dict[str, Any]] = {}
+        added: Dict[str, Optional[str]] = {}  # new node name -> owner, or None when outside the pools
+        data_names = set()  # a data object may lie outside the pools, so no step follows it
+        for mod in mod_list:
+            if not isinstance(mod, dict) or mod.get("action") not in (
+                "add_task", "add_gateway", "add_event", "add_data_object",
+            ):
+                continue
+            name = ((mod.get("target") or {}).get("nodeName") or "").strip().lower()
+            if not name:
+                continue
+            if mod["action"] == "add_data_object":
+                data_names.add(name)
+            if (mod.get("changes") or {}).get("owner"):
+                added[name] = mod["changes"]["owner"]
+            else:
+                pending[name] = mod
         if not pending:
             return
         edges = [
             ((mod.get("changes") or {}).get("source"), (mod.get("changes") or {}).get("target"))
             for mod in mod_list if isinstance(mod, dict) and mod.get("action") == "add_flow"
         ]
-        added: Dict[str, Optional[str]] = {}  # new node name -> lane id, or None when not in a lane
+        data_nodes = of_type("BPMNDataObject", "BPMNDataStore")
         unknown = object()
 
-        def lane_of(ref: Any) -> Any:
-            """The lane id of *ref*, None when it is in no lane, ``unknown`` when not (yet) known."""
+        def owner_of(ref: Any) -> Any:
+            """Where *ref* sits, None when outside the pools, ``unknown`` when not (yet) known."""
             key = ref.strip().lower() if isinstance(ref, str) else ""
+            if key in data_names:
+                return unknown
             if key in added:
                 return added[key]
             element = cls._bpmn_resolve(ref, elements) if key and key not in pending else None
-            if element is None:
+            if element is None or any(element is elements[eid] for eid in data_nodes):
                 return unknown
-            return element.get("owner") if element.get("owner") in lanes else None
+            return home.get(element.get("owner"))
 
         changed = True
         while changed:
@@ -810,21 +847,25 @@ class BPMNDiagramHandler(BaseDiagramHandler):
                 for source, target in edges:
                     for end, other in ((source, target), (target, source)):
                         if isinstance(end, str) and end.strip().lower() == name:
-                            lane = lane_of(other)
-                            if lane is not unknown:
-                                added[name] = lane
+                            owner = owner_of(other)
+                            if owner is not unknown:
+                                added[name] = owner
                                 changed = True
                     if name in added:
                         break
 
-        every_pool_has_lanes = all(
-            any(elements[lane].get("owner") == eid for lane in lanes)
-            for eid, el in elements.items() if isinstance(el, dict) and el.get("type") == "BPMNPool"
-        )
+        containers = {*lanes, *pools, *data_nodes}
+        if all(home[pool] != pool for pool in pools):
+            default = lanes[0]
+        elif any(el.get("owner") not in home for eid, el in elements.items()
+                 if isinstance(el, dict) and eid not in containers):
+            default = None
+        else:
+            default = home[pools[0]]
         for name, mod in pending.items():
-            lane = added.get(name, lanes[0] if every_pool_has_lanes else None)
-            if lane:
-                mod["changes"] = {**(mod.get("changes") or {}), "owner": lane}
+            owner = added.get(name, default)
+            if owner:
+                mod["changes"] = {**(mod.get("changes") or {}), "owner": owner}
 
     @staticmethod
     def _sanitize_modification_refs(
@@ -982,7 +1023,8 @@ class BPMNDiagramHandler(BaseDiagramHandler):
             tgt_name = (tgt_el.get("name") if tgt_el else None) or (
                 self._bpmn_el_type_label(tgt_el) if tgt_el else tgt_ref or "element"
             )
-            return f"{src_name} → {tgt_name}"
+            label = f" ({changes['label']})" if action == "remove_flow" and changes.get("label") else ""
+            return f"{src_name} → {tgt_name}{label}"
 
         node_ref = target.get("nodeId") or target.get("nodeName")
         if node_ref and elements:

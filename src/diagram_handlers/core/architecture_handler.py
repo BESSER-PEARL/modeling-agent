@@ -97,8 +97,23 @@ class ArchitectureDiagramHandler(BaseDiagramHandler):
         elements, user_prompt = prepared
         result = self._execute_modification(
             user_prompt, self._MODIFY_SYSTEM_PROMPT, self._MODIFICATION_SCHEMA, elements=elements,
+            links=kwargs.get("links"),
         )
         return self._validate_mod_refs(result, elements)
+
+    def _build_mod_target_name(
+        self, action: str, target: dict, mod: dict = None, elements: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Name a dependency by its two ends and its label or stereotype."""
+        if action not in ("add_dependency", "remove_dependency"):
+            return super()._build_mod_target_name(action, target, mod, elements=elements)
+        changes = (mod or {}).get("changes") or {}
+        ends = [
+            (self._resolve_element_ref(ref, elements or {}) or {}).get("name") or ref or "element"
+            for ref in (changes.get("source"), changes.get("target"))
+        ]
+        label = changes.get("label") or changes.get("dependencyStereotype")
+        return " → ".join(ends) + (f" ({label})" if label else "")
 
     def generate_fallback_modification(self, request: str) -> Dict[str, Any]:
         return assistant_message(

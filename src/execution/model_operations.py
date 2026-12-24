@@ -56,7 +56,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_TIMESTAMP,
 )
 from protocol.actions import Action, assistant_message
-from schemas.class_diagram import clean_value_range
+from schemas.class_diagram import clean_max_length, clean_value_range
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +289,9 @@ def _elements_from_result(
                             element["minValue"] = low
                         if high is not None:
                             element["maxValue"] = high
+                        length = clean_max_length(attr.get("type"), attr.get("maxLength"))
+                        if length is not None:
+                            element["maxLength"] = length
                         elements[attr_id] = element
                 for j, method in enumerate(cls.get("methods") or []):
                     if isinstance(method, dict) and method.get("name"):
@@ -589,9 +592,8 @@ _CHILD_SCOPE_TARGET_KEYS = (
     "transitionName", "transitionId",
 )
 
-# Element "type" values that are always children of another element
-# (mirrors the convention used by the layout engine's occupied-rect
-# extraction) -- these never count as a top-level element when tallying
+# Element "type" values that are always children of another element:
+# these never count as a top-level element when tallying
 # the EXISTING model either.
 _CHILD_ELEMENT_TYPES = {
     "ClassAttribute", "ClassMethod",

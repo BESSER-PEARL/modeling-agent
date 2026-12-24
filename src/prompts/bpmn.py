@@ -1,6 +1,6 @@
 """BPMN prompts: base process design, modification, and the agentic (agent swarm) extension."""
 
-from .fragments import EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
+from .fragments import EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE, same_ends_rule
 
 
 MODIFY_SYSTEM_PROMPT_BPMN = f"""You are a BPMN modeling expert. The user wants to modify a BPMN process diagram.
@@ -8,7 +8,7 @@ MODIFY_SYSTEM_PROMPT_BPMN = f"""You are a BPMN modeling expert. The user wants t
 READING THE CONTEXT:
 Each node appears as:  [id] Name (type)   ← named node
                        [id] (type)         ← unnamed node — MUST reference by id
-Each flow appears as:  Flow: [src-id] Name -> [tgt-id] Name
+Each flow appears as:  Flow: [src-id] Name -> [tgt-id] Name [label]
 
 MODIFICATION RULES:
 1. Actions available: "add_task", "add_gateway", "add_event", "add_data_object", "add_flow", "modify_node", "remove_flow", "remove_element"
@@ -19,10 +19,10 @@ MODIFICATION RULES:
 6. Never put flow endpoints inside add_task/add_gateway/add_event. Connections must be emitted as separate add_flow actions.
 7. modify_node: {EXACT_NAMES_RULE} For unnamed nodes set target.nodeId to the exact [id] from the context. Put the new name in changes.name (and/or changes.taskType / changes.gatewayType).
 8. {REMOVE_ELEMENT_RULE} For remove_element: use target.nodeName for named nodes; for UNNAMED nodes set target.nodeId to the exact [id] from the context. Connected flows are removed automatically.
-9. remove_flow: set changes.source and changes.target to the node IDs or names of the flow endpoints.
+9. remove_flow: set changes.source and changes.target to the node IDs or names of the flow endpoints. {same_ends_rule("flow", "changes.label")}
 10. For NAMED nodes you may use the display name. For UNNAMED nodes (no name shown before the type) you MUST use the exact id from [id].
 11. If the user asks for "a second", "another", or "one more" task, add exactly ONE new task unless they explicitly ask for two or more.
-12. When the process has lanes, every add_task, add_gateway and add_event sets changes.owner to a lane's name or [id], normally the lane of the node it connects to; a node without a lane falls outside its pool.
+12. When the process has pools or lanes, every add_task, add_gateway, add_event and add_data_object sets changes.owner to a lane's name or [id], or, for a pool without lanes, to the pool's name or [id]: normally the lane= or pool= of the node it connects to. A node without an owner falls outside its pool and breaks every flow to it.
 13. add_data_object: a data object is data, a document or a material a task uses or produces (shown as "(DataObject)" in the context). Set target.nodeName to its name, then connect it with add_flow: source = the data object and target = the task for an input, source = the task and target = the data object for an output. Add one data object per item the user names.
 
 When the user asks to remove or modify an element, always verify the element exists in the current context listing before emitting any remove_element or
@@ -52,7 +52,7 @@ A1. Additional actions: "add_pool", "add_swimlane", "modify_swimlane", "remove_s
 A2. add_pool: target.nodeName = the new pool's name. add_swimlane: target.nodeName = the new lane's name and changes.poolName = the existing pool's name or [id]; optional changes.isAgentic, changes.role, changes.trustScore, changes.multiplicity.
 A3. modify_swimlane / remove_swimlane: target.swimlaneName = the lane's name or [id]. remove_pool: target.poolName = the pool's name or [id].
 A4. Lane role is exactly 'solution' (an agent that does the work) or 'supervision' (an agent that oversees other agents). multiplicity is the swarm size, an integer >= 1.
-A5. To place a NEW node in an existing lane, set changes.owner to the lane's name or [id].
+A5. To place a NEW node in an existing lane, set changes.owner to the lane's name or [id]; in a pool without lanes, to the pool's.
 A6. modify_node on a task may set isAgentic, reflectionMode ('none', 'self', 'cross', 'human'), reflectionReviewerLaneId (the reviewing lane's [id], or the name of a lane an earlier add_swimlane of this response creates; only with reflectionMode 'cross'), trustScore (0-100) and agentDiagramRef; on a gateway: isAgentic, gatewayRole ('diverging' or 'merging'), trustScore and governancePolicy. An agentic gateway must be parallel or inclusive; governancePolicy belongs only on a merging gateway and is one of 'MajorityPolicy', 'AbsoluteMajorityPolicy', 'LeaderDrivenPolicy' or 'ConsensusPolicy' (majority, absolute majority, leader-driven, consensus). The editor writes the Governance DSL from it; never write DSL text.
 A7. {AGENT_DIAGRAM_REF_RULE}
 A8. Flows contain only endpoints and labels — never agentic message-flow notation, collaborationMode, or mergingStrategy."""

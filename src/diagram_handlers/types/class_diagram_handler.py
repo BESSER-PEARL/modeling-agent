@@ -12,9 +12,11 @@ from ..core.base_handler import (
     ModelRefusal,
     ReplyNow,
     _after_transport_retries,
+    record_rename,
     SINGLE_CLASS_REQUIRED,
     SINGLE_CLASS_OPTIONAL,
 )
+from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -27,18 +29,26 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec, clean_value_range
+from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
+from utilities.model_context import detailed_model_summary, ocl_constraint_blocks, relationship_kind
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
 
 logger = logging.getLogger(__name__)
+
+# What else a relationship of a kind is called.
+_KIND_ALIASES = {
+    "inheritance": ("generalization", "extends", "realization"),
+    "directed association": ("association",),
+    "composition": ("association",),
+    "aggregation": ("association",),
+}
 
 # Compact structured output for complete-system generation: same model, same
 # modeling rules, ~2.4x faster (see schemas/compact_class_diagram.py). Kill switch for rollback without a code
@@ -129,8 +139,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         new_project: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Generate a complete class diagram with two-pass structured outputs, domain patterns,
-        validation-feedback loop, and deterministic layout.
+        """Generate a complete class diagram with two-pass structured outputs, domain patterns
+        and a validation-feedback loop.
 
         ``raw_request`` is the original user message before context enrichment
         (conversation history / workspace block); it drives the fast-path
@@ -350,10 +360,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
             f"{len(system_spec.get('relationships', []))} relationships"
         )
 
-        # Strip any LLM-hallucinated positions, then apply deterministic layout
+        # The editor arranges the diagram: drop positions the LLM made up.
         for cls in system_spec.get("classes", []):
             cls.pop("position", None)
-        self.apply_system_layout(system_spec, existing_model)
 
         message = self._build_system_message(
             system_spec, relaxations, renamed=renamed_ends, mismatched=mismatched)
@@ -497,6 +506,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "isId": False,
                         "minValue": None,
                         "maxValue": None,
+                        "maxLength": None,
                     })
                 rewritten += 1
                 logger.info(
@@ -1791,7 +1801,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     {"name": literal, "type": None, "visibility": "public",
                      "isDerived": False, "defaultValue": None,
                      "isOptional": False, "isExternalId": False, "isId": False,
-                     "minValue": None, "maxValue": None}
+                     "minValue": None, "maxValue": None, "maxLength": None}
                     for literal in literals
                 ],
                 "methods": [],
@@ -2634,8 +2644,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             "relationships": [],
         }
 
-        self.apply_system_layout(system_spec, existing_model)
-
         return inject_complete_system(
             system_spec, self.get_diagram_type(), self._partial_system_message(classes, failure, left_out),
         )
@@ -2979,16 +2987,21 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if not isinstance(mod, dict):
                 continue
             target = mod.get("target")
+            changes = mod.get("changes")
+            if mod.get("action") == "add_class":
+                # The new class has the name from here on.
+                added = changes.get("className") if isinstance(changes, dict) else None
+                renames.pop(str(added or "").strip().lower(), None)
+                continue
             if isinstance(target, dict) and renames:
                 for key in ("className", "sourceClass", "targetClass"):
                     value = target.get(key)
                     if isinstance(value, str) and value.strip().lower() in renames:
                         target[key] = renames[value.strip().lower()]
-            changes = mod.get("changes")
             if (mod.get("action") == "modify_class" and isinstance(target, dict)
                     and isinstance(changes, dict) and isinstance(changes.get("name"), str)
                     and changes["name"].strip() and isinstance(target.get("className"), str)):
-                renames[target["className"].strip().lower()] = changes["name"].strip()
+                record_rename(renames, target["className"].strip(), changes["name"].strip())
 
     def _drop_phantom_target_ops(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
@@ -3082,6 +3095,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # No stored bound is the absent value: a request is "the same" only when it sets what is there.
         "minValue": ("minValue", None),
         "maxValue": ("maxValue", None),
+        # 0 removes the length, so it is what an attribute without one already has.
+        "maxLength": ("maxLength", 0),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -3309,6 +3324,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                           "defaultValue": attribute.get("defaultValue")}
                 kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
                 kept.update(self._stored_value_range(attribute, attribute.get("attributeType")))
+                kept.update(self._stored_max_length(attribute, attribute.get("attributeType")))
                 ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
                 ops += [{"action": "add_attribute", "target": {"className": _name(c)},
                          "changes": {"name": member, **kept}}
@@ -3707,6 +3723,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if not adds or not isinstance(current_model, dict):
             return
 
+        # The ends of a relationship that this batch removes are free again.
+        removed = {
+            (m.get("target") or {}).get("relationshipId") for m in mods
+            if isinstance(m, dict) and m.get("action") == "remove_element"
+        }
+        relationships = current_model.get("relationships")
+        if isinstance(relationships, dict):
+            current_model = {
+                **current_model,
+                "relationships": {rid: rel for rid, rel in relationships.items() if rid not in removed},
+            }
+
         ids_by_name = self._class_ids_by_name(current_model)
         name_by_id = {
             eid: name for name, eids in ids_by_name.items() for eid in eids
@@ -3910,36 +3938,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """Generate modifications for existing class diagram elements."""
         _dup_errors, system_prompt, user_prompt = prepared
 
-        def _strip_spurious_relationship_mods(mod_list):
-            """Strip the modify_relationship echoes of a modify_class rename
-            (relationships are linked by ID and update automatically): an op
-            on the renamed class that changes nothing but a name built from a
-            renamed class ('ClientOrder'), not one of its own ('submits')."""
-            renamed: set = set()
-            for m in mod_list:
-                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
-                    renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
-            renamed.discard(None)
-
-            def _is_rename_echo(m):
-                if m.get("action") != "modify_relationship":
-                    return False
-                target = m.get("target") or {}
-                ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
-                changes = m.get("changes") or {}
-                names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
-                return bool(ends & renamed) and all(
-                    v is None for k, v in changes.items() if k not in ("name", "className")
-                ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
-
-            if renamed:
-                before = len(mod_list)
-                mod_list = [m for m in mod_list if not _is_rename_echo(m)]
-                if len(mod_list) < before:
-                    logger.info(
-                        f"[ClassDiagram] Stripped {before - len(mod_list)} "
-                        "spurious modify_relationship entries from class rename"
-                    )
+        def _normalize_class_mods(mod_list):
             self._rewrite_renamed_class_refs(mod_list)
 
             # Normalize remove_element targets — some LLMs misplace the class
@@ -4035,6 +4034,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
+            guard_notes.extend(handler._keep_max_lengths_valid(spec, current_model))
             if guard_notes and not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
             # A new class gets no surrogate id, as in a generated diagram.
@@ -4058,9 +4058,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         for attempt in (1, 2):
             modification_spec = self._execute_modification(
                 user_prompt, system_prompt, ClassModificationResponse,
-                post_processor=_strip_spurious_relationship_mods,
+                post_processor=_normalize_class_mods,
                 spec_processor=_expand_refactoring,
                 elements=elements,
+                links=kwargs.get("links"),
             )
             if modification_spec.get("action") != Action.MODIFY_MODEL:
                 break  # element-not-found short-circuit etc. — not a whiff
@@ -4146,6 +4147,83 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return modification_spec
     
+    _LINK_ID_KEY = "relationshipId"
+    _LINK_NAME_KEY = "relationshipName"
+    _LINK_END_KEYS = ("sourceClass", "targetClass")
+
+    def _drop_echoes(self, mods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Strip the modify_relationship echoes of a modify_class rename
+        (relationships are linked by ID and update automatically): an op
+        on the renamed class that changes nothing but a name built from a
+        renamed class ('ClientOrder'), not one of its own ('submits')."""
+        renamed: set = set()
+        for m in mods:
+            if m.get("action") == "modify_class" and (m.get("changes") or {}).get("name"):
+                renamed.update({(m.get("target") or {}).get("className"), m["changes"]["name"]})
+        renamed.discard(None)
+
+        def _is_rename_echo(m):
+            if m.get("action") != "modify_relationship":
+                return False
+            target = m.get("target") or {}
+            ends = {target.get(k) for k in ("sourceClass", "targetClass", "className")}
+            changes = m.get("changes") or {}
+            names = [changes.get(k) for k in ("name", "className") if isinstance(changes.get(k), str)]
+            return bool(ends & renamed) and all(
+                v is None for k, v in changes.items() if k not in ("name", "className")
+            ) and all(any(r.lower() in n.lower() for r in renamed) for n in names)
+
+        kept = [m for m in mods if not _is_rename_echo(m)]
+        if len(kept) < len(mods):
+            logger.info(
+                f"[ClassDiagram] Stripped {len(mods) - len(kept)} "
+                "spurious modify_relationship entries from class rename"
+            )
+        return kept
+
+    def _existing_links(self, mod: Dict[str, Any], model: Dict[str, Any]) -> Optional[ExistingLinks]:
+        action, target, changes = mod.get("action"), mod.get("target") or {}, mod.get("changes") or {}
+        if action not in ("modify_relationship", "remove_element"):
+            return None
+        wanted = target.get("relationshipName")
+        source, dest, owner = (target.get(k) for k in ("sourceClass", "targetClass", "className"))
+        given = [source, dest] if source and dest else [c for c in dict.fromkeys((source, owner, dest)) if c]
+        if len(given) < 2:
+            if not wanted:
+                return None
+            if given:  # the editor looks a relationship of one class up by className
+                target.update(className=given[0], sourceClass=None, targetClass=None)
+        elif action == "modify_relationship" and link_key(wanted) == link_key(changes.get("relationshipType")):
+            wanted = target["relationshipName"] = None  # the kind it gets does not say which one
+        classes = self._existing_classes(model)
+        # An association reads either way, and the LLM names its ends in either order.
+        source, dest = [element_ids(classes, name) for name in given] + [list(classes)] * (2 - len(given))
+        links = {rid: rel for rid, rel in links_between(model, source, dest, either_way=True).items()
+                 if relationship_kind(rel)}
+
+        def names(rel: Dict[str, Any]) -> List[str]:
+            kind = relationship_kind(rel)
+            name = rel.get("name") or kind
+            ends = [classes[link_end(rel, end)]["name"] for end in ("source", "target")]
+            roles = [rel[end]["role"] for end in ("source", "target") if rel[end].get("role")]
+            full = f"{name} ({' → '.join(ends)})"
+            others = [name, kind, f"{name} ({kind})", *_KIND_ALIASES.get(kind, ()), *roles]
+            return [*others, full] if len(given) == 2 else [full, *others, " → ".join(ends)]
+
+        def goes_by_nothing(rel: Dict[str, Any]) -> bool:
+            has_role = any(rel[end].get("role") for end in ("source", "target"))
+            return not rel.get("name") and not has_role and relationship_kind(rel) != "inheritance"
+
+        asks_for_a_kind = link_key(wanted) in {link_key(k) for kind, more in _KIND_ALIASES.items() for k in (kind, *more)}
+
+        return ExistingLinks(
+            "relationship",
+            ("in the diagram", "of **{}**", "between **{}** and **{}**")[len(given)].format(*given),
+            {rid: names(rel) for rid, rel in links.items()}, wanted=wanted,
+            ends=given if len(given) == 2 else (), either_way=True,
+            unnamed=[rid for rid, rel in links.items() if goes_by_nothing(rel) and not asks_for_a_kind],
+        )
+
     def _keep_ops_without_changes(self, mods: list, elements: Optional[Dict[str, Any]]) -> list:
         """Keep an op on a missing element: ``_drop_phantom_target_ops`` names it
         and, when every op misses, samples again."""
@@ -4483,6 +4561,80 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 continue
             for key in requested:
                 changes.pop(key, None)
+            changed = True
+            notes.append(reason)
+            if mod["action"] == "add_attribute" or any(v not in (None, "", []) for v in changes.values()):
+                kept.append(mod)
+        if changed and kept:
+            self._replace_ops(spec, kept)
+        elif changed:
+            spec.pop("modification", None)
+            spec.pop("modifications", None)
+        return notes
+
+    def _keep_max_lengths_valid(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        """Keep the maximum-length rule in the ``add_attribute`` / ``modify_attribute`` ops of *spec*.
+
+        Only a str attribute has a maximum length, and it is a whole number of at
+        least 1. A length that breaks the rule is removed from the op (an op left
+        with no change is dropped) and the reply says so: the editor's backend
+        would otherwise refuse the whole model. A 0 stays in a ``modify_attribute``
+        op, where it removes the length. Returns one note per repair or removal;
+        mutates *spec*.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        elements = elements if isinstance(elements, dict) else {}
+        classes = self._existing_classes(current_model) if elements else {}
+        class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
+            for el in elements.values()
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute"
+        }
+        mods = spec.get("modifications")
+        mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")])
+                if isinstance(m, dict)]
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        changed = False
+        for mod in mods:
+            changes = mod.get("changes")
+            if (mod.get("action") not in ("add_attribute", "modify_attribute") or not isinstance(changes, dict)
+                    or changes.get("maxLength") is None):
+                kept.append(mod)
+                continue
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            owner_name = str(target.get("className") or "").strip()
+            attr_name = self._clean_member_name(
+                changes.get("name") if mod["action"] == "add_attribute" else target.get("attributeName"))
+            stored = (attributes.get((class_ids.get(owner_name.lower()), attr_name.lower()))
+                      if mod["action"] == "modify_attribute" else None) or {}
+            # An added attribute without a type is a str; an edited one the model does not hold is not judged.
+            type_name = changes.get("type") or (
+                "str" if mod["action"] == "add_attribute" else stored.get("attributeType"))
+            where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            if changes["maxLength"] == 0:
+                if mod["action"] == "add_attribute":
+                    changes.pop("maxLength")
+                elif stored.get("maxLength") is not None:
+                    notes.append(f"The maximum length of {where} was removed.")
+                kept.append(mod)
+                continue
+            stored_as = (self._EDITOR_TYPE_ALIASES.get(type_name.strip(), type_name.strip())
+                         if isinstance(type_name, str) else type_name)
+            reason = None
+            if type_name is not None and not is_text_type(stored_as):
+                reason = (f"{where} is `{type_name}`: only str attributes have a maximum length, "
+                          "so I did not set one.")
+            elif clean_max_length("str", changes.get("maxLength")) is None:
+                reason = (f"The maximum length of {where} was not set: it must be a whole number "
+                          "of at least 1.")
+            if reason is None:
+                kept.append(mod)
+                continue
+            changes.pop("maxLength", None)
             changed = True
             notes.append(reason)
             if mod["action"] == "add_attribute" or any(v not in (None, "", []) for v in changes.values()):
@@ -4839,6 +4991,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         low, high = clean_value_range(type_name, attribute.get("minValue"), attribute.get("maxValue"))
         return {key: bound for key, bound in (("minValue", low), ("maxValue", high)) if bound is not None}
 
+    @staticmethod
+    def _stored_max_length(attribute: Dict[str, Any], type_name: Optional[str]) -> Dict[str, Any]:
+        """The ``maxLength`` a stored attribute keeps when it moves to another class."""
+        length = clean_max_length(type_name, attribute.get("maxLength"))
+        return {} if length is None else {"maxLength": length}
+
     def _class_members(
         self, class_name: str, current_model: Optional[Dict[str, Any]],
     ) -> tuple:
@@ -4904,5 +5062,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))
+                spec.update(self._stored_max_length(el, spec["type"]))
                 attrs.append(spec)
         return attrs, methods, class_id

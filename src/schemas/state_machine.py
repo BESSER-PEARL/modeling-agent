@@ -93,6 +93,17 @@ class StateMachineModificationTarget(BaseModel):
         default=None,
         description="Target state name for transition modifications.",
     )
+    transitionName: Optional[str] = Field(
+        default=None,
+        description=(
+            "modify_transition / removal of a transition: the event the EXISTING transition has in the current "
+            "model, with its [guard] if it has one ('no event' if it has none). Never its new name."
+        ),
+    )
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="Removal of a transition: true only when the user asks to remove EVERY transition between these two elements.",
+    )
 
 
 class StateMachineModificationChanges(BaseModel):
