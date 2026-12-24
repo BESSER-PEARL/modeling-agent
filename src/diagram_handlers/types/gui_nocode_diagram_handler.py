@@ -3341,12 +3341,19 @@ def _words(text: Any) -> List[str]:
     return _name_words(spaced)
 
 
-def _contains_phrase(words: List[str], phrase: List[str]) -> bool:
+def _contains_phrase(words: List[str], phrase: List[str], exact: bool = False) -> bool:
     n = len(phrase)
     return n > 0 and any(
-        all(_names_match(words[i + j], phrase[j]) for j in range(n))
+        all(words[i + j] == phrase[j] or not exact and _names_match(words[i + j], phrase[j]) for j in range(n))
         for i in range(len(words) - n + 1)
     )
+
+
+def _is_named(page: Dict[str, str], name: str) -> bool:
+    """Whether *name* names *page*, almost or, for the page of one record, exactly: "products" is not "Product"."""
+    if page.get("record_class"):
+        return "".join(_name_words(name)) == "".join(_name_words(page["name"]))
+    return _names_match(name, page["name"])
 
 
 def _find_page(
@@ -3365,10 +3372,10 @@ def _find_page(
     candidates = [path] + [seg for seg in path.split("/") if seg]
     for cand in candidates:
         for page in page_index:
-            if _names_match(cand, page["name"]):
+            if _is_named(page, cand):
                 return page
         for class_name, page in class_pages.items():
-            if _names_match(cand, class_name):
+            if not page.get("record_class") and _names_match(cand, class_name):
                 return page
     return None
 
@@ -3393,7 +3400,7 @@ def _page_from_label(
     if best:
         return best
     for class_name, page in class_pages.items():
-        if page is not current and any(_names_match(w, class_name) for w in words):
+        if page is not current and not page.get("record_class") and any(_names_match(w, class_name) for w in words):
             return page
     return None
 

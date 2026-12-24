@@ -957,6 +957,22 @@ def test_the_menu_copied_to_a_page_for_one_record_does_not_list_it(model):
     assert _entries(result, "Orders") == ["Home", "Orders*", "Customers"]
 
 
+def test_a_link_to_a_removed_list_does_not_open_the_page_of_one_record(model):
+    """The links to /orders opened /order, a page that needs a record to show."""
+    model = _edit(model, {"operation": "add_page", "newPageName": "Order", "recordClass": "Order"})["model"]
+    _nodes(model, "Home")[0]["components"].append({"tagName": "a", "attributes": {"href": "/orders"}, "content": "See them all"})
+    result = _edit(model, {"operation": "remove_page", "pageName": "Orders"})["model"]
+    links = {H._node_text(n): n["attributes"]["href"] for n in _nodes(result, "Home") if H._is_link(n)}
+    assert links == {"Home": "/home", "Customers": "/customers", "See orders": "#", "See them all": "#"}
+
+
+@pytest.mark.parametrize("reference", ["Order", "order", "/order"])
+def test_a_page_of_one_record_is_still_found_by_its_own_name(reference):
+    page = {"name": "Order", "id": "p", "route": "/sale", "record_class": "Order"}
+    assert H._find_page(reference, [page], {}) is page
+    assert H._find_page(f"{reference}s", [page], {"Order": page}) is None
+
+
 # -- charts and metric cards of a class that inherits its fields ------------
 
 STAFF = [
