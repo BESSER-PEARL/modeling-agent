@@ -11,14 +11,24 @@ replaceable.
 Pure-function style — no LLM client is touched.
 """
 
+import html as html_lib
+
 import pytest
 
 from diagram_handlers.types.gui_html_converter import (
+    components_to_html,
     html_to_components,
     find_widget_slots,
     replace_widget_slot,
     WIDGET_SLOT_TYPE,
 )
+
+
+def _walk(nodes):
+    """*nodes* and every component under them."""
+    for node in nodes:
+        yield node
+        yield from _walk(node.get("components") or [])
 
 
 def _first(nodes):
@@ -438,3 +448,32 @@ def test_void_elements_do_not_swallow_following_siblings():
     tags = [c["tagName"] for c in node["components"]]
     assert tags == ["br", "hr", "p"]
     assert node["components"][2]["content"] == "after"
+
+
+# ---------------------------------------------------------------------------
+# Escaped markup is text
+# ---------------------------------------------------------------------------
+
+TEXT = '<iframe src="https://evil.example/f"></iframe> Use the <title> tag & &amp;'
+
+
+@pytest.mark.parametrize("markup, tag", [
+    ("<p>{}</p>", "p"), ("<td>{}</td>", "td"), ("<button>{}</button>", "button"),
+    ("<p>{} <a href='/x'>x</a></p>", "span"), ("<label>{}<input name='n'></label>", "label"),
+])
+def test_escaped_markup_is_kept_in_a_text_node(markup, tag):
+    """The editor and BESSER read ``content`` as HTML: the text became a real iframe."""
+    nodes = html_to_components(markup.format(html_lib.escape(TEXT)))
+    texts = [n for n in _walk(nodes) if n.get("tagName") == tag]
+    assert [n.get("components") for n in texts] == [[{"type": "textnode", "content": TEXT}]]
+    assert not [n for n in _walk(nodes) if n.get("tagName") and "content" in n and "<" in n["content"]]
+
+
+def test_html_in_the_content_of_a_node_is_shown_as_markup_to_the_edit():
+    node = {"tagName": "p", "content": "Fish &amp; <strong>chips</strong>"}
+    assert components_to_html(node, []) == "<p>Fish &amp; <strong>chips</strong></p>"
+
+
+def test_text_with_markup_comes_back_as_it_was():
+    nodes = html_to_components(f"<p>{html_lib.escape(TEXT)}</p>")
+    assert html_to_components(components_to_html(nodes[0], [])) == nodes

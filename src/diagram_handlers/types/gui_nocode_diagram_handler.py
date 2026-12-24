@@ -26,6 +26,7 @@ from .gui_html_converter import (
     lift_actions_from_text,
     lift_controls_from_labels,
     splice_widget,
+    text_fields,
 )
 from .gui_design_system import (
     stylesheet_rules_from_tokens,
@@ -739,13 +740,22 @@ def _section_words(query: str) -> str:
     return {"nav": "the menu", "footer": "the footer"}.get(query.lower(), f"the **{query}** section")
 
 
+def _write_content(node: Dict[str, Any], text: str) -> None:
+    """Replace the ``content`` of a text node or an element by *text*, shown as it is."""
+    if node.get("type") == "textnode":
+        node["content"] = text
+    else:
+        node.pop("content", None)
+        node.update(text_fields(text))
+
+
 def _set_text(node: Dict[str, Any], text: str) -> None:
     if node.get("components"):
         # Typed in the editor: the text is in text nodes.
         node.pop("content", None)
         node["components"] = [{"type": "textnode", "content": text}]
     else:
-        node["content"] = text
+        _write_content(node, text)
 
 
 def _match_section(comp: Dict[str, Any], query: str) -> bool:
@@ -772,7 +782,7 @@ def _hero_component(title: str, body: str, cta_label: str) -> Dict[str, Any]:
         "components": [
             {
                 "tagName": "h1",
-                "content": title,
+                **text_fields(title),
                 "style": {
                     "margin": "0 0 16px 0",
                     "font-size": "2.25rem",
@@ -783,7 +793,7 @@ def _hero_component(title: str, body: str, cta_label: str) -> Dict[str, Any]:
             },
             {
                 "tagName": "p",
-                "content": body,
+                **text_fields(body),
                 "style": {
                     "margin": "0 auto 28px auto",
                     "font-size": "1.1rem",
@@ -794,7 +804,7 @@ def _hero_component(title: str, body: str, cta_label: str) -> Dict[str, Any]:
             },
             {
                 "tagName": "button",
-                "content": cta_label,
+                **text_fields(cta_label),
                 "attributes": {"class": "assistant-cta"},
                 "style": {
                     "padding": "12px 28px",
@@ -831,7 +841,7 @@ def _feature_list_component(title: str, items: List[str]) -> Dict[str, Any]:
         "components": [
             {
                 "tagName": "h2",
-                "content": title,
+                **text_fields(title),
                 "style": {
                     "margin": "0 0 18px 0",
                     "font-size": "1.35rem",
@@ -845,7 +855,7 @@ def _feature_list_component(title: str, items: List[str]) -> Dict[str, Any]:
                 "components": [
                     {
                         "tagName": "li",
-                        "content": item,
+                        **text_fields(item),
                         "style": {
                             "margin": "10px 0",
                             "color": "var(--ds-text, #334155)",
@@ -874,7 +884,7 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
         "components": [
             {
                 "tagName": "h2",
-                "content": title,
+                **text_fields(title),
                 "style": {
                     "margin": "0 0 12px 0",
                     "font-size": "1.35rem",
@@ -884,7 +894,7 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
             },
             {
                 "tagName": "p",
-                "content": body,
+                **text_fields(body),
                 "style": {
                     "margin": "0",
                     "line-height": "1.6",
@@ -950,7 +960,7 @@ def _form_component(
             },
             {
                 "tagName": "button",
-                "content": cta_label,
+                **text_fields(cta_label),
                 # A bound form's button submits it; the action pass leaves it be
                 "attributes": {"type": "submit" if cls else "button"},
                 "style": {
@@ -984,7 +994,7 @@ def _form_component(
         "components": ([
             {
                 "tagName": "h2",
-                "content": title,
+                **text_fields(title),
                 "style": {
                     "margin": "0 0 20px 0",
                     "font-size": "1.35rem",
@@ -1965,7 +1975,7 @@ def _dashboard_component(
     components: List[Dict[str, Any]] = [
         {
             "tagName": "h2",
-            "content": title,
+            **text_fields(title),
             "style": {
                 "margin": "0 0 20px 0",
                 "font-size": "1.35rem",
@@ -2034,7 +2044,7 @@ def _card_wrap(title: str, inner: Dict[str, Any]) -> Dict[str, Any]:
     if title:
         components.append({
             "tagName": "h2",
-            "content": title,
+            **text_fields(title),
             "style": {
                 "margin": "0 0 16px 0",
                 "font-size": "1.25rem",
@@ -2350,7 +2360,7 @@ def _stats_grid_component(
             *([
                 {
                     "tagName": "h2",
-                    "content": title,
+                    **text_fields(title),
                     "style": {
                         "grid-column": "1 / -1",
                         "font-size": "1.25rem",
@@ -2406,7 +2416,7 @@ def _footer_component(title: str, body: str, items: List[str]) -> Dict[str, Any]
             link_components.append({
                 "tagName": "a",
                 "attributes": {"href": "#"},
-                "content": item.strip(),
+                **text_fields(item.strip()),
                 "style": {
                     "color": "#94a3b8",
                     "text-decoration": "none",
@@ -2434,7 +2444,7 @@ def _footer_component(title: str, body: str, items: List[str]) -> Dict[str, Any]
                 "components": [
                     {
                         "tagName": "div",
-                        "content": title or "Project",
+                        **text_fields(title or "Project"),
                         "style": {
                             "font-weight": "700",
                             "font-size": "1.1rem",
@@ -2444,7 +2454,7 @@ def _footer_component(title: str, body: str, items: List[str]) -> Dict[str, Any]
                     },
                     {
                         "tagName": "div",
-                        "content": body or "\u00a9 2026 All rights reserved.",
+                        **text_fields(body or "\u00a9 2026 All rights reserved."),
                         "style": {"font-size": "0.8rem"},
                     },
                 ],
@@ -2485,7 +2495,7 @@ def _two_column_component(
     if title:
         components.append({
             "tagName": "h2",
-            "content": title,
+            **text_fields(title),
             "style": {
                 "grid-column": "1 / -1",
                 "font-size": "1.35rem",
@@ -2788,7 +2798,7 @@ def _prepend_heading(node: Dict[str, Any], title: str) -> None:
     heading = {
         "tagName": "h2",
         "attributes": {"class": "ds-heading"},
-        "content": _clean_text(title, fallback="Section"),
+        **text_fields(_clean_text(title, fallback="Section")),
     }
     # A section whose only child was text is stored via ``content`` — convert it
     # back to a textnode child so we can prepend the heading before it.
@@ -2852,7 +2862,7 @@ def _ds_card_section(
         card_children.insert(0, {
             "tagName": "h3",
             "attributes": {"class": "ds-heading"},
-            "content": _clean_text(title, fallback="Section"),
+            **text_fields(_clean_text(title, fallback="Section")),
         })
     return {
         "tagName": "section",
@@ -4186,14 +4196,14 @@ def _point_link(link: Dict[str, Any], page: Dict[str, str], relabel: bool = True
 
     def _first_text(node: Dict[str, Any]) -> bool:
         if isinstance(node.get("content"), str) and node["content"].strip():
-            node["content"] = page["name"]
+            _write_content(node, page["name"])
             return True
         return any(
             isinstance(c, dict) and _first_text(c) for c in node.get("components") or []
         )
 
     if not _first_text(link):
-        link["content"] = page["name"]
+        _write_content(link, page["name"])
 
 
 def _single_link(node: Any) -> Optional[Dict[str, Any]]:
@@ -5209,11 +5219,13 @@ def _replace_texts(
                     if text:
                         item[key] = text
                 _write_list(node, name, items)
-        content = node.get("content")
+        # An element with children shows those and not its own content
+        content = None if node.get("components") else node.get("content")
         text = new_text(content)
         if text:
             # The space before or after a run of text separates it from its neighbour
-            node["content"] = content[:len(content) - len(content.lstrip())] + text + content[len(content.rstrip()):]
+            _write_content(node, content[:len(content) - len(content.lstrip())] + text + content[len(content.rstrip()):])
+            return
         elif node.get("tagName") in TEXT_FLATTENED_TAGS | {"a", "li", "button"} and len(node.get("components") or []) > 1:
             text = new_text(_node_text(node))
             if text:

@@ -8,6 +8,7 @@ reply that changed nothing still carried a model that undid the user's work.
 
 import copy
 import json
+import re
 
 import pytest
 
@@ -497,7 +498,31 @@ def test_an_address_typed_in_the_editor_survives_an_edit(model):
     assert link["attributes"]["href"] == "/files/terms.pdf"
 
 
+@pytest.mark.parametrize("operation", [
+    {"operation": "append_section", "pageName": "Home", "section": {"type": "hero", "title": "Use <title>", "body": "&lt;b&gt;"}},
+    {"operation": "rename_section", "pageName": "Home", "sectionTitle": "Customers first", "newSectionTitle": "Use <title>"},
+    {"operation": "set_texts", "texts": [{"current": "Customers first", "new": "Use <title>"}]},
+    {"operation": "rename_page", "pageName": "Orders", "newPageName": "Use <title>"},
+])
+def test_a_text_with_markup_in_it_is_shown_as_it_is(model, operation):
+    """``content`` is HTML to the editor and to BESSER: the words between < and > were lost."""
+    _nodes(model, "Home")[0]["components"].append({"tagName": "a", "attributes": {"href": "/orders"}, "content": "Orders"})
+    result = _edit(model, operation)["model"]
+    assert "Use <title>" in [n["content"] for n in _nodes(result) if n.get("type") == "textnode"]
+    assert not [n for n in _nodes(result) if n.get("type") != "textnode" and re.search("<|&lt;", n.get("content") or "")]
+
+
 # -- texts of one page ---------------------------------------------------------
+
+def test_a_text_is_changed_where_it_is_shown(model):
+    """The editor shows the children of an element that has both, and leaves its old content beside them."""
+    old = {"tagName": "p", "content": "Fast.", "components": [{"type": "textnode", "content": "Good "}, {"tagName": "b", "content": "shop"}]}
+    next(n for n in _nodes(model, "Orders") if n.get("content") == "Fast.").update(old)
+    result = _edit(model, {"operation": "set_texts", "texts": [
+        {"current": "Fast.", "new": "<Slow>"}, {"current": "shop", "new": "store"}]})
+    assert "I couldn't find **Fast.**" in result["message"]
+    assert "Good store" in [H._node_text({**n, "content": None}) for n in _nodes(result["model"], "Orders")]
+
 
 def test_a_title_changed_on_one_page_leaves_the_menu_alone(model):
     title = {"tagName": "h2", "content": "Orders"}

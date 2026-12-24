@@ -10,7 +10,8 @@ Node shapes (matching the existing builders exactly):
 * element node — ``{"tagName": <tag>, "attributes": {...}, "style": {...},
   "components": [<child nodes>]}``. An element whose only child is text carries
   its text via ``content`` (like the current builders) instead of a textnode
-  child; mixed content uses textnode children.
+  child, unless HTML would read that text as markup (``text_fields``); mixed
+  content uses textnode children.
 * text node — ``{"type": "textnode", "content": <text>}``.
 
 Design constraints baked in here:
@@ -229,6 +230,14 @@ def _parse_style(style_str: str) -> Dict[str, str]:
     return style
 
 
+def text_fields(text: str) -> Dict[str, Any]:
+    """The key of an element that shows *text* as it is: GrapesJS reads
+    ``content`` as HTML, so text with markup in it goes in a text node."""
+    if re.search(r"<|&[#\w]", text):
+        return {"components": [{"type": "textnode", "content": text}]}
+    return {"content": text}
+
+
 def _widget_slot_node(slot_id: str) -> Dict[str, Any]:
     """A locatable marker node the caller later swaps for a real typed widget."""
     return {"type": WIDGET_SLOT_TYPE, "attributes": {"data-widget-slot": slot_id}}
@@ -412,7 +421,7 @@ class _ComponentTreeBuilder(HTMLParser):
         # Single text child → ``content`` (matches the typed builders); mixed or
         # element content → textnode/element children under ``components``.
         if len(children) == 1 and children[0].get("type") == "textnode":
-            node["content"] = children[0]["content"]
+            node.update(text_fields(children[0]["content"]))
         else:
             node["components"] = children
         if frame.tag == "svg":
@@ -570,7 +579,7 @@ def components_to_html(
         return opening
     inner = "".join(components_to_html(child, kept, class_names, describe) for child in node.get("components") or [])
     if not inner and isinstance(node.get("content"), str):
-        inner = html_lib.escape(node["content"], quote=False)
+        inner = node["content"]  # HTML, as GrapesJS reads it
     return f"{opening}{inner}</{tag}>"
 
 
@@ -637,7 +646,7 @@ def lift_actions_from_text(nodes: List[Any]) -> List[Any]:
             elif part.strip():
                 # The generated app strips text, so the spaces around a run
                 # become margins.
-                span: Dict[str, Any] = {"tagName": "span", "content": part.strip()}
+                span: Dict[str, Any] = {"tagName": "span", **text_fields(part.strip())}
                 margins = {}
                 if part[0].isspace() and i > 0:
                     margins["margin-left"] = "0.25em"
@@ -707,7 +716,7 @@ def lift_controls_from_labels(nodes: List[Any]) -> List[Any]:
         ).strip()
         runs: List[Any] = []
         if text:
-            label: Dict[str, Any] = {"tagName": "label", "content": text}
+            label: Dict[str, Any] = {"tagName": "label", **text_fields(text)}
             # The text's own look (e.g. <span class='ds-label'>) stays on it
             styled = next(
                 (c for c in children if isinstance(c, dict) and c not in controls and c.get("tagName")),
