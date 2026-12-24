@@ -50,6 +50,7 @@ PYTHONPATH=src python tests/routing_eval/run.py --rescore run.json # re-score sa
 ```
 CI (`.github/workflows/tests.yml`) runs this suite, ruff and `lint-imports` on every PR and push. It does not run the
 scoreboard: run it by hand before merging a routing change, and compare the totals with the previous run.
+Before calling a change done, follow `.claude/skills/verify/SKILL.md`: it also sends a real message to a running agent.
 
 **Packaging**: `pyproject.toml` installs `src/` as the import root, so the agent's packages are top-level
 names (`from protocol.types import ...`, `from conversation import session_helpers`) in the app, the tests and
