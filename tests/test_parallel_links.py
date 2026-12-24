@@ -15,6 +15,7 @@ from diagram_handlers.types.bpmn_diagram_handler import BPMNDiagramHandler
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from diagram_handlers.types.deployment_diagram_handler import DeploymentDiagramHandler
 from diagram_handlers.types.state_machine_handler import StateMachineHandler
+from protocol.v4_to_v3 import normalize_model
 from schemas import (
     AgentModificationResponse, BPMNModificationResponse, ClassModificationResponse,
     DeploymentModificationResponse, StateMachineModificationResponse,
@@ -50,6 +51,17 @@ def _review(*links):
         [("t-submit", "StateTransition", "draft", "review", {"name": "submit"})]
         + [(rid, "StateTransition", "review", "done", fields) for rid, fields in links],
     )
+
+
+def _drawn_review(*links):
+    """Review and Done with *links* between them, read from the model the editor sends (v4)."""
+    return normalize_model({
+        "version": "4.0.0", "type": "StateMachineDiagram",
+        "nodes": [{"id": sid, "type": "State", "position": {"x": 0, "y": 0}, "data": {"name": name}}
+                  for sid, name in (("review", "Review"), ("done", "Done"))],
+        "edges": [{"id": rid, "type": "StateTransition", "source": "review", "target": "done", "data": data}
+                  for rid, data in links],
+    })
 
 
 def _sm(mods, model=None):
@@ -107,6 +119,21 @@ class TestStateMachine:
         _refused(spec, "approve [amount < 10]", "approve [amount >= 10]")
         _, mods = _sm([{"action": "remove_element", "target": _review_to_done("approve [amount >= 10]")}], model)
         assert mods[0]["target"]["transitionId"] == "t-large"
+
+    def test_the_only_transition_is_found_by_the_name_the_summary_shows(self):
+        model = _drawn_review(("t-only", {"name": "approve", "code": "notify"}))
+        assert "approve /notify" in detailed_model_summary(model, "StateMachineDiagram")
+        _, mods = _sm([{"action": "remove_element", "target": _review_to_done("approve /notify")}], model)
+        assert mods[0]["target"]["transitionId"] == "t-only"
+
+    def test_the_effect_tells_two_transitions_on_one_event_apart(self):
+        model = _drawn_review(("t-mail", {"name": "approve", "code": "send_mail()"}),
+                              ("t-log", {"name": "approve", "code": "write_log()"}))
+        summary = detailed_model_summary(model, "StateMachineDiagram")
+        assert "approve /send_mail()" in summary and "approve /write_log()" in summary
+        for name in ("approve /write_log()", "write_log()"):
+            _, mods = _sm([{"action": "remove_element", "target": _review_to_done(name)}], model)
+            assert [m["target"]["transitionId"] for m in mods] == ["t-log"]
 
     def test_one_without_an_event_can_be_named(self):
         model = _review(("t-approve", {"name": "approve"}), ("t-plain", {"name": ""}))
@@ -303,7 +330,6 @@ def _intent(name):
 
 @pytest.mark.parametrize("handler, link, wanted", [
     # as the model summary prints them
-    (StateMachineHandler, {"name": "approve", "effect": "notify"}, "approve /notify"),
     (StateMachineHandler, {"name": "", "guard": "x > 1"}, "[x > 1]"),
     (AgentDiagramHandler, _intent("ApproveIntent"), "on intent: ApproveIntent"),
     (BPMNDiagramHandler, {"name": "yes"}, "[yes]"),

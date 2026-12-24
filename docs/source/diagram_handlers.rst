@@ -231,7 +231,8 @@ Features
   For ``add_attribute`` / ``modify_attribute`` the handler also checks the
   length against the attribute in the model (its stored type): a length that
   breaks a rule is removed from the op, an op left with no change is dropped,
-  and the reply says why. ``null`` leaves the length as it is.
+  and the reply says why. In ``modify_attribute``, ``0`` removes the length and
+  the reply says so; ``null`` leaves it as it is.
 - **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
   values the attribute already has, is dropped and the reply says nothing
   changed, instead of confirming it.
