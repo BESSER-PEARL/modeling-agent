@@ -25,7 +25,8 @@ Design constraints baked in here:
 * **Sanitised** — ``<script>``/``<style>`` dropped, ``on*`` handlers stripped,
   external URL attributes (``href``, ``src``, ``xlink:href``, ``srcset``,
   ``poster``, ``background``) dropped, only ``data:image/`` URIs and ``#``
-  anchors survive, plus in-app ``/route`` hrefs on links. Any other attribute
+  anchors survive, plus in-app ``/route`` hrefs on links and the addresses that
+  the section being edited already had (``addresses_in``). Any other attribute
   holding a ``javascript:``/``vbscript:`` value is dropped. Form ``action`` and
   ``formaction`` are always dropped.
   Raw button-action attributes are dropped too: the handler wires actions.
@@ -45,7 +46,7 @@ import html as html_lib
 import json
 import re
 from html.parser import HTMLParser
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Whitelists
@@ -167,6 +168,36 @@ def _has_script_scheme(value: str) -> bool:
     return v.startswith(("javascript:", "vbscript:"))
 
 
+_SCHEME_RE = re.compile(r"([a-z][a-z0-9+.-]*):", re.IGNORECASE)
+_CSS_ADDRESS_RE = re.compile(r"url\(\s*([\"']?)(.*?)\1\s*\)", re.IGNORECASE)
+
+
+def addresses_in(node: Any) -> FrozenSet[str]:
+    """The links, pictures and backgrounds outside the app that *node* and its
+    children use, which an edit of it keeps: web, mail and phone addresses and files."""
+    found: set = set()
+
+    def _walk(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+        found.update(attrs.get(name) for name in ("href", *_URL_ATTRS))
+        found.add(item.get("src"))
+        style = item.get("style") if isinstance(item.get("style"), dict) else {}
+        found.update(match[2] for value in style.values() for match in _CSS_ADDRESS_RE.finditer(str(value)))
+        for child in item.get("components") or []:
+            _walk(child)
+
+    def _is_address(value: Any) -> bool:
+        if not isinstance(value, str) or not value.strip():
+            return False
+        scheme = _SCHEME_RE.match("".join(c for c in value if c > " "))
+        return scheme is None or scheme[1].lower() in ("http", "https", "mailto", "tel")
+
+    _walk(node)
+    return frozenset(value.strip() for value in found if _is_address(value))
+
+
 def _is_page_route(value: str) -> bool:
     """An in-app route (``/tasks``) for a link ``href`` — not protocol-relative."""
     v = (value or "").strip()
@@ -209,12 +240,12 @@ def is_unsafe_css_value(value: str) -> bool:
     return bool(_CSS_UNSAFE_VALUE_RE.search(value) or _CSS_URL_RE.search(value))
 
 
-def _parse_style(style_str: str) -> Dict[str, str]:
+def _parse_style(style_str: str, known: FrozenSet[str] = frozenset()) -> Dict[str, str]:
     """Parse an inline ``style="prop: val; prop2: val2"`` into a css dict.
 
     GrapesJS wants ``style`` as a mapping of css-property -> value, mirroring
     the ``style`` dicts the typed builders emit. A value that loads or runs
-    something is left out, as in a stylesheet.
+    something is left out, as in a stylesheet, unless it loads a *known* address.
     """
     style: Dict[str, str] = {}
     for decl in _split_declarations(style_str or ""):
@@ -225,7 +256,8 @@ def _parse_style(style_str: str) -> Dict[str, str]:
         val = val.strip()
         # An escape outside a string could spell a word the check looks for
         escaped = "\\" in re.sub(r"\"[^\"]*\"|'[^']*'", "", val)
-        if prop and val and not escaped and not is_unsafe_css_value(val):
+        checked = _CSS_ADDRESS_RE.sub(lambda m: "url(#)" if m[2] in known else m[0], val)
+        if prop and val and not escaped and not is_unsafe_css_value(checked):
             style[prop] = val
     return style
 
@@ -268,8 +300,9 @@ class _Frame:
 class _ComponentTreeBuilder(HTMLParser):
     """Streams HTML into a nested list of GrapesJS component-definition nodes."""
 
-    def __init__(self) -> None:
+    def __init__(self, known: FrozenSet[str] = frozenset()) -> None:
         super().__init__(convert_charrefs=True)
+        self._known = known  # outside addresses that stay
         self._root: List[Dict[str, Any]] = []
         self._stack: List[_Frame] = [_Frame(None, None, self._root)]
         self._drop_data = False  # inside <script>/<style> CDATA
@@ -304,10 +337,10 @@ class _ComponentTreeBuilder(HTMLParser):
             if name in _WIDGET_ATTR_BLOCKLIST or name in _ACTION_ATTR_BLOCKLIST or name in _FORM_TARGET_ATTRS:
                 continue  # never let markup spoof a data-bound widget or action
             if name == "style":
-                style.update(_parse_style(value))
+                style.update(_parse_style(value, self._known))
                 continue
             if name == "href" or name in _URL_ATTRS:
-                if _is_safe_url(value, name) or (name == "href" and _is_page_route(value)):
+                if _is_safe_url(value, name) or (name == "href" and _is_page_route(value)) or value.strip() in self._known:
                     attributes[name] = value.strip()
                 continue  # external asset → drop the attribute, keep the element
             if _has_script_scheme(value):
@@ -494,8 +527,9 @@ def _own_drawing_ids(svg: Dict[str, Any]) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
-def html_to_components(html: str) -> List[Dict[str, Any]]:
+def html_to_components(html: str, known: FrozenSet[str] = frozenset()) -> List[Dict[str, Any]]:
     """Convert LLM-authored HTML into a GrapesJS component-definition tree.
+    Of the addresses outside the app only the *known* ones stay.
 
     Returns a list of top-level component nodes ready to drop into a frame's
     ``components`` (the same shape ``loadProjectData`` consumes). Malformed or
@@ -503,7 +537,7 @@ def html_to_components(html: str) -> List[Dict[str, Any]]:
     """
     if not isinstance(html, str) or not html.strip():
         return []
-    builder = _ComponentTreeBuilder()
+    builder = _ComponentTreeBuilder(known)
     builder.feed(html)
     builder.close()
     return lift_controls_from_labels(lift_actions_from_text(builder.result()))
@@ -554,6 +588,8 @@ def components_to_html(
         label = f"{label} ({state})" if state else label
         label = label.replace("--", "-")
         return f"<!--WIDGET:keep-{len(kept) - 1} {label}-->"
+    if node.get("type") == "image" and node.get("src"):
+        attrs = {**attrs, "src": node["src"]}  # a picture picked in the editor, beside the address it replaced
     tag = node.get("tagName") or _TYPE_TAGS.get(node.get("type") or "", "div")
     classes = (attrs.get("class") or "").split() if isinstance(attrs.get("class"), str) else []
     for item in node.get("classes") or []:

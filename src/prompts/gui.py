@@ -404,7 +404,7 @@ Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-g
 Rules:
 1. Choose the most specific operation — never append_section for a rename/recolor/reorder/remove/edit request, never edit_section for what update_widget or set_texts does, and never re-author with append_section a section, menu or footer that exists on another page: copy it.
 2. Use page names and section names EXACTLY as listed in CURRENT APP, with the number in "Reviews (2)".
-3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay.
+3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay, and the web addresses of its links and pictures: those are the user's.
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
 5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
 6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.

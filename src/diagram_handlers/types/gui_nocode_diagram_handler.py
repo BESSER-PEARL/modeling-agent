@@ -14,11 +14,12 @@ import unicodedata
 from datetime import datetime
 from decimal import Decimal
 from html import escape as _html_escape
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
     TEXT_FLATTENED_TAGS,
+    addresses_in,
     components_to_html,
     html_to_components,
     is_unsafe_css_value,
@@ -3062,10 +3063,11 @@ def _build_bound_section(
     bind: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]],
     kept: Optional[List[Dict[str, Any]]] = None,
+    known: FrozenSet[str] = frozenset(),
 ) -> Dict[str, Any]:
     """Splice a typed widget into optional LLM chrome, or card-wrap it."""
     chrome = section_spec.get("html")
-    nodes = restore_kept(html_to_components(chrome), kept or []) if _clean_text(chrome) else []
+    nodes = restore_kept(html_to_components(chrome, known), kept or []) if _clean_text(chrome) else []
     widget_node = _build_bind_widget(
         bind, {**section_spec, "_chromeHeading": _first_heading_text(nodes)}, class_metadata
     )
@@ -3144,11 +3146,13 @@ def _build_section_component(
     section_spec: Dict[str, Any],
     class_metadata: Optional[List[Dict[str, Any]]] = None,
     kept: Optional[List[Dict[str, Any]]] = None,
+    known: FrozenSet[str] = frozenset(),
 ) -> Dict[str, Any]:
     """Turn one section spec into ONE GrapesJS section node.
 
     *kept* holds the live widgets of the section an edit replaces: each goes
-    back at its ``<!--WIDGET:keep-N-->`` marker.
+    back at its ``<!--WIDGET:keep-N-->`` marker. *known* are the addresses
+    outside the app of that section: they stay.
 
     Branches: ``bind`` -> typed widget in LLM chrome; ``html`` -> authored
     themed markup; else -> legacy typed builder. Each branch is guarded so any
@@ -3164,7 +3168,7 @@ def _build_section_component(
     # -- (1) DATA section: structured binding (+ optional LLM chrome) --------
     if isinstance(bind, dict) and _clean_text(bind.get("kind")):
         try:
-            return _build_bound_section(section_spec, bind, class_metadata, kept)
+            return _build_bound_section(section_spec, bind, class_metadata, kept, known)
         except Exception:
             logger.warning(
                 "[GUINoCode] bind section failed; falling back to typed builder",
@@ -3184,7 +3188,7 @@ def _build_section_component(
     # -- (2) HTML section: LLM-authored themed markup -----------------------
     if _clean_text(html):
         try:
-            nodes, _ = splice_widget(restore_kept(html_to_components(html), kept or []))
+            nodes, _ = splice_widget(restore_kept(html_to_components(html, known), kept or []))
             section = _normalize_html_section(
                 nodes, title=_clean_text(section_spec.get("title"), fallback="Section"), kept=kept,
             )
@@ -6404,7 +6408,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             idx = next(i for i, c in enumerate(parent) if c is comp)
             kept: List[Dict[str, Any]] = []
             components_to_html(comp, kept)
-            new = _keep_element(comp, _build_section_component(section, class_metadata, kept))
+            new = _keep_element(comp, _build_section_component(section, class_metadata, kept, addresses_in(comp)))
             if shared:
                 # The markup may come from the menu of another page, with that page's entry marked
                 table = _route_table(model)

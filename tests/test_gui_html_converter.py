@@ -16,6 +16,7 @@ import html as html_lib
 import pytest
 
 from diagram_handlers.types.gui_html_converter import (
+    addresses_in,
     components_to_html,
     html_to_components,
     find_widget_slots,
@@ -477,3 +478,36 @@ def test_html_in_the_content_of_a_node_is_shown_as_markup_to_the_edit():
 def test_text_with_markup_comes_back_as_it_was():
     nodes = html_to_components(f"<p>{html_lib.escape(TEXT)}</p>")
     assert html_to_components(components_to_html(nodes[0], [])) == nodes
+
+
+# ---------------------------------------------------------------------------
+# What an edit starts from
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("value, stays", [
+    ("https://example.org/a?b=1&c=2", True), ("http://example.org", True), ("//cdn.example.org/a.png", True),
+    ("mailto:me@example.org", True), ("tel:+352123", True), ("files/terms.pdf", True),
+    ("javascript:alert(1)", False), ("java\nscript:alert(1)", False), ("vbscript:x", False),
+    ("data:text/html,<script>alert(1)</script>", False), ("blob:https://example.org/1", False),
+])
+def test_an_address_the_section_had_stays_unless_it_runs_something(value, stays):
+    node = {"type": "link", "attributes": {"href": value}, "content": "x"}
+    markup = components_to_html(node, [])
+    assert "attributes" not in html_to_components(markup)[0]
+    kept = html_to_components(markup, addresses_in(node))[0]
+    assert (kept.get("attributes") or {}).get("href") == (value if stays else None)
+
+
+def test_the_pictures_of_a_section_stay_and_new_ones_do_not():
+    section = {"tagName": "section", "style": {"background": "url('https://example.org/bg.png') center"}, "components": [
+        # A picture picked in the editor is a property of the component; the attribute keeps the old address
+        {"type": "image", "src": "https://example.org/new.png", "attributes": {"src": "https://example.org/old.png"}},
+    ]}
+    markup = components_to_html(section, [])
+    assert "new.png" in markup and "old.png" not in markup
+    markup = markup.replace("</section>", "<img src='https://other.example/x.png'>"
+                                          "<div style='background: url(https://other.example/y.png)'></div></section>")
+    edited = html_to_components(markup, addresses_in(section))[0]
+    assert edited["style"] == section["style"]
+    assert [n.get("attributes") for n in edited["components"]] == [{"src": "https://example.org/new.png"}, None, None]
+    assert "style" not in edited["components"][2]

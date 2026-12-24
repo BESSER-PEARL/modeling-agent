@@ -498,6 +498,25 @@ def test_an_address_typed_in_the_editor_survives_an_edit(model):
     assert link["attributes"]["href"] == "/files/terms.pdf"
 
 
+def test_an_edit_of_a_section_keeps_the_addresses_the_user_set_and_no_new_one(model):
+    """Changing one line of a section removed its links to other sites, its pictures and its background."""
+    section = _nodes(model, "Home")[0]["components"]
+    section = next(n for n in H._walk_nodes({"components": section}) if "ds-hero" in _classes_of(n))
+    section["style"] = {"background-image": "url(https://example.org/bg.png)"}
+    section["components"] += [
+        {"type": "link", "attributes": {"href": "https://example.org/shop"}, "components": [{"type": "textnode", "content": "Shop"}]},
+        {"type": "image", "attributes": {"src": "https://example.org/a.png", "alt": "A"}}]
+    source = H.components_to_html(section, []).replace("We care.", "We really care.")
+    source = source.replace("</section>", "<img alt='B' src='https://made-up.example/b.png'></section>")
+    result = _edit(model, {"operation": "edit_section", "pageName": "Home", "sectionTitle": "Customers first",
+                           "section": {"html": source}})["model"]
+    hero = next(n for n in _nodes(result, "Home") if "ds-hero" in _classes_of(n))
+    assert hero["style"] == section["style"] and "We really care." in H._node_text(hero)
+    assert [n["attributes"]["href"] for n in H._walk_nodes(hero) if H._is_link(n)] == ["/orders", "https://example.org/shop"]
+    assert [n["attributes"].get("src") for n in H._walk_nodes(hero) if n.get("tagName") == "img"] == [
+        "https://example.org/a.png", None]
+
+
 @pytest.mark.parametrize("operation", [
     {"operation": "append_section", "pageName": "Home", "section": {"type": "hero", "title": "Use <title>", "body": "&lt;b&gt;"}},
     {"operation": "rename_section", "pageName": "Home", "sectionTitle": "Customers first", "newSectionTitle": "Use <title>"},
