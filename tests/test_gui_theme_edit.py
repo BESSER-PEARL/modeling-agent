@@ -83,6 +83,36 @@ def test_old_default_screens_take_the_theme():
     assert _rule(model, ".screen-content") == {"background-color": "#f5f5f5"}  # not asked
 
 
+def test_the_oldest_default_screens_take_the_theme():
+    """The Library template held its look by element: a new colour reached its buttons, not its menu."""
+    gradient = "linear-gradient(90deg, #2563eb 0%, #1e40af 100%)"
+    link = {"type": "link", "attributes": {"id": "books"}}
+    page = {"classes": [{"name": "auto-page"}], "attributes": {"id": "page"}, "components": [
+        {"classes": ["auto-page-nav"], "attributes": {"id": "menu"}, "components": [{"components": [link]}]},
+        {"classes": ["auto-page-main"], "attributes": {"id": "main"}, "components": [
+            {"tagName": "h1", "attributes": {"id": "title"}}, {"tagName": "p", "attributes": {"id": "intro"}}]},
+    ]}
+    model = _model(styles=[
+        {"selectors": ["#menu"], "style": {"background": "linear-gradient(135deg, #4b3c82 0%, #5a3d91 100%)", "color": "white"}},
+        {"selectors": ["#books"], "style": {"color": "white", "background": "transparent"}},
+        {"selectors": ["#main"], "style": {"background": "#f5f5f5"}},
+        {"selectors": ["#title"], "style": {"color": "#333"}},
+        {"selectors": ["#intro"], "style": {"color": "#006400"}},  # chosen by the user
+        {"selectors": ["#run"], "style": {"background": gradient, "color": "#fff"}},
+        {"selectors": ["#other"], "style": {"background": "#2563eb"}},
+    ])
+    model["pages"] = [{"frames": [{"component": {"type": "wrapper", "components": [page]}}]}]
+
+    change_theme(model, {"primary": "#9f1239", "background": "#fff7ed", "text": "#111827", "muted": "#4b5563"})
+
+    on_primary = {"background-color": "var(--ds-primary)", "color": "var(--ds-on-primary)"}
+    assert _rule(model, "#menu") == _rule(model, "#run") == on_primary
+    assert _rule(model, "#books") == {"color": "var(--ds-on-primary)", "background": "transparent"}
+    assert _rule(model, "#main") == {"background-color": "var(--ds-background)"}
+    assert _rule(model, "#title") == {"color": "var(--ds-text)"}
+    assert _rule(model, "#intro") == {"color": "#006400"} and _rule(model, "#other") == {"background": "#2563eb"}
+
+
 @pytest.mark.parametrize("value", ["", None, "red; } body { display: none", "url(https://x.example)"])
 def test_a_value_css_cannot_use_changes_nothing(value):
     model = _model()

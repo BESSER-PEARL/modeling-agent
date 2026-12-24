@@ -33,10 +33,14 @@ _OLD_SCREEN_COLORS = {
     ("screen-nav", "background"): ("#4b3c82", "primary"),
     ("screen-nav", "color"): ("#ffffff", "primary"),
     ("screen-link", "color"): ("#ffffff", "primary"),
-    ("screen-content", "background-color"): ("#f5f5f5", "background"),
+    ("screen-content", "background"): ("#f5f5f5", "background"),
     ("screen-title", "color"): ("#333333", "text"),
     ("screen-intro", "color"): ("#666666", "muted"),
+    ("screen-button", "background"): ("#2563eb", "primary"),
+    ("screen-button", "color"): ("#ffffff", "primary"),
 }
+# What a button of the older editor wrote into its own rule
+_OLD_BUTTON = "linear-gradient(90deg,#2563eb0%,#1e40af100%)"
 
 
 # A plain name means a tone that suits a screen, not the pure CSS colour
@@ -260,22 +264,68 @@ def _follow(style: Dict[str, Any], was: Dict[str, Any], now: Dict[str, Any],
             style[prop] = now[prop]
 
 
+def _old_parts(model: Dict[str, Any]) -> Dict[str, str]:
+    """The oldest default screens hold their look by element: the class each part has today, by its ``#id``."""
+    parts: Dict[str, str] = {}
+
+    def links(node: Dict[str, Any]) -> None:
+        for child in _children(node):
+            if child.get("type") == "link":
+                parts[_selector_of(child)] = ".screen-link"
+            links(child)
+
+    for page in model.get("pages") or []:
+        for frame in (page.get("frames") or []) if isinstance(page, dict) else []:
+            for shell in _children(frame.get("component") if isinstance(frame, dict) else None):
+                for part in _children(shell) if "auto-page" in _class_names(shell) else []:
+                    if "auto-page-nav" in _class_names(part):
+                        parts[_selector_of(part)] = ".screen-nav"
+                        links(part)
+                    elif "auto-page-main" in _class_names(part):
+                        parts[_selector_of(part)] = ".screen-content"
+                        for child in _children(part):
+                            if child.get("tagName") in ("h1", "p"):
+                                parts[_selector_of(child)] = ".screen-title" if child["tagName"] == "h1" else ".screen-intro"
+    return parts
+
+
 def _follow_old_screens(model: Dict[str, Any], changed: List[str]) -> None:
+    parts = _old_parts(model)
     for rule in model.get("styles") or []:
         selector, media = rule_key(rule) if isinstance(rule, dict) else ("", "")
         style = rule.get("style") if isinstance(rule, dict) else None
         if media or not isinstance(style, dict):
             continue
+        name = parts.get(selector, selector)
+        if selector.startswith("#") and _plain(style.get("background") or style.get("background-image"), {}) == _OLD_BUTTON:
+            name = ".screen-button"
         for (cls, prop), (value, token) in _OLD_SCREEN_COLORS.items():
-            if selector != f".{cls}" or token not in changed:
+            if name != f".{cls}" or token not in changed:
                 continue
-            for key in (prop, "background-image") if prop == "background" else (prop,):
+            for key in ("background", "background-image", "background-color") if prop == "background" else (prop,):
                 if key not in style or value not in _plain(style[key], {}):
                     continue
                 del style[key]
                 style["background-color" if prop == "background" else prop] = (
                     "var(--ds-on-primary)" if prop == "color" and token == "primary" else f"var(--ds-{token})"
                 )
+
+
+def _children(node: Any) -> List[Dict[str, Any]]:
+    found = node.get("components") if isinstance(node, dict) else None
+    return [child for child in found if isinstance(child, dict)] if isinstance(found, list) else []
+
+
+def _selector_of(node: Dict[str, Any]) -> str:
+    attrs = node.get("attributes")
+    return f"#{attrs.get('id')}" if isinstance(attrs, dict) else ""
+
+
+def _class_names(node: Dict[str, Any]) -> List[str]:
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    return str(attrs.get("class") or "").split() + [
+        str(c.get("name") if isinstance(c, dict) else c) for c in node.get("classes") or []
+    ]
 
 
 def _follow_assistant_bands(model: Dict[str, Any], current: Dict[str, str], asked: Dict[str, str]) -> None:
@@ -295,10 +345,7 @@ def _follow_assistant_bands(model: Dict[str, Any], current: Dict[str, str], aske
         if not isinstance(node, dict):
             return
         attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-        names = str(attrs.get("class") or "").split() + [
-            str(c.get("name") if isinstance(c, dict) else c) for c in node.get("classes") or []
-        ]
-        if wrapper or any(n.startswith("assistant-nav") for n in names):
+        if wrapper or any(n.startswith("assistant-nav") for n in _class_names(node)):
             recolor(node.get("style"))
             ids.add(attrs.get("id"))
         for child in node.get("components") or []:
