@@ -542,6 +542,26 @@ def test_a_colour_of_a_chart_is_marked_as_chosen(model):
     assert (series["color"], series["color-chosen"]) == ("#3498db", True)
 
 
+@pytest.mark.parametrize("kind", ["bar-chart", "pie-chart", "radial-bar-chart"])
+@pytest.mark.parametrize("palette", [None, ["#aa0000", "#00aa00"]])
+def test_a_colour_of_a_chart_with_two_series_goes_to_the_first_and_the_reply_names_it(model, kind, palette):
+    """The reply said "a new color", and the app drew the old ones: each series has a colour of its own."""
+    chart = _widget(model, "Home", "bar-chart", "Revenue")
+    chart["type"] = kind
+    total = json.loads(chart["attributes"]["series"])[0]
+    if palette:
+        total["palette"] = palette
+    second = {**total, "name": "Second", "color": "#111111"}
+    chart["attributes"]["series"] = json.dumps([total, second])
+    result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "#3498db"}})
+    first, other = json.loads(_widget(result["model"], "Home", kind)["attributes"]["series"])
+    assert (first["color"], first["color-chosen"]) == ("#3498db", True)
+    if palette and kind != "bar-chart":
+        assert first["palette"] == ["#3498db", *palette]
+    assert other == second
+    assert "a new color for **Total**, the first of its 2 series" in result["message"]
+
+
 @pytest.mark.parametrize("operation", [
     {**RECOLOR_MENU, "color": "greenish"},
     {"operation": "recolor_page", "pageName": "Home", "color": "greenish"},

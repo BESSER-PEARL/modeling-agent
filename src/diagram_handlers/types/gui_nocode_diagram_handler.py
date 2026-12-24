@@ -4947,14 +4947,17 @@ def _update_widget(
         if color:
             _set_widget_attribute(node, "value-color" if kind == "metric-card" else "chart-color", color)
             series = _read_list(node, "series")
-            chosen = [c for s in series[:1] for c in s.get("palette") or []]
-            if kind in _SLICED_CHARTS and chosen and "palette" not in settings:
-                settings = {**settings, "palette": [color] + [c for c in chosen if c != color]}
-            if len(series) == 1:
+            what = "a new color"
+            if series:
+                first = series[0]
                 # Some colours equal those a new chart used to get, which the theme replaces
-                series[0].update({"color": color, "color-chosen": True})
+                first.update({"color": color, "color-chosen": True})
+                if kind in _SLICED_CHARTS and first.get("palette"):
+                    first["palette"] = [color] + [c for c in first["palette"] if c != color]
                 _write_list(node, "series", series)
-            done.append("a new color")
+                if len(series) > 1:
+                    what += f" for **{_clean_text(first.get('name'), fallback='Series 1')}**, the first of its {len(series)} series"
+            done.append(what)
         else:
             problems.append(f"**{settings['color']}** is no color I know.")
     if "palette" in settings:
