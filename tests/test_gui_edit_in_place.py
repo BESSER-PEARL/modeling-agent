@@ -1129,6 +1129,7 @@ def test_no_page_is_changed_that_shares_only_a_number_with_the_name(model, opera
 
 @pytest.mark.parametrize("name, asked", [
     ("Заказы 2026", "заказы-2026"), ("Übersicht", "ÜBERSICHT!"), ("Pedidos de España", "pedidos_de_españa"), ("📦️ Orders", "order"), ("📦 2026", "📦2026"),
+    ("İstanbul", "istanbul"),
 ])
 def test_a_page_is_found_by_almost_its_name_in_any_script(model, name, asked):
     _page(model, "Orders")["name"] = name

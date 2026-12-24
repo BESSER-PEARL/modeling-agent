@@ -1169,8 +1169,8 @@ def _resolve_class_binding(
 
 def _name_words(text: Any, kinds: str = "LMN") -> List[str]:
     """The words of *text* in lowercase: its letters of any script with their marks, and its digits."""
-    # An emoji can end with a sign that nobody sees
-    name = unicodedata.normalize("NFC", str(text or "")).lower().replace("\ufe0f", "")
+    # An emoji can end with a sign that nobody sees, and the lowercase of the Turkish "İ" is an "i" with a second dot
+    name = unicodedata.normalize("NFC", str(text or "")).lower().replace("\ufe0f", "").replace("\u0307", "")
     return "".join(c if unicodedata.category(c)[0] in kinds else " " for c in name).split()
 
 
