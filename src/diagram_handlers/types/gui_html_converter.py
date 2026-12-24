@@ -69,7 +69,7 @@ SAFE_TAGS = frozenset({
     # inline svg (icons)
     "svg", "path", "g", "circle", "rect", "line", "polyline", "polygon", "text",
     # plain, non data-bound tables
-    "table", "thead", "tbody", "tr", "td", "th",
+    "table", "thead", "tbody", "tfoot", "tr", "td", "th",
 })
 
 #: Kept inside an ``<svg>`` only. Not here for safety: use, image,
@@ -466,7 +466,7 @@ _INLINE_TAGS = frozenset({
 })
 #: Extra text in these is invalid or breaks their layout.
 _NO_BLANK_TAGS = frozenset({
-    "table", "thead", "tbody", "tr", "ul", "ol", "dl", "select", "optgroup", "svg",
+    "table", "thead", "tbody", "tfoot", "tr", "ul", "ol", "dl", "select", "optgroup", "svg",
 })
 
 
@@ -554,14 +554,20 @@ _PLAIN_TYPES = frozenset({
     "input", "select", "option", "textarea", "form", "button", "checkbox",
     "radio", "svg", "svg-in", "row", "cell", "thead", "tbody", "tfoot", "table",
 })
-_TYPE_TAGS = {"link": "a", "image": "img"}
+#: The tag of a node the editor saved without one, because it is the usual one of its type.
+_TYPE_TAGS = {
+    "link": "a", "image": "img", "svg": "svg", "svg-in": "svg", "label": "label",
+    "table": "table", "thead": "thead", "tbody": "tbody", "tfoot": "tfoot", "row": "tr", "cell": "td",
+}
 _KEEP_SLOT_RE = re.compile(r"^keep-(\d+)")
 
 
 def _is_kept(node: Dict[str, Any]) -> bool:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
     node_type = node.get("type") or ""
-    return node_type not in _PLAIN_TYPES or (node_type == "table" and bool(attrs.get("data-source")))
+    # A table with a title setting is the editor's data table, also before a class is chosen for it
+    return node_type not in _PLAIN_TYPES or (
+        node_type == "table" and bool(attrs.get("data-source") or "chart-title" in attrs))
 
 
 def components_to_html(

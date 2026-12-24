@@ -484,6 +484,31 @@ def test_text_with_markup_comes_back_as_it_was():
 # What an edit starts from
 # ---------------------------------------------------------------------------
 
+def test_a_node_saved_without_a_tag_has_the_tag_of_its_type():
+    """The editor leaves out the usual tag of a type: a drawing, a label and a static table became boxes."""
+    saved = [
+        {"type": "label", "attributes": {"for": "x"}, "components": [{"type": "textnode", "content": "L"}]},
+        {"tagName": "table", "components": [
+            {"type": "thead", "components": [{"type": "row", "components": [{"type": "cell", "tagName": "th", "content": "a"}]}]},
+            {"type": "tbody", "components": [{"type": "row", "components": [{"type": "cell", "content": "b"}]}]},
+            {"type": "tfoot", "components": [{"type": "row", "components": [{"type": "cell", "content": "c"}]}]}]},
+        {"type": "svg", "components": [{"type": "svg-in", "tagName": "path", "attributes": {"d": "M0 0"}}, {"type": "svg-in"}]},
+    ]
+    markup = "".join(components_to_html(node, []) for node in saved)
+    assert markup == (
+        "<label for='x'>L</label><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>b</td></tr></tbody>"
+        "<tfoot><tr><td>c</td></tr></tfoot></table><svg><path d='M0 0'><svg></svg></svg>")
+    assert [n["tagName"] for n in _walk(html_to_components(markup)) if n.get("tagName")] == [
+        "label", "table", "thead", "tr", "th", "tbody", "tr", "td", "tfoot", "tr", "td", "svg", "path", "svg"]
+
+
+def test_a_data_table_without_a_class_is_a_widget_too():
+    kept = []
+    table = {"type": "table", "attributes": {"chart-title": "Table Title"}}
+    assert components_to_html(table, kept) == '<!--WIDGET:keep-0 table "Table Title"-->'
+    assert kept == [table]
+
+
 @pytest.mark.parametrize("value, stays", [
     ("https://example.org/a?b=1&c=2", True), ("http://example.org", True), ("//cdn.example.org/a.png", True),
     ("mailto:me@example.org", True), ("tel:+352123", True), ("files/terms.pdf", True),
