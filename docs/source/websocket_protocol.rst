@@ -916,6 +916,8 @@ Structured Outputs rejects the response and the call retries.
 on ``target.sourceState`` / ``target.targetState`` (not the agent diagram's
 ``sourceStateName`` / ``targetStateName``); the event goes on
 ``changes.trigger``, with optional ``changes.guard`` and ``changes.effect``.
+The v4 editor stores the effect as ``data.code``; the agent reads it back as
+``effect``.
 ``add_transition`` and ``modify_transition`` share this shape; ``add_transition``
 also repeats the endpoints and trigger in ``changes.source`` /
 ``changes.target`` / ``changes.label``, where the v3 editor reads them. The LLM
