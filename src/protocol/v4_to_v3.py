@@ -814,6 +814,10 @@ def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
                            "variable", "operator", "targetValue"):
             rel.pop(legacy_key, None)
 
+    # The editor stores the effect of a transition as ``code``.
+    if edge_type == "StateTransition" and data.get("code"):
+        rel["effect"] = _str(data["code"])
+
     params = _params_to_v3(data.get("params"))
     if params is not None:
         rel["params"] = params
