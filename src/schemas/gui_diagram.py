@@ -97,27 +97,22 @@ class GUIBindFilter(BaseModel):
         return value if value is None or isinstance(value, (str, int, float, bool)) else str(value)
 
 
-class GUIBindSpec(BaseModel):
-    """Data-binding spec for a DATA section (Phase 3).
-
-    A DATA section pairs LLM-authored HTML *chrome* (carrying a
-    ``<!--WIDGET:slot-->`` placeholder) with a structured binding the server
-    turns into a real, recognizer-compatible widget node via the typed
-    builders. Every field is CONCRETE-typed so the model still survives OpenAI
-    strict structured output — see the ``GUISampleDataPoint`` note above about
-    why ``Any``/open-dict fields are forbidden (a single one 400s EVERY GUI
-    generate/modification call).
-    """
-    kind: Literal[
-        "table", "bar_chart", "pie_chart", "line_chart", "radar_chart",
-        "metric_card", "form", "dashboard",
-    ] = Field(
-        description="Which typed data widget to bind (e.g. table, bar_chart, form).",
-    )
-    className: Optional[str] = Field(
+class GUIColumnSetting(BaseModel):
+    """How one column of a table looks."""
+    column: str = Field(description="The column: its attribute, relationship or current label.")
+    label: Optional[str] = Field(default=None, description="Header text shown to the user.")
+    format: Optional[Literal["auto", "number", "currency", "percent", "badge", "link", "image"]] = Field(
         default=None,
-        description="Reference class name from the ClassDiagram for data binding.",
+        description=(
+            "How the values are shown: 'currency' for money, 'percent' for a rate, "
+            "'badge' for a status, 'link' for a URL or e-mail, 'image' for a picture URL."
+        ),
     )
+
+
+class GUIWidgetOptions(BaseModel):
+    """The settings a data widget has when it is built and when it is changed.
+    Every one is optional: omitted means the default, or unchanged."""
     title: Optional[str] = Field(
         default=None,
         description=(
@@ -146,12 +141,23 @@ class GUIBindSpec(BaseModel):
             "on a chart only to plot valueField of each record."
         ),
     )
+    groupBy: Optional[Literal["day", "week", "month", "year"]] = Field(
+        default=None,
+        description=(
+            "Chart whose labelField is a date: put the records of one day, week, month or "
+            "year together ('orders per month' = month with count)."
+        ),
+    )
+    palette: Optional[List[str]] = Field(
+        default=None,
+        description="pie_chart only: the colors of the slices, in order, as hex values.",
+    )
     filter: Optional[GUIBindFilter] = Field(
         default=None,
         description=(
-            "metric_card only: count or aggregate only the records that match "
+            "table / card_list / chart / metric_card: use only the records that match "
             "this condition ('Active loans' = count with status == active). "
-            "Omit for a figure over all records."
+            "Omit for all records."
         ),
     )
     editable: Optional[bool] = Field(
@@ -161,6 +167,50 @@ class GUIBindSpec(BaseModel):
             "of className in this table; false when it only shows them."
         ),
     )
+    columnSettings: Optional[List[GUIColumnSetting]] = Field(
+        default=None,
+        description="table only: the columns whose header text or format is not the default.",
+    )
+    searchable: Optional[bool] = Field(
+        default=None, description="table only: false hides the search box, which is shown by default.",
+    )
+    sortField: Optional[str] = Field(
+        default=None, description="table / card_list: attribute the records are sorted by at first.",
+    )
+    sortDirection: Optional[Literal["asc", "desc"]] = Field(
+        default=None, description="Direction of sortField; 'desc' for newest or largest first.",
+    )
+    rowsPerPage: Optional[int] = Field(default=None, description="table only: rows per page (1 to 100).")
+    rowPage: Optional[str] = Field(
+        default=None,
+        description=(
+            "table / card_list: name of the record page (a page with recordClass = className) "
+            "that opens when the user clicks a record."
+        ),
+    )
+    relationship: Optional[str] = Field(
+        default=None,
+        description=(
+            "table / card_list on a record page: the relationship of the page's class whose "
+            "records to show, needed only when several lead to className. 'all' shows every record."
+        ),
+    )
+    layout: Optional[Literal["cards", "list"]] = Field(default=None, description="card_list only.")
+    titleField: Optional[str] = Field(default=None, description="card_list: attribute shown as the title of a card.")
+    subtitleField: Optional[str] = Field(default=None, description="card_list: attribute shown under the title.")
+    badgeField: Optional[str] = Field(default=None, description="card_list: attribute shown as a badge, e.g. a status.")
+    imageField: Optional[str] = Field(default=None, description="card_list: attribute holding a picture URL.")
+    formMode: Optional[Literal["create", "edit"]] = Field(
+        default=None,
+        description="form only: 'edit' changes the open record of a record page; default 'create' adds one.",
+    )
+    successPage: Optional[str] = Field(
+        default=None, description="form only: name of the page that opens after saving.",
+    )
+    successMessage: Optional[str] = Field(
+        default=None, description="form only: short message shown after saving.",
+    )
+
     @field_validator("filter", mode="before")
     @classmethod
     def _filter_as_condition(cls, value: Any) -> Any:
@@ -173,13 +223,31 @@ class GUIBindSpec(BaseModel):
             return {"field": match.group(1), "operator": match.group(2), "value": match.group(3)}
         return {"value": str(value)}
 
+
+class GUIBindSpec(GUIWidgetOptions):
+    """Data-binding spec for a DATA section (Phase 3).
+
+    A DATA section pairs LLM-authored HTML *chrome* (carrying a
+    ``<!--WIDGET:slot-->`` placeholder) with a structured binding the server
+    turns into a real, recognizer-compatible widget node via the typed
+    builders. Every field is CONCRETE-typed so the model still survives OpenAI
+    strict structured output — see the ``GUISampleDataPoint`` note above about
+    why ``Any``/open-dict fields are forbidden (a single one 400s EVERY GUI
+    generate/modification call).
+    """
+    kind: Literal[
+        "table", "bar_chart", "pie_chart", "line_chart", "radar_chart",
+        "metric_card", "form", "dashboard", "card_list", "record_details",
+    ] = Field(
+        description="Which typed data widget to bind (e.g. table, bar_chart, form).",
+    )
+    className: Optional[str] = Field(
+        default=None,
+        description="Reference class name from the ClassDiagram for data binding.",
+    )
     columns: List[str] = Field(
         default_factory=list,
-        description="Column / field names for table and form widgets.",
-    )
-    series: List[str] = Field(
-        default_factory=list,
-        description="Series names for chart widgets.",
+        description="Column / field names for table, form and record_details widgets.",
     )
     sampleData: List[GUISampleDataPoint] = Field(
         default_factory=list,
@@ -192,6 +260,25 @@ class GUIBindSpec(BaseModel):
             "of cell strings aligned to 'columns'. REQUIRED for tables so the "
             "table renders with real data instead of an empty grid."
         ),
+    )
+
+
+class GUIWidgetUpdate(GUIWidgetOptions):
+    """What to change on an existing widget ('update_widget'); the rest stays."""
+    columns: Optional[List[str]] = Field(
+        default=None,
+        description="table: ALL columns to show, in order — only to reorder or replace them.",
+    )
+    addColumns: Optional[List[str]] = Field(default=None, description="table: columns to add at the end.")
+    removeColumns: Optional[List[str]] = Field(default=None, description="table: columns to take away.")
+    color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")
+    stripedRows: Optional[bool] = Field(default=None, description="table: shade every second row.")
+    fitToData: Optional[bool] = Field(
+        default=None,
+        description="map: true zooms to the records it shows, false keeps the center and zoom that were set.",
+    )
+    clear: Optional[List[Literal["filter", "sort", "rowPage", "groupBy"]]] = Field(
+        default=None, description="Settings to take off the widget.",
     )
 
 
@@ -310,6 +397,14 @@ class AuthoredGUIPageSpec(BaseModel):
         default_factory=list,
         description="Ordered sections that make up this page.",
     )
+    recordClass: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only for a record page, which shows ONE record of this class: its "
+            "record_details, an edit form, tables of its related records. It opens "
+            "from a table or card_list whose rowPage names it."
+        ),
+    )
 
 
 class GUIThemeSpec(BaseModel):
@@ -320,9 +415,9 @@ class GUIThemeSpec(BaseModel):
     .ds-* stylesheet is regenerated from the merged tokens, so the result
     stays coherent. Omit entirely to use the domain preset.
     """
-    primary: Optional[str] = Field(default=None, description="Primary brand color (CSS color).")
-    secondary: Optional[str] = Field(default=None, description="Secondary color (CSS color).")
-    accent: Optional[str] = Field(default=None, description="Accent color (CSS color).")
+    primary: Optional[str] = Field(default=None, description="Primary brand color (hex value, like every color here).")
+    secondary: Optional[str] = Field(default=None, description="Secondary color.")
+    accent: Optional[str] = Field(default=None, description="Accent color.")
     background: Optional[str] = Field(default=None, description="Page background color.")
     surface: Optional[str] = Field(default=None, description="Card/surface color.")
     text: Optional[str] = Field(default=None, description="Main text color.")
@@ -363,8 +458,8 @@ class AuthoredSystemGUISpec(BaseModel):
         description=(
             "OPTIONAL app-level stylesheet for your own custom classes "
             "(prefix them app-) used in section html — plain CSS with class "
-            "rules and @media blocks only. No @import, no url(), no "
-            "webfonts, no scripts. Use it for gradients, feature layouts, "
+            "rules, @media and @keyframes blocks only. No @import, no "
+            "webfonts, no scripts, url() only for a data:image. Use it for gradients, feature layouts, "
             "hover states — real visual identity beyond the ds-* kit."
         ),
     )
@@ -376,12 +471,18 @@ class AuthoredSystemGUISpec(BaseModel):
 
 # -- Modification schema --
 
+class GUITextChange(BaseModel):
+    """One text of the app and what it becomes."""
+    current: str = Field(description="The text exactly as it is now, whole.")
+    new: str = Field(description="The text to show instead.")
+
+
 class GUIModificationSpec(BaseModel):
     """Schema for GUI diagram modification operations.
 
     Covers the common edit requests: adding/removing pages and sections,
-    renaming them, recoloring a section or the whole page, and reordering
-    a section to the top/bottom of its page.
+    renaming them, changing the settings of a widget, recoloring a section, a
+    page or the whole app, moving sections and pages, and rewording texts.
     """
     operation: Literal[
         "append_section",
@@ -395,35 +496,54 @@ class GUIModificationSpec(BaseModel):
         "recolor_page",
         "reorder_section",
         "copy_section",
+        "update_widget",
+        "set_texts",
+        "set_theme",
+        "reorder_page",
+        "set_start_page",
     ] = Field(
         default="append_section",
         description=(
             "Operation to perform. Use rename_page to rename a page, "
             "rename_section to rename/retitle a section, recolor_section or "
-            "recolor_page to change colors, reorder_section to move a section "
-            "up/down, append_section/remove_section to add or delete a section, "
+            "recolor_page to change colors, reorder_section to move a section, "
+            "append_section/remove_section to add or delete a section, "
+            "update_widget to change settings of an existing table, chart, card "
+            "list, metric or form ('widget'), "
             "edit_section to REWRITE an existing section's content in place "
             "(target via sectionTitle, replacement in 'section'), "
             "add_page/remove_page to add or delete a page, copy_section to "
             "copy an EXISTING section, navigation bar or footer from pageName "
-            "to other pages (target via sectionTitle and targetPages)."
+            "to other pages (target via sectionTitle and targetPages), "
+            "set_texts to translate or reword texts ('texts'), set_theme to "
+            "restyle the whole app ('theme'), reorder_page to move a page in the "
+            "menu and set_start_page to choose the page the app opens with."
         ),
     )
-    pageName: str = Field(
+    pageName: Optional[str] = Field(
+        default=None,
         min_length=1,
-        description="Name of the target page to modify (or the page to act on)",
+        description=(
+            "Name of the target page to modify (or the page to act on). Omit it only "
+            "for a change to every page: recolor_section, edit_section, rename_section or "
+            "remove_section of 'nav' or 'footer', recolor_page, set_texts, set_theme."
+        ),
     )
     newPageName: Optional[str] = Field(
         default=None,
         max_length=80,
         description="New page name (used with 'rename_page' and 'add_page').",
     )
+    recordClass: Optional[str] = Field(
+        default=None,
+        description="'add_page' only: makes it a record page, which shows ONE record of this class.",
+    )
     sectionTitle: Optional[str] = Field(
         default=None,
         description=(
             "Current title/heading or type of the target section to find "
             "(used with rename_section, recolor_section, remove_section, "
-            "reorder_section, copy_section). May be a heading like 'Recent "
+            "reorder_section, copy_section, update_widget). May be a heading like 'Recent "
             "edits' or a type like 'hero'/'table'; 'nav' is the page's "
             "navigation bar / menu and 'footer' its footer."
         ),
@@ -432,7 +552,8 @@ class GUIModificationSpec(BaseModel):
         default=None,
         description=(
             "Pages to copy the section to (used with 'copy_section'). "
-            "Omit it to copy to every other page."
+            "Omit it to copy to every other page. With 'reorder_section': the "
+            "one page to move the section to."
         ),
     )
     newSectionTitle: Optional[str] = Field(
@@ -442,13 +563,32 @@ class GUIModificationSpec(BaseModel):
     color: Optional[str] = Field(
         default=None,
         description=(
-            "Target color as a CSS value or common name (e.g. 'red', '#ff0000') "
+            "Target color as a hex value (e.g. '#006400') or a CSS color name "
             "for recolor_section / recolor_page operations."
         ),
     )
-    position: Optional[Literal["top", "bottom", "up", "down"]] = Field(
+    position: Optional[Literal[
+        "top", "bottom", "up", "down", "before", "after", "beside", "first", "last",
+    ]] = Field(
         default=None,
-        description="Where to move the section for 'reorder_section'.",
+        description=(
+            "Where the section goes ('append_section', 'reorder_section'): top, bottom, up, "
+            "down, or before / after / beside the section named in 'anchor'. For "
+            "'reorder_page': first, last, or before / after the page named in 'anchor'."
+        ),
+    )
+    anchor: Optional[str] = Field(
+        default=None,
+        description="The section (or, for 'reorder_page', the page) that position before / after / beside refers to.",
+    )
+    widget: Optional[GUIWidgetUpdate] = Field(
+        default=None, description="What to change ('update_widget'); sectionTitle names the widget.",
+    )
+    texts: Optional[List[GUITextChange]] = Field(
+        default=None, description="The texts to replace ('set_texts').",
+    )
+    theme: Optional[GUIThemeSpec] = Field(
+        default=None, description="The theme tokens to change ('set_theme').",
     )
     section: Optional[GUISectionSpec] = Field(
         default=None,
@@ -467,11 +607,19 @@ class GUIModificationBatchSpec(BaseModel):
     :class:`GUIModificationSpec`.
     """
     operations: List[GUIModificationSpec] = Field(
-        min_length=1,
         max_length=5,
         description=(
             "The edit operations to apply, in order — ONE per distinct edit "
-            "the user asked for. Most requests need exactly one."
+            "the user asked for. Most requests need exactly one. Empty when "
+            "the request is no edit, or nothing here can do it."
+        ),
+    )
+    answer: Optional[str] = Field(
+        default=None,
+        description=(
+            "Only for what the operations do not cover: the answer to a question, or what "
+            "cannot be done and what can be done instead. One or two plain sentences for the "
+            "user, in their language. Omit it when the operations do all that was asked."
         ),
     )
 
@@ -479,4 +627,5 @@ class GUIModificationBatchSpec(BaseModel):
 # ``GUISectionSpec`` references itself (left/right) and ``GUIBindSpec`` via
 # forward refs — resolve them now that every referenced model is defined.
 GUIBindSpec.model_rebuild()
+GUIModificationSpec.model_rebuild()
 GUISectionSpec.model_rebuild()

@@ -272,6 +272,12 @@ Field Reference
        nicer", "the layout is too cramped") follows it, an explicit request
        ("add a Payment class", "generate sql") does not. Without it routing is
        unchanged.
+   * - ``context.guiFocus``
+     - No
+     - Where the user is in the GUI editor, sent while it is open:
+       ``{"pageName": "Orders", "path": [1, 0, 2]}``. ``path`` is the place of
+       the selected element in the ``components`` tree of that page, ``[]``
+       without a selection. A GUI edit reads "this" and "here" from it.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
@@ -868,6 +874,35 @@ is the label from the model summary (the block's own name, else ``Class::op
 pre`` / ``Class inv``). The editor removes that ``context`` block from its
 ``ClassOCLConstraint`` box and deletes the box once it is empty. Deploy the
 editor first: an older editor reads only ``className`` and deletes the class.
+
+A ``remove_element`` with ``className`` and ``removeAll`` means the relationships of
+that class. The agent sends one ``remove_element`` per relationship, never the class.
+
+The editor makes the changes it can and rewrites the reply when some were refused:
+how many were made, which ones, and which not with the reason.
+
+modify_model (GUI)
+~~~~~~~~~~~~~~~~~~
+
+A GUI edit carries the whole edited model and says which pages it changed:
+
+.. code-block:: json
+
+   {
+     "action": "modify_model",
+     "diagramType": "GUINoCodeDiagram",
+     "model": {"pages": [], "styles": []},
+     "message": "Renamed the **Reviews** section to **Opinions**.",
+     "changedPages": ["page-home"],
+     "removedPages": []
+   }
+
+The editor takes over only those pages (``id`` of the page), the page order and
+the style rules that differ from what it sent, so what the user did meanwhile
+stays. An editor that ignores the two fields loads the whole model. A request
+that changed nothing is answered with an ``assistant_message``. Both may carry
+``suggestedActions`` that offer the class a form, table or chart needs; the general
+suggestions follow them.
 
 Nested Modification Actions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

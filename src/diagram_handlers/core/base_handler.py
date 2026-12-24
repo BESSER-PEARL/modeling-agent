@@ -836,7 +836,6 @@ class BaseDiagramHandler(ABC):
         """
         mods = self._drop_echoes(mods)
         model = request.model if isinstance(request.model, dict) else {}
-        elements = removed_element_ids(mods, model.get("elements") or {})
         renamed: Dict[str, List[str]] = {}  # link id -> the names earlier changes of the batch gave it
         added: List[Dict[str, Any]] = []
 
@@ -844,6 +843,7 @@ class BaseDiagramHandler(ABC):
             return str(mod.get("action")).startswith("remove_")
 
         looked_up = [(mod, self._existing_links(mod, model)) for mod in mods]
+        elements = removed_element_ids([mod for mod, links in looked_up if not links], model.get("elements") or {})
         # Two entries for two links that look the same mean both of them.
         removals = Counter(frozenset(links.matches()) for mod, links in looked_up if links and is_removal(mod))
         relationships = model.get("relationships") or {}
@@ -877,7 +877,7 @@ class BaseDiagramHandler(ABC):
             if is_removal(mod):
                 if matches and not left:
                     continue
-                if remove_all and links.ends:
+                if remove_all and (links.ends or links.of):
                     chosen = left
                 elif len(matches) == 1 or (links.look_alike(matches) and removals[frozenset(matches)] >= len(matches)):
                     chosen = left[:1]
@@ -919,7 +919,7 @@ class BaseDiagramHandler(ABC):
         target = {**(mod.get("target") or {}), self._LINK_ID_KEY: link_id}
         if not self._LINK_NAME_KEY:
             return {**mod, "target": target, "changes": {**(mod.get("changes") or {}), "label": label or None}}
-        if links.wanted or len(links.names) > 1:
+        if links.wanted or links.of or len(links.names) > 1:
             target[self._LINK_NAME_KEY] = links.names[link_id][0]
         return {**mod, "target": target}
 

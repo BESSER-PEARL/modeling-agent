@@ -11,14 +11,25 @@ replaceable.
 Pure-function style — no LLM client is touched.
 """
 
+import html as html_lib
+
 import pytest
 
 from diagram_handlers.types.gui_html_converter import (
+    addresses_in,
+    components_to_html,
     html_to_components,
     find_widget_slots,
     replace_widget_slot,
     WIDGET_SLOT_TYPE,
 )
+
+
+def _walk(nodes):
+    """*nodes* and every component under them."""
+    for node in nodes:
+        yield node
+        yield from _walk(node.get("components") or [])
 
 
 def _first(nodes):
@@ -105,6 +116,15 @@ def test_class_id_and_data_attrs_kept():
 # ---------------------------------------------------------------------------
 # Sanitisation
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("value", [
+    "url(https://x.example/a.png)", "url('//x.example/a.png')", "u\\72l(https://x.example/a.png)", "expression(alert(1))",
+])
+def test_an_inline_style_that_loads_or_runs_something_is_left_out(value):
+    """The stylesheet of a design already left these out; the inline style kept them."""
+    node = html_to_components(f'<section style="background: {value}; color: red">x</section>')[0]
+    assert node["style"] == {"color": "red"}
+
 
 def test_script_and_style_elements_are_stripped():
     nodes = html_to_components(
@@ -429,3 +449,90 @@ def test_void_elements_do_not_swallow_following_siblings():
     tags = [c["tagName"] for c in node["components"]]
     assert tags == ["br", "hr", "p"]
     assert node["components"][2]["content"] == "after"
+
+
+# ---------------------------------------------------------------------------
+# Escaped markup is text
+# ---------------------------------------------------------------------------
+
+TEXT = '<iframe src="https://evil.example/f"></iframe> Use the <title> tag & &amp;'
+
+
+@pytest.mark.parametrize("markup, tag", [
+    ("<p>{}</p>", "p"), ("<td>{}</td>", "td"), ("<button>{}</button>", "button"),
+    ("<p>{} <a href='/x'>x</a></p>", "span"), ("<label>{}<input name='n'></label>", "label"),
+])
+def test_escaped_markup_is_kept_in_a_text_node(markup, tag):
+    """The editor and BESSER read ``content`` as HTML: the text became a real iframe."""
+    nodes = html_to_components(markup.format(html_lib.escape(TEXT)))
+    texts = [n for n in _walk(nodes) if n.get("tagName") == tag]
+    assert [n.get("components") for n in texts] == [[{"type": "textnode", "content": TEXT}]]
+    assert not [n for n in _walk(nodes) if n.get("tagName") and "content" in n and "<" in n["content"]]
+
+
+def test_html_in_the_content_of_a_node_is_shown_as_markup_to_the_edit():
+    node = {"tagName": "p", "content": "Fish &amp; <strong>chips</strong>"}
+    assert components_to_html(node, []) == "<p>Fish &amp; <strong>chips</strong></p>"
+
+
+def test_text_with_markup_comes_back_as_it_was():
+    nodes = html_to_components(f"<p>{html_lib.escape(TEXT)}</p>")
+    assert html_to_components(components_to_html(nodes[0], [])) == nodes
+
+
+# ---------------------------------------------------------------------------
+# What an edit starts from
+# ---------------------------------------------------------------------------
+
+def test_a_node_saved_without_a_tag_has_the_tag_of_its_type():
+    """The editor leaves out the usual tag of a type: a drawing, a label and a static table became boxes."""
+    saved = [
+        {"type": "label", "attributes": {"for": "x"}, "components": [{"type": "textnode", "content": "L"}]},
+        {"tagName": "table", "components": [
+            {"type": "thead", "components": [{"type": "row", "components": [{"type": "cell", "tagName": "th", "content": "a"}]}]},
+            {"type": "tbody", "components": [{"type": "row", "components": [{"type": "cell", "content": "b"}]}]},
+            {"type": "tfoot", "components": [{"type": "row", "components": [{"type": "cell", "content": "c"}]}]}]},
+        {"type": "svg", "components": [{"type": "svg-in", "tagName": "path", "attributes": {"d": "M0 0"}}, {"type": "svg-in"}]},
+    ]
+    markup = "".join(components_to_html(node, []) for node in saved)
+    assert markup == (
+        "<label for='x'>L</label><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>b</td></tr></tbody>"
+        "<tfoot><tr><td>c</td></tr></tfoot></table><svg><path d='M0 0'><svg></svg></svg>")
+    assert [n["tagName"] for n in _walk(html_to_components(markup)) if n.get("tagName")] == [
+        "label", "table", "thead", "tr", "th", "tbody", "tr", "td", "tfoot", "tr", "td", "svg", "path", "svg"]
+
+
+def test_a_data_table_without_a_class_is_a_widget_too():
+    kept = []
+    table = {"type": "table", "attributes": {"chart-title": "Table Title"}}
+    assert components_to_html(table, kept) == '<!--WIDGET:keep-0 table "Table Title"-->'
+    assert kept == [table]
+
+
+@pytest.mark.parametrize("value, stays", [
+    ("https://example.org/a?b=1&c=2", True), ("http://example.org", True), ("//cdn.example.org/a.png", True),
+    ("mailto:me@example.org", True), ("tel:+352123", True), ("files/terms.pdf", True),
+    ("javascript:alert(1)", False), ("java\nscript:alert(1)", False), ("vbscript:x", False),
+    ("data:text/html,<script>alert(1)</script>", False), ("blob:https://example.org/1", False),
+])
+def test_an_address_the_section_had_stays_unless_it_runs_something(value, stays):
+    node = {"type": "link", "attributes": {"href": value}, "content": "x"}
+    markup = components_to_html(node, [])
+    assert "attributes" not in html_to_components(markup)[0]
+    kept = html_to_components(markup, addresses_in(node))[0]
+    assert (kept.get("attributes") or {}).get("href") == (value if stays else None)
+
+
+def test_the_pictures_of_a_section_stay_and_new_ones_do_not():
+    section = {"tagName": "section", "style": {"background": "url('https://example.org/bg.png') center"}, "components": [
+        # A picture picked in the editor is a property of the component; the attribute keeps the old address
+        {"type": "image", "src": "https://example.org/new.png", "attributes": {"src": "https://example.org/old.png"}},
+    ]}
+    markup = components_to_html(section, [])
+    assert "new.png" in markup and "old.png" not in markup
+    markup = markup.replace("</section>", "<img src='https://other.example/x.png'>"
+                                          "<div style='background: url(https://other.example/y.png)'></div></section>")
+    edited = html_to_components(markup, addresses_in(section))[0]
+    assert edited["style"] == section["style"]
+    assert [n.get("attributes") for n in edited["components"]] == [{"src": "https://example.org/new.png"}, None, None]
+    assert "style" not in edited["components"][2]

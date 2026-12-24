@@ -1146,6 +1146,8 @@ def execute_model_operation(
                 "conversation_context": conversation_context,
                 **bpmn_kwargs,
             }
+            if target_diagram_type == "GUINoCodeDiagram":
+                extra_kwargs["gui_focus"] = request.context.gui_focus
             if target_diagram_type == "ObjectDiagram":
                 reference_diagram = resolve_object_reference_diagram(request, target_model)
                 reference_class_count = count_reference_classes(reference_diagram)
@@ -1328,6 +1330,8 @@ def execute_model_operation(
         # (a duplicate-end note, a member it could not find) is kept.
         if auto_fix and result.get("errorCode") in _REPHRASE_ERROR_CODES:
             reply_message(session, AUTO_FIX_UNFIXED)
+        elif result.get("suggestedActions"):
+            reply_payload(session, result)
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
         return FAILED
@@ -1364,8 +1368,10 @@ def execute_model_operation(
         non_web_target=_has_non_web_target(session, request),
         screens_planned=_verdict_plans_screens(session),
     )
+    # What the handler offers (a class its screens need) comes first
+    offered = result.get("suggestedActions") or []
     if suggestions:
-        result["suggestedActions"] = suggestions
+        result["suggestedActions"] = (offered + suggestions)[:4]
 
     # Closing line and quick actions. A modeling reply never closes with
     # "continue with generating your application?", and only the drawer's
@@ -1390,7 +1396,7 @@ def execute_model_operation(
                         f"\n\nWant to keep refining, or continue with generating your "
                         f"{_artifact}?"
                     )
-                result["suggestedActions"] = get_post_spec_suggestions(
+                result["suggestedActions"] = offered + get_post_spec_suggestions(
                     _detected_gen, label=_non_web_target_label(session, request),
                 )
             elif operation_mode == "complete_system":

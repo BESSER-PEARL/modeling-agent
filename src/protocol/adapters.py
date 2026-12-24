@@ -280,6 +280,17 @@ def _parse_change_target(context_payload: Dict[str, Any]) -> Optional[str]:
     return value if value in _CHANGE_TARGETS else None
 
 
+def _parse_gui_focus(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``context.guiFocus`` (or drop it)."""
+    focus = context_payload.get("guiFocus")
+    page = focus.get("pageName") if isinstance(focus, dict) else None
+    if not isinstance(page, str) or not page.strip():
+        return None
+    path = focus.get("path")
+    valid = isinstance(path, list) and len(path) <= 100 and all(type(step) is int and step >= 0 for step in path)
+    return {"pageName": page.strip(), "path": path if valid else []}
+
+
 def safe_json_loads(value: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(value, str):
         return None
@@ -528,6 +539,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         generation_key=_parse_generation_key(context_payload),
         last_generation=_parse_last_generation(context_payload),
         change_target=_parse_change_target(context_payload),
+        gui_focus=_parse_gui_focus(context_payload),
     )
 
     # ── Parse file attachments ──

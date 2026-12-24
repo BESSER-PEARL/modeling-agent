@@ -173,6 +173,7 @@ THEMES: Dict[str, Dict] = {
         "font_mono": _MONO,
         "hero_bg": "linear-gradient(160deg, #e8f7f6 0%, #d2efee 100%)",
         "hero_text": "#1d3a3a",
+        "footer": "primary",
         "container": "1160px",
     },
     # Startup — vivid gradient accent, large hero type, playful. Big radii, a
@@ -209,6 +210,7 @@ THEMES: Dict[str, Dict] = {
         "gradient": "linear-gradient(135deg, #6d28d9 0%, #ec4899 100%)",
         "hero_bg": "linear-gradient(135deg, #6d28d9 0%, #ec4899 100%)",
         "hero_text": "#ffffff",
+        "footer": "primary",
         "container": "1200px",
     },
     # Default — clean neutral blue. The safe, product-neutral fallback skin.
@@ -362,6 +364,12 @@ def _hex_to_rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r}, {g}, {b}, {alpha})"
 
 
+def _themed(value: str, palette: Dict[str, str]) -> str:
+    """*value* with the primary, accent and secondary colours replaced by their ``var(--ds-*)``."""
+    names = {palette[key].lower(): f"var(--ds-{key})" for key in ("secondary", "accent", "primary")}
+    return re.sub("|".join(map(re.escape, names)), lambda m: names[m.group(0).lower()], value, flags=re.IGNORECASE)
+
+
 def _rgb(hex_color: str) -> Optional[tuple]:
     """``(r, g, b)`` of a ``#rrggbb`` colour, else None."""
     h = str(hex_color).lstrip("#")
@@ -372,12 +380,13 @@ def _rgb(hex_color: str) -> Optional[tuple]:
 
 
 def _readable_on(color: str) -> str:
-    """White or near-black text, whichever reads on *color* (white when unknown)."""
+    """White or near-black text, whichever reads on *color* (white when unknown): the rule of the editor's Theme panel."""
     rgb = _rgb(color)
     if not rgb:
         return "#ffffff"
-    r, g, b = rgb
-    return "#0f172a" if (0.299 * r + 0.587 * g + 0.114 * b) > 160 else "#ffffff"
+    r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in rgb))
+    contrast_of_white = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
+    return "#ffffff" if contrast_of_white >= 3.5 else "#0f172a"
 
 
 # CSS-value sanitizer for LLM-supplied theme overrides: colors, gradients and
@@ -432,6 +441,8 @@ def merge_theme_overrides(domain: str, overrides: Dict) -> Dict:
             lambda m: _hex_to_rgba(primary, float(m.group(1))) if _rgb(primary) else m.group(0),
             t["shadow"],
         )
+    if t["palette"]["secondary"] != preset["palette"]["secondary"]:
+        t.pop("footer", None)
     if hero_bg:
         t["hero_bg"] = hero_bg
     if hero_text:
@@ -454,14 +465,15 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
 
     Same output as :func:`stylesheet_rules` but for merged/custom tokens
     (see :func:`merge_theme_overrides`) — this is what makes the theme a
-    starting point rather than a cage."""
+    starting point rather than a cage.
+
+    Only the ``:root`` rule holds the theme's colours, font and radius; every
+    other rule reads them as ``var(--ds-*)``, so the editor's Theme panel (and
+    a restyle by chat) changes the whole app by editing that one rule."""
     p = t["palette"]
     sp = t["spacing"]
     ts = t["type_scale"]
-    radius = t["radius"]
-    shadow = t["shadow"]
-    accent_tint = _hex_to_rgba(p["accent"], 0.12)
-    btn_primary_bg = t.get("gradient", p["primary"])
+    on_primary = _readable_on(p["primary"])
 
     rules: List[Dict] = []
 
@@ -471,15 +483,17 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         ":root",
         {
             "--ds-primary": p["primary"],
+            "--ds-on-primary": on_primary,
             "--ds-secondary": p["secondary"],
+            "--ds-on-secondary": _readable_on(p["secondary"]),
             "--ds-accent": p["accent"],
             "--ds-surface": p["surface"],
             "--ds-background": p["background"],
             "--ds-text": p["text"],
             "--ds-muted": p["muted"],
             "--ds-border": p["border"],
-            "--ds-radius": radius,
-            "--ds-shadow": shadow,
+            "--ds-radius": t["radius"],
+            "--ds-shadow": t["shadow"],
             "--ds-space-md": sp["md"],
             "--ds-space-lg": sp["lg"],
             "--ds-font": t["font"],
@@ -487,12 +501,23 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         },
     ))
 
+    # From here on the rules name the theme's values instead of repeating them.
+    c = {key: f"var(--ds-{key})" for key in p}
+    radius = "var(--ds-radius)"
+    font, font_heading = "var(--ds-font)", "var(--ds-font-heading)"
+    accent_tint = f"color-mix(in srgb, {c['accent']} 12%, transparent)"
+    btn_primary_bg = _themed(t.get("gradient", p["primary"]), p)
+    hero_bg = _themed(t["hero_bg"], p)
+    # White on a hero in the primary colour follows that colour; a hero with a look of its own keeps its text.
+    hero_text = ("var(--ds-on-primary)" if c["primary"] in hero_bg and t["hero_text"] == on_primary
+                 else t["hero_text"])
+
     # --- Layout primitives ----------------------------------------------
     rules.append(_class_rule("ds-page", {
         "margin": "0",
-        "background-color": p["background"],
-        "color": p["text"],
-        "font-family": t["font"],
+        "background-color": c["background"],
+        "color": c["text"],
+        "font-family": font,
         "font-size": ts["body"]["size"],
         "font-weight": ts["body"]["weight"],
         "line-height": t["line_height"],
@@ -518,6 +543,14 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-bottom": sp["lg"],
     }))
 
+    # A default screen has the space around its content, and between its parts, already.
+    rules.append(_raw_rule(".screen-content > .ds-section", {
+        "padding": f"{sp['sm']} 0",
+    }))
+    rules.append(_raw_rule(".screen-content > .ds-section > .ds-container", {
+        "padding": "0",
+    }))
+
     # --- Navigation ------------------------------------------------------
     rules.append(_class_rule("ds-nav", {
         "display": "flex",
@@ -528,14 +561,23 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding-bottom": sp["sm"],
         "padding-left": sp["md"],
         "padding-right": sp["md"],
-        "background-color": p["surface"],
-        "border-bottom": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        # Of its own: in a hero the menu inherited white, on its white bar
+        "color": c["text"],
+        "border-bottom": f"1px solid {c['border']}",
+    }))
+
+    rules.append(_raw_rule(".ds-nav a:not([class])", {"color": "inherit"}))
+    # The link to the open page, unless it is a button with colours of its own.
+    rules.append(_raw_rule('.ds-nav a:not(.ds-btn)[aria-current="page"]', {
+        "color": c["primary"],
+        "font-weight": "600",
     }))
 
     # --- Hero ------------------------------------------------------------
     rules.append(_class_rule("ds-hero", {
-        "background": t["hero_bg"],
-        "color": t["hero_text"],
+        "background": hero_bg,
+        "color": hero_text,
         "padding-top": sp["section"],
         "padding-bottom": sp["section"],
         "padding-left": sp["md"],
@@ -543,17 +585,17 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "text-align": "left",
     }))
     # Headings inside the hero inherit the hero's foreground colour.
-    rules.append(_raw_rule(".ds-hero .ds-heading", {"color": t["hero_text"]}))
+    rules.append(_raw_rule(".ds-hero .ds-heading", {"color": hero_text}))
 
     # --- Headings --------------------------------------------------------
     rules.append(_class_rule("ds-heading", {
         "margin": f"0 0 {sp['sm']} 0",
-        "font-family": t["font_heading"],
+        "font-family": font_heading,
         "font-size": ts["h2"]["size"],
         "font-weight": ts["h2"]["weight"],
         "line-height": "1.15",
         "letter-spacing": "-0.02em",
-        "color": p["text"],
+        "color": c["text"],
     }))
     # Hero headings jump to display scale — size contrast is what separates a
     # designed page from a wireframe with colors.
@@ -575,8 +617,8 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         f"0 12px 32px {_hex_to_rgba(p['text'], 0.10)}"
     )
     rules.append(_class_rule("ds-card", {
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
         "padding": sp["lg"],
         "box-shadow": layered_shadow,
@@ -608,8 +650,8 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "display": "flex",
         "flex-direction": "column",
         "gap": sp["xs"],
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
         "padding": sp["lg"],
         "box-shadow": layered_shadow,
@@ -620,26 +662,26 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "transform": "translateY(-1px)",
     }))
     rules.append(_class_rule("ds-kpi-value", {
-        "font-family": t["font_mono"] if t.get("name") == "finance" else t["font_heading"],
+        "font-family": t["font_mono"] if t.get("name") == "finance" else font_heading,
         "font-size": ts["h1"]["size"],
         "font-weight": "700",
         "line-height": "1.05",
         "letter-spacing": "-0.02em",
-        "color": p["primary"],
+        "color": c["primary"],
     }))
     rules.append(_class_rule("ds-kpi-label", {
         "font-size": ts["small"]["size"],
         "font-weight": "600",
         "letter-spacing": "0.04em",
         "text-transform": "uppercase",
-        "color": p["muted"],
+        "color": c["muted"],
     }))
 
     # --- Table wrapper ---------------------------------------------------
     rules.append(_class_rule("ds-table-wrap", {
         "overflow-x": "auto",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
     }))
 
@@ -647,27 +689,27 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
     rules.append(_class_rule("ds-table", {
         "width": "100%",
         "border-collapse": "collapse",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
         "overflow": "hidden",
         "font-size": ts["body"]["size"],
-        "color": p["text"],
+        "color": c["text"],
     }))
     rules.append(_raw_rule(".ds-table th", {
         "text-align": "left",
         "padding": "0.75rem 1rem",
-        "background-color": p["background"],
-        "border-bottom": f"2px solid {p['border']}",
+        "background-color": c["background"],
+        "border-bottom": f"2px solid {c['border']}",
         "font-weight": "600",
         "font-size": "0.8125rem",
         "letter-spacing": "0.02em",
         "text-transform": "uppercase",
-        "color": p["muted"],
+        "color": c["muted"],
     }))
     rules.append(_raw_rule(".ds-table td", {
         "padding": "0.75rem 1rem",
-        "border-bottom": f"1px solid {p['border']}",
+        "border-bottom": f"1px solid {c['border']}",
     }))
     rules.append(_raw_rule(".ds-table tbody tr:last-child td", {
         "border-bottom": "none",
@@ -680,11 +722,11 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "justify-content": "center",
         "gap": sp["xs"],
         "padding": "0.625rem 1.25rem",
-        "border": f"1px solid {p['border']}",
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
-        "background-color": p["surface"],
-        "color": p["text"],
-        "font-family": t["font"],
+        "background-color": c["surface"],
+        "color": c["text"],
+        "font-family": font,
         "font-size": ts["body"]["size"],
         "font-weight": "600",
         "text-decoration": "none",
@@ -693,21 +735,34 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
                       "filter .15s ease, transform .15s ease",
     }))
     rules.append(_raw_rule(".ds-btn:hover", {
-        "border-color": p["muted"],
-        "background-color": p["background"],
+        "border-color": c["muted"],
+        "background-color": c["background"],
     }))
     rules.append(_class_rule("ds-btn-primary", {
         "background": btn_primary_bg,
-        "border-color": p["primary"],
-        "color": "#ffffff",
+        "border-color": c["primary"],
+        "color": "var(--ds-on-primary)",
     }))
     # Restates the primary look: .ds-btn:hover would otherwise put the page
     # background and a muted border under the white label.
     rules.append(_raw_rule(".ds-btn-primary:hover", {
         "filter": "brightness(1.08)",
         "background": btn_primary_bg,
-        "border-color": p["primary"],
+        "border-color": c["primary"],
         "transform": "translateY(-1px)",
+    }))
+    # On a hero in the main colour the main button swaps the two colours, or it would melt into it, and the others are
+    # outlined. Written for every hero, so that a new hero colour can change them.
+    on_main = c["primary"] in hero_bg
+    rules.append(_raw_rule(".ds-hero .ds-btn", {
+        "background-color": "transparent" if on_main else c["surface"],
+        "border-color": "currentColor" if on_main else c["border"],
+        "color": hero_text if on_main else c["text"],
+    }))
+    rules.append(_raw_rule(".ds-hero .ds-btn-primary", {
+        "background": hero_text if on_main else btn_primary_bg,
+        "border-color": hero_text if on_main else c["primary"],
+        "color": c["primary"] if on_main else "var(--ds-on-primary)",
     }))
 
     # --- Notice / alert banner ------------------------------------------
@@ -717,9 +772,9 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "gap": sp["sm"],
         "padding": f"{sp['sm']} {sp['md']}",
         "background-color": accent_tint,
-        "border-left": f"4px solid {p['accent']}",
+        "border-left": f"4px solid {c['accent']}",
         "border-radius": radius,
-        "color": p["text"],
+        "color": c["text"],
         "font-size": ts["body"]["size"],
     }))
 
@@ -729,7 +784,7 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
         "padding": "0.125rem 0.5rem",
         "background-color": accent_tint,
         "border-radius": "999px",
-        "color": p["accent"],
+        "color": c["accent"],
         "font-size": ts["small"]["size"],
         "font-weight": "600",
     }))
@@ -744,33 +799,52 @@ def stylesheet_rules_from_tokens(t: Dict) -> List[Dict]:
     rules.append(_class_rule("ds-label", {
         "font-size": ts["small"]["size"],
         "font-weight": "600",
-        "color": p["text"],
+        "color": c["text"],
     }))
     rules.append(_class_rule("ds-input", {
         "width": "100%",
         "padding": "0.5rem 0.75rem",
-        "background-color": p["surface"],
-        "border": f"1px solid {p['border']}",
+        "background-color": c["surface"],
+        "border": f"1px solid {c['border']}",
         "border-radius": radius,
-        "color": p["text"],
-        "font-family": t["font"],
+        "color": c["text"],
+        "font-family": font,
         "font-size": ts["body"]["size"],
     }))
     rules.append(_raw_rule(".ds-input:focus", {
         "outline": "none",
-        "border-color": p["primary"],
-        "box-shadow": f"0 0 0 3px {_hex_to_rgba(p['primary'], 0.15)}",
+        "border-color": c["primary"],
+        "box-shadow": f"0 0 0 3px color-mix(in srgb, {c['primary']} 15%, transparent)",
     }))
 
     # --- Footer ----------------------------------------------------------
+    # The secondary colour, dark in most themes. A theme with a bright one names the main colour instead.
+    footer = t.get("footer", "secondary")
     rules.append(_class_rule("ds-footer", {
-        "background-color": p["secondary"],
-        "color": "#ffffff",
+        "background-color": c[footer],
+        "color": f"var(--ds-on-{footer})",
         "padding": f"{sp['xl']} {sp['md']}",
         "font-size": ts["small"]["size"],
     }))
+    rules.append(_raw_rule(".ds-footer a:not([class])", {"color": "inherit"}))
 
     return rules
+
+
+def stylesheet_css(domain: str = DEFAULT_DOMAIN) -> str:
+    """The stylesheet of ``domain`` as CSS text, one rule per line.
+
+    ``python src/diagram_handlers/types/gui_design_system.py`` prints it: it is the editor's
+    baseline (``DS_BASELINE_CSS`` in WME's ``gui/designSystem.ts``), to paste there after a change here.
+    """
+    lines = []
+    for rule in stylesheet_rules(domain):
+        selector = rule.get("selectorsAdd") or "." + rule["selectors"][0]["name"]
+        line = f"{selector} {{ {' '.join(f'{prop}: {value};' for prop, value in rule['style'].items())} }}"
+        if rule.get("atRuleType"):
+            line = f"@{rule['atRuleType']} {rule['mediaText']} {{ {line} }}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -974,3 +1048,7 @@ def block_exemplars(domain: str) -> Dict[str, str]:
         "form": form,
         "notice": notice,
     }
+
+
+if __name__ == "__main__":
+    print(stylesheet_css())

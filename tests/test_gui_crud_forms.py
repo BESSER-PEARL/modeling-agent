@@ -21,6 +21,7 @@ import pytest
 from diagram_handlers.types.gui_html_converter import html_to_components
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUINoCodeDiagramHandler,
+    _class_lists,
     _node_text,
     _wire_model_actions,
 )
@@ -78,7 +79,7 @@ def test_add_button_next_to_the_table_creates_through_it():
     assert btn["attributes"]["data-entity-class"] == "cls-book"
     assert btn["attributes"]["data-instance-source"] == _table_id(nodes, "cls-book")
     assert btn["action-type"] == "create" and btn["entity-class"] == "cls-book"
-    assert btn["attributes"]["class"] == "app-btn"  # authored look kept
+    assert btn["classes"] == ["app-btn"]  # authored look kept
 
 
 def test_edit_and_delete_act_on_the_selected_row():
@@ -135,7 +136,7 @@ def test_prompt_rules_out_dead_filter_inputs_next_to_a_bound_table():
     from prompts import gui as gui_prompts
 
     rules = gui_prompts.interactions_block(True)
-    assert "already sorts and filters" in rules
+    assert "already searches, sorts and filters" in rules
     assert "no search box, filter input or sort control" in rules
 
 def test_add_to_a_list_is_not_a_record_button():
@@ -335,6 +336,21 @@ def test_modification_wires_record_buttons_and_forms_once():
     assert again == model
 
 
+def test_an_edit_keeps_the_forms_and_outside_links_made_in_the_editor():
+    """The editor stores its form as a type without a tag. Any chat edit turned its submit button
+    into a "create" button, and a link to another site into one to a page of the app."""
+    model = _modify(_generate([CATALOG]), [{"operation": "add_page", "pageName": "Help", "newPageName": "Help"}])
+    submit = {"tagName": "button", "attributes": {"type": "submit"},
+              "components": [{"type": "textnode", "content": "Add member"}]}
+    links = [{"type": "link", "attributes": {"href": href}, "components": [{"type": "textnode", "content": "Help"}]}
+             for href in ("https://example.org/help", "mailto:help@example.org")]
+    made = [{"type": "gui-form", "attributes": {"data-gui-type": "Form", "data-source": "cls-member"},
+             "components": [submit]}, *links]
+    model["pages"][0]["frames"][0]["component"]["components"].extend(copy.deepcopy(made))
+    _wire_model_actions(model, META)
+    assert model["pages"][0]["frames"][0]["component"]["components"][-3:] == made
+
+
 # -- records that must be linked to another record -----------------------------
 
 def _end(element, multiplicity, role):
@@ -376,7 +392,8 @@ def test_designed_form_of_a_record_that_needs_a_parent_stays_a_form():
     authored, = html_to_components(LINE_FORM)
     # Bound to its class; only the two inputs gain their attribute's name, and
     # the quantity a line needs is required.
-    assert form["attributes"] == {"class": "app-form", "data-source": "c-line"}
+    assert form["attributes"] == {"data-source": "c-line"} and form["classes"] == ["app-form"]
+    _class_lists(authored)
     authored["attributes"] = form["attributes"]
     authored["components"][3]["attributes"].update(name="quantity", required="required")
     authored["components"][5]["attributes"]["name"] = "note"

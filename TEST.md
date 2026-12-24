@@ -167,7 +167,7 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | --- | --- | --- | --- |
 | `test_auto_gui_message.py` | 4 | — | `confirmation._build_auto_gui_message` — the "Auto-generate GUI" completion message (names pages, counts, truncates, degrades gracefully). |
 | `test_gui_chart_generation.py` | 45 | — | Chart/table/dashboard section generation + `utilities.class_metadata` binding. |
-| `test_gui_design_system.py` | 48 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
+| `test_gui_design_system.py` | 57 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
 | `test_gui_html_converter.py` | 44 | — | `gui_html_converter` — LLM HTML → GrapesJS tree, tag/class/style retention, sanitisation (script/on*/external stripped), widget-slot helpers. |
 | `test_gui_modification.py` | 28 | — | GUI modification ops — simple edits (rename/recolor/reorder) applied from the LLM's batch, spec application, and the "LLM failure never empties the model" safety net. |
 | `test_gui_phase0.py` | 11 | 1× `importorskip("openai.lib._pydantic")` | Phase 0 quick-wins — `two_column`, `stats_grid` value/binding preservation. |
