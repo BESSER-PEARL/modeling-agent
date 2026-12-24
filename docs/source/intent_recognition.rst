@@ -290,8 +290,17 @@ LLM call:
        ``_TARGET_DIAGRAM_TYPES`` lists every supported token
    * - ``also_diagram_types``
      - Further diagrams the same message asks for, in order: "a class
-       diagram and a state machine for orders". A new web app, or a new app
-       that asks for screens, is ``ClassDiagram`` plus ``[GUINoCodeDiagram]``
+       diagram and a state machine for orders". A new app is ``ClassDiagram``
+       plus ``[GUINoCodeDiagram]`` when the message, in any wording or
+       language, describes software people use: they sign in, add, book,
+       browse or vote in it ("an app to manage my tasks", "something my
+       customers can use to book a table"), with or without the words web,
+       screens or UI. It stays ``ClassDiagram`` only for a request for a
+       diagram or model, one that only lists the data, "only the data model",
+       an API or backend, or a non-web target (stated or remembered). After a
+       class diagram built without screens, the reply offers a **Create the
+       screens** chip (``suggestions.get_suggested_actions``), unless the
+       project has a GUI diagram or a non-web target
    * - ``then_generate``
      - Create / modify only: the built-in generator the same message asks to
        run once the model is built ("design a library and generate

@@ -50,7 +50,12 @@ What the planner adds
   ``ClassDiagram`` and ``GUINoCodeDiagram``, in a workspace that holds
   neither, becomes: the class diagram (domain data only, no UI classes), then
   the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
-  ``web_app`` step and asks the user once the screens are built.
+  ``web_app`` step and asks the user once the screens are built. The
+  classifier names both diagrams when the message describes software people
+  use, whether or not it says "web" (:doc:`intent_recognition`,
+  ``also_diagram_types``), so the screens step and the generation each wait
+  for the user's confirmation; an inferred web app is not remembered as the
+  project's target.
 - **The follow-up generator.** ``then_generate`` becomes a generation step
   when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``: the
   classifier's ``_PLAN_GENERATOR_TYPES``).
