@@ -535,6 +535,13 @@ def test_a_colour_of_two_words_is_a_colour(model):
     assert _widget(_edit(model, chart)["model"], "Home", "bar-chart")["attributes"]["chart-color"] == "#006400"
 
 
+def test_a_colour_of_a_chart_is_marked_as_chosen(model):
+    """#3498db is what a new chart gets: without the mark the app draws the colour of the theme."""
+    chart = {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"color": "#3498db"}}
+    (series,) = json.loads(_widget(_edit(model, chart)["model"], "Home", "bar-chart")["attributes"]["series"])
+    assert (series["color"], series["color-chosen"]) == ("#3498db", True)
+
+
 @pytest.mark.parametrize("operation", [
     {**RECOLOR_MENU, "color": "greenish"},
     {"operation": "recolor_page", "pageName": "Home", "color": "greenish"},

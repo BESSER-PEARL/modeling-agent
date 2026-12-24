@@ -4951,7 +4951,8 @@ def _update_widget(
             if kind in _SLICED_CHARTS and chosen and "palette" not in settings:
                 settings = {**settings, "palette": [color] + [c for c in chosen if c != color]}
             if len(series) == 1:
-                series[0]["color"] = color
+                # Some colours equal those a new chart used to get, which the theme replaces
+                series[0].update({"color": color, "color-chosen": True})
                 _write_list(node, "series", series)
             done.append("a new color")
         else:
