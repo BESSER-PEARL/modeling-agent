@@ -36,6 +36,11 @@ _REVIEW_MODEL = ("Review the model", "wme:review-spec")
 # widget only, which keeps the modeling follow-ups above.
 _GENERATE_CODE = ("Generate the code", "generate the application")
 _AGENTIC_CLIENT_MODE = "workspace"
+# After a class diagram the classifier left without screens (an unclear "is this
+# a web app?" request, modeling-agent#129), the screens are one click away
+# instead of being built on a guess. The prompt is the classifier's own example
+# of a GUI-diagram request.
+_CREATE_SCREENS = ("Create the screens", "create the screens for my model")
 _EXPLAIN_SPECS = (
     "Explain the specs",
     "Give me a plain-language overview of my current model — the "
@@ -208,6 +213,8 @@ def get_suggested_actions(
     model_summary: Optional[Dict[str, Any]] = None,
     generator_type: Optional[str] = None,
     client_mode: Optional[str] = None,
+    non_web_target: bool = False,
+    screens_planned: bool = False,
 ) -> List[Dict[str, str]]:
     """Return a list of suggested next actions.
 
@@ -232,12 +239,24 @@ def get_suggested_actions(
         client_mode: The surface that sent the request: ``"workspace"`` (the drawer,
             the agentic interface) puts "Generate the code" first after a complete
             class diagram; ``"widget"`` or unknown keeps modeling follow-ups only.
+        non_web_target: The project's target (stated or remembered) is a non-web
+            platform; the GUI editor designs web pages, so no screens are offered.
+        screens_planned: This request's plan already builds the GUI diagram.
+
+    After a complete class diagram, "Create the screens" is offered (after the
+    explain and review chips) when the project has no GUI diagram, none is
+    planned and the target is not a non-web platform.
     """
     actions = _modeling_suggestions(diagram_type, operation_mode, available_diagrams, model_summary, generator_type)
-    if (client_mode == _AGENTIC_CLIENT_MODE and diagram_type == "ClassDiagram"
-            and operation_mode == "complete_system"):
-        return _build_actions([_GENERATE_CODE] + [(a["label"], a["prompt"]) for a in actions])
-    return actions
+    if diagram_type != "ClassDiagram" or operation_mode != "complete_system":
+        return actions
+    candidates = [(a["label"], a["prompt"], *([a["action"]] if "action" in a else [])) for a in actions]
+    if not (generator_type or non_web_target or screens_planned
+            or _has_diagram(available_diagrams, "GUINoCodeDiagram")):
+        candidates.insert(min(2, len(candidates)), _CREATE_SCREENS)
+    if client_mode == _AGENTIC_CLIENT_MODE:
+        candidates.insert(0, _GENERATE_CODE)
+    return _build_actions(candidates)
 
 
 def _modeling_suggestions(
