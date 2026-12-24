@@ -54,7 +54,8 @@ MAX_LENGTH_RULE = (
     "A STATED CHARACTER LIMIT ON ONE str ATTRIBUTE IS THE MAXIMUM LENGTH OF THAT ATTRIBUTE, NOT AN OCL INVARIANT: "
     "\"name is at most 50 characters\", \"a code has up to 10 characters\", \"the title can be 100 characters long\" "
     "set changes.maxLength (a whole number of at least 1) on that attribute and add NO add_ocl_constraint for it. "
-    "Only str attributes carry a maximum length. Leave maxLength null when the user states no limit."
+    "Only str attributes carry a maximum length. When the user asks to remove the limit, set changes.maxLength=0 on that "
+    "attribute. Leave maxLength null when the user does not speak of a limit."
 )
 
 
@@ -83,6 +84,7 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "age must be at least 18" / "a Person's age is between 0 and 130" → modify_attribute target.className="Person", target.attributeName="age", changes.minValue=18 (or changes.minValue=0 and changes.maxValue=130) — a range of the attribute, NOT add_ocl_constraint
 - "add an int attribute rating to Review, from 1 to 5" → add_attribute target.className="Review", changes.name="rating", changes.type="int", changes.minValue=1, changes.maxValue=5
 - "a Person's name is at most 50 characters" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=50 — a maximum length of the attribute, NOT add_ocl_constraint
+- "a Person's name can be of any length again" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=0
 - "add a str attribute code to Item, up to 10 characters" → add_attribute target.className="Item", changes.name="code", changes.type="str", changes.maxLength=10
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
 - "connect Order to Customer" → add_relationship (Association)

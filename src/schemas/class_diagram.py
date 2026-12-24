@@ -408,7 +408,7 @@ class ClassModificationChanges(BaseModel):
     isExternalId: Optional[bool] = Field(default=None, description="modify_attribute / add_attribute: true marks the attribute as an identifier the user names (natural key: room number, ISBN), false removes that mark. Null leaves it as it is.")
     minValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Whole number on an int attribute. Null leaves it as it is.")
     maxValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Whole number on an int attribute. Null leaves it as it is.")
-    maxLength: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the maximum number of characters of a str attribute (name is at most 50 characters => 50). A whole number of at least 1. Null leaves it as it is.")
+    maxLength: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the maximum number of characters of a str attribute (name is at most 50 characters => 50). A whole number of at least 1; 0 removes the maximum length the attribute has. Null leaves it as it is.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")
@@ -440,6 +440,7 @@ class ClassModificationChanges(BaseModel):
         """
         self.name = _clean_name(self.name)
         self.className = _clean_name(self.className)
+        removes_length = self.maxLength == 0
         self.type, length = split_length(self.type)
         self.maxLength = length if self.maxLength is None else self.maxLength
         # A range is checked against a type only when the change names one; for
@@ -450,8 +451,10 @@ class ClassModificationChanges(BaseModel):
         else:
             self.minValue, self.maxValue = _as_number(self.minValue), _as_number(self.maxValue)
         # Same for a length: checked against the type only when the change names one; a number
-        # that is not a whole number of at least 1 is never usable.
-        if self.type is not None:
+        # that is not a whole number of at least 1 is never usable, except 0: it removes the length.
+        if removes_length and (self.type is None or is_text_type(self.type)):
+            self.maxLength = 0
+        elif self.type is not None:
             self.maxLength = clean_max_length(self.type, self.maxLength)
         else:
             self.maxLength = _as_length(self.maxLength)

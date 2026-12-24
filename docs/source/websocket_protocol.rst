@@ -405,7 +405,10 @@ editors already handle. What changed in the specs, and how each editor reads it:
   optional maximum number of characters of a ``str`` attribute (``null``: not
   given), and a class attribute may carry ``maxLength``. The editor stores it as
   the ``maxLength`` of the attribute row and ignores a length on any other type;
-  the model the agent receives shows it in the type (``name: str(50)``).
+  the model the agent receives shows it in the type (``name: str(50)``). In
+  ``modify_attribute``, ``0`` removes the length. An editor that does not know
+  this ignores the 0 and keeps the length, so the reply confirms a change it did
+  not make.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

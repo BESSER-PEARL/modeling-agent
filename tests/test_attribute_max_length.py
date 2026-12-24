@@ -56,7 +56,11 @@ class TestSchemas:
         assert changes.maxLength is None
 
     def test_a_length_below_one_in_a_change_is_dropped(self):
-        assert ClassModificationChanges.model_validate({"maxLength": 0}).maxLength is None
+        assert ClassModificationChanges.model_validate({"maxLength": -3}).maxLength is None
+
+    @pytest.mark.parametrize("change, length", [({}, 0), ({"type": "str"}, 0), ({"type": "int"}, None)])
+    def test_zero_in_a_change_removes_the_length(self, change, length):
+        assert ClassModificationChanges.model_validate({**change, "maxLength": 0}).maxLength == length
 
     # The prompt shows a length inside the type ('name: str(50)'), so an answer can too.
     @pytest.mark.parametrize("schema", [AttributeSpec, ClassModificationChanges])
@@ -244,6 +248,7 @@ class TestPrompts:
 
     def test_the_modify_prompt_shows_the_edit(self):
         assert "changes.maxLength=50" in class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        assert "changes.maxLength=0" in class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
 
 
 # ---------------------------------------------------------------------------
@@ -307,8 +312,27 @@ class TestHandlerGuard:
         assert "only str attributes have a maximum length" in result["message"]
 
     def test_a_length_below_one_is_not_set(self, handler):
-        result = _modify(handler, [_op("modify_attribute", "name", maxLength=0, isOptional=True)], _people())
+        result = _modify(handler, [_op("modify_attribute", "name", maxLength=-1, isOptional=True)], _people())
         assert "maxLength" not in _changes(result)[0][1]
+
+    def test_zero_removes_the_length_and_the_reply_says_so(self, handler):
+        result = _modify(handler, [_op("modify_attribute", "name", maxLength=0)], _people(maxLength=50))
+        assert _changes(result) == [("name", {"maxLength": 0})]
+        assert "The maximum length of **name** in **Person** was removed." in result["message"]
+
+    @pytest.mark.parametrize("attribute", ["name", "age"])
+    def test_zero_without_a_length_to_remove_changes_nothing(self, handler, attribute):
+        result = _modify(handler, [_op("modify_attribute", attribute, maxLength=0)], _people())
+        assert _ops(result) == []
+        assert "nothing changed" in result["message"] and "removed" not in result["message"]
+
+    def test_a_new_attribute_with_zero_has_no_length(self, handler):
+        result = _modify(handler, [{
+            "action": "add_attribute", "target": {"className": "Person"},
+            "changes": {"name": "nick", "type": "str", "maxLength": 0},
+        }], _people())
+        assert _changes(result)[0][1] == {"name": "nick", "type": "str"}
+        assert "maximum length" not in result["message"]
 
     def test_the_valid_ops_of_a_batch_stay(self, handler):
         result = _modify(handler, [

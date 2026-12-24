@@ -15,5 +15,7 @@ Features
   writing a character limit as an OCL invariant: "a name is at most 50
   characters" becomes ``changes.maxLength`` on that attribute. Only a ``str``
   attribute carries one, and it is a whole number of at least 1; a length that
-  does not fit is dropped with a warning, and the reply says so. See
+  does not fit is dropped with a warning, and the reply says so. "A name can be
+  of any length again" removes it (``changes.maxLength`` 0, which needs the web
+  editor of the same release). See
   :doc:`../diagram_handlers`.

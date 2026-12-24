@@ -3095,8 +3095,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # No stored bound is the absent value: a request is "the same" only when it sets what is there.
         "minValue": ("minValue", None),
         "maxValue": ("maxValue", None),
-        # Likewise no stored length is the absent value.
-        "maxLength": ("maxLength", None),
+        # 0 removes the length, so it is what an attribute without one already has.
+        "maxLength": ("maxLength", 0),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -4580,7 +4580,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         Only a str attribute has a maximum length, and it is a whole number of at
         least 1. A length that breaks the rule is removed from the op (an op left
         with no change is dropped) and the reply says so: the editor's backend
-        would otherwise refuse the whole model. Returns one note per repair;
+        would otherwise refuse the whole model. A 0 stays in a ``modify_attribute``
+        op, where it removes the length. Returns one note per repair or removal;
         mutates *spec*.
         """
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
@@ -4614,6 +4615,13 @@ class ClassDiagramHandler(BaseDiagramHandler):
             type_name = changes.get("type") or (
                 "str" if mod["action"] == "add_attribute" else stored.get("attributeType"))
             where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            if changes["maxLength"] == 0:
+                if mod["action"] == "add_attribute":
+                    changes.pop("maxLength")
+                elif stored.get("maxLength") is not None:
+                    notes.append(f"The maximum length of {where} was removed.")
+                kept.append(mod)
+                continue
             stored_as = (self._EDITOR_TYPE_ALIASES.get(type_name.strip(), type_name.strip())
                          if isinstance(type_name, str) else type_name)
             reason = None
