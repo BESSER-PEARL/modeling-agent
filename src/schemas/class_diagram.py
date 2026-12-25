@@ -161,6 +161,27 @@ class SingleClassSpec(BaseModel):
 _MULTIPLICITY_RE = re.compile(r"^(\d+|\*)(\.\.(\d+|\*))?$")
 
 
+def normalize_multiplicity(v) -> str:
+    """A multiplicity as BESSER's parser reads it: 1, 0..1, 0..*, 1..* or n..m.
+
+    LLMs write many/N/n/0..n/* and the like, which the BUML multiplicity parser
+    rejects: the whole diagram -> BUML conversion aborts and the user sees an
+    opaque INTERNAL error. A missing value is 1; an unknown word is 0..*, the
+    reading that never invents a mandatory end.
+    """
+    if v is None:
+        return "1"
+    s = str(v).strip().lower().replace(" ", "")
+    if s in ("", "?"):
+        return "1"
+    if s in ("*", "n", "many", "0..n", "0..*", "*..*", "n..n", "0..many"):
+        return "0..*"
+    if s in ("1..n", "1..*", "1..many", "+"):
+        return "1..*"
+    s = s.replace("..n", "..*").replace("..many", "..*")
+    return s if _MULTIPLICITY_RE.match(s) else "0..*"
+
+
 class RelationshipSpec(BaseModel):
     type: Literal[
         "Association", "Inheritance", "Composition", "Aggregation",
@@ -188,24 +209,7 @@ class RelationshipSpec(BaseModel):
     @field_validator("sourceMultiplicity", "targetMultiplicity", mode="before")
     @classmethod
     def _normalize_multiplicity(cls, v):
-        # LLMs emit many/N/n/0..n/* etc. which the BUML multiplicity parser
-        # rejects, breaking export. Map them to accepted forms (1, 0..1, 0..*,
-        # 1..*) and pass valid values through.
-        if v is None:
-            return "1"
-        s = str(v).strip().lower().replace(" ", "")
-        if s in ("", "?"):
-            return "1"
-        if s in ("*", "n", "many", "0..n", "0..*", "*..*", "n..n", "0..many"):
-            return "0..*"
-        if s in ("1..n", "1..*", "1..many", "+"):
-            return "1..*"
-        s = s.replace("..n", "..*").replace("..many", "..*")
-        # Anything still outside the grammar ("several", "oneormore") aborts
-        # the whole diagram->BUML conversion in BESSER's multiplicity parser,
-        # surfacing to the user as an opaque INTERNAL error. 0..* is the safe
-        # reading of an unknown word: it never invents a mandatory end.
-        return s if _MULTIPLICITY_RE.match(s) else "0..*"
+        return normalize_multiplicity(v)
 
 
 class OCLConstraintSpec(BaseModel):
@@ -419,6 +423,12 @@ class ClassModificationChanges(BaseModel):
     isEnumeration: Optional[bool] = Field(default=None, description="Set enumeration status for class")
     constraint: Optional[str] = Field(default=None, description="Full BOCL block ('context Class (inv|pre|post) [name]: body') for add_ocl_constraint")
     text: Optional[str] = Field(default=None, description="Plain-language description surfaced when an OCL constraint fails (used by add_ocl_constraint)")
+
+    @field_validator('sourceMultiplicity', 'targetMultiplicity', mode='before')
+    @classmethod
+    def _normalize_set_multiplicity(cls, v):
+        """A multiplicity an edit sets is read like one of a new diagram; null leaves it as it is."""
+        return None if v is None or not str(v).strip() else normalize_multiplicity(v)
 
     @field_validator('name', 'className', mode='before')
     @classmethod

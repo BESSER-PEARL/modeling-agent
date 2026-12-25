@@ -1,0 +1,393 @@
+"""The edits of a class diagram are checked against the model before they are sent.
+
+Each test gives the handler the answer a model could write and reads what is
+sent to the editor, the reply, and how often the model was asked.
+"""
+
+import pytest
+
+from diagram_handlers.core.base_handler import LLMPredictionError
+from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+from prompts import class_diagram as class_prompts
+from schemas.class_diagram import ClassModificationResponse
+from schemas.compact_class_modification import CompactClassModificationResponse
+
+
+def shop():
+    """Customer (name, email, age), Order (number, total, status), Product, the
+    enumeration OrderStatus, and Customer 1 -- 0..* Order named "places"."""
+    elements, relationships = {}, {}
+
+    def add(cid, name, attributes, kind="Class"):
+        elements[cid] = {"id": cid, "name": name, "type": kind, "owner": None}
+        for i, (attr, type_) in enumerate(attributes):
+            aid = f"{cid}-a{i}"
+            elements[aid] = {
+                "id": aid, "type": "ClassAttribute", "owner": cid, "attributeType": type_,
+                "name": attr if kind == "Enumeration" else f"+ {attr}: {type_}",
+            }
+
+    add("c1", "Customer", [("name", "str"), ("email", "str"), ("age", "int")])
+    add("c2", "Order", [("number", "str"), ("total", "float"), ("status", "OrderStatus")])
+    add("c3", "Product", [("name", "str"), ("first-name", "str")])
+    add("e1", "OrderStatus", [("PENDING", ""), ("SHIPPED", "")], kind="Enumeration")
+    relationships["r1"] = {
+        "id": "r1", "type": "ClassBidirectional", "name": "places",
+        "source": {"element": "c1", "multiplicity": "1", "role": "customer"},
+        "target": {"element": "c2", "multiplicity": "0..*", "role": "orders"},
+    }
+    return {"version": "3.0.0", "type": "ClassDiagram", "elements": elements, "relationships": relationships}
+
+
+def edit(request, *answers, model=None):
+    """``(reply, calls)``: the handler's reply to *request* when the model writes
+    *answers* in turn; *calls* are the ``(prompt, schema, system prompt)`` it was asked with."""
+    handler = ClassDiagramHandler(llm=None)
+    calls = []
+
+    def predict(prompt, schema, **kwargs):
+        calls.append((prompt, schema, kwargs.get("system_prompt")))
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return schema(modifications=answer) if schema is CompactClassModificationResponse and answer and "field" in str(
+            answer[0].get("target")) else ClassModificationResponse(modifications=answer)
+
+    handler.predict_structured = predict
+    reply = handler.generate_modification(request, shop() if model is None else model, raw_request=request)
+    return reply, calls
+
+
+def ops(reply):
+    """The edits sent, without the fields that are not set."""
+    mods = reply.get("modifications") or ([reply["modification"]] if reply.get("modification") else [])
+    return [
+        {k: ({a: b for a, b in v.items() if b not in (None, [], False)} if isinstance(v, dict) else v)
+         for k, v in m.items() if v is not None}
+        for m in mods
+    ]
+
+
+ADD_PHONE = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "phone", "type": "str"}}
+ADD_INVOICE = {"action": "add_class", "target": {}, "changes": {
+    "className": "Invoice", "attributes": [{"name": "number", "type": "str"}]}}
+LINK_INVOICE = {"action": "add_relationship", "target": {"sourceClass": "Invoice", "targetClass": "Order"},
+                "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..1", "targetMultiplicity": "1"}}
+
+
+class TestRightEditsAreLeftAlone:
+    def test_a_right_edit_is_sent_as_written_with_one_call(self):
+        reply, calls = edit("add phone to Customer", [ADD_PHONE])
+        assert ops(reply) == [ADD_PHONE]
+        assert len(calls) == 1
+
+    def test_a_class_added_earlier_in_the_batch_can_be_filled_and_linked(self):
+        more = {"action": "add_attribute", "target": {"className": "Invoice"}, "changes": {"name": "total", "type": "float"}}
+        reply, calls = edit("add an invoice for each order", [ADD_INVOICE, more, LINK_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_attribute", "add_relationship"]
+        assert len(calls) == 1
+
+    def test_an_empty_diagram_takes_a_first_class(self):
+        empty = {"elements": {}, "relationships": {}}
+        reply, calls = edit("add an invoice", [ADD_INVOICE], model=empty)
+        assert [o["action"] for o in ops(reply)] == ["add_class"]
+        assert len(calls) == 1
+
+    def test_an_attribute_may_use_an_enumeration_added_after_it(self):
+        use = {"action": "add_attribute", "target": {"className": "Order"}, "changes": {"name": "priority", "type": "Priority"}}
+        enum = {"action": "add_class", "target": {}, "changes": {
+            "className": "Priority", "isEnumeration": True, "attributes": [{"name": "LOW"}, {"name": "HIGH"}]}}
+        reply, calls = edit("orders get a priority, low or high", [use, enum])
+        assert len(ops(reply)) == 2 and len(calls) == 1
+
+    def test_a_link_or_a_member_the_batch_removes_can_be_added_anew(self):
+        unlink = {"action": "remove_element", "target": {"sourceClass": "Customer", "targetClass": "Order"}}
+        relink = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Customer"},
+                  "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "0..1"}}
+        drop = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "age"}}
+        again = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "age", "type": "float"}}
+        reply, calls = edit("replace the link between Customer and Order and retype age", [unlink, relink, drop, again])
+        assert [o["action"] for o in ops(reply)] == ["remove_element", "add_relationship", "remove_element", "add_attribute"]
+        assert len(calls) == 1
+
+    def test_an_existing_name_that_is_no_identifier_is_still_found(self):
+        rename = {"action": "modify_attribute", "target": {"className": "Product", "attributeName": "first-name"},
+                  "changes": {"name": "first name"}}
+        reply, _ = edit("fix the name first-name of Product", [rename])
+        sent = ops(reply)[0]
+        assert sent["target"]["attributeName"] == "first-name"
+        assert sent["changes"]["name"] == "firstName"
+
+
+class TestRepairs:
+    @pytest.mark.parametrize("written, read", [("many", "0..*"), ("N", "0..*"), ("1..n", "1..*"), ("*", "0..*"), ("0..1", "0..1")])
+    def test_a_multiplicity_is_read_like_one_of_a_new_diagram(self, written, read):
+        change = {"action": "modify_relationship", "target": {"sourceClass": "Customer", "targetClass": "Order"},
+                  "changes": {"targetMultiplicity": written}}
+        reply, _ = edit("an order side change", [change])
+        assert ops(reply)[0]["changes"]["targetMultiplicity"] == read
+
+    def test_a_multiplicity_the_edit_does_not_set_stays_unset(self):
+        change = {"action": "modify_relationship", "target": {"sourceClass": "Customer", "targetClass": "Order"},
+                  "changes": {"targetMultiplicity": "1..*"}}
+        reply, _ = edit("x", [change])
+        assert "sourceMultiplicity" not in ops(reply)[0]["changes"]
+
+    def test_new_names_become_identifiers_and_the_reply_names_them(self):
+        new = {"action": "add_class", "target": {}, "changes": {
+            "className": "Delivery Note", "attributes": [{"name": "issued on", "type": "date"}]}}
+        reply, _ = edit("add a delivery note", [new])
+        changes = ops(reply)[0]["changes"]
+        assert changes["className"] == "DeliveryNote"
+        assert changes["attributes"][0]["name"] == "issuedOn"
+        assert "**DeliveryNote**" in reply["message"] and "`issuedOn`" in reply["message"]
+
+    def test_a_value_of_an_enumeration_keeps_its_spelling(self):
+        value = {"action": "add_attribute", "target": {"className": "OrderStatus"}, "changes": {"name": "ON_HOLD"}}
+        reply, _ = edit("add ON_HOLD to OrderStatus", [value])
+        assert ops(reply)[0]["changes"]["name"] == "ON_HOLD"
+        assert reply["message"] == "Added value **ON_HOLD** to **OrderStatus**."
+
+
+    def test_values_given_as_a_new_enumeration_go_to_the_one_the_diagram_has(self):
+        """Seen with a stand-in model: add_enum OrderStatus [REFUNDED], which the editor skips whole."""
+        again = {"action": "add_enum", "target": {}, "changes": {
+            "className": "OrderStatus", "attributes": [{"name": "SHIPPED"}, {"name": "REFUNDED"}]}}
+        reply, calls = edit("add a REFUNDED value to OrderStatus", [again])
+        assert ops(reply) == [{"action": "add_attribute", "target": {"className": "OrderStatus"}, "changes": {"name": "REFUNDED"}}]
+        assert reply["message"].startswith("Added value **REFUNDED** to **OrderStatus**.")
+        assert "already has the value **SHIPPED**" in reply["message"]
+        assert len(calls) == 1
+
+
+class TestWrongPartsAreAskedAgain:
+    LINK = {"action": "add_relationship", "target": {"sourceClass": "Invoice", "targetClass": "Order"},
+            "changes": {"relationshipType": "Association"}}
+
+    def test_a_link_to_a_class_that_does_not_exist_is_not_sent(self):
+        reply, calls = edit("link orders to their invoice", [self.LINK])
+        assert ops(reply) == []
+        assert "no class **Invoice**" in reply["message"]
+        assert len(calls) == 2
+
+    def test_the_second_call_gets_only_the_wrong_part_and_shares_its_beginning(self):
+        reply, calls = edit("add a phone and link orders to their invoice", [ADD_PHONE, self.LINK], [ADD_INVOICE, LINK_INVOICE])
+        first, second = calls[0][0], calls[1][0]
+        assert second.startswith(first)
+        tail = second[len(first):]
+        assert "no class **Invoice**" in tail and '"phone"' in tail
+        assert calls[0][2] == calls[1][2]  # the system prompt is the same bytes
+        assert [o["action"] for o in ops(reply)] == ["add_attribute", "add_class", "add_relationship"]
+        assert "phone" in reply["message"] and "Invoice" in reply["message"]
+
+    def test_an_edit_the_model_repeats_is_sent_once(self):
+        reply, _ = edit("add a phone and link orders to their invoice", [ADD_PHONE, self.LINK],
+                        [ADD_PHONE, ADD_INVOICE, LINK_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_attribute", "add_class", "add_relationship"]
+        assert "already has" not in reply["message"]
+
+    def test_when_the_second_call_fails_the_right_part_is_still_sent(self):
+        reply, calls = edit("add a phone and link orders to their invoice", [ADD_PHONE, self.LINK],
+                            LLMPredictionError("provider down"))
+        assert ops(reply) == [ADD_PHONE]
+        assert "no class **Invoice**" in reply["message"]
+        assert len(calls) == 2
+
+    def test_an_attribute_typed_by_a_class_is_asked_again_as_a_relationship(self):
+        typed = {"action": "add_attribute", "target": {"className": "Order"}, "changes": {"name": "product", "type": "Product"}}
+        link = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Product"},
+                "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1"}}
+        reply, calls = edit("an order has a product", [typed], [link])
+        assert [o["action"] for o in ops(reply)] == ["add_relationship"]
+        assert "need a relationship" in calls[1][0]
+
+    def test_a_type_the_diagram_does_not_have_is_not_sent(self):
+        typed = {"action": "modify_attribute", "target": {"className": "Order", "attributeName": "total"},
+                 "changes": {"type": "Currency"}}
+        reply, calls = edit("make the total a currency", [typed])
+        assert ops(reply) == [] and len(calls) == 2
+        assert "**Currency**" in reply["message"]
+
+    def test_a_member_for_a_class_that_does_not_exist_is_not_sent(self):
+        member = {"action": "add_attribute", "target": {"className": "Invoice"}, "changes": {"name": "number", "type": "str"}}
+        reply, calls = edit("add a number to Invoice", [member], [ADD_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_class"]
+        assert len(calls) == 2
+
+    def test_a_constraint_that_is_not_ocl_is_not_sent(self):
+        rule = {"action": "add_ocl_constraint", "target": {"className": "Order"}, "changes": {"constraint": "total is positive"}}
+        reply, calls = edit("totals are positive", [rule])
+        assert ops(reply) == [] and len(calls) == 2
+
+    def test_a_name_the_model_made_up_is_asked_again(self):
+        slip = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "telephone"}}
+        right = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "email"}}
+        reply, calls = edit("drop the mail address of customers", [slip], [right])
+        assert ops(reply) == [right] and len(calls) == 2
+
+
+class TestDefaults:
+    def _default(self, attribute, value, klass="Order"):
+        return {"action": "modify_attribute", "target": {"className": klass, "attributeName": attribute},
+                "changes": {"defaultValue": value}}
+
+    @pytest.mark.parametrize("klass, attribute, value", [
+        ("Customer", "age", "18"), ("Order", "total", "0.5"), ("Order", "number", "N/A"),
+        ("Order", "status", "PENDING"), ("Order", "status", "OrderStatus.SHIPPED"),
+    ])
+    def test_a_default_that_fits_the_type_is_sent(self, klass, attribute, value):
+        reply, calls = edit("x", [self._default(attribute, value, klass)])
+        assert ops(reply)[0]["changes"].get("defaultValue", "") == value and len(calls) == 1
+
+    @pytest.mark.parametrize("klass, attribute, value", [
+        ("Customer", "age", "young"), ("Customer", "age", "1.5"), ("Order", "status", "CANCELLED"),
+    ])
+    def test_a_default_that_does_not_fit_is_not_sent(self, klass, attribute, value):
+        reply, calls = edit("x", [self._default(attribute, value, klass)])
+        assert ops(reply) == [] and len(calls) == 2
+        assert f"its default cannot be **{value}**" in reply["message"]
+
+    def test_a_value_of_an_enumeration_is_spelled_as_the_enumeration_spells_it(self):
+        reply, _ = edit("new orders are pending", [self._default("status", "pending")])
+        assert ops(reply)[0]["changes"]["defaultValue"] == "PENDING"
+
+    def test_a_new_attribute_with_its_default_is_checked_against_its_own_type(self):
+        new = {"action": "add_attribute", "target": {"className": "Order"},
+               "changes": {"name": "paid", "type": "bool", "defaultValue": "no"}}
+        reply, _ = edit("x", [new])
+        assert ops(reply) == []
+
+
+class TestWhatTheUserIsToldWithoutASecondCall:
+    def test_a_missing_element_the_user_named_costs_one_call(self):
+        gone = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "fax"}}
+        reply, calls = edit("remove fax from Customer and add a phone", [ADD_PHONE, gone])
+        assert ops(reply) == [ADD_PHONE]
+        assert "fax" in reply["message"]
+        assert len(calls) == 1
+
+    def test_an_attribute_the_class_has_is_not_added_again(self):
+        again = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "email", "type": "str"}}
+        reply, calls = edit("add email to Customer", [again])
+        assert ops(reply) == [] and len(calls) == 1
+        assert reply["message"] == "**Customer** already has the attribute **email**, so I did not add it again."
+
+    def test_a_second_identical_link_is_not_added(self):
+        again = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Customer"},
+                 "changes": {"relationshipType": "Association"}}
+        reply, calls = edit("connect Order and Customer", [again])
+        assert ops(reply) == [] and len(calls) == 1
+        assert "already linked by an association (places)" in reply["message"]
+
+    def test_a_second_link_with_its_own_name_is_added(self):
+        billed = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Customer"},
+                  "changes": {"relationshipType": "Association", "name": "billedTo"}}
+        reply, _ = edit("an order is also billed to a customer", [billed])
+        assert [o["action"] for o in ops(reply)] == ["add_relationship"]
+
+    def test_a_class_is_not_renamed_to_the_name_of_another(self):
+        rename = {"action": "modify_class", "target": {"className": "Product"}, "changes": {"name": "Order"}}
+        reply, calls = edit("rename Product to Order", [rename])
+        assert ops(reply) == [] and len(calls) == 1
+        assert "already has a class **Order**" in reply["message"]
+
+    @pytest.mark.parametrize("child, parent", [("Order", "Order")])
+    def test_a_class_does_not_inherit_from_itself(self, child, parent):
+        loop = {"action": "add_relationship", "target": {"sourceClass": child, "targetClass": parent},
+                "changes": {"relationshipType": "Inheritance"}}
+        reply, _ = edit("x", [loop])
+        assert ops(reply) == []
+
+    def test_inheritance_does_not_close_a_circle_within_a_batch(self):
+        up = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Product"},
+              "changes": {"relationshipType": "Inheritance"}}
+        down = {"action": "add_relationship", "target": {"sourceClass": "Product", "targetClass": "Order"},
+                "changes": {"relationshipType": "Inheritance"}}
+        reply, _ = edit("x", [up, down])
+        assert len(ops(reply)) == 1
+
+
+class TestTheReplySaysWhatChanged:
+    def test_what_an_attribute_became(self):
+        change = {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "age"},
+                  "changes": {"isOptional": True, "minValue": 18, "maxValue": 130}}
+        reply, _ = edit("x", [change])
+        assert reply["message"] == "Updated attribute **age** in **Customer**: optional, from 18 to 130."
+
+    def test_a_default_set_and_cleared(self):
+        on = {"action": "modify_attribute", "target": {"className": "Order", "attributeName": "number"}, "changes": {"defaultValue": "N/A"}}
+        reply, _ = edit("x", [on])
+        assert reply["message"].endswith("default N/A.")
+
+    def test_what_a_class_became(self):
+        change = {"action": "modify_class", "target": {"className": "Customer"}, "changes": {"isAbstract": True}}
+        reply, _ = edit("x", [change])
+        assert reply["message"] == "Updated **Customer**: now abstract."
+
+    def test_the_ends_of_a_changed_relationship(self):
+        change = {"action": "modify_relationship", "target": {"sourceClass": "Customer", "targetClass": "Order"},
+                  "changes": {"targetMultiplicity": "1..*"}}
+        reply, _ = edit("x", [change])
+        assert reply["message"].endswith(": Order 1..*.")
+
+    def test_a_new_relationship_with_its_kind_and_ends(self):
+        link = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Product"},
+                "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1..*", "name": "items"}}
+        reply, _ = edit("x", [link])
+        assert reply["message"] == "Added an association **Order** (0..*) → **Product** (1..*), named **items**."
+
+    def test_the_reply_follows_a_relationship_a_guard_turned_round(self):
+        """The reply used to name Customer → Order while Order → Customer was sent."""
+        link = {"action": "add_relationship", "target": {"sourceClass": "Customer", "targetClass": "Order"},
+                "changes": {"relationshipType": "Association", "name": "favourite", "sourceMultiplicity": "1", "targetMultiplicity": "0..*"}}
+        reply, _ = edit("x", [link])
+        sent = ops(reply)[0]
+        first_line = reply["message"].split("\n")[0]
+        assert f"**{sent['target']['sourceClass']}**" in first_line.split("→")[0]
+        assert sent["changes"]["name"] in first_line
+
+    def test_a_removed_class_names_the_relationships_that_go_with_it(self):
+        gone = {"action": "remove_element", "target": {"className": "Order"}}
+        reply, _ = edit("delete Order", [gone])
+        assert reply["message"].startswith("Removed **Order** and its 1 relationship (with **Customer**).")
+
+    def test_an_enumeration_and_its_use_are_both_named(self):
+        """A refactoring step used to write the whole reply and hide the other edits."""
+        enum = {"action": "add_enum", "target": {}, "changes": {
+            "className": "PaymentMethod", "isEnumeration": True, "attributes": [{"name": "CARD"}, {"name": "CASH"}]}}
+        reply, _ = edit("add an enumeration PaymentMethod and a phone", [enum, ADD_PHONE])
+        assert "PaymentMethod" in reply["message"] and "**phone**" in reply["message"]
+
+
+class TestCompactAnswers:
+    def test_the_model_is_asked_in_the_compact_encoding(self):
+        compact = [{"action": "add_attribute", "target": [{"field": "className", "value": "Customer"}],
+                    "changes": [{"field": "name", "value": "phone"}, {"field": "type", "value": "str"}]}]
+        reply, calls = edit("add phone to Customer", compact)
+        assert calls[0][1] is CompactClassModificationResponse
+        assert calls[0][2] == class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT
+        assert ops(reply) == [ADD_PHONE]
+
+    def test_an_edit_that_cannot_be_read_is_asked_again_and_the_rest_is_kept(self):
+        compact = [
+            {"action": "add_attribute", "target": [{"field": "className", "value": "Customer"}],
+             "changes": [{"field": "name", "value": "phone"}, {"field": "type", "value": "str"}]},
+            {"action": "modify_attribute", "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
+             "changes": [{"field": "minValue", "value": "eighteen"}]},
+        ]
+        fixed = [{"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "age"}, "changes": {"minValue": 18}}]
+        reply, calls = edit("add a phone; customers are adults", compact, fixed)
+        assert len(calls) == 2 and "was left out" in calls[1][0]
+        assert [o["action"] for o in ops(reply)] == ["add_attribute", "modify_attribute"]
+
+
+class TestTheRequestSharesItsBeginning:
+    """What comes before the part that changes with every message is the same bytes."""
+
+    def test_two_messages_on_one_model_share_the_model(self):
+        _, first = edit("add phone to Customer", [ADD_PHONE])
+        _, second = edit("Recent messages:\n  user: add phone to Customer\n\nmake the age optional", [ADD_PHONE])
+        shared = first[0][0][: first[0][0].index("Modify the class diagram:")]
+        assert "Customer" in shared and "OrderStatus" in shared
+        assert second[0][0].startswith(shared)
+        assert first[0][2] == second[0][2]

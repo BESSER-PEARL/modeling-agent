@@ -181,6 +181,58 @@ Features
   tell which attribute of **Class** to …" when the name is not a name. Classes,
   abstract classes, interfaces and enumerations all count as existing, and the
   rest of the reply describes only the operations that remain.
+- **Edits Are Checked Before They Are Sent:** ``_check_edits``
+  (``class_edit_checks.py``) reads the edits of an answer in the order the editor
+  applies them, against the model and the edits before them. It repairs what has
+  one right reading: a name of a new class, attribute or method becomes an
+  identifier (names of existing elements are never touched), a multiplicity is
+  read like one of a new diagram (``many`` -> ``0..*``), and an enumeration
+  "added" under the name of one the diagram has becomes the addition of its
+  values. It takes out, with a sentence that says why: an attribute, method,
+  constraint or relationship on a class that does not exist (the editor would
+  create an empty class for a link, and refuse the rest), an attribute the
+  class already has (the editor skips it while the reply said "Added"), an
+  attribute typed by a class or by a type the diagram does not have, a second
+  identical link between two classes, a rename to the name of another class, an
+  inheritance that closes a circle and a constraint that is not OCL.
+- **One Correction Call, Only For The Wrong Part:** when a part that was taken
+  out is one the model may know better (a class to add first, a relationship
+  instead of an attribute, a name it made up, an edit it wrote in a form that
+  cannot be read), the model is asked once more. The second request is the
+  first one plus ``correction_request``: the edits that are kept and the reasons
+  of those that are not, so both calls share their beginning and the answer
+  holds only the replacements. The kept edits are sent first, then the new
+  ones; if the second call fails, the kept edits are still sent. A missing
+  element whose name the user wrote, a duplicate and a rename clash are told to
+  the user without a second call.
+- **The Reply Is Written Last, From The Edits That Are Sent:** after every guard
+  has run, each edit becomes one sentence with the values it sets
+  (``_describe_modification``): "Updated attribute **age** in **Customer**:
+  optional, from 18 to 130.", "Added an association **Order** (0..*) →
+  **Product** (1..*), named **items**.", "Removed **Order** and its 1
+  relationship (with **Customer**).", "Added value **REFUNDED** to
+  **OrderStatus**." (a value of an enumeration is not called an attribute).
+  A refactoring keeps its own sentence and no longer hides the other edits of
+  the batch. Nothing in the reply is taken from the model's prose.
+- **Compact Edits:** with ``BESSER_AGENT_COMPACT_SPEC`` on (the default) the
+  model answers an edit through ``CompactClassModificationResponse``: ``target``
+  and ``changes`` are lists of ``{field, value}`` pairs holding only the fields
+  that are set, and the members of a new class are the strings of the compact
+  class schema. ``expand_compact_modifications`` turns the answer into the
+  canonical ``ClassModificationResponse``, whose validators then run; every
+  guard above works on the canonical form. Under strict structured outputs one
+  ``add_attribute`` is 79 tokens instead of 218 and the schema sent with every
+  call is 884 tokens instead of 3,943.
+- **What The Edit Call Reads:** the summary of the diagram
+  (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
+  only for what it carries, in the notation of the compact schema: ``/`` derived,
+  ``- `` private, ``(n)`` maximum length, ``[min..max]`` value range, ``?``
+  optional, ``!`` identifier, ``{id}`` primary key, ``= value`` default. A
+  relationship lists each end as ``Class multiplicity role <name>`` and names its
+  association class. ``CLASS_MODEL_NOTATION`` in the edit prompt explains it.
+  Before, flags, defaults, visibility, end roles and association classes were
+  not shown, so "remove the default" or "make it required again" were edits on
+  something the model could not see.
 - **OCL Constraints:** The model summary lists every OCL constraint, one per
   ``context`` block (a box may hold several), under its label: the block's own
   name, else ``Class::op pre`` / ``Class inv`` (``ocl_constraint_blocks``). A

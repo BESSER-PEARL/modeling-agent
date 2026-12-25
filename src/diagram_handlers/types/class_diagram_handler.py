@@ -3,12 +3,14 @@ Class Diagram Handler
 Handles generation of UML Class Diagrams
 """
 
+import json
 import logging
 import re
 from typing import Dict, Any, FrozenSet, List, Optional, Sequence, Tuple
 
 from ..core.base_handler import (
     BaseDiagramHandler,
+    LLMPredictionError,
     ModelRefusal,
     ReplyNow,
     _after_transport_retries,
@@ -17,6 +19,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_OPTIONAL,
 )
 from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
+from .class_edit_checks import ClassEditChecks
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -30,12 +33,13 @@ from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MOD
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
+from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import detailed_model_summary, ocl_constraint_blocks, relationship_kind
+from utilities.model_context import OCL_HEADER_RE, detailed_model_summary, ocl_constraint_blocks, relationship_kind
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
@@ -109,7 +113,11 @@ def _provider_rejected(error: Optional[BaseException]) -> bool:
     return False
 
 
-class ClassDiagramHandler(BaseDiagramHandler):
+class _UnreadableAnswer(Exception):
+    """No edit of the model's answer has a canonical form."""
+
+
+class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
     """Handler for Class Diagram generation"""
 
     _LLM_FAILURE_CODE = "llm_failure"
@@ -2861,27 +2869,165 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
         return frozenset(links)
 
+    @staticmethod
+    def _number(value: Any) -> str:
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+    @classmethod
+    def _attribute_details(cls, changes: Dict[str, Any], *, new: bool) -> List[str]:
+        """What an edit sets on an attribute, in words, in the order a reader expects.
+
+        Read from the edit that is sent, never from the model's prose. For a new
+        attribute (*new*) a flag that is off is not worth a word.
+        """
+        details: List[str] = []
+        if isinstance(changes.get("type"), str) and changes["type"].strip():
+            details.append(f"type {changes['type'].strip()}")
+        for field, on, off in (
+            ("isId", "the primary key", "no longer the primary key"),
+            ("isExternalId", "an identifier", "no longer an identifier"),
+            ("isOptional", "optional", "required"),
+            ("isDerived", "derived", "no longer derived"),
+        ):
+            if changes.get(field) is True:
+                details.append(on)
+            elif changes.get(field) is False and not new:
+                details.append(off)
+        low, high = changes.get("minValue"), changes.get("maxValue")
+        if low is not None and high is not None:
+            details.append(f"from {cls._number(low)} to {cls._number(high)}")
+        elif low is not None:
+            details.append(f"at least {cls._number(low)}")
+        elif high is not None:
+            details.append(f"at most {cls._number(high)}")
+        length = changes.get("maxLength")
+        if length == 0 and not new:
+            details.append("no maximum length")
+        elif length:
+            details.append(f"at most {length} characters")
+        default = changes.get("defaultValue")
+        if isinstance(default, str) and default.strip():
+            details.append(f"default {default.strip()}")
+        elif default == "" and not new:
+            details.append("no default")
+        visibility = changes.get("visibility")
+        if visibility and not (new and visibility == "public"):
+            details.append(str(visibility))
+        return details
+
+    def _with_removed_links(self, sentence: str, mod: Dict[str, Any], model: Optional[Dict[str, Any]]) -> str:
+        """*sentence* for the removal of a class, naming the relationships that go with it."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        name = str(target.get("className") or "").strip()
+        if mod.get("action") != "remove_element" or not name or not sentence.endswith(".") or any(
+                target.get(k) for k in ("attributeName", "methodName", "constraintName", "relationshipName",
+                                        "relationshipId", "sourceClass", "targetClass", "removeAll")):
+            return sentence
+        others = self._links_of(name, model) if isinstance(model, dict) else []
+        if not others:
+            return sentence
+        listed = ", ".join(f"**{self._sanitize_target_name(n)}**" for n in dict.fromkeys(others))
+        noun = "relationship" if len(others) == 1 else "relationships"
+        return f"{sentence[:-1]} and its {len(others)} {noun} (with {listed})."
+
+    def _links_of(self, class_name: str, model: Dict[str, Any]) -> List[str]:
+        """Names of the classes linked to *class_name*, one per relationship."""
+        elements, relationships = model.get("elements"), model.get("relationships")
+        if not isinstance(elements, dict) or not isinstance(relationships, dict):
+            return []
+        ids = {eid for eid, el in elements.items() if isinstance(el, dict)
+               and el.get("type") in self._CLASS_LIKE_TYPES and str(el.get("name") or "").strip() == class_name}
+        others: List[str] = []
+        for rel in relationships.values():
+            ends = [(rel.get(end) or {}).get("element") for end in ("source", "target")] if isinstance(rel, dict) else []
+            if len(ends) == 2 and (ends[0] in ids or ends[1] in ids) and relationship_kind(rel):
+                other = elements.get(ends[1] if ends[0] in ids else ends[0])
+                others.append(str((other or {}).get("name") or "").strip() or "?")
+        return others
+
     def _describe_modification(
         self, action: str, target: dict, mod: Optional[dict] = None, elements: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """A constraint removal names the constraint; its className is the context, not what was removed.
-        A new class is named by changes.className (its target.className is cleared)."""
+        """One sentence that says what the edit does to the diagram, with the
+        values it sets. Everything is read from the edit and the current model."""
         changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
-        new_class = changes.get("className") if action == "add_class" and isinstance(changes, dict) else None
+        changes = changes if isinstance(changes, dict) else {}
+        clean = self._sanitize_target_name
+        owner_name = str(target.get("className") or "").strip()
+        owner_is_enum = any(
+            isinstance(el, dict) and el.get("type") == "Enumeration" and str(el.get("name") or "").strip() == owner_name
+            for el in (elements or {}).values()
+        ) if owner_name else False
+
+        new_class = changes.get("className") if action == "add_class" else None
         if new_class:
-            attr_names = [a.get("name") for a in changes.get("attributes") or [] if isinstance(a, dict) and a.get("name")]
-            msg = f"Added the **{self._sanitize_target_name(new_class)}** class"
-            if attr_names:
-                msg += " with attributes: " + ", ".join(f"`{n}`" for n in attr_names[:5])
-                if len(attr_names) > 5:
-                    msg += f" (+{len(attr_names) - 5} more)"
+            is_enum = bool(changes.get("isEnumeration"))
+            names = [a.get("name") for a in changes.get("attributes") or [] if isinstance(a, dict) and a.get("name")]
+            kind = "enumeration" if is_enum else "abstract class" if changes.get("isAbstract") else "class"
+            msg = f"Added the **{clean(new_class)}** {kind}"
+            if names:
+                msg += f" with {'the values' if is_enum else 'attributes'}: " + ", ".join(f"`{n}`" for n in names[:5])
+                if len(names) > 5:
+                    msg += f" (+{len(names) - 5} more)"
+            methods = [m.get("name") for m in changes.get("methods") or [] if isinstance(m, dict) and m.get("name")]
+            if methods:
+                msg += (" and" if names else " with") + " methods: " + ", ".join(f"`{n}`" for n in methods[:5])
             return msg + "."
+
         constraint = (target.get("constraintName") or "").strip() if action == "remove_element" else ""
         if constraint:
-            owner = (target.get("className") or "").strip()
-            of_owner = f" from **{self._sanitize_target_name(owner)}**" if owner else ""
-            return f"Removed OCL constraint **{self._sanitize_target_name(constraint)}**{of_owner}."
-        return super()._describe_modification(action, target, mod, elements)
+            of_owner = f" from **{clean(owner_name)}**" if owner_name else ""
+            return f"Removed OCL constraint **{clean(constraint)}**{of_owner}."
+
+        if action == "add_relationship" and target.get("sourceClass") and target.get("targetClass"):
+            source, dest = clean(target["sourceClass"]), clean(target["targetClass"])
+            kind = str(changes.get("relationshipType") or "Association").lower()
+            if kind == "inheritance":
+                return f"**{source}** now inherits from **{dest}**."
+            ends = [f"**{n}**" + (f" ({m})" if m else "") for n, m in (
+                (source, changes.get("sourceMultiplicity")), (dest, changes.get("targetMultiplicity")))]
+            name = changes.get("name") or changes.get("roleName")
+            named = f", named **{clean(name)}**" if isinstance(name, str) and name.strip() else ""
+            part = f"; **{dest}** is the whole" if whole_part_kind(kind) else ""
+            return f"Added {'an' if kind[0] in 'ai' else 'a'} {kind} {ends[0]} → {ends[1]}{named}{part}."
+
+        sentence = super()._describe_modification(action, target, mod, elements)
+        if owner_is_enum and action in ("add_attribute", "modify_attribute", "remove_element"):
+            sentence = sentence.replace(" an attribute ", " a value ").replace(" attribute ", " value ")
+        details: List[str] = []
+        if action in ("add_attribute", "modify_attribute") and not owner_is_enum:
+            details = self._attribute_details(changes, new=action == "add_attribute")
+        elif action == "modify_class":
+            for field, on, off in (("isAbstract", "now abstract", "no longer abstract"),
+                                   ("isEnumeration", "now an enumeration", "no longer an enumeration")):
+                if changes.get(field) is not None:
+                    details.append(on if changes[field] else off)
+        elif action == "modify_relationship":
+            ends = [(target.get("sourceClass"), changes.get("sourceMultiplicity")),
+                    (target.get("targetClass"), changes.get("targetMultiplicity"))]
+            details = [f"{clean(n) if n else 'one end'} {m}" for n, m in ends if m]
+            if changes.get("relationshipType"):
+                details.append(f"now {'an' if str(changes['relationshipType'])[:1].lower() in 'ai' else 'a'} "
+                               f"{str(changes['relationshipType']).lower()}")
+            if changes.get("name"):
+                details.append(f"named {clean(changes['name'])}")
+            if changes.get("roleName"):
+                details.append(f"end named {clean(changes['roleName'])}")
+        elif action in ("add_method", "modify_method"):
+            if isinstance(changes.get("parameters"), list):
+                params = ", ".join(f"{p.get('name')}: {p.get('type')}" for p in changes["parameters"] if isinstance(p, dict))
+                details.append(f"parameters ({params})" if params else "no parameters")
+            if changes.get("returnType") and changes["returnType"] != "void":
+                details.append(f"returns {changes['returnType']}")
+            if changes.get("code"):
+                details.append("with an implementation")
+        elif action == "add_ocl_constraint":
+            header = OCL_HEADER_RE.search(str(changes.get("constraint") or ""))
+            if header and header.group("name"):
+                details.append(header.group("name"))
+        if not details or not sentence.endswith("."):
+            return sentence
+        return f"{sentence[:-1]}: {', '.join(details)}."
 
     def _known_member_names(self, elements: Optional[Dict[str, Any]]) -> FrozenSet[str]:
         if not isinstance(elements, dict):
@@ -3917,17 +4063,23 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if _dup_errors and _dup_pure:
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
 
-        system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        system_prompt = (
+            class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT if COMPACT_SPEC_ENABLED
+            else class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        )
 
         # The workspace block leaves out the diagram being edited, so this is
         # normally its only summary; it lists every class and member.
+        # The model comes first: it is the long part and the same bytes from one
+        # message to the next up to the class that was edited, so a provider's
+        # prompt cache serves it; history and request change with every message.
         context_block = ''
         if current_model and isinstance(current_model, dict):
             summary = detailed_model_summary(current_model, 'ClassDiagram', every_class=True)
             if summary and summary not in user_request:
-                context_block = f"\n\n{summary}"
+                context_block = f"{summary}\n\n"
 
-        user_prompt = f"Modify the class diagram: {user_request}{context_block}"
+        user_prompt = f"{context_block}Modify the class diagram: {user_request}"
 
         logger.debug(f"[ClassDiagram] Modification context block length: {len(context_block)} chars")
         return _dup_errors, system_prompt, user_prompt
@@ -4010,6 +4162,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         # Whether the refactoring expansion wrote the reply itself.
         refactor_reply = [False]
+        # The sentence of each primitive a refactoring was expanded into.
+        refactor_lines: Dict[int, str] = {}
         # What the deterministic guards below changed, for the reply.
         guard_notes: List[str] = []
         request_text = kwargs.get("raw_request") or user_request
@@ -4030,7 +4184,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 spec, current_model, request_text, _references(spec))
             if not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
-            spec = handler._prepare_modification_spec(spec, current_model)
+            spec = handler._prepare_modification_spec(spec, current_model, refactor_lines)
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
@@ -4044,53 +4198,75 @@ class ClassDiagramHandler(BaseDiagramHandler):
             )
             return spec
 
-        # Up to TWO samples: when EVERY op targets something absent from
-        # the model, the parse was almost certainly a sampling glitch
-        # (e.g. a remove target that came back as a garbled token; the
-        # identical retry succeeds).
-        # A fresh sample is cheap on the SMALL tier and turns that class
-        # of flake into a non-event; a second total whiff reports
-        # honestly as before.
-        not_found_notes: List[str] = []
-        prior_notes: List[str] = []
-        modification_spec: Dict[str, Any] = {}
+        # One answer. A second call is made only for the parts of it that cannot
+        # be applied and that the model may know better; it gets the first
+        # prompt plus those parts, so both calls share their beginning.
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
-        for attempt in (1, 2):
-            modification_spec = self._execute_modification(
-                user_prompt, system_prompt, ClassModificationResponse,
-                post_processor=_normalize_class_mods,
-                spec_processor=_expand_refactoring,
-                elements=elements,
-                links=kwargs.get("links"),
-            )
-            if modification_spec.get("action") != Action.MODIFY_MODEL:
-                break  # element-not-found short-circuit etc. — not a whiff
+        links = kwargs.get("links")
 
+        def _attempt(prompt: str, kept: List[Dict[str, Any]]):
+            """``(spec, notes, parts to ask again about)`` for one answer; *kept* are the
+            edits of the first answer, which the editor applies before the new ones."""
+            unread: List[str] = []
+            try:
+                spec = self._execute_modification(
+                    prompt, system_prompt, ClassModificationResponse,
+                    post_processor=_normalize_class_mods,
+                    spec_processor=_expand_refactoring,
+                    elements=elements,
+                    links=links,
+                    predict=lambda: self._predict_edits(prompt, system_prompt, unread),
+                )
+            except _UnreadableAnswer:
+                spec = {"action": Action.MODIFY_MODEL, "diagramType": self.get_diagram_type()}
+            if spec.get("action") != Action.MODIFY_MODEL:
+                return spec, [], []  # element-not-found short-circuit etc.
+            if kept:
+                ops = kept + [m for m in _ops(spec) if m not in kept]
+                spec.pop("modification", None)
+                spec["modifications"] = ops
             # Deterministic missing-target validation: drop any removal/
             # edit op whose named target doesn't exist in the model, and
-            # tell the user what couldn't be found. Previously these were
-            # silently dropped — e.g. "remove priority" on a model with no
-            # priority field applied the add half and quietly discarded
-            # the remove with zero feedback.
-            not_found_notes = self._drop_phantom_target_ops(modification_spec, current_model)
-            remaining = (
-                modification_spec.get("modification")
-                or modification_spec.get("modifications")
-            )
-            if remaining or not not_found_notes:
-                # A retry that came back with nothing at all keeps the
-                # first attempt's diagnosis instead of shipping an empty
-                # modification with no explanation.
-                if not remaining and not not_found_notes and prior_notes:
-                    not_found_notes = prior_notes
-                break
-            prior_notes = not_found_notes
-            if attempt == 1:
-                logger.warning(
-                    "[ClassDiagram] Every modification op had a phantom "
-                    "target (%s) — retrying once with a fresh sample",
-                    " / ".join(not_found_notes)[:200],
+            # tell the user what couldn't be found.
+            before = _ops(spec)
+            notes = self._drop_phantom_target_ops(spec, current_model)
+            after = _ops(spec)
+            dropped = [m for m in before if not any(m is k for k in after)]
+            # A missing name the user wrote is the user's reference: asking the model again cannot find it.
+            ask = unread + [note for note, m in zip(notes, dropped) if not self._named_in(m, request_text)]
+            wrong = self._check_edits(spec, current_model)
+            notes = notes + [w.reason for w in wrong]
+            ask += [w.reason for w in wrong if w.ask]
+            if unread:
+                notes.append(
+                    "I could not read one part of the change, so I left it out." if len(unread) == 1
+                    else f"I could not read {len(unread)} parts of the change, so I left them out."
                 )
+            return spec, notes, ask
+
+        modification_spec, not_found_notes, ask = _attempt(user_prompt, [])
+        corrected = False
+        if ask and modification_spec.get("action") == Action.MODIFY_MODEL:
+            logger.info("[ClassDiagram] Asking again for %d part(s) that cannot be applied", len(ask))
+            first = (modification_spec, not_found_notes, guard_notes[:], list(links.notes) if links else [])
+            kept = _ops(modification_spec)
+            correction = class_prompts.correction_request([self._edit_line(m) for m in kept], ask)
+            try:
+                modification_spec, not_found_notes, _ = _attempt(user_prompt + correction, kept)
+            except LLMPredictionError as exc:
+                logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
+                modification_spec = None
+            if modification_spec is None or modification_spec.get("action") != Action.MODIFY_MODEL:
+                modification_spec, not_found_notes, guard_notes[:], link_notes = first
+                if links:
+                    links.notes[:] = link_notes
+            else:
+                corrected = True
+                guard_notes[:0] = [n for n in first[2] if n not in guard_notes]
+                if links:
+                    links.notes[:0] = [n for n in first[3] if n not in links.notes]
+                if not _ops(modification_spec) and not not_found_notes:
+                    not_found_notes = first[1]
 
         # An edit to the values an attribute already has is reported, not applied
         # (after the loop: it is no reason to sample again).
@@ -4107,26 +4283,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
             or modification_spec.get("modifications")
         ):
             return assistant_message(" ".join(not_found_notes))
-        # The reply described every op; describe only those that remain.
-        if not_found_notes and not refactor_reply[0]:
-            modification_spec.pop("message", None)
-            self._write_modification_message(modification_spec, elements)
-
-        # Append the not-found note(s) so the dropped removal/edit isn't
-        # silent even when a legitimate add in the same request succeeded.
-        # An assistant message already carries the guard notes.
-        if modification_spec.get("action") != Action.MODIFY_MODEL:
-            guard_notes.clear()
-        if not_found_notes or guard_notes:
-            existing = modification_spec.get("message") or ""
-            joined = " ".join(guard_notes + not_found_notes)
-            modification_spec["message"] = (
-                f"{existing}\n\n{joined}".strip() if existing else joined
-            )
-
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
+        modification_spec.pop("message", None)
         if _dup_errors:
             modification_spec = self._apply_duplicate_end_post_guard(
                 modification_spec, _dup_errors, current_model,
@@ -4138,6 +4298,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self._ensure_unique_ends_for_added_relationships(
             modification_spec, current_model,
         )
+        end_notes = modification_spec.pop("message", None)
+
+        # The reply is written last, from the edits that are sent: a guard
+        # above may have dropped, renamed or turned round what the model wrote.
+        if modification_spec.get("action") == Action.MODIFY_MODEL:
+            lines: List[str] = []
+            for mod in _ops(modification_spec):
+                line = refactor_lines.get(id(mod)) or self._with_removed_links(
+                    self._describe_mod(mod, elements=elements), mod, current_model)
+                if line not in lines:
+                    lines.append(line)
+            modification_spec["message"] = (
+                lines[0] if len(lines) == 1 else f"Applied {len(lines)} changes:\n" + "\n".join(f"- {p}" for p in lines)
+            )
+            self._write_modification_message(modification_spec, elements)
+        else:
+            guard_notes.clear()  # an assistant message already carries them
+        notes = " ".join(guard_notes + not_found_notes + ([end_notes] if end_notes else []))
+        if notes:
+            existing = modification_spec.get("message") or ""
+            modification_spec["message"] = f"{existing}\n\n{notes}".strip() if existing else notes
 
         logger.info(
             f"[ClassDiagram] Modification spec: "
@@ -4147,6 +4328,41 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return modification_spec
     
+    def _predict_edits(self, user_prompt: str, system_prompt: str, unread: List[str]) -> ClassModificationResponse:
+        """The model's edits in the canonical form. With the compact schema the
+        answer lists only the fields it sets and is expanded here; an edit
+        without a canonical form is left out and reported in *unread*."""
+        if not COMPACT_SPEC_ENABLED:
+            return self.predict_structured(
+                user_prompt, ClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
+        parsed = self.predict_structured(
+            user_prompt, CompactClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
+        if isinstance(parsed, ClassModificationResponse):
+            return parsed  # an answer already in the canonical form
+        expanded, problems = expand_compact_modifications(parsed)
+        unread.extend(problems)
+        if expanded is None:
+            raise _UnreadableAnswer()
+        return expanded
+
+    _TARGET_NAME_KEYS = ("className", "attributeName", "methodName", "constraintName", "sourceClass", "targetClass")
+
+    @classmethod
+    def _named_in(cls, mod: Dict[str, Any], request_text: Optional[str]) -> bool:
+        """Whether the user's message writes every name *mod* targets: a name
+        the model did not get from the message is its own slip."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        names = [v.strip().lower() for k in cls._TARGET_NAME_KEYS if isinstance(v := target.get(k), str) and v.strip()]
+        text = (request_text or "").lower()
+        return bool(names) and all(name in text for name in names)
+
+    @staticmethod
+    def _edit_line(mod: Dict[str, Any]) -> str:
+        """One edit as the model wrote it, without the fields it left empty."""
+        def lean(part: Any) -> Any:
+            return {k: v for k, v in part.items() if v not in (None, [], "")} if isinstance(part, dict) else part
+        return json.dumps({k: lean(v) for k, v in mod.items() if v is not None}, ensure_ascii=False, default=str)
+
     _LINK_ID_KEY = "relationshipId"
     _LINK_NAME_KEY = "relationshipName"
     _LINK_END_KEYS = ("sourceClass", "targetClass")
@@ -4267,16 +4483,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def _prepare_modification_spec(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
+        lines: Optional[Dict[int, str]] = None,
     ) -> Dict[str, Any]:
         """Expand refactoring actions into primitives, then guard against
-        any relationship whose endpoint is an enumeration."""
+        any relationship whose endpoint is an enumeration. *lines* receives,
+        per primitive of a refactoring, the sentence that describes it."""
         # Before the expansion, so it sees only the relationships the LLM
         # wrote: the ones a refactoring synthesises are already oriented
         # and the ones a merge copies from the canvas are the user's.
         self._fix_reversed_composition_mods(spec)
         if self._is_refactoring_action(spec):
             logger.info("[ClassDiagram] Detected refactoring action, expanding into primitives")
-            spec = self._expand_refactoring_actions(spec, current_model)
+            spec = self._expand_refactoring_actions(spec, current_model, lines)
         self._rewrite_enum_relationship_mods(spec, current_model)
         return spec
 
@@ -4651,6 +4869,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
+        lines: Optional[Dict[int, str]] = None,
     ) -> Dict[str, Any]:
         """Expand high-level refactoring actions into batches of primitive modifications.
 
@@ -4699,6 +4918,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 continue
             expanded.extend(sub_mods)
             messages.append(msg)
+            if lines is not None:
+                lines.update((id(sub), msg) for sub in sub_mods)
 
         if not expanded:
             # Every refactor lacked a name it needs: say so, apply nothing.
