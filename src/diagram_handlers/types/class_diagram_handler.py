@@ -6,6 +6,7 @@ Handles generation of UML Class Diagrams
 import json
 import logging
 import re
+import unicodedata
 from typing import Dict, Any, FrozenSet, List, Optional, Sequence, Tuple
 
 from ..core.base_handler import (
@@ -810,8 +811,24 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 "class(es): %s", len(stripped), ", ".join(stripped)[:200],
             )
 
-    @staticmethod
-    def _to_identifier(raw: str, *, pascal: bool) -> str:
+    # Letters that no decomposition turns into a plain one.
+    _PLAIN_LETTERS = {"ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+                      "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"}
+
+    @classmethod
+    def _plain_letters(cls, text: str) -> str:
+        """*text* with each accented Latin letter as its base letter (Élève ->
+        Eleve, Straße -> Strasse). BESSER takes accents in a name but its OCL
+        reader does not, and cutting them out gave ``LVe``. A letter of
+        another script has no plain form and stays."""
+        out = []
+        for char in text:
+            base = unicodedata.normalize("NFKD", char)[:1]
+            out.append(cls._PLAIN_LETTERS.get(char) or (base if base.isascii() and base.isalpha() else char))
+        return "".join(out)
+
+    @classmethod
+    def _to_identifier(cls, raw: str, *, pascal: bool) -> str:
         """Coerce an arbitrary string into a safe identifier.
 
         Splits on any run of non-alphanumeric characters and rejoins the parts.
@@ -821,7 +838,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         an underscore. Returns ``""`` when *raw* has no usable characters, so
         the caller can decide to leave the original alone.
         """
-        parts = [p for p in re.split(r"[^A-Za-z0-9]+", raw or "") if p]
+        parts = [p for p in re.split(r"[^A-Za-z0-9]+", cls._plain_letters(raw or "")) if p]
         if not parts:
             return ""
         if pascal:
@@ -849,6 +866,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         """
         classes = system_spec.get("classes")
         rename_map: Dict[str, str] = {}
+        # Members and ends that get a new name: a rule reads them as ``self.<name>``.
+        member_map: Dict[str, str] = {}
 
         def _needs_fix(value: Any) -> bool:
             return (
@@ -871,22 +890,19 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                     if isinstance(attr, dict) and _needs_fix(attr.get("name")):
                         fixed = self._to_identifier(attr["name"], pascal=False)
                         if fixed:
-                            attr["name"] = fixed
+                            member_map[attr["name"]] = attr["name"] = fixed
                 for method in cls.get("methods", []) or []:
                     if not isinstance(method, dict):
                         continue
                     if _needs_fix(method.get("name")):
                         fixed = self._to_identifier(method["name"], pascal=False)
                         if fixed:
-                            method["name"] = fixed
+                            member_map[method["name"]] = method["name"] = fixed
                     for param in method.get("parameters", []) or []:
                         if isinstance(param, dict) and _needs_fix(param.get("name")):
                             fixed = self._to_identifier(param["name"], pascal=False)
                             if fixed:
                                 param["name"] = fixed
-
-        if not rename_map:
-            return
 
         relationships = system_spec.get("relationships")
         if isinstance(relationships, list):
@@ -896,6 +912,31 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 for key in ("source", "target", "associationClass"):
                     if rel.get(key) in rename_map:
                         rel[key] = rename_map[rel[key]]
+                # Both ends, so that the two names of one link stay of a kind.
+                for key in ("name", "sourceRole"):
+                    if _needs_fix(rel.get(key)):
+                        fixed = self._to_identifier(rel[key], pascal=False)
+                        if fixed:
+                            member_map[rel[key]] = rel[key] = fixed
+
+        # A rule names classes and members too; its quoted texts are values and stay.
+        renamed = {**member_map, **rename_map}
+        constraints = system_spec.get("constraints")
+        if isinstance(constraints, list):
+            pattern = re.compile(
+                r"(?<![\w'])(?:" + "|".join(re.escape(old) for old in sorted(renamed, key=len, reverse=True)) + r")(?![\w'])"
+            ) if renamed else None
+            for con in constraints:
+                if isinstance(con, dict) and isinstance(con.get("expression"), str):
+                    parts = re.split(r"('[^']*')", con["expression"])
+                    con["expression"] = "".join(
+                        part if part.startswith("'") else self._plain_letters(
+                            pattern.sub(lambda m: renamed[m.group(0)], part) if pattern else part)
+                        for part in parts
+                    )
+
+        if not rename_map:
+            return
 
         if isinstance(classes, list):
             for cls in classes:
