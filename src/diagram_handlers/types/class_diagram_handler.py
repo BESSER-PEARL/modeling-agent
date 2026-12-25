@@ -3188,6 +3188,36 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             return None
         return None
 
+    def _find_plain_spellings(self, mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> None:
+        """Point a target written with accents at the element stored with plain letters.
+
+        A new name gets plain letters (Élève -> Eleve, capacité -> capacite),
+        so the user, and the model after them, go on saying Élève. A target
+        that names nothing in the model as written, and something in its
+        plain form, means that element. Mutates *mods* in place.
+        """
+        members = self._members_by_class(current_model)
+        if not members:
+            return
+        every_member = {key: name for _, own in members.values() for key, name in own.items()}
+
+        def plain(name: Any) -> str:
+            return self._plain_letters(name).strip().lower() if isinstance(name, str) else ""
+
+        for mod in mods:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else None
+            if target is None or mod.get("action") == "add_class":
+                continue
+            for key in ("className", "sourceClass", "targetClass"):
+                name = target.get(key)
+                if isinstance(name, str) and name.strip().lower() not in members and plain(name) in members:
+                    target[key] = members[plain(name)][0]
+            own = members.get(str(target.get("className") or "").strip().lower(), ("", every_member))[1]
+            for key in ("attributeName", "methodName"):
+                name = self._clean_member_name(target.get(key)) if isinstance(target.get(key), str) else ""
+                if name and name.lower() not in own and plain(name) in own:
+                    target[key] = own[plain(name)]
+
     def _members_by_class(
         self, current_model: Optional[Dict[str, Any]], mods: Optional[list] = None,
     ) -> Dict[str, Tuple[str, Dict[str, str]]]:
@@ -4193,6 +4223,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
         def _normalize_class_mods(mod_list):
             self._rewrite_renamed_class_refs(mod_list)
+            self._find_plain_spellings(mod_list, current_model)
 
             # Normalize remove_element targets — some LLMs misplace the class
             # name into other fields or leave className null. Promote any
@@ -4562,7 +4593,16 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 added.setdefault("sourceMultiplicity", ends[1].get("multiplicity") or None)
                 added.setdefault("targetMultiplicity", ends[0].get("multiplicity") or None)
                 if kind != "inheritance":
+                    # The new link ends at the class the old one started from: that end keeps
+                    # its role. The editor names only the target end of a new link, so the
+                    # role of the other end cannot move with it, which the reply says.
                     added.setdefault("name", rel.get("name") or None)
+                    added.setdefault("roleName", ends[0].get("role") or None)
+                    if ends[1].get("role"):
+                        notes.append(
+                            f"The end at **{stored[1]}** lost its name **{ends[1]['role']}**: a link added "
+                            "by chat can name one end only. It can be set again in the relationship's panel."
+                        )
                 oriented.append({"action": "remove_element", "target": {
                     "sourceClass": stored[0], "targetClass": stored[1], self._LINK_ID_KEY: target[self._LINK_ID_KEY]}})
                 oriented.append({"action": "add_relationship", "target": {

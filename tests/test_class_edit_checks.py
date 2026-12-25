@@ -194,6 +194,22 @@ class TestRepairs:
         assert sent[1]["target"]["sourceClass"] == "Eleve"
         assert sent[2]["changes"]["constraint"].startswith("context Eleve inv named")
 
+    def test_a_name_said_with_accents_finds_what_is_stored_with_plain_letters(self):
+        """After Élève was stored as Eleve, an edit that still said Élève was refused."""
+        model = shop()
+        model["elements"]["c9"] = {"id": "c9", "name": "Eleve", "type": "Class", "owner": None}
+        model["elements"]["c9-a0"] = {"id": "c9-a0", "name": "+ capacite: int", "type": "ClassAttribute",
+                                       "owner": "c9", "attributeType": "int"}
+        change = {"action": "modify_attribute", "target": {"className": "Élève", "attributeName": "capacité"},
+                  "changes": {"minValue": 1}}
+        link = {"action": "add_relationship", "target": {"sourceClass": "Élève", "targetClass": "Customer"},
+                "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1"}}
+        reply, calls = edit("la capacité d'un Élève est au moins 1", [change, link], model=model)
+        sent = ops(reply)
+        assert len(calls) == 1 and [o["action"] for o in sent] == ["modify_attribute", "add_relationship"]
+        assert sent[0]["target"] == {"className": "Eleve", "attributeName": "capacite"}
+        assert sent[1]["target"]["sourceClass"] == "Eleve"
+
     def test_a_value_of_an_enumeration_keeps_its_spelling(self):
         value = {"action": "add_attribute", "target": {"className": "OrderStatus"}, "changes": {"name": "ON_HOLD"}}
         reply, _ = edit("add ON_HOLD to OrderStatus", [value])
@@ -426,6 +442,9 @@ class TestAnEditIsTurnedToTheStoredDirection:
         assert (added["target"]["sourceClass"], added["target"]["targetClass"]) == ("Order", "Customer")
         assert added["changes"]["relationshipType"] == "Composition"
         assert (added["changes"]["sourceMultiplicity"], added["changes"]["targetMultiplicity"]) == ("0..*", "1")
+        # The end at Customer keeps its role; the one at Order cannot be named on a new link, and the reply says so.
+        assert (added["changes"]["name"], added["changes"]["roleName"]) == ("places", "customer")
+        assert "The end at **Order** lost its name **orders**" in reply["message"]
 
     def test_a_link_of_a_class_to_itself_is_not_turned(self):
         model = shop()
