@@ -671,3 +671,24 @@ def test_one_fact_said_from_each_side_is_still_one_link(handler):
     ]}
     handler._merge_redundant_parallel_associations(spec)
     assert len(_rels(spec)) == 1
+
+
+def test_a_room_and_a_backup_room_stay_two_links(handler):
+    """Found by a replay through the editor: Course to Room twice in the same direction, "room"
+    (exactly one) and "backupRoom" (none or one). "room" repeats its class, so the pair was
+    merged: backupRoom was gone and the room became optional."""
+    spec = {"relationships": [
+        _link("Course", "Room", "0..*", "1", "room", None),
+        _link("Course", "Room", "0..*", "0..1", "backupRoom", None),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert _pairs(spec) == [("Course", "Room", "0..*", "1", "room"), ("Course", "Room", "0..*", "0..1", "backupRoom")]
+
+
+def test_the_same_link_given_twice_in_one_direction_is_still_one(handler):
+    spec = {"relationships": [
+        _link("Course", "Room", "0..*", "1", "room", None),
+        _link("Course", "Room", "0..*", "1", "assignedRoom", None),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert len(_rels(spec)) == 1

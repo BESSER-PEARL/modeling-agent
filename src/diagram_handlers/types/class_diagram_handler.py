@@ -1432,6 +1432,15 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             own = [text(n) for n in (mine, other) if text(n) and not self._is_default_end_name(n, cls)]
             if len(own) == 2 and own[0].lower() != own[1].lower():
                 return True
+        # Written in the same direction, one end with a name of its own beside the plain
+        # one, and another count at that end: a room (exactly one) and a backupRoom (none or
+        # one). One fact said twice is said from each side, or with the same count.
+        if not turned:
+            for mine, other, cls, counts in zip(a_names, b_names, (a["source"], a["target"]), (
+                    (a.get("sourceMultiplicity"), b_counts[0]), (a.get("targetMultiplicity"), b_counts[1]))):
+                own = [bool(text(n)) and not self._is_default_end_name(n, cls) for n in (mine, other)]
+                if own[0] != own[1] and self._parse_multiplicity(counts[0]) != self._parse_multiplicity(counts[1]):
+                    return True
         names = [text(n).lower() for n in (*a_names, *b_names)]
         if not all(names) or names[0] == names[2] or names[1] == names[3]:
             return False

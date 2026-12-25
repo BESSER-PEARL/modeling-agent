@@ -214,7 +214,10 @@ Features
   role) is not sent, since the editor renames the target end only, and the reply
   says where to rename it. A change to a kind whose ends differ (inheritance,
   composition, aggregation) written the other way round becomes a removal and a
-  new relationship in the direction asked for. A new association with a side left
+  new relationship in the direction asked for; the end it points at keeps its
+  role, and the reply says that the other end lost its name. A target written
+  with accents (``Élève``) finds the element stored with plain letters
+  (``_find_plain_spellings``). A new association with a side left
   blank gets ``0..*`` there, as a new diagram does.
 - **One Correction Call, Only For The Wrong Part:** when a part that was taken
   out is one the model may know better (a class to add first, a relationship
@@ -275,7 +278,9 @@ Features
   it broke the rules that read it. Parallel associations are merged only when
   they restate one fact: links whose end carries two different names of its own,
   or whose four named ends differ where one end is "many" in one link and "one"
-  in the other, stay apart (``_are_different_facts``). A class with two parents
+  in the other, or that are written in the same direction with a named end beside
+  the plain one and another count there (``room`` 1, ``backupRoom`` 0..1), stay
+  apart (``_are_different_facts``). A class with two parents
   that share an ancestor is multiple inheritance as written and is not turned
   round. A name with accented Latin letters gets their base letters (``Élève`` ->
   ``Eleve``, ``Straße`` -> ``Strasse``), on both ends of a relationship and in the
