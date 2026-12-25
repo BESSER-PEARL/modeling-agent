@@ -212,10 +212,13 @@ Features
   multiplicities of an edit written the other way round. A role that then
   belongs to the source end (also when the model names the link by that end's
   role) is not sent, since the editor renames the target end only, and the reply
-  says where to rename it. A change to a kind whose ends differ (inheritance,
+  says where to rename it (the edit schema has ``sourceRole`` for that end, so the
+  model can name it; it is held back until the editor applies it). A change to a kind whose ends differ (inheritance,
   composition, aggregation) written the other way round becomes a removal and a
   new relationship in the direction asked for; the end it points at keeps its
-  role, and the reply says that the other end lost its name. A target written
+  role, and the reply says that the other end lost its name. When that direction
+  would give a part several wholes, the kind changes in place instead and both
+  ends keep their names. A target written
   with accents (``Élève``) finds the element stored with plain letters
   (``_find_plain_spellings``). A new association with a side left
   blank gets ``0..*`` there, as a new diagram does.
@@ -247,8 +250,8 @@ Features
   class schema. ``expand_compact_modifications`` turns the answer into the
   canonical ``ClassModificationResponse``, whose validators then run; every
   guard above works on the canonical form. Under strict structured outputs one
-  ``add_attribute`` is 79 tokens instead of 218 and the schema sent with every
-  call is 884 tokens instead of 3,943. A model that only reads the schema as
+  ``add_attribute`` is about 70 tokens instead of about 220 and the schema sent
+  with every call about 940 tokens instead of about 4,100. A model that only reads the schema as
   text (JSON mode: a user's Anthropic, Mistral or custom key) leaves unset keys
   out by itself and keeps the long form (``_answers_compact``).
 - **What The Edit Call Reads:** the summary of the diagram
