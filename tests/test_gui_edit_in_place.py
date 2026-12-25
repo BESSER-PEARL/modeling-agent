@@ -232,7 +232,7 @@ def _change_record(model, **widget):
 
 
 @pytest.mark.parametrize("change, shown", [
-    ({"removeColumns": ["photo"]}, ["name", "email"]),
+    ({"removeColumns": ["photo"]}, ["email"]),  # the name is the heading of the page
     ({"columns": ["email", "name"]}, ["email", "name"]),
 ])
 def test_the_fields_of_one_record_can_be_changed_when_it_shows_all(change, shown):

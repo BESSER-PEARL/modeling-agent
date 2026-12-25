@@ -4796,7 +4796,12 @@ def _update_columns(
     is_record = _widget_kind(node) == "record-details"
     word = "field" if is_record else "column"
     if is_record:
-        columns = _table_columns(cls, [f.get("field") for f in _read_list(node, "fields")], classes)
+        chosen_before = [f.get("field") for f in _read_list(node, "fields")]
+        columns = _table_columns(cls, chosen_before, classes)
+        if not chosen_before:
+            # The generated page puts the name or title in its heading, not among the fields
+            heading = next((c for c in columns if c["field"].lower() in ("name", "title")), None)
+            columns = [c for c in columns if c is not heading] or columns
     else:
         columns = _read_list(node, "columns") or _table_columns(cls, [], classes)
 
