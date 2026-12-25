@@ -4349,7 +4349,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
         def _nothing_sent(notes):
             reply = assistant_message(" ".join(notes))
-            if already.issuperset(notes):
+            if notes and already.issuperset(notes):
                 reply[NOTHING_TO_DO] = True
             return reply
 

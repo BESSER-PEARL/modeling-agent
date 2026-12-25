@@ -481,12 +481,6 @@ def _starting_over_on_linked_repo(session: Session) -> Optional[str]:
     return disposition if disposition in _STARTING_OVER_DISPOSITIONS and repo_holds_app(session) else None
 
 
-def _start_over(session: Session) -> Tuple[Optional[str], Optional[str]]:
-    """``(starting-over disposition on a linked repo, run mode to force)`` of the message at hand."""
-    starting_over = _starting_over_on_linked_repo(session)
-    return starting_over, "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
-
-
 def _build_smart_gen_confirmation(
     session: Session,
     instructions: str,
@@ -530,7 +524,8 @@ def _build_smart_gen_confirmation(
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
         pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
     else:
-        starting_over, mode = _start_over(session)
+        starting_over = _starting_over_on_linked_repo(session)
+        mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
     replaces_repo_app = mode == "generate" and repo_holds_app(session)
     rebuilds_app = mode == "generate" and not replaces_repo_app and _editor_edits_last_result(session)
     # Without the previous result the run is not an update of the existing app.
@@ -766,8 +761,8 @@ def _build_mismatch_confirmation(
     if original is None:
         _clear_pending_smart_gen(session)
         return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
-    starting_over, mode = _start_over(session)
-    updates_app = not mode and not starting_over and _updates_the_app(
+    mode = "generate" if _asks_to_start_over(session) else None
+    updates_app = not mode and not _starting_over_on_linked_repo(session) and _updates_the_app(
         session, user_message, _active_project_id(session))
     _, _, refined = _agreed_target(session, classification.refined_instructions, updates_app=updates_app)
     _stash_smart_gen(session, refined, provider, original_request=original, mode=mode, updates_app=updates_app)

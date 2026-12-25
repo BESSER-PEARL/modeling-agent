@@ -930,6 +930,13 @@ class TestTheSecondAnswerIsCombinedWithTheFirst:
         assert "already" not in reply["message"]
 
 
+def test_an_answer_without_edits_is_not_a_step_that_was_done_already():
+    reply, _ = edit("add email to Customer", [])
+    assert ops(reply) == [] and "nothingToDo" not in reply
+    reply, _ = edit("add email to Customer", [_change("add_attribute", {"className": "Customer"}, name="email", type="str")])
+    assert reply["nothingToDo"] is True
+
+
 class TestAFormOfAnExistingName:
     @pytest.mark.parametrize("said, change", [
         ("Customers", _change("modify_class", {"className": "Customers"}, name="Client")),
