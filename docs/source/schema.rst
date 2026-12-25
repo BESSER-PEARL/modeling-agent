@@ -361,7 +361,7 @@ auto_generate_gui
 ~~~~~~~~~~~~~~~~~
 
 Triggers automatic GUI generation from the ClassDiagram (no LLM). The
-frontend builds one page per class.
+frontend builds the pages of the classes.
 
 .. code-block:: json
 

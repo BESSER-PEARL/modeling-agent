@@ -985,8 +985,8 @@ def execute_model_operation(
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
                     "How would you like me to create your screens?\n\n"
-                    "1️⃣ **Basic CRUD pages** — one page per class to list, "
-                    "create, edit and delete its records.\n"
+                    "1️⃣ **Basic CRUD pages** — pages to list, create, edit and "
+                    "delete the records of your classes.\n"
                     "2️⃣ **Experimental AI design** — custom-designed screens "
                     "with navigation, styling and realistic content."
                 ),

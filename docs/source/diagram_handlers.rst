@@ -778,7 +778,7 @@ GUINoCodeDiagram Generation Modes
 When a ClassDiagram exists in the project, the agent asks which mode to use
 and offers the choice as two quick actions:
 
-1. **Basic CRUD pages:** one page per class to list, create, edit and delete its
+1. **Basic CRUD pages:** pages to list, create, edit and delete the
    records. No LLM call.
 2. **Experimental AI design:** custom-designed screens with navigation,
    styling, and realistic content.

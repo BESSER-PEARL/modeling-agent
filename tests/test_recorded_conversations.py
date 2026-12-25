@@ -1,7 +1,7 @@
 """Whole recorded conversations, played again without a model: every message must get the same reply and changes.
 
-A recording that no longer fits (a new schema, one more model call) fails here by name. Write ``expect`` anew only
-after reading what changed for the user.
+A changed reply is a new ``expect``, written after reading what it means for the user. A recording whose answers no
+longer fit (a new answer schema, one more model call) needs new answers: take them from a run against a model.
 """
 
 import json

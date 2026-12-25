@@ -344,7 +344,7 @@ settings answer reaches the generation state body through routing.
    * - Complete-system confirmation (``src/app/confirmation.py``)
      - A model already exists — replace it, keep it, or use a new tab?
    * - GUI generation-mode choice (``src/app/confirmation.py``)
-     - "Basic CRUD pages" (one page per class, no LLM) or
+     - "Basic CRUD pages" (pages for the records of the classes, no LLM) or
        "Experimental AI design"?
    * - Spec-Driven Agent confirmation (``src/codegen/generation_handler.py``)
      - Confirm before handing off to the LLM-authored Spec-Driven Agent
