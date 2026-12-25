@@ -174,8 +174,14 @@ Features
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.
-- **Missing Targets:** An edit whose attribute or method is in no class is dropped
-  (``_drop_phantom_target_ops``). The member is looked up as the editor does: by
+- **Missing Targets:** An edit whose attribute or method is not on the class it
+  names, nor on that class's generalization line, is dropped
+  (``_drop_phantom_target_ops``, ``_members_by_class``); the editor would take a
+  member whose name merely contains the wanted one. When another class has it,
+  the reply is "**Customer** has no **name** field to remove. It has
+  **fullName**: say so if you meant that one." For a class the model does not
+  have, a member counts as missing when no class has it. The member is looked up
+  as the editor does: by
   ``target.attributeName`` / ``methodName``, then ``changes.name`` (a removal: the
   target only). The reply is "I couldn't find a **x** field to …", or "I couldn't
   tell which attribute of **Class** to …" when the name is not a name. Classes,
@@ -199,6 +205,17 @@ Features
   inheritance that closes a circle, a constraint that is not OCL, a default that
   does not fit the type of its attribute, an edit that sets nothing, and a class
   made abstract that already is.
+- **An Edit Of A Relationship Is Turned To The Stored Direction:** a link is
+  found whichever way round the model names its two classes, but the editor
+  applies ``sourceMultiplicity``, ``targetMultiplicity`` and ``roleName`` to the
+  ends as drawn. ``_orient_relationship_edits`` exchanges the classes and the
+  multiplicities of an edit written the other way round. A role that then
+  belongs to the source end (also when the model names the link by that end's
+  role) is not sent, since the editor renames the target end only, and the reply
+  says where to rename it. A change to a kind whose ends differ (inheritance,
+  composition, aggregation) written the other way round becomes a removal and a
+  new relationship in the direction asked for. A new association with a side left
+  blank gets ``0..*`` there, as a new diagram does.
 - **One Correction Call, Only For The Wrong Part:** when a part that was taken
   out is one the model may know better (a class to add first, a relationship
   instead of an attribute, a name it made up, an edit it wrote in a form that
@@ -252,6 +269,25 @@ Features
   ``remove_element`` with ``target.constraintName`` removes that block only, never
   its class; the editor deletes the box once it is empty. A label not in the model
   is dropped with "I couldn't find an OCL constraint named **x** to remove."
+- **Repairs Of A New Diagram That Changed:**
+  two relationships may share a name (the role of the target end: ``customer``
+  from Order and from Review); the step that renamed the second one is gone, as
+  it broke the rules that read it. Parallel associations are merged only when
+  they restate one fact: links whose end carries two different names of its own,
+  or whose four named ends differ where one end is "many" in one link and "one"
+  in the other, stay apart (``_are_different_facts``). A class with two parents
+  that share an ancestor is multiple inheritance as written and is not turned
+  round. A name with accented Latin letters gets their base letters (``Élève`` ->
+  ``Eleve``, ``Straße`` -> ``Strasse``), on both ends of a relationship and in the
+  rules that read the name; quoted values in a rule stay.
+- **Steps Of One Message:** a later step of the same message reads the class
+  diagram as the earlier step left it: a new diagram is copied with the role and
+  multiplicity of both ends of each relationship (``_relationships_from_spec``),
+  and the edits of a class step are applied to the class metadata the screen step
+  reads (``apply_class_edits``).
+- **Merge, Split, Extract:** the members that move keep every stored flag,
+  the primary key and the identifier included; a primary key that moves into a
+  class which has one stays an identifier.
 - **Existing Classes:** A class given by its element id in ``className`` /
   ``sourceClass`` / ``targetClass`` is replaced by its name (the editor finds
   classes by name). An ``add_class`` of a class the diagram already has (the
