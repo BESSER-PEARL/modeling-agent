@@ -36,6 +36,7 @@ from conversation.session_helpers import (
     reply_payload,
     replay_last_reply,
     reply_show_trace,
+    reply_undo_last_change,
     stream_llm_reply,
     stream_llm_response,
     user_key_reply,
@@ -464,13 +465,14 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-# The diagram prompts give the same reply when the model sees an undo request.
+# For an editor that cannot undo on request (``context.supportsUndo``). The
+# diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
 # guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
-    "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
+    "undo": ("Undo request", _UNDO_REPLY),
 }
 
 
@@ -522,12 +524,15 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and a bare
-    # undo are answered in prose instead of being modeled.
-    _guard = guards.modeling_guard(request.message, intent_name)
+    # Deterministic guards (routing/guards.py): injection input is declined and
+    # a bare undo is the editor's to do; neither is modeled.
+    _guard = guards.modeling_guard(request.message, _uc, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
+        if _guard == "undo" and request.context.supports_undo:
+            reply_undo_last_change(session)
+            return
         if _guard == "undo" and default_diagram_type(request) == "GUINoCodeDiagram":
             _reply = UNDO_GUI_REPLY
         reply_message(session, _reply)

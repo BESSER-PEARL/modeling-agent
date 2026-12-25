@@ -278,6 +278,10 @@ Field Reference
        ``{"pageName": "Orders", "path": [1, 0, 2]}``. ``path`` is the place of
        the selected element in the ``components`` tree of that page, ``[]``
        without a selection. A GUI edit reads "this" and "here" from it.
+   * - ``context.supportsUndo``
+     - No
+     - ``true`` when the editor knows the ``undo_last_change`` action. Without
+       it "undo that" is answered in words, with where the undo button is.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
@@ -572,6 +576,9 @@ Action index
    * - ``auto_generate_gui``
      - Yes
      - Deterministically build the GUI diagram from the class diagram
+   * - ``undo_last_change``
+     - Yes
+     - The editor takes back the assistant's last change and writes the reply
    * - ``show_trace``
      - Yes
      - After a streamed answer to a trace question: open the Traceability page
@@ -590,7 +597,7 @@ completed while the socket was reconnecting can be replayed on request:
 ``src/conversation/session_helpers.py``). A turn-scoped replay (see below) also covers
 ``inject_element``, ``trigger_smart_generator``, ``agent_error``,
 ``trigger_export``, ``trigger_deploy``, ``trigger_github_save``, ``create_diagram_tab``, ``stream_done``
-and ``show_trace`` (``_TURN_REPLY_ACTIONS``). These are kept out of the legacy
+``show_trace`` and ``undo_last_change`` (``_TURN_REPLY_ACTIONS``). These are kept out of the legacy
 replay because it has no dedupe, so a trigger could fire twice (and
 ``show_trace`` replayed alone would stand in for the answer it follows).
 
@@ -1394,6 +1401,21 @@ the pages that were created.
      ]
    }
 
+undo_last_change
+~~~~~~~~~~~~~~~~
+
+The user asked, in any words or language, to take back the assistant's last
+change as a whole (the classifier's ``undo_last_change``). Sent only when the
+request carried ``context.supportsUndo``:
+
+.. code-block:: json
+
+   {"action": "undo_last_change"}
+
+It carries no message: only the editor knows what the last change was, in which
+diagrams, and what the user has changed since. It undoes that change, asks the
+user where both changed the same element, and writes the reply. "Undo the due
+date" names one part of a change and stays an ordinary ``modify_model`` edit.
 
 show_trace
 ~~~~~~~~~~

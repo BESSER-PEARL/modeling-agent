@@ -768,7 +768,7 @@ model in place, and only the part they name:
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
 - A question, or a request no operation can do, comes back as ``answer`` without
-  operations. "undo" is answered with where the button is: the editor takes a change back.
+  operations. A bare "undo" that gets this far is answered with where the button is: the editor takes a change back.
 - When nothing changed the reply is an ``assistant_message`` without a model;
   otherwise it names the ``changedPages`` and ``removedPages``.
 
