@@ -218,9 +218,15 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     """'[vis][/]name: type[(n)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
 
     The range is also read when it comes before the default ('age: int [0..130] = 18'); the
-    length of a str attribute is the '(n)' after its type ('name: str(50)').
+    length of a str attribute is the '(n)' after its type ('name: str(50)'); '{id}' before the
+    default is the primary key, as the model's summary writes it ('isbn: str! {id}').
     """
     s = (raw or "").strip()
+    head, equals, value = s.partition("=")
+    bare = head if is_enum_class else re.sub(r"\s*\{id\}", "", head)
+    is_id = bare != head
+    if is_id:
+        s = f"{bare} {equals}{value}".strip()
     visibility = "public"
     derived = False
     optional = False
@@ -271,7 +277,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     return AttributeSpec(
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
-        isExternalId=external_id, minValue=min_value, maxValue=max_value,
+        isExternalId=external_id, isId=is_id, minValue=min_value, maxValue=max_value,
         maxLength=max_length,
     )
 
@@ -312,7 +318,8 @@ def _parse_method(raw: str) -> MethodSpec:
         trailer = trailer.strip()
         if trailer.startswith(":") and return_type == "void":
             return_type = trailer[1:].strip() or "void"
-        for chunk in params_raw.split(","):
+        # A comma inside brackets belongs to a type: 'm: Dict[str, int]'.
+        for chunk in re.split(r",(?![^\[(]*[\])])", params_raw):
             chunk = chunk.strip()
             if not chunk:
                 continue

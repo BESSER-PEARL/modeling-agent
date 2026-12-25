@@ -5,7 +5,7 @@ Field descriptions are used by OpenAI Structured Outputs to guide generation.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, get_args
 
 import logging
 import math
@@ -437,6 +437,14 @@ class ClassModificationChanges(BaseModel):
     isEnumeration: Optional[bool] = Field(default=None, description="Set enumeration status for class")
     constraint: Optional[str] = Field(default=None, description="Full BOCL block ('context Class (inv|pre|post) [name]: body') for add_ocl_constraint")
     text: Optional[str] = Field(default=None, description="Plain-language description surfaced when an OCL constraint fails (used by add_ocl_constraint)")
+
+    @field_validator('visibility', 'relationshipType', 'implementationType', mode='before')
+    @classmethod
+    def _match_word_without_case(cls, v, info):
+        """'composition' is Composition. The compact edit form sends these as plain text,
+        so there the provider does not enforce the allowed words."""
+        words = [w for option in get_args(cls.model_fields[info.field_name].annotation) for w in get_args(option)]
+        return next((w for w in words if isinstance(v, str) and w.lower() == v.strip().lower()), v)
 
     @field_validator('sourceMultiplicity', 'targetMultiplicity', mode='before')
     @classmethod

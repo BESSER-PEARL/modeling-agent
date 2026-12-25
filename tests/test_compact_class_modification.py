@@ -16,6 +16,7 @@ from schemas.compact_class_modification import (
     CompactTargetField,
     expand_compact_modifications,
 )
+from utilities.model_context import attribute_marks
 
 
 def op(action, target=None, changes=None, attributes=(), methods=()):
@@ -335,3 +336,35 @@ def test_the_full_example_of_the_rules_is_a_valid_edit():
 
 def test_the_encoding_rules_are_short():
     assert size(COMPACT_EDIT_ENCODING_RULES) < 2000
+
+
+@pytest.mark.parametrize("action, field, written, read", [
+    ("add_relationship", "relationshipType", "composition", "Composition"),
+    ("modify_attribute", "visibility", "Private", "private"),
+    ("modify_method", "implementationType", "Code", "code"),
+])
+def test_an_allowed_word_is_read_in_any_case(action, field, written, read):
+    assert getattr(changes_of(op(action, {"className": "Order"}, {field: written})), field) == read
+
+
+@pytest.mark.parametrize("marks", [
+    {"isId": True},
+    {"isId": True, "isOptional": True, "isExternalId": True, "defaultValue": "x", "visibility": "private"},
+    {"defaultValue": "/items/{id}"},
+])
+def test_an_attribute_is_read_as_the_summary_writes_it(marks):
+    """The model copies the notation it sees; '{id}' was read as part of the type and the class refused."""
+    prefix, suffix = attribute_marks(marks)
+    read = changes_of(op("add_class", None, {"className": "Book"}, [f"{prefix}isbn: str{suffix}"])).attributes[0]
+    assert (read.name, read.type) == ("isbn", "str")
+    assert {k: getattr(read, k) for k in marks} == marks and read.isId is marks.get("isId", False)
+
+
+def test_the_range_after_the_primary_key_is_kept():
+    read = changes_of(op("add_class", None, {"className": "Seat"}, ["number: int {id} [1..90] = 5"])).attributes[0]
+    assert (read.isId, read.type, read.minValue, read.maxValue, read.defaultValue) == (True, "int", 1, 90, "5")
+
+
+def test_a_comma_inside_a_type_does_not_split_the_parameters():
+    changes = changes_of(op("add_method", {"className": "Order"}, None, methods=["put(m: Dict[str, int], x: float)"]))
+    assert [(p.name, p.type) for p in changes.parameters] == [("m", "Dict[str, int]"), ("x", "float")]

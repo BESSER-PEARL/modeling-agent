@@ -10,9 +10,8 @@ The parameters of add_method / modify_method come from one method string in
 ``methods``: 'f()' means no parameters, an empty ``methods`` leaves them as they
 are. A list of parameters could not tell these two apart.
 
-Not expressible: ``isId`` on an attribute, and ``code`` / ``implementationType``
-on a method, of a class added in the same edit (add_attribute, modify_attribute
-and add_method carry them).
+Not expressible: ``code`` / ``implementationType`` on a method of a class added
+in the same edit (add_method carries them).
 """
 
 from __future__ import annotations
