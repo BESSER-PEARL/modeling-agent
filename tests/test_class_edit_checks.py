@@ -147,6 +147,22 @@ class TestRepairs:
         reply, _ = edit("x", [change])
         assert "sourceMultiplicity" not in ops(reply)[0]["changes"]
 
+    def test_a_new_association_without_multiplicities_invents_no_mandatory_end(self):
+        """The editor's default made "connect Order to Product" exactly one order per product."""
+        link = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Product"},
+                "changes": {"relationshipType": "Association"}}
+        reply, _ = edit("connect Order to Product", [link])
+        changes = ops(reply)[0]["changes"]
+        assert (changes["sourceMultiplicity"], changes["targetMultiplicity"]) == ("0..*", "0..*")
+        assert reply["message"] == "Added an association **Order** (0..*) → **Product** (0..*)."
+
+    def test_a_multiplicity_the_model_gives_for_a_new_link_is_kept(self):
+        link = {"action": "add_relationship", "target": {"sourceClass": "Order", "targetClass": "Product"},
+                "changes": {"relationshipType": "Association", "targetMultiplicity": "1"}}
+        reply, _ = edit("x", [link])
+        changes = ops(reply)[0]["changes"]
+        assert (changes["sourceMultiplicity"], changes["targetMultiplicity"]) == ("0..*", "1")
+
     def test_new_names_become_identifiers_and_the_reply_names_them(self):
         new = {"action": "add_class", "target": {}, "changes": {
             "className": "Delivery Note", "attributes": [{"name": "issued on", "type": "date"}]}}

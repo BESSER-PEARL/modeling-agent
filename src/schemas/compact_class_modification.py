@@ -70,6 +70,8 @@ class CompactClassModification(BaseModel):
         "The fields to set; [] for remove_element. name: name of a new member, or the new name in a rename; "
         "className: name of a new class; roleName: new name of the relationship end at targetClass. "
         "relationshipType: Association, Inheritance, Composition, Aggregation, Realization or Dependency. "
+        "sourceMultiplicity / targetMultiplicity: how many objects of that end's class ONE object of the other "
+        "end has (1, 0..1, 0..*, 1..*); give both for a new relationship. "
         "visibility: public, private, protected or package. "
         "implementationType: none, code, bal, state_machine or quantum_circuit."))
     attributes: List[str] = Field(default_factory=list, description=(

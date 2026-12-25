@@ -106,8 +106,8 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "add a str attribute code to Item, up to 10 characters" → add_attribute target.className="Item", changes.name="code", changes.type="str", changes.maxLength=10
 - "new orders start as PENDING" → modify_attribute target.className="Order", target.attributeName="status", changes.defaultValue="PENDING"; "status has no default any more" → changes.defaultValue=""
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
-- "connect Order to Customer" → add_relationship (Association)
-- "change multiplicity to many" → modify_relationship
+- "connect Order to Customer" → add_relationship target.sourceClass="Order", target.targetClass="Customer", changes.relationshipType="Association", changes.sourceMultiplicity="0..*", changes.targetMultiplicity="1" (many orders for one customer, one customer for an order: always give both multiplicities, each at the end it counts)
+- "a customer can have several addresses" → modify_relationship with the multiplicity of the Address end set to "0..*" (written 0..*, 1..*, 1 or 0..1, never as a word)
 - "delete the Address class" → ONE remove_element with target.className="Address" (its relationships go with it)
 - "remove the book_has_title constraint" → remove_element with target.constraintName="book_has_title", target.className="Book" (the name as listed under "OCL constraints"). It removes the constraint only, never the class.
 - "remove all OCL constraints" → modifications array: one remove_element with target.constraintName per constraint listed under "OCL constraints" (only those of a class when the user names one).

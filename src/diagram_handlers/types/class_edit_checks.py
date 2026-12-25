@@ -348,6 +348,12 @@ class ClassEditChecks:
                 state["parents"].setdefault(ends[0], set()).add(ends[1])
                 return None
             kind = _text(changes.get("relationshipType")).lower() or "association"
+            if kind == "association":
+                # A side left blank is "any number", as in a new diagram: the editor
+                # would make it "exactly one" (source) and so invent a mandatory end.
+                for side in ("sourceMultiplicity", "targetMultiplicity"):
+                    if not _text(changes.get(side)):
+                        changes[side] = "0..*"
             name = [n for n in (_text(changes.get(k)) for k in ("name", "roleName")) if n]
             for linked, existing_kind, names in state["links"]:
                 same_name = {n.lower() for n in name} & {n.lower() for n in names}

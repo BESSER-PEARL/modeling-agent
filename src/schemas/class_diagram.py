@@ -394,8 +394,14 @@ class ClassModificationChanges(BaseModel):
         "Association", "Inheritance", "Composition", "Aggregation",
         "Realization", "Dependency",
     ]] = None
-    sourceMultiplicity: Optional[str] = None
-    targetMultiplicity: Optional[str] = None
+    sourceMultiplicity: Optional[str] = Field(default=None, description=(
+        "Multiplicity at the sourceClass end: how many sourceClass objects ONE targetClass object has "
+        "(1, 0..1, 0..* or 1..*). Give both multiplicities for a new relationship; null leaves it as it is."
+    ))
+    targetMultiplicity: Optional[str] = Field(default=None, description=(
+        "Multiplicity at the targetClass end: how many targetClass objects ONE sourceClass object has "
+        "(1, 0..1, 0..* or 1..*). Give both multiplicities for a new relationship; null leaves it as it is."
+    ))
     roleName: Optional[str] = Field(
         default=None,
         max_length=50,
