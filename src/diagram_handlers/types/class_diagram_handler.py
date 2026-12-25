@@ -1385,33 +1385,22 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 )
                 continue
 
-            survivor = group[0]
-            keep_src, keep_tgt = survivor["source"], survivor["target"]
-            src_low, src_up = self._parse_multiplicity(survivor.get("sourceMultiplicity"))
-            tgt_low, tgt_up = self._parse_multiplicity(survivor.get("targetMultiplicity"))
-
-            for rel in group[1:]:
-                a_low, a_up = self._parse_multiplicity(rel.get("sourceMultiplicity"))
-                b_low, b_up = self._parse_multiplicity(rel.get("targetMultiplicity"))
-                if rel["source"] != keep_src:
-                    # Stated in the opposite direction — line the ends up.
-                    a_low, a_up, b_low, b_up = b_low, b_up, a_low, a_up
-                src_low, src_up = min(src_low, a_low), max(src_up, a_up)
-                tgt_low, tgt_up = min(tgt_low, b_low), max(tgt_up, b_up)
-                doomed.append(id(rel))
-
-            survivor["sourceMultiplicity"] = self._format_multiplicity(src_low, src_up)
-            survivor["targetMultiplicity"] = self._format_multiplicity(tgt_low, tgt_up)
-            if not (isinstance(survivor.get("name"), str) and survivor["name"].strip()):
-                if names:
-                    survivor["name"] = names[0]
-            logger.info(
-                "[ClassDiagram] Merged %d duplicate %s-%s associations into one "
-                "(%s %s -- %s %s)",
-                len(group), keep_src, keep_tgt,
-                keep_src, survivor["sourceMultiplicity"],
-                survivor["targetMultiplicity"], keep_tgt,
-            )
+            # A group with an unnamed or repeated name is not one fact for that
+            # alone: the links that state different facts stay apart
+            # (:meth:`_are_different_facts`), and each of the others joins the
+            # first link it restates.
+            facts: List[List[Dict[str, Any]]] = []
+            for rel in group:
+                same = None if all_distinctly_named else next(
+                    (fact for fact in facts if not any(self._are_different_facts(kept, rel) for kept in fact)), None)
+                if all_distinctly_named and facts:
+                    same = facts[0]  # a reciprocal pair, merged as before
+                if same is None:
+                    facts.append([rel])
+                else:
+                    same.append(rel)
+            for fact in facts:
+                self._merge_one_fact(fact, names, doomed)
 
         if doomed:
             dead = set(doomed)
@@ -1419,6 +1408,71 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 rel for rel in relationships
                 if not (isinstance(rel, dict) and id(rel) in dead)
             ]
+
+    def _are_different_facts(self, a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        """Whether two associations between the same two classes say two things.
+
+        Read with *b* lined up to the direction of *a*. They do when an end
+        carries two different names of its own (``homeTeam`` / ``awayTeam``;
+        a name that only repeats the class is none), or when all four ends are
+        named, the names differ at both ends and an end is "many" in one link
+        and "one" in the other: an Employee works in one Department (many
+        employees), and a Department has one manager. Two statements of one
+        fact agree on how many (a Bill for a Booking, said from each side).
+        """
+        def text(value: Any) -> str:
+            return value.strip() if isinstance(value, str) else ""
+
+        turned = b["source"] != a["source"]
+        b_names = (b.get("name"), b.get("sourceRole")) if turned else (b.get("sourceRole"), b.get("name"))
+        b_counts = [b.get("targetMultiplicity"), b.get("sourceMultiplicity")] if turned else [
+            b.get("sourceMultiplicity"), b.get("targetMultiplicity")]
+        a_names = (a.get("sourceRole"), a.get("name"))
+        for mine, other, cls in zip(a_names, b_names, (a["source"], a["target"])):
+            own = [text(n) for n in (mine, other) if text(n) and not self._is_default_end_name(n, cls)]
+            if len(own) == 2 and own[0].lower() != own[1].lower():
+                return True
+        names = [text(n).lower() for n in (*a_names, *b_names)]
+        if not all(names) or names[0] == names[2] or names[1] == names[3]:
+            return False
+        a_counts = [a.get("sourceMultiplicity"), a.get("targetMultiplicity")]
+        return any(
+            (self._parse_multiplicity(mine)[1] > 1) != (self._parse_multiplicity(other)[1] > 1)
+            for mine, other in zip(a_counts, b_counts)
+        )
+
+    def _merge_one_fact(self, group: List[Dict[str, Any]], names: List[str], doomed: List[int]) -> None:
+        """Fold the links of *group* (one fact stated several times) into its first one."""
+        if len(group) < 2:
+            return
+        survivor = group[0]
+        keep_src, keep_tgt = survivor["source"], survivor["target"]
+        src_low, src_up = self._parse_multiplicity(survivor.get("sourceMultiplicity"))
+        tgt_low, tgt_up = self._parse_multiplicity(survivor.get("targetMultiplicity"))
+
+        for rel in group[1:]:
+            a_low, a_up = self._parse_multiplicity(rel.get("sourceMultiplicity"))
+            b_low, b_up = self._parse_multiplicity(rel.get("targetMultiplicity"))
+            if rel["source"] != keep_src:
+                # Stated in the opposite direction — line the ends up.
+                a_low, a_up, b_low, b_up = b_low, b_up, a_low, a_up
+            src_low, src_up = min(src_low, a_low), max(src_up, a_up)
+            tgt_low, tgt_up = min(tgt_low, b_low), max(tgt_up, b_up)
+            doomed.append(id(rel))
+
+        survivor["sourceMultiplicity"] = self._format_multiplicity(src_low, src_up)
+        survivor["targetMultiplicity"] = self._format_multiplicity(tgt_low, tgt_up)
+        if not (isinstance(survivor.get("name"), str) and survivor["name"].strip()):
+            own = [n for n in names if any(n == str(rel.get("name") or "").strip() for rel in group)]
+            if own:
+                survivor["name"] = own[0]
+        logger.info(
+            "[ClassDiagram] Merged %d duplicate %s-%s associations into one "
+            "(%s %s -- %s %s)",
+            len(group), keep_src, keep_tgt,
+            keep_src, survivor["sourceMultiplicity"],
+            survivor["targetMultiplicity"], keep_tgt,
+        )
 
     @staticmethod
     def _ancestors(edges: List[tuple], name: str) -> set:
