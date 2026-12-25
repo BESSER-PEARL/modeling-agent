@@ -5,7 +5,7 @@ Field descriptions are used by OpenAI Structured Outputs to guide generation.
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, get_args
 
 import logging
 import math
@@ -161,6 +161,27 @@ class SingleClassSpec(BaseModel):
 _MULTIPLICITY_RE = re.compile(r"^(\d+|\*)(\.\.(\d+|\*))?$")
 
 
+def normalize_multiplicity(v) -> str:
+    """A multiplicity as BESSER's parser reads it: 1, 0..1, 0..*, 1..* or n..m.
+
+    LLMs write many/N/n/0..n/* and the like, which the BUML multiplicity parser
+    rejects: the whole diagram -> BUML conversion aborts and the user sees an
+    opaque INTERNAL error. A missing value is 1; an unknown word is 0..*, the
+    reading that never invents a mandatory end.
+    """
+    if v is None:
+        return "1"
+    s = str(v).strip().lower().replace(" ", "")
+    if s in ("", "?"):
+        return "1"
+    if s in ("*", "n", "many", "0..n", "0..*", "*..*", "n..n", "0..many"):
+        return "0..*"
+    if s in ("1..n", "1..*", "1..many", "+"):
+        return "1..*"
+    s = s.replace("..n", "..*").replace("..many", "..*")
+    return s if _MULTIPLICITY_RE.match(s) else "0..*"
+
+
 class RelationshipSpec(BaseModel):
     type: Literal[
         "Association", "Inheritance", "Composition", "Aggregation",
@@ -188,24 +209,7 @@ class RelationshipSpec(BaseModel):
     @field_validator("sourceMultiplicity", "targetMultiplicity", mode="before")
     @classmethod
     def _normalize_multiplicity(cls, v):
-        # LLMs emit many/N/n/0..n/* etc. which the BUML multiplicity parser
-        # rejects, breaking export. Map them to accepted forms (1, 0..1, 0..*,
-        # 1..*) and pass valid values through.
-        if v is None:
-            return "1"
-        s = str(v).strip().lower().replace(" ", "")
-        if s in ("", "?"):
-            return "1"
-        if s in ("*", "n", "many", "0..n", "0..*", "*..*", "n..n", "0..many"):
-            return "0..*"
-        if s in ("1..n", "1..*", "1..many", "+"):
-            return "1..*"
-        s = s.replace("..n", "..*").replace("..many", "..*")
-        # Anything still outside the grammar ("several", "oneormore") aborts
-        # the whole diagram->BUML conversion in BESSER's multiplicity parser,
-        # surfacing to the user as an opaque INTERNAL error. 0..* is the safe
-        # reading of an unknown word: it never invents a mandatory end.
-        return s if _MULTIPLICITY_RE.match(s) else "0..*"
+        return normalize_multiplicity(v)
 
 
 class OCLConstraintSpec(BaseModel):
@@ -390,8 +394,14 @@ class ClassModificationChanges(BaseModel):
         "Association", "Inheritance", "Composition", "Aggregation",
         "Realization", "Dependency",
     ]] = None
-    sourceMultiplicity: Optional[str] = None
-    targetMultiplicity: Optional[str] = None
+    sourceMultiplicity: Optional[str] = Field(default=None, description=(
+        "Multiplicity at the sourceClass end: how many sourceClass objects ONE targetClass object has "
+        "(1, 0..1, 0..* or 1..*). Give both multiplicities for a new relationship; null leaves it as it is."
+    ))
+    targetMultiplicity: Optional[str] = Field(default=None, description=(
+        "Multiplicity at the targetClass end: how many targetClass objects ONE sourceClass object has "
+        "(1, 0..1, 0..* or 1..*). Give both multiplicities for a new relationship; null leaves it as it is."
+    ))
     roleName: Optional[str] = Field(
         default=None,
         max_length=50,
@@ -400,6 +410,14 @@ class ClassModificationChanges(BaseModel):
             "role/end name, e.g. 'headedDepartment') for modify_relationship. "
             "Use this — NOT 'name' — when renaming an association end or role; "
             "'name' renames the relationship label itself."
+        ),
+    )
+    sourceRole: Optional[str] = Field(
+        default=None,
+        max_length=50,
+        description=(
+            "New name for the association END at the SOURCE class side for modify_relationship: the name "
+            "written after 'role' at sourceClass in the current model. roleName is the end at targetClass."
         ),
     )
     className: Optional[str] = Field(default=None, max_length=30, description="Class name in PascalCase for add_class action (ONE word only, e.g. User, Order)")
@@ -419,6 +437,20 @@ class ClassModificationChanges(BaseModel):
     isEnumeration: Optional[bool] = Field(default=None, description="Set enumeration status for class")
     constraint: Optional[str] = Field(default=None, description="Full BOCL block ('context Class (inv|pre|post) [name]: body') for add_ocl_constraint")
     text: Optional[str] = Field(default=None, description="Plain-language description surfaced when an OCL constraint fails (used by add_ocl_constraint)")
+
+    @field_validator('visibility', 'relationshipType', 'implementationType', mode='before')
+    @classmethod
+    def _match_word_without_case(cls, v, info):
+        """'composition' is Composition. The compact edit form sends these as plain text,
+        so there the provider does not enforce the allowed words."""
+        words = [w for option in get_args(cls.model_fields[info.field_name].annotation) for w in get_args(option)]
+        return next((w for w in words if isinstance(v, str) and w.lower() == v.strip().lower()), v)
+
+    @field_validator('sourceMultiplicity', 'targetMultiplicity', mode='before')
+    @classmethod
+    def _normalize_set_multiplicity(cls, v):
+        """A multiplicity an edit sets is read like one of a new diagram; null leaves it as it is."""
+        return None if v is None or not str(v).strip() else normalize_multiplicity(v)
 
     @field_validator('name', 'className', mode='before')
     @classmethod

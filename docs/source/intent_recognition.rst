@@ -166,7 +166,7 @@ one of them:
 2. **generation_intent**: the route (``deterministic`` / ``smart``), the
    three fixed actions (``export``, ``deploy``, ``github``), the smart-gen
    follow-up, ``refined_instructions`` and ``domain_mismatch``.
-3. **Which diagrams**: ``target_diagram_type``, ``also_diagram_types``,
+3. **Which diagrams**: ``target_diagram_type``, ``target_tab``, ``also_diagram_types``,
    ``then_generate`` and ``model_disposition``.
 4. **What kind of software**: ``target_kind``, ``target_description``,
    ``architecture`` and the remembered target.
@@ -288,6 +288,13 @@ LLM call:
        Always set for ``create_complete_system_intent`` (``ClassDiagram`` for
        a new system or app). ``None`` on a modify keeps the open diagram.
        ``_TARGET_DIAGRAM_TYPES`` lists every supported token
+   * - ``target_tab``
+     - The title of the tab the message names when it is not the open one
+       ("in the warehouse diagram, rename Shelf to Rack"). WORKSPACE CONTEXT
+       lists the tabs of a type that has several. An edit then works on that
+       tab (``execution.tabs.aim``) and the editor opens it. When no tab or
+       several have that title, nothing is changed and the user is asked;
+       screens are edited in the open tab only
    * - ``also_diagram_types``
      - Further diagrams the same message asks for, in order: "a class
        diagram and a state machine for orders". A new app is ``ClassDiagram``
@@ -322,6 +329,10 @@ LLM call:
      - True when the message only asks what the last generation run produced
        ("what did you generate?"). The generation handler answers it from the
        run's outcome or the linked repository's recap instead of arming a run
+   * - ``undo_last_change``
+     - ``modify_model_intent`` only: true when the message only asks to take
+       back the assistant's last change as a whole. The editor undoes it
+       (``undo_last_change`` action); undoing one named part is an edit
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -519,12 +530,11 @@ only maps the decision to a reply. The tables in
      - create / modify states
      - The classifier's create-vs-modify verdict over the state's default
        (they differ when a pending flow suppressed intent routing)
-   * - ``modeling_guard(message, intent_name)``
+   * - ``modeling_guard(message, verdict, intent_name)``
      - create / modify states
      - First match wins: ``non_modeling`` (prompt injection, persona
-       hijack, shell commands; both states), then ``undo`` (modify only: a
-       message that only asks to undo or revert is pointed to the editor's
-       undo). An empty or contentless create is the classifier's
+       hijack, shell commands; both states), then ``undo`` (modify only: the
+       verdict's ``undo_last_change`` is the editor's to do). An empty or contentless create is the classifier's
        ``needs_clarification``
    * - ``quick_response_key()``
      - a message with no verdict (``fallback_intent``) in the global

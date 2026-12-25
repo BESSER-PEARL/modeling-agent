@@ -174,19 +174,133 @@ Features
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.
-- **Missing Targets:** An edit whose attribute or method is in no class is dropped
-  (``_drop_phantom_target_ops``). The member is looked up as the editor does: by
+- **Missing Targets:** An edit whose attribute or method is not on the class it
+  names, nor on that class's generalization line, is dropped
+  (``_drop_phantom_target_ops``, ``_members_by_class``); the editor would take a
+  member whose name merely contains the wanted one. When another class has it,
+  the reply is "**Customer** has no **name** field to remove. It has
+  **fullName**: say so if you meant that one." For a class the model does not
+  have, a member counts as missing when no class has it. The member is looked up
+  as the editor does: by
   ``target.attributeName`` / ``methodName``, then ``changes.name`` (a removal: the
   target only). The reply is "I couldn't find a **x** field to …", or "I couldn't
   tell which attribute of **Class** to …" when the name is not a name. Classes,
   abstract classes, interfaces and enumerations all count as existing, and the
   rest of the reply describes only the operations that remain.
+- **Edits Are Checked Before They Are Sent:** ``_check_edits``
+  (``class_edit_checks.py``) reads the edits of an answer in the order the editor
+  applies them, against the model and the edits before them. It repairs what has
+  one right reading: a name of a new class, attribute or method becomes an
+  identifier (names of existing elements are never touched), a multiplicity is
+  read like one of a new diagram (``many`` -> ``0..*``), and an enumeration
+  "added" under the name of one the diagram has becomes the addition of its
+  values, and a constraint given under the name of one its class has replaces
+  that one (the old block is removed first; there is no edit of a constraint's
+  text). It takes out, with a sentence that says why: an attribute, method,
+  constraint or relationship on a class that does not exist (the editor would
+  create an empty class for a link, and refuse the rest), an attribute the
+  class already has (the editor skips it while the reply said "Added"), an
+  attribute typed by a class or by a type the diagram does not have, a second
+  identical link between two classes, a rename to the name of another class, an
+  inheritance that closes a circle, a constraint that is not OCL, a default that
+  does not fit the type of its attribute, an edit that sets nothing, and a class
+  made abstract that already is.
+- **An Edit Of A Relationship Is Turned To The Stored Direction:** a link is
+  found whichever way round the model names its two classes, but the editor
+  applies ``sourceMultiplicity``, ``targetMultiplicity`` and ``roleName`` to the
+  ends as drawn. ``_orient_relationship_edits`` exchanges the classes and the
+  multiplicities of an edit written the other way round. A role that then
+  belongs to the source end (also when the model names the link by that end's
+  role) is not sent, since the editor renames the target end only, and the reply
+  says where to rename it (the edit schema has ``sourceRole`` for that end, so the
+  model can name it; it is held back until the editor applies it). A change to a kind whose ends differ (inheritance,
+  composition, aggregation) written the other way round becomes a removal and a
+  new relationship in the direction asked for; the end it points at keeps its
+  role, and the reply says that the other end lost its name. When that direction
+  would give a part several wholes, the kind changes in place instead and both
+  ends keep their names. A target written
+  with accents (``Élève``) finds the element stored with plain letters
+  (``_find_plain_spellings``). A new association with a side left
+  blank gets ``0..*`` there, as a new diagram does.
+- **One Correction Call, Only For The Wrong Part:** when a part that was taken
+  out is one the model may know better (a class to add first, a relationship
+  instead of an attribute, a name it made up, an edit it wrote in a form that
+  cannot be read), the model is asked once more. The second request is the
+  first one plus ``correction_request``: the edits that are kept and the reasons
+  of those that are not, so both calls share their beginning and the answer
+  holds only the replacements. The kept edits are sent first, then the new
+  ones, then the refused ones that nothing replaces and that can be applied by
+  now (the second answer added the class they need); a refused edit is applied,
+  replaced by an edit for the same part, or told. If the second call fails, the
+  kept edits are still sent. A missing element whose name the user wrote (unless
+  it is a form of a name the diagram has: "Customers" for ``Customer``), a
+  duplicate and a rename clash are told to the user without a second call.
+- **The Reply Is Written Last, From The Edits That Are Sent:** after every guard
+  has run, each edit becomes one sentence with the values it sets
+  (``_describe_modification``): "Updated attribute **age** in **Customer**:
+  optional, from 18 to 130.", "Added an association **Order** (0..*) →
+  **Product** (1..*), named **items**.", "Removed **Order** and its 1
+  relationship (with **Customer**).", "Added value **REFUNDED** to
+  **OrderStatus**." (a value of an enumeration is not called an attribute).
+  A refactoring keeps its own sentence and no longer hides the other edits of
+  the batch. Nothing in the reply is taken from the model's prose.
+- **Compact Edits:** with ``BESSER_AGENT_COMPACT_SPEC`` on (the default), and
+  where the provider enforces the schema (structured outputs: there every key of
+  the long form is written, set or not), the
+  model answers an edit through ``CompactClassModificationResponse``: ``target``
+  and ``changes`` are lists of ``{field, value}`` pairs holding only the fields
+  that are set, and the members of a new class are the strings of the compact
+  class schema. ``expand_compact_modifications`` turns the answer into the
+  canonical ``ClassModificationResponse``, whose validators then run; every
+  guard above works on the canonical form. Under strict structured outputs one
+  ``add_attribute`` is about 70 tokens instead of about 220 and the schema sent
+  with every call about 940 tokens instead of about 4,100. A model that only reads the schema as
+  text (JSON mode: a user's Anthropic, Mistral or custom key) leaves unset keys
+  out by itself and keeps the long form (``_answers_compact``). When nothing of
+  a compact answer can be read, the request is made once more in the long form,
+  which the correction call then uses too: three calls at most.
+- **What The Edit Call Reads:** the summary of the diagram
+  (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
+  only for what it carries, in the notation of the compact schema: ``/`` derived,
+  ``- `` private, ``(n)`` maximum length, ``[min..max]`` value range, ``?``
+  optional, ``!`` identifier, ``{id}`` primary key, ``= value`` default. A
+  relationship lists each end as ``Class multiplicity role <name>`` and names its
+  association class. ``CLASS_MODEL_NOTATION`` in the edit prompt explains it.
+  Before, flags, defaults, visibility, end roles and association classes were
+  not shown, so "remove the default" or "make it required again" were edits on
+  something the model could not see.
+- **Next Steps From The Change:** after an edit, ``get_change_suggestions``
+  (``conversation/suggestions.py``) offers what the edits that were sent leave
+  open, ahead of the general chips: a new class nothing links yet ("Connect
+  Invoice"), an enumeration no attribute uses yet, and, in a project with
+  screens, a page for a new class or showing a new attribute.
 - **OCL Constraints:** The model summary lists every OCL constraint, one per
   ``context`` block (a box may hold several), under its label: the block's own
   name, else ``Class::op pre`` / ``Class inv`` (``ocl_constraint_blocks``). A
   ``remove_element`` with ``target.constraintName`` removes that block only, never
   its class; the editor deletes the box once it is empty. A label not in the model
   is dropped with "I couldn't find an OCL constraint named **x** to remove."
+- **Repairs Of A New Diagram That Changed:**
+  two relationships may share a name (the role of the target end: ``customer``
+  from Order and from Review); the step that renamed the second one is gone, as
+  it broke the rules that read it. Parallel associations are merged only when
+  they restate one fact: links whose end carries two different names of its own,
+  or whose four named ends differ where one end is "many" in one link and "one"
+  in the other, or that are written in the same direction with a named end beside
+  the plain one and another count there (``room`` 1, ``backupRoom`` 0..1), stay
+  apart (``_are_different_facts``). A class with two parents
+  that share an ancestor is multiple inheritance as written and is not turned
+  round. A name with accented Latin letters gets their base letters (``Élève`` ->
+  ``Eleve``, ``Straße`` -> ``Strasse``), on both ends of a relationship and in the
+  rules that read the name; quoted values in a rule stay.
+- **Steps Of One Message:** a later step of the same message reads the class
+  diagram as the earlier step left it: a new diagram is copied with the role and
+  multiplicity of both ends of each relationship (``_relationships_from_spec``),
+  and the edits of a class step are applied to the class metadata the screen step
+  reads (``apply_class_edits``).
+- **Merge, Split, Extract:** the members that move keep every stored flag,
+  the primary key and the identifier included; a primary key that moves into a
+  class which has one stays an identifier.
 - **Existing Classes:** A class given by its element id in ``className`` /
   ``sourceClass`` / ``targetClass`` is replaced by its name (the editor finds
   classes by name). An ``add_class`` of a class the diagram already has (the
@@ -767,8 +881,14 @@ model in place, and only the part they name:
   the editor, wins over ``href``. An edit sets no address outside the app: the reply says to enter it in the editor.
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
+- After an edit that changed the app, the reply offers one next step read from the
+  result: a page for the first class of the class diagram that no table, list, form,
+  chart or card shows yet (``_unshown_class_offers``).
+- The request puts the outline and the markup of the pages first, then the earlier
+  turns, the open page and the request (``modification_request``): the long part is the
+  same bytes from one message to the next up to the section that was edited.
 - A question, or a request no operation can do, comes back as ``answer`` without
-  operations. "undo" is answered with where the button is: the editor takes a change back.
+  operations. A bare "undo" that gets this far is answered with where the button is: the editor takes a change back.
 - When nothing changed the reply is an ``assistant_message`` without a model;
   otherwise it names the ``changedPages`` and ``removedPages``.
 
@@ -778,7 +898,7 @@ GUINoCodeDiagram Generation Modes
 When a ClassDiagram exists in the project, the agent asks which mode to use
 and offers the choice as two quick actions:
 
-1. **Basic CRUD pages:** one page per class to list, create, edit and delete its
+1. **Basic CRUD pages:** pages to list, create, edit and delete the
    records. No LLM call.
 2. **Experimental AI design:** custom-designed screens with navigation,
    styling, and realistic content.

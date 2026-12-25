@@ -625,6 +625,70 @@ def test_attribute_restating_a_composition_leaves_one_relationship(handler):
     }
     handler._rewrite_class_typed_attributes(spec)
     handler._merge_redundant_parallel_associations(spec)
-    handler._dedupe_relationship_names(spec)
     assert _pairs(spec) == [("InvoiceLine", "Invoice", "0..*", "1", "invoice")]
     assert _rels(spec)[0]["type"] == "Composition"
+
+
+# ---------------------------------------------------------------------------
+# A second, different link between two classes is not one fact stated twice
+# ---------------------------------------------------------------------------
+
+def _link(source, target, source_count, target_count, name, source_role):
+    return {"type": "Association", "source": source, "target": target, "sourceMultiplicity": source_count,
+            "targetMultiplicity": target_count, "name": name, "sourceRole": source_role}
+
+
+def test_working_in_a_department_and_managing_one_stay_two_links(handler):
+    """The first link's name only repeats its class, so the group counted as one
+    fact: the manager disappeared and "exactly one department" became "none or one"."""
+    spec = {"relationships": [
+        _link("Employee", "Department", "0..*", "1", "department", "employees"),
+        _link("Department", "Employee", "0..1", "1", "manager", "managedDepartment"),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert _pairs(spec) == [
+        ("Employee", "Department", "0..*", "1", "department"),
+        ("Department", "Employee", "0..1", "1", "manager"),
+    ]
+
+
+def test_home_and_away_team_survive_a_third_link_named_after_the_class(handler):
+    """One link with a default name made the whole group merge: awayTeam was gone."""
+    spec = {"relationships": [
+        _link("Match", "Team", "0..*", "1", "homeTeam", "homeMatches"),
+        _link("Match", "Team", "0..*", "1", "awayTeam", "awayMatches"),
+        _link("Match", "Team", "0..*", "1", "team", "matches"),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert [r["name"] for r in _rels(spec)] == ["homeTeam", "awayTeam"]
+
+
+def test_one_fact_said_from_each_side_is_still_one_link(handler):
+    """The duplicate the step exists for: both ends agree on how many."""
+    spec = {"relationships": [
+        _link("Bill", "Booking", "0..1", "1", "forBooking", "bills"),
+        _link("Booking", "Bill", "1", "0..1", "bill", "booking"),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert len(_rels(spec)) == 1
+
+
+def test_a_room_and_a_backup_room_stay_two_links(handler):
+    """Found by a replay through the editor: Course to Room twice in the same direction, "room"
+    (exactly one) and "backupRoom" (none or one). "room" repeats its class, so the pair was
+    merged: backupRoom was gone and the room became optional."""
+    spec = {"relationships": [
+        _link("Course", "Room", "0..*", "1", "room", None),
+        _link("Course", "Room", "0..*", "0..1", "backupRoom", None),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert _pairs(spec) == [("Course", "Room", "0..*", "1", "room"), ("Course", "Room", "0..*", "0..1", "backupRoom")]
+
+
+def test_the_same_link_given_twice_in_one_direction_is_still_one(handler):
+    spec = {"relationships": [
+        _link("Course", "Room", "0..*", "1", "room", None),
+        _link("Course", "Room", "0..*", "1", "assignedRoom", None),
+    ]}
+    handler._merge_redundant_parallel_associations(spec)
+    assert len(_rels(spec)) == 1

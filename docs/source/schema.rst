@@ -361,7 +361,7 @@ auto_generate_gui
 ~~~~~~~~~~~~~~~~~
 
 Triggers automatic GUI generation from the ClassDiagram (no LLM). The
-frontend builds one page per class.
+frontend builds the pages of the classes.
 
 .. code-block:: json
 
@@ -839,6 +839,21 @@ A trimmed generation schema — ``CompactClassSpec``,
 full ``SystemClassSpec`` when ``BESSER_AGENT_COMPACT_SPEC`` is enabled (the
 default). Fewer tokens on both the prompt and the completion side for the same
 diagram.
+
+Compact Class Modification Schema
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Location:** ``src/schemas/compact_class_modification.py``
+
+``CompactClassModificationResponse`` is what the model fills for an edit of a
+class diagram when ``BESSER_AGENT_COMPACT_SPEC`` is enabled. Each modification
+has the ``action`` of ``ClassModification``, ``target`` and ``changes`` as lists
+of ``{field, value}`` pairs (only the fields that are set; every value is
+text), and ``attributes`` / ``methods`` as strings in the notation of the
+compact class schema. ``expand_compact_modifications`` returns the canonical
+``ClassModificationResponse`` and one sentence per modification it had to leave
+out (a value that is not a number, a field the action does not take); the
+handler asks the model again for those only.
 
 StateMachine Schemas
 ~~~~~~~~~~~~~~~~~~~~

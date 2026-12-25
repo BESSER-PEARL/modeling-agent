@@ -134,6 +134,11 @@ _CONCISE_RETRY_NOTE = (
 )
 
 
+#: Marks a handler's assistant message that sends no edit because the diagram already has
+#: everything the request asks for: the step is done, not failed. Never sent to the editor.
+NOTHING_TO_DO = "nothingToDo"
+
+
 def _raise_if_provider_fault(error: Exception) -> None:
     """A refused or limited key (the user's or the shared one), or a model the
     provider no longer serves, is no case for "please rephrase" or a fallback
@@ -626,6 +631,7 @@ class BaseDiagramHandler(ABC):
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
             spec = self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         if links.notes:
+            spec.pop(NOTHING_TO_DO, None)
             spec["message"] = "\n\n".join([spec.get("message") or "", *links.notes]).strip()
         return spec
 
@@ -678,6 +684,7 @@ class BaseDiagramHandler(ABC):
         spec_processor: Optional[Callable[["BaseDiagramHandler", Dict[str, Any]], Dict[str, Any]]] = None,
         elements: Optional[Dict[str, Any]] = None,
         links: Optional[LinkRequest] = None,
+        predict: Optional[Callable[[], BaseModel]] = None,
     ) -> Dict[str, Any]:
         """Execute a structured modification LLM call and build the response spec.
 
@@ -701,13 +708,15 @@ class BaseDiagramHandler(ABC):
             elements: The current model's element map, used to name elements
                 referenced by id in the friendly reply message.
             links: What :meth:`_identify_links` needs to know which existing link is meant.
+            predict: The handler's own call, when its answer is not written in
+                *response_schema* itself (a compact encoding it expands).
 
         Returns:
             Modification spec dict ready to send to the frontend.
         """
         # Modifications are small, schema-constrained, latency-sensitive
         # outputs → the SMALL generation tier (see model_config).
-        parsed = self.predict_structured(
+        parsed = predict() if predict is not None else self.predict_structured(
             user_prompt, response_schema, system_prompt=system_prompt,
             model=MODEL_GENERATION_SMALL,
         )

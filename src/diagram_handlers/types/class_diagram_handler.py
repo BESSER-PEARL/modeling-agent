@@ -3,13 +3,19 @@ Class Diagram Handler
 Handles generation of UML Class Diagrams
 """
 
+import copy
+import json
 import logging
 import re
+import unicodedata
+from difflib import SequenceMatcher, get_close_matches
 from typing import Dict, Any, FrozenSet, List, Optional, Sequence, Tuple
 
 from ..core.base_handler import (
     BaseDiagramHandler,
+    LLMPredictionError,
     ModelRefusal,
+    NOTHING_TO_DO,
     ReplyNow,
     _after_transport_retries,
     record_rename,
@@ -17,6 +23,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_OPTIONAL,
 )
 from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
+from .class_edit_checks import ClassEditChecks, rename_in_rule
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -24,18 +31,19 @@ from .class_diagram_requirements import (
     extraction_model,
     resolve_realizations,
 )
-from common.errors import ErrorCode, classify_error, non_recoverable_cause, partial_result_reason
+from common.errors import ErrorCode, OutputTruncated, classify_error, non_recoverable_cause, partial_result_reason
 from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
+from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import detailed_model_summary, ocl_constraint_blocks, relationship_kind
+from utilities.model_context import OCL_HEADER_RE, detailed_model_summary, ocl_constraint_blocks, relationship_kind
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
@@ -109,7 +117,21 @@ def _provider_rejected(error: Optional[BaseException]) -> bool:
     return False
 
 
-class ClassDiagramHandler(BaseDiagramHandler):
+def _was_unreadable(error: LLMPredictionError) -> bool:
+    """Whether the call failed because its answer could not be read (or was cut off), not a refusal or a provider error."""
+    # Bad JSON and an answer outside the schema (json, pydantic) are ValueErrors, no provider error is one;
+    # an empty answer comes without a cause.
+    return not isinstance(error, ModelRefusal) and isinstance(error.__cause__, (ValueError, OutputTruncated, type(None)))
+
+
+class _EditForm:
+    """The form edits are asked for in, for one request: ``compact`` turns false for good after an unreadable answer."""
+
+    def __init__(self, compact: bool) -> None:
+        self.compact = compact
+
+
+class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
     """Handler for Class Diagram generation"""
 
     _LLM_FAILURE_CODE = "llm_failure"
@@ -282,12 +304,10 @@ class ClassDiagramHandler(BaseDiagramHandler):
         # otherwise paper over the duplicate with a "_1" suffix.
         self._merge_redundant_parallel_associations(system_spec)
 
-        # Guard: no two associations may share the same name. The LLM
-        # sometimes names multiple relationships identically (e.g. two links
-        # both called "task" in a task-management model) — ambiguous on the
-        # canvas and a hard collision when the domain model is built (BUML
-        # association names must be unique). Rename duplicates deterministically.
-        self._dedupe_relationship_names(system_spec)
+        # Two relationships may carry the same name: it is the role of the
+        # target end, and "customer" reached from Order and from Review is two
+        # ends of two classes. BESSER numbers the association names itself;
+        # renaming one here ("reviewCustomer") broke every rule that reads it.
 
         # Guard: no class may end up with two association ends of the same
         # name once this spec is injected (the recurring "cannot have two
@@ -545,7 +565,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         cannot arbitrate.
 
         A single inverted link with no shared end is left alone -- there is no
-        evidence to act on.
+        evidence to act on. So is a class whose several parents have an
+        ancestor in common: that is multiple inheritance as written.
         """
         rels = [r for r in system_spec.get("relationships", [])
                 if isinstance(r, dict) and r.get("type") == "Inheritance"]
@@ -560,9 +581,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
             if child in names and parent in names and child != parent:
                 by_source.setdefault(child, []).append(rel)
 
+        # Two parents with an ancestor in common are a real diamond (a
+        # TeachingAssistant is a Student and an Employee, both a Person): an
+        # inverted hierarchy has no class above the supposed parents that both reach.
+        edges = [(rel.get("source"), rel.get("target")) for rel in rels]
+
+        def _is_diamond(group: list) -> bool:
+            lines = [self._ancestors(edges, rel["target"]) - {rel["target"]} for rel in group]
+            return any(a & b for i, a in enumerate(lines) for b in lines[i + 1:])
+
         flipped = []
         for child, group in by_source.items():
-            if len(group) < 2:
+            if len(group) < 2 or _is_diamond(group):
                 continue
             for rel in group:
                 rel["source"], rel["target"] = rel["target"], rel["source"]
@@ -792,8 +822,24 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 "class(es): %s", len(stripped), ", ".join(stripped)[:200],
             )
 
-    @staticmethod
-    def _to_identifier(raw: str, *, pascal: bool) -> str:
+    # Letters that no decomposition turns into a plain one.
+    _PLAIN_LETTERS = {"ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+                      "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"}
+
+    @classmethod
+    def _plain_letters(cls, text: str) -> str:
+        """*text* with each accented Latin letter as its base letter (Élève ->
+        Eleve, Straße -> Strasse). BESSER takes accents in a name but its OCL
+        reader does not, and cutting them out gave ``LVe``. A letter of
+        another script has no plain form and stays."""
+        out = []
+        for char in text:
+            base = unicodedata.normalize("NFKD", char)[:1]
+            out.append(cls._PLAIN_LETTERS.get(char) or (base if base.isascii() and base.isalpha() else char))
+        return "".join(out)
+
+    @classmethod
+    def _to_identifier(cls, raw: str, *, pascal: bool) -> str:
         """Coerce an arbitrary string into a safe identifier.
 
         Splits on any run of non-alphanumeric characters and rejoins the parts.
@@ -802,8 +848,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
         (for attribute/method/parameter names). A leading digit is prefixed with
         an underscore. Returns ``""`` when *raw* has no usable characters, so
         the caller can decide to leave the original alone.
+
+        A letter without a plain form (Заказ VIP) is part of the name: only the
+        ASCII signs and blanks between its words go, and one word stays as it is.
         """
-        parts = [p for p in re.split(r"[^A-Za-z0-9]+", raw or "") if p]
+        plain = cls._plain_letters(raw or "")
+        own_script = any(c.isalpha() and not c.isascii() for c in plain)
+        parts = [p for p in re.split(r"[\s!-/:-@\[-^`{-~]+" if own_script else r"[^A-Za-z0-9]+", plain) if p]
+        if own_script and len(parts) < 2:
+            return ""
         if not parts:
             return ""
         if pascal:
@@ -831,6 +884,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         """
         classes = system_spec.get("classes")
         rename_map: Dict[str, str] = {}
+        # Members and ends that get a new name: a rule reads them as ``self.<name>``.
+        member_map: Dict[str, str] = {}
 
         def _needs_fix(value: Any) -> bool:
             return (
@@ -853,22 +908,19 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     if isinstance(attr, dict) and _needs_fix(attr.get("name")):
                         fixed = self._to_identifier(attr["name"], pascal=False)
                         if fixed:
-                            attr["name"] = fixed
+                            member_map[attr["name"]] = attr["name"] = fixed
                 for method in cls.get("methods", []) or []:
                     if not isinstance(method, dict):
                         continue
                     if _needs_fix(method.get("name")):
                         fixed = self._to_identifier(method["name"], pascal=False)
                         if fixed:
-                            method["name"] = fixed
+                            member_map[method["name"]] = method["name"] = fixed
                     for param in method.get("parameters", []) or []:
                         if isinstance(param, dict) and _needs_fix(param.get("name")):
                             fixed = self._to_identifier(param["name"], pascal=False)
                             if fixed:
                                 param["name"] = fixed
-
-        if not rename_map:
-            return
 
         relationships = system_spec.get("relationships")
         if isinstance(relationships, list):
@@ -878,6 +930,23 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 for key in ("source", "target", "associationClass"):
                     if rel.get(key) in rename_map:
                         rel[key] = rename_map[rel[key]]
+                # Both ends, so that the two names of one link stay of a kind.
+                for key in ("name", "sourceRole"):
+                    if _needs_fix(rel.get(key)):
+                        fixed = self._to_identifier(rel[key], pascal=False)
+                        if fixed:
+                            member_map[rel[key]] = rel[key] = fixed
+
+        # A rule names classes and members too; its quoted texts are values and stay.
+        renamed = {**member_map, **rename_map}
+        constraints = system_spec.get("constraints")
+        if isinstance(constraints, list):
+            for con in constraints:
+                if isinstance(con, dict) and isinstance(con.get("expression"), str):
+                    con["expression"] = rename_in_rule(con["expression"], renamed, self._plain_letters)
+
+        if not rename_map:
+            return
 
         if isinstance(classes, list):
             for cls in classes:
@@ -1027,62 +1096,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
             logger.info("[ClassDiagram] Enumeration %s mixed literal styles; now UPPER_SNAKE_CASE",
                         enum["className"])
         return renamed
-
-    def _dedupe_relationship_names(self, system_spec: Dict[str, Any]) -> None:
-        """Ensure no two relationships share the same name.
-
-        The LLM occasionally gives several associations the same name (e.g. two
-        different links both called "task" in a task-management model). Duplicate
-        names are ambiguous on the canvas and collide when the domain model is
-        built (BUML association names must be unique). Rename each duplicate
-        deterministically — preferring a meaningful ``sourceTarget`` camelCase
-        name, falling back to a numeric suffix. Unnamed associations are left
-        alone (the editor auto-labels them). Mutates *system_spec* in place.
-        """
-        relationships = system_spec.get("relationships")
-        if not isinstance(relationships, list):
-            return
-
-        def _norm(value: Any) -> str:
-            return value.strip().lower() if isinstance(value, str) else ""
-
-        seen: set = set()
-        renamed = 0
-        for rel in relationships:
-            if not isinstance(rel, dict):
-                continue
-            raw = rel.get("name")
-            key = _norm(raw)
-            if not key:
-                continue  # unnamed — the editor auto-labels it, no collision
-            if key not in seen:
-                seen.add(key)
-                continue
-            base = raw.strip() if isinstance(raw, str) else "relationship"
-            source = rel.get("source") if isinstance(rel.get("source"), str) else ""
-            target = rel.get("target") if isinstance(rel.get("target"), str) else ""
-            unique = ""
-            if source and target:
-                derived = source[:1].lower() + source[1:] + target[:1].upper() + target[1:]
-                if _norm(derived) and _norm(derived) not in seen:
-                    unique = derived
-            if not unique:
-                idx = 2
-                while _norm(f"{base}{idx}") in seen:
-                    idx += 1
-                unique = f"{base}{idx}"
-            rel["name"] = unique
-            seen.add(_norm(unique))
-            renamed += 1
-            logger.info(
-                "[ClassDiagram] Renamed duplicate relationship '%s' -> '%s'",
-                base, unique,
-            )
-
-        if renamed:
-            logger.info(
-                "[ClassDiagram] Deduped %d duplicate relationship name(s)", renamed
-            )
 
     # ------------------------------------------------------------------
     # Association-end uniqueness at CREATION time (spec-level guard)
@@ -1384,33 +1397,22 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 )
                 continue
 
-            survivor = group[0]
-            keep_src, keep_tgt = survivor["source"], survivor["target"]
-            src_low, src_up = self._parse_multiplicity(survivor.get("sourceMultiplicity"))
-            tgt_low, tgt_up = self._parse_multiplicity(survivor.get("targetMultiplicity"))
-
-            for rel in group[1:]:
-                a_low, a_up = self._parse_multiplicity(rel.get("sourceMultiplicity"))
-                b_low, b_up = self._parse_multiplicity(rel.get("targetMultiplicity"))
-                if rel["source"] != keep_src:
-                    # Stated in the opposite direction — line the ends up.
-                    a_low, a_up, b_low, b_up = b_low, b_up, a_low, a_up
-                src_low, src_up = min(src_low, a_low), max(src_up, a_up)
-                tgt_low, tgt_up = min(tgt_low, b_low), max(tgt_up, b_up)
-                doomed.append(id(rel))
-
-            survivor["sourceMultiplicity"] = self._format_multiplicity(src_low, src_up)
-            survivor["targetMultiplicity"] = self._format_multiplicity(tgt_low, tgt_up)
-            if not (isinstance(survivor.get("name"), str) and survivor["name"].strip()):
-                if names:
-                    survivor["name"] = names[0]
-            logger.info(
-                "[ClassDiagram] Merged %d duplicate %s-%s associations into one "
-                "(%s %s -- %s %s)",
-                len(group), keep_src, keep_tgt,
-                keep_src, survivor["sourceMultiplicity"],
-                survivor["targetMultiplicity"], keep_tgt,
-            )
+            # A group with an unnamed or repeated name is not one fact for that
+            # alone: the links that state different facts stay apart
+            # (:meth:`_are_different_facts`), and each of the others joins the
+            # first link it restates.
+            facts: List[List[Dict[str, Any]]] = []
+            for rel in group:
+                same = None if all_distinctly_named else next(
+                    (fact for fact in facts if not any(self._are_different_facts(kept, rel) for kept in fact)), None)
+                if all_distinctly_named and facts:
+                    same = facts[0]  # a reciprocal pair, merged as before
+                if same is None:
+                    facts.append([rel])
+                else:
+                    same.append(rel)
+            for fact in facts:
+                self._merge_one_fact(fact, names, doomed)
 
         if doomed:
             dead = set(doomed)
@@ -1418,6 +1420,80 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 rel for rel in relationships
                 if not (isinstance(rel, dict) and id(rel) in dead)
             ]
+
+    def _are_different_facts(self, a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        """Whether two associations between the same two classes say two things.
+
+        Read with *b* lined up to the direction of *a*. They do when an end
+        carries two different names of its own (``homeTeam`` / ``awayTeam``;
+        a name that only repeats the class is none), or when all four ends are
+        named, the names differ at both ends and an end is "many" in one link
+        and "one" in the other: an Employee works in one Department (many
+        employees), and a Department has one manager. Two statements of one
+        fact agree on how many (a Bill for a Booking, said from each side).
+        """
+        def text(value: Any) -> str:
+            return value.strip() if isinstance(value, str) else ""
+
+        turned = b["source"] != a["source"]
+        b_names = (b.get("name"), b.get("sourceRole")) if turned else (b.get("sourceRole"), b.get("name"))
+        b_counts = [b.get("targetMultiplicity"), b.get("sourceMultiplicity")] if turned else [
+            b.get("sourceMultiplicity"), b.get("targetMultiplicity")]
+        a_names = (a.get("sourceRole"), a.get("name"))
+        for mine, other, cls in zip(a_names, b_names, (a["source"], a["target"])):
+            own = [text(n) for n in (mine, other) if text(n) and not self._is_default_end_name(n, cls)]
+            if len(own) == 2 and own[0].lower() != own[1].lower():
+                return True
+        # Written in the same direction, one end with a name of its own beside the plain
+        # one, and another count at that end: a room (exactly one) and a backupRoom (none or
+        # one). One fact said twice is said from each side, or with the same count.
+        if not turned:
+            for mine, other, cls, counts in zip(a_names, b_names, (a["source"], a["target"]), (
+                    (a.get("sourceMultiplicity"), b_counts[0]), (a.get("targetMultiplicity"), b_counts[1]))):
+                own = [bool(text(n)) and not self._is_default_end_name(n, cls) for n in (mine, other)]
+                if own[0] != own[1] and self._parse_multiplicity(counts[0]) != self._parse_multiplicity(counts[1]):
+                    return True
+        names = [text(n).lower() for n in (*a_names, *b_names)]
+        if not all(names) or names[0] == names[2] or names[1] == names[3]:
+            return False
+        a_counts = [a.get("sourceMultiplicity"), a.get("targetMultiplicity")]
+        return any(
+            (self._parse_multiplicity(mine)[1] > 1) != (self._parse_multiplicity(other)[1] > 1)
+            for mine, other in zip(a_counts, b_counts)
+        )
+
+    def _merge_one_fact(self, group: List[Dict[str, Any]], names: List[str], doomed: List[int]) -> None:
+        """Fold the links of *group* (one fact stated several times) into its first one."""
+        if len(group) < 2:
+            return
+        survivor = group[0]
+        keep_src, keep_tgt = survivor["source"], survivor["target"]
+        src_low, src_up = self._parse_multiplicity(survivor.get("sourceMultiplicity"))
+        tgt_low, tgt_up = self._parse_multiplicity(survivor.get("targetMultiplicity"))
+
+        for rel in group[1:]:
+            a_low, a_up = self._parse_multiplicity(rel.get("sourceMultiplicity"))
+            b_low, b_up = self._parse_multiplicity(rel.get("targetMultiplicity"))
+            if rel["source"] != keep_src:
+                # Stated in the opposite direction — line the ends up.
+                a_low, a_up, b_low, b_up = b_low, b_up, a_low, a_up
+            src_low, src_up = min(src_low, a_low), max(src_up, a_up)
+            tgt_low, tgt_up = min(tgt_low, b_low), max(tgt_up, b_up)
+            doomed.append(id(rel))
+
+        survivor["sourceMultiplicity"] = self._format_multiplicity(src_low, src_up)
+        survivor["targetMultiplicity"] = self._format_multiplicity(tgt_low, tgt_up)
+        if not (isinstance(survivor.get("name"), str) and survivor["name"].strip()):
+            own = [n for n in names if any(n == str(rel.get("name") or "").strip() for rel in group)]
+            if own:
+                survivor["name"] = own[0]
+        logger.info(
+            "[ClassDiagram] Merged %d duplicate %s-%s associations into one "
+            "(%s %s -- %s %s)",
+            len(group), keep_src, keep_tgt,
+            keep_src, survivor["sourceMultiplicity"],
+            survivor["targetMultiplicity"], keep_tgt,
+        )
 
     @staticmethod
     def _ancestors(edges: List[tuple], name: str) -> set:
@@ -2861,27 +2937,165 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 links.add(frozenset((renames.get(src, src), renames.get(tgt, tgt))))
         return frozenset(links)
 
+    @staticmethod
+    def _number(value: Any) -> str:
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+    @classmethod
+    def _attribute_details(cls, changes: Dict[str, Any], *, new: bool) -> List[str]:
+        """What an edit sets on an attribute, in words, in the order a reader expects.
+
+        Read from the edit that is sent, never from the model's prose. For a new
+        attribute (*new*) a flag that is off is not worth a word.
+        """
+        details: List[str] = []
+        if isinstance(changes.get("type"), str) and changes["type"].strip():
+            details.append(f"type {changes['type'].strip()}")
+        for field, on, off in (
+            ("isId", "the primary key", "no longer the primary key"),
+            ("isExternalId", "an identifier", "no longer an identifier"),
+            ("isOptional", "optional", "required"),
+            ("isDerived", "derived", "no longer derived"),
+        ):
+            if changes.get(field) is True:
+                details.append(on)
+            elif changes.get(field) is False and not new:
+                details.append(off)
+        low, high = changes.get("minValue"), changes.get("maxValue")
+        if low is not None and high is not None:
+            details.append(f"from {cls._number(low)} to {cls._number(high)}")
+        elif low is not None:
+            details.append(f"at least {cls._number(low)}")
+        elif high is not None:
+            details.append(f"at most {cls._number(high)}")
+        length = changes.get("maxLength")
+        if length == 0 and not new:
+            details.append("no maximum length")
+        elif length:
+            details.append(f"at most {length} characters")
+        default = changes.get("defaultValue")
+        if isinstance(default, str) and default.strip():
+            details.append(f"default {default.strip()}")
+        elif default == "" and not new:
+            details.append("no default")
+        visibility = changes.get("visibility")
+        if visibility and not (new and visibility == "public"):
+            details.append(str(visibility))
+        return details
+
+    def _with_removed_links(self, sentence: str, mod: Dict[str, Any], model: Optional[Dict[str, Any]]) -> str:
+        """*sentence* for the removal of a class, naming the relationships that go with it."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        name = str(target.get("className") or "").strip()
+        if mod.get("action") != "remove_element" or not name or not sentence.endswith(".") or any(
+                target.get(k) for k in ("attributeName", "methodName", "constraintName", "relationshipName",
+                                        "relationshipId", "sourceClass", "targetClass", "removeAll")):
+            return sentence
+        others = self._links_of(name, model) if isinstance(model, dict) else []
+        if not others:
+            return sentence
+        listed = ", ".join(f"**{self._sanitize_target_name(n)}**" for n in dict.fromkeys(others))
+        noun = "relationship" if len(others) == 1 else "relationships"
+        return f"{sentence[:-1]} and its {len(others)} {noun} (with {listed})."
+
+    def _links_of(self, class_name: str, model: Dict[str, Any]) -> List[str]:
+        """Names of the classes linked to *class_name*, one per relationship."""
+        elements, relationships = model.get("elements"), model.get("relationships")
+        if not isinstance(elements, dict) or not isinstance(relationships, dict):
+            return []
+        ids = {eid for eid, el in elements.items() if isinstance(el, dict)
+               and el.get("type") in self._CLASS_LIKE_TYPES and str(el.get("name") or "").strip() == class_name}
+        others: List[str] = []
+        for rel in relationships.values():
+            ends = [(rel.get(end) or {}).get("element") for end in ("source", "target")] if isinstance(rel, dict) else []
+            if len(ends) == 2 and (ends[0] in ids or ends[1] in ids) and relationship_kind(rel):
+                other = elements.get(ends[1] if ends[0] in ids else ends[0])
+                others.append(str((other or {}).get("name") or "").strip() or "?")
+        return others
+
     def _describe_modification(
         self, action: str, target: dict, mod: Optional[dict] = None, elements: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """A constraint removal names the constraint; its className is the context, not what was removed.
-        A new class is named by changes.className (its target.className is cleared)."""
+        """One sentence that says what the edit does to the diagram, with the
+        values it sets. Everything is read from the edit and the current model."""
         changes = (mod or {}).get("changes") if isinstance(mod, dict) else None
-        new_class = changes.get("className") if action == "add_class" and isinstance(changes, dict) else None
+        changes = changes if isinstance(changes, dict) else {}
+        clean = self._sanitize_target_name
+        owner_name = str(target.get("className") or "").strip()
+        owner_is_enum = any(
+            isinstance(el, dict) and el.get("type") == "Enumeration" and str(el.get("name") or "").strip() == owner_name
+            for el in (elements or {}).values()
+        ) if owner_name else False
+
+        new_class = changes.get("className") if action == "add_class" else None
         if new_class:
-            attr_names = [a.get("name") for a in changes.get("attributes") or [] if isinstance(a, dict) and a.get("name")]
-            msg = f"Added the **{self._sanitize_target_name(new_class)}** class"
-            if attr_names:
-                msg += " with attributes: " + ", ".join(f"`{n}`" for n in attr_names[:5])
-                if len(attr_names) > 5:
-                    msg += f" (+{len(attr_names) - 5} more)"
+            is_enum = bool(changes.get("isEnumeration"))
+            names = [a.get("name") for a in changes.get("attributes") or [] if isinstance(a, dict) and a.get("name")]
+            kind = "enumeration" if is_enum else "abstract class" if changes.get("isAbstract") else "class"
+            msg = f"Added the **{clean(new_class)}** {kind}"
+            if names:
+                msg += f" with {'the values' if is_enum else 'attributes'}: " + ", ".join(f"`{n}`" for n in names[:5])
+                if len(names) > 5:
+                    msg += f" (+{len(names) - 5} more)"
+            methods = [m.get("name") for m in changes.get("methods") or [] if isinstance(m, dict) and m.get("name")]
+            if methods:
+                msg += (" and" if names else " with") + " methods: " + ", ".join(f"`{n}`" for n in methods[:5])
             return msg + "."
+
         constraint = (target.get("constraintName") or "").strip() if action == "remove_element" else ""
         if constraint:
-            owner = (target.get("className") or "").strip()
-            of_owner = f" from **{self._sanitize_target_name(owner)}**" if owner else ""
-            return f"Removed OCL constraint **{self._sanitize_target_name(constraint)}**{of_owner}."
-        return super()._describe_modification(action, target, mod, elements)
+            of_owner = f" from **{clean(owner_name)}**" if owner_name else ""
+            return f"Removed OCL constraint **{clean(constraint)}**{of_owner}."
+
+        if action == "add_relationship" and target.get("sourceClass") and target.get("targetClass"):
+            source, dest = clean(target["sourceClass"]), clean(target["targetClass"])
+            kind = str(changes.get("relationshipType") or "Association").lower()
+            if kind == "inheritance":
+                return f"**{source}** now inherits from **{dest}**."
+            ends = [f"**{n}**" + (f" ({m})" if m else "") for n, m in (
+                (source, changes.get("sourceMultiplicity")), (dest, changes.get("targetMultiplicity")))]
+            name = changes.get("name") or changes.get("roleName")
+            named = f", named **{clean(name)}**" if isinstance(name, str) and name.strip() else ""
+            part = f"; **{dest}** is the whole" if whole_part_kind(kind) else ""
+            return f"Added {'an' if kind[0] in 'ai' else 'a'} {kind} {ends[0]} → {ends[1]}{named}{part}."
+
+        sentence = super()._describe_modification(action, target, mod, elements)
+        if owner_is_enum and action in ("add_attribute", "modify_attribute", "remove_element"):
+            sentence = sentence.replace(" an attribute ", " a value ").replace(" attribute ", " value ")
+        details: List[str] = []
+        if action in ("add_attribute", "modify_attribute") and not owner_is_enum:
+            details = self._attribute_details(changes, new=action == "add_attribute")
+        elif action == "modify_class":
+            for field, on, off in (("isAbstract", "now abstract", "no longer abstract"),
+                                   ("isEnumeration", "now an enumeration", "no longer an enumeration")):
+                if changes.get(field) is not None:
+                    details.append(on if changes[field] else off)
+        elif action == "modify_relationship":
+            ends = [(target.get("sourceClass"), changes.get("sourceMultiplicity")),
+                    (target.get("targetClass"), changes.get("targetMultiplicity"))]
+            details = [f"{clean(n) if n else 'one end'} {m}" for n, m in ends if m]
+            if changes.get("relationshipType"):
+                details.append(f"now {'an' if str(changes['relationshipType'])[:1].lower() in 'ai' else 'a'} "
+                               f"{str(changes['relationshipType']).lower()}")
+            if changes.get("name"):
+                details.append(f"named {clean(changes['name'])}")
+            if changes.get("roleName"):
+                details.append(f"end named {clean(changes['roleName'])}")
+        elif action in ("add_method", "modify_method"):
+            if isinstance(changes.get("parameters"), list):
+                params = ", ".join(f"{p.get('name')}: {p.get('type')}" for p in changes["parameters"] if isinstance(p, dict))
+                details.append(f"parameters ({params})" if params else "no parameters")
+            if changes.get("returnType") and changes["returnType"] != "void":
+                details.append(f"returns {changes['returnType']}")
+            if changes.get("code"):
+                details.append("with an implementation")
+        elif action == "add_ocl_constraint":
+            header = OCL_HEADER_RE.search(str(changes.get("constraint") or ""))
+            if header and header.group("name"):
+                details.append(header.group("name"))
+        if not details or not sentence.endswith("."):
+            return sentence
+        return f"{sentence[:-1]}: {', '.join(details)}."
 
     def _known_member_names(self, elements: Optional[Dict[str, Any]]) -> FrozenSet[str]:
         if not isinstance(elements, dict):
@@ -2893,13 +3107,18 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self, mod: Dict[str, Any], class_names: set, attr_names: set, method_names: set,
         constraint_labels: FrozenSet[str] = frozenset(),
         class_links: Optional[FrozenSet[FrozenSet[str]]] = None,
+        members_of: Optional[Dict[str, Tuple[str, Dict[str, str]]]] = None,
     ) -> Optional[str]:
         """Return a plain-language "couldn't find" note when *mod* removes or
         edits a target that doesn't exist in the model, else ``None`` (keep it).
 
-        Conservative: an attribute/method is treated as missing only when it is
-        absent from EVERY class (so an op that names the wrong class but a real
-        field is still applied), and additions are never validated.
+        An attribute or method is looked for on the class the edit names and on
+        its generalization line (*members_of*, :meth:`_members_by_class`): the
+        editor looks there only, and takes a member whose name merely contains
+        the wanted one, so "remove name from Customer" deleted ``fullName``
+        because Product has a ``name``. Without *members_of*, or for a class
+        the model does not have, a member counts as missing when no class has
+        it. Additions are never validated.
         *class_links*: the connected class-name pairs (:meth:`_class_links`);
         ``None`` skips the connection check.
         """
@@ -2934,9 +3153,27 @@ class ClassDiagramHandler(BaseDiagramHandler):
             candidates = [c.strip() for c in candidates if isinstance(c, str) and c.strip()]
             # A real member is kept whatever it is called: "first-name" is
             # exactly what a hyphen-error repair renames.
-            if any(self._clean_member_name(c).lower() in known for c in candidates):
+            owner_name, own = (members_of or {}).get(cn.lower(), (cn, None))
+            if own is not None:
+                wanted = [self._clean_member_name(c).lower() for c in candidates]
+                if any(w in own for w in wanted):
+                    return None
+                if any(w in known for w in wanted):
+                    # Another class has it; this one does not. Name what this one has that is close.
+                    asked = self._clean_member_name(candidates[0])
+                    close = [shown for key, shown in own.items() if asked.lower() in key or key in asked.lower()]
+                    hint = (
+                        f" It has **{close[0]}**: say so if you meant that one." if len(close) == 1
+                        else f" It has {', '.join(f'**{c}**' for c in close[:4])}: which one did you mean?" if close
+                        else ""
+                    )
+                    return f"**{owner_name}** has no **{asked}** {noun} to {verb}.{hint}"
+            elif any(self._clean_member_name(c).lower() in known for c in candidates) and (
+                    not members_of or not cn or cn.lower() in class_names):
                 return None
             # Missing, or not a name (prose, garbled tokens): ask instead of quoting it.
+            if own is None and members_of and cn and cn.lower() not in class_names and self._member_name(cn):
+                return f"I couldn't find **{cn}** to {verb} its {noun} **{candidates[0] if candidates else ''}**."
             quoted = self._member_name(named, frozenset(known))
             if not quoted:
                 owner = self._member_name(cn)
@@ -2974,6 +3211,69 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 return f"I couldn't find **{cn}** to {verb}."
             return None
         return None
+
+    def _find_plain_spellings(self, mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> None:
+        """Point a target written with accents at the element stored with plain letters.
+
+        A new name gets plain letters (Élève -> Eleve, capacité -> capacite),
+        so the user, and the model after them, go on saying Élève. A target
+        that names nothing in the model as written, and something in its
+        plain form, means that element. Mutates *mods* in place.
+        """
+        members = self._members_by_class(current_model)
+        if not members:
+            return
+        every_member = {key: name for _, own in members.values() for key, name in own.items()}
+
+        def plain(name: Any) -> str:
+            return self._plain_letters(name).strip().lower() if isinstance(name, str) else ""
+
+        for mod in mods:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else None
+            if target is None or mod.get("action") == "add_class":
+                continue
+            for key in ("className", "sourceClass", "targetClass"):
+                name = target.get(key)
+                if isinstance(name, str) and name.strip().lower() not in members and plain(name) in members:
+                    target[key] = members[plain(name)][0]
+            own = members.get(str(target.get("className") or "").strip().lower(), ("", every_member))[1]
+            for key in ("attributeName", "methodName"):
+                name = self._clean_member_name(target.get(key)) if isinstance(target.get(key), str) else ""
+                if name and name.lower() not in own and plain(name) in own:
+                    target[key] = own[plain(name)]
+
+    def _members_by_class(
+        self, current_model: Optional[Dict[str, Any]], mods: Optional[list] = None,
+    ) -> Dict[str, Tuple[str, Dict[str, str]]]:
+        """Lowercased class name -> ``(name, {lowercased member: member})`` with the
+        attributes, values and methods of the class and of its generalization
+        line, plus those the batch *mods* adds there. A class the batch renames
+        is also found under its new name."""
+        classes = self._existing_classes(current_model)
+        elements = (current_model or {}).get("elements") or {}
+        shown: Dict[str, Dict[str, str]] = {eid: {} for eid in classes}
+        for el in elements.values():
+            if isinstance(el, dict) and el.get("owner") in shown and el.get("type") in ("ClassAttribute", "ClassMethod"):
+                name = self._clean_member_name(el.get("name"))
+                if name:
+                    shown[el["owner"]][name.lower()] = name
+        members: Dict[str, Tuple[str, Dict[str, str]]] = {}
+        for eid, cls in classes.items():
+            own: Dict[str, str] = {}
+            for line_id in self._inheritance_closure(current_model, {eid}):
+                own.update(shown.get(line_id, {}))
+            members[cls["name"].lower()] = (cls["name"], own)
+        for mod in mods or []:
+            target, changes = (mod.get("target"), mod.get("changes")) if isinstance(mod, dict) else (None, None)
+            if not isinstance(target, dict) or not isinstance(changes, dict):
+                continue
+            owner = members.get(str(target.get("className") or "").strip().lower())
+            new = changes.get("name")
+            if mod.get("action") == "modify_class" and owner and isinstance(new, str) and new.strip():
+                members[new.strip().lower()] = (new.strip(), owner[1])
+            elif owner and isinstance(new, str) and new.strip() and mod.get("action") in ("add_attribute", "add_method"):
+                owner[1][self._clean_member_name(new).lower()] = self._clean_member_name(new)
+        return members
 
     @staticmethod
     def _rewrite_renamed_class_refs(mod_list: List[Dict[str, Any]]) -> None:
@@ -3034,16 +3334,19 @@ class ClassDiagramHandler(BaseDiagramHandler):
             m["changes"]["name"].strip().lower() for m in mods
             if isinstance(m, dict) and m.get("action") == "modify_class"
             and isinstance(m.get("changes"), dict) and isinstance(m["changes"].get("name"), str)
+        } | {
+            name for m in mods if isinstance(m, dict) and m.get("action") == "add_class" for name in self._classes_of(m)
         }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
         class_links = self._class_links(current_model, mods)
+        members_of = self._members_by_class(current_model, mods)
 
         kept: List[Any] = []
         notes: List[str] = []
         for mod in mods:
             note = (
                 self._phantom_note_for_mod(
-                    mod, class_names, attr_names, method_names, constraint_labels, class_links,
+                    mod, class_names, attr_names, method_names, constraint_labels, class_links, members_of,
                 )
                 if isinstance(mod, dict) else None
             )
@@ -3917,17 +4220,23 @@ class ClassDiagramHandler(BaseDiagramHandler):
         if _dup_errors and _dup_pure:
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
 
-        system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        system_prompt = (
+            class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT if self._answers_compact()
+            else class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        )
 
         # The workspace block leaves out the diagram being edited, so this is
         # normally its only summary; it lists every class and member.
+        # The model comes first: it is the long part and the same bytes from one
+        # message to the next up to the class that was edited, so a provider's
+        # prompt cache serves it; history and request change with every message.
         context_block = ''
         if current_model and isinstance(current_model, dict):
             summary = detailed_model_summary(current_model, 'ClassDiagram', every_class=True)
             if summary and summary not in user_request:
-                context_block = f"\n\n{summary}"
+                context_block = f"{summary}\n\n"
 
-        user_prompt = f"Modify the class diagram: {user_request}{context_block}"
+        user_prompt = f"{context_block}Modify the class diagram: {user_request}"
 
         logger.debug(f"[ClassDiagram] Modification context block length: {len(context_block)} chars")
         return _dup_errors, system_prompt, user_prompt
@@ -3937,9 +4246,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
     ) -> Dict[str, Any]:
         """Generate modifications for existing class diagram elements."""
         _dup_errors, system_prompt, user_prompt = prepared
+        form = _EditForm(self._answers_compact())
+        # The edits of the first answer that are kept, while a second one is read, and the names that changed.
+        kept_edits: List[Dict[str, Any]] = []
+        respelled: Dict[str, Dict[str, str]] = {"classes": {}, "members": {}}
 
         def _normalize_class_mods(mod_list):
-            self._rewrite_renamed_class_refs(mod_list)
+            # A second answer may say the name a class had before a kept edit changed it.
+            self._rewrite_renamed_class_refs(copy.deepcopy(kept_edits) + mod_list)
+            self._find_plain_spellings(mod_list, current_model)
 
             # Normalize remove_element targets — some LLMs misplace the class
             # name into other fields or leave className null. Promote any
@@ -4006,12 +4321,20 @@ class ClassDiagramHandler(BaseDiagramHandler):
                             continue
                         seen_class_removes.add(cn)
                 deduped.append(mod)
-            return deduped
+            return self._orient_relationship_edits(deduped, current_model, orientation_notes, not_sent)
 
         # Whether the refactoring expansion wrote the reply itself.
         refactor_reply = [False]
+        # What turning an edit to the direction its link is stored in could not carry over,
+        # and the edits of which nothing was left to send.
+        orientation_notes: List[str] = []
+        not_sent: List[Dict[str, Any]] = []
+        # The sentence of each primitive a refactoring was expanded into.
+        refactor_lines: List[Tuple[Dict[str, Any], str]] = []
         # What the deterministic guards below changed, for the reply.
         guard_notes: List[str] = []
+        # The notes that say the diagram already has what an edit asks for.
+        already: set = set()
         request_text = kwargs.get("raw_request") or user_request
 
         def _ops(spec):
@@ -4024,13 +4347,19 @@ class ClassDiagramHandler(BaseDiagramHandler):
             # an OCL rule added in the same request may read the id
             return " ".join(str((m.get("changes") or {}).get("constraint") or "") for m in _ops(spec))
 
+        def _nothing_sent(notes):
+            reply = assistant_message(" ".join(notes))
+            if notes and already.issuperset(notes):
+                reply[NOTHING_TO_DO] = True
+            return reply
+
         def _expand_refactoring(handler, spec):
             handler._name_classes_given_by_id(spec, current_model)
             guard_notes[:] = handler._add_members_to_existing_classes(
-                spec, current_model, request_text, _references(spec))
+                spec, current_model, request_text, _references(spec), already)
             if not _ops(spec):
-                return assistant_message(" ".join(guard_notes))
-            spec = handler._prepare_modification_spec(spec, current_model)
+                return _nothing_sent(guard_notes)
+            spec = handler._prepare_modification_spec(spec, current_model, refactor_lines)
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
@@ -4044,58 +4373,111 @@ class ClassDiagramHandler(BaseDiagramHandler):
             )
             return spec
 
-        # Up to TWO samples: when EVERY op targets something absent from
-        # the model, the parse was almost certainly a sampling glitch
-        # (e.g. a remove target that came back as a garbled token; the
-        # identical retry succeeds).
-        # A fresh sample is cheap on the SMALL tier and turns that class
-        # of flake into a non-event; a second total whiff reports
-        # honestly as before.
-        not_found_notes: List[str] = []
-        prior_notes: List[str] = []
-        modification_spec: Dict[str, Any] = {}
+        # One answer. A second call is made only for the parts of it that cannot
+        # be applied and that the model may know better; it gets the first
+        # prompt plus those parts, so both calls share their beginning.
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
-        for attempt in (1, 2):
-            modification_spec = self._execute_modification(
-                user_prompt, system_prompt, ClassModificationResponse,
+        links = kwargs.get("links")
+
+        def _attempt(prompt: str, refused: Sequence[Dict[str, Any]] = ()):
+            """``(spec, notes, parts to ask again about, edits of the answer)`` for one answer.
+
+            With *kept_edits* it is the second answer: the editor applies those before the new
+            ones, and the *refused* edits of the first answer that nothing replaces are tried
+            again after them (a class one of them needs may be there now). A note is
+            ``(reason, edit)``; the edit is None for a part that could not be read."""
+            unread: List[str] = []
+            del not_sent[:]
+            spec = self._execute_modification(
+                prompt, system_prompt, ClassModificationResponse,
                 post_processor=_normalize_class_mods,
                 spec_processor=_expand_refactoring,
                 elements=elements,
-                links=kwargs.get("links"),
+                links=links,
+                predict=lambda: self._predict_edits(prompt, system_prompt, unread, form),
             )
-            if modification_spec.get("action") != Action.MODIFY_MODEL:
-                break  # element-not-found short-circuit etc. — not a whiff
-
+            if spec.get("action") != Action.MODIFY_MODEL:
+                return spec, [], [], list(not_sent)  # element-not-found short-circuit etc.
+            answered = _ops(spec)
+            if kept_edits or refused:
+                new = [m for m in answered if not any(self._repeats(m, k) for k in kept_edits)]
+                stand_ins = self._stand_ins(refused, answered + not_sent)
+                spec.pop("modification", None)
+                spec["modifications"] = kept_edits + new + [m for m, by in zip(refused, stand_ins) if by != "same part"]
             # Deterministic missing-target validation: drop any removal/
             # edit op whose named target doesn't exist in the model, and
-            # tell the user what couldn't be found. Previously these were
-            # silently dropped — e.g. "remove priority" on a model with no
-            # priority field applied the add half and quietly discarded
-            # the remove with zero feedback.
-            not_found_notes = self._drop_phantom_target_ops(modification_spec, current_model)
-            remaining = (
-                modification_spec.get("modification")
-                or modification_spec.get("modifications")
-            )
-            if remaining or not not_found_notes:
-                # A retry that came back with nothing at all keeps the
-                # first attempt's diagnosis instead of shipping an empty
-                # modification with no explanation.
-                if not remaining and not not_found_notes and prior_notes:
-                    not_found_notes = prior_notes
-                break
-            prior_notes = not_found_notes
-            if attempt == 1:
-                logger.warning(
-                    "[ClassDiagram] Every modification op had a phantom "
-                    "target (%s) — retrying once with a fresh sample",
-                    " / ".join(not_found_notes)[:200],
-                )
+            # tell the user what couldn't be found.
+            before = _ops(spec)
+            notes = self._drop_phantom_target_ops(spec, current_model)
+            after = _ops(spec)
+            dropped = list(zip(notes, (m for m in before if not any(m is k for k in after))))
+            ask = [(problem, None) for problem in unread]
+            # A missing name the user wrote is the user's reference: asking the model again cannot find it,
+            # unless it is a form of a name the diagram has.
+            ask += [(note, m) for note, m in dropped
+                    if not self._named_in(m, request_text) or self._is_form_of_existing(m, current_model)]
+            wrong = self._check_edits(spec, current_model, respelled)
+            already.update(w.reason for w in wrong if w.there)
+            ask += [(w.reason, w.op) for w in wrong if w.ask]
+            return spec, dropped + [(w.reason, w.op) for w in wrong], ask, answered + not_sent
+
+        def _unread_note(parts: int) -> List[str]:
+            if not parts:
+                return []
+            return ["I could not read one part of the change, so I left it out." if parts == 1
+                    else f"I could not read {parts} parts of the change, so I left them out."]
+
+        modification_spec, found, ask, _ = _attempt(user_prompt)
+        not_found_notes = [reason for reason, _ in found]
+        unread_parts = sum(1 for _, op in ask if op is None)
+        if ask and modification_spec.get("action") == Action.MODIFY_MODEL:
+            logger.info("[ClassDiagram] Asking again for %d part(s) that cannot be applied", len(ask))
+            first = (modification_spec, guard_notes[:], list(links.notes) if links else [])
+            kept_edits.extend(_ops(modification_spec))
+            correction = class_prompts.correction_request(
+                [self._edit_line(m) for m in kept_edits], [reason for reason, _ in ask])
+            asked = [(reason, op) for reason, op in ask if op is not None]
+            told = [reason for reason, op in found if not any(op is m for _, m in asked)]
+            retried = [copy.deepcopy(op) for _, op in asked]
+            answered: List[Dict[str, Any]] = []
+            second: List[Tuple[str, Dict[str, Any]]] = []
+            second_ask: list = []
+            try:
+                modification_spec, second, second_ask, answered = _attempt(user_prompt + correction, retried)
+            except LLMPredictionError as exc:
+                logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
+                modification_spec = None
+            stand_ins = self._stand_ins(retried, answered)
+            if modification_spec is None or modification_spec.get("action") != Action.MODIFY_MODEL:
+                modification_spec, guard_notes[:], link_notes = first
+                not_found_notes = told + [reason for (reason, _), by in zip(asked, stand_ins) if by is None]
+                unread_parts = 0 if answered else unread_parts
+                if links:
+                    links.notes[:] = link_notes
+            else:
+                guard_notes[:0] = [n for n in first[1] if n not in guard_notes]
+                if links:
+                    links.notes[:0] = [n for n in first[2] if n not in links.notes]
+                # What the user was told stays told. A part that was refused again keeps its sentence,
+                # unless the second answer has another edit for it or it asks for what is there by now.
+                left = []
+                for (reason, _), op, by in zip(asked, retried, stand_ins):
+                    again = next((r for r, m in second if m is op), None)
+                    to_ask = any(m is op for _, m in second_ask)
+                    if again is not None and (again != reason and to_ask or again == reason and by is None):
+                        left.append(again)
+                new_notes = [r for r, m in second if not any(m is op for op in retried)]
+                not_found_notes = told + left + [n for n in new_notes if n not in told and n not in left]
+                new = [m for m in _ops(modification_spec) if not any(m is k for k in kept_edits)]
+                unread_parts = max(0 if new else unread_parts, sum(1 for _, op in second_ask if op is None))
+        not_found_notes = not_found_notes + _unread_note(unread_parts)
 
         # An edit to the values an attribute already has is reported, not applied
         # (after the loop: it is no reason to sample again).
         if not refactor_reply[0]:
-            not_found_notes = not_found_notes + self._drop_unchanged_attribute_ops(modification_spec, current_model)
+            unchanged = self._drop_unchanged_attribute_ops(modification_spec, current_model)
+            already.update(unchanged)
+            not_found_notes = not_found_notes + unchanged
         not_found_notes = not_found_notes + self._guard_inherited_attribute_ops(
             modification_spec, current_model, request_text)
 
@@ -4106,27 +4488,15 @@ class ClassDiagramHandler(BaseDiagramHandler):
             modification_spec.get("modification")
             or modification_spec.get("modifications")
         ):
-            return assistant_message(" ".join(not_found_notes))
-        # The reply described every op; describe only those that remain.
-        if not_found_notes and not refactor_reply[0]:
-            modification_spec.pop("message", None)
-            self._write_modification_message(modification_spec, elements)
-
-        # Append the not-found note(s) so the dropped removal/edit isn't
-        # silent even when a legitimate add in the same request succeeded.
-        # An assistant message already carries the guard notes.
-        if modification_spec.get("action") != Action.MODIFY_MODEL:
-            guard_notes.clear()
-        if not_found_notes or guard_notes:
-            existing = modification_spec.get("message") or ""
-            joined = " ".join(guard_notes + not_found_notes)
-            modification_spec["message"] = (
-                f"{existing}\n\n{joined}".strip() if existing else joined
-            )
-
+            # With what the guards said about edits that were then taken out.
+            carried = guard_notes if modification_spec.get("action") == Action.MODIFY_MODEL else []
+            return _nothing_sent(carried + list(dict.fromkeys(orientation_notes)) + not_found_notes)
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
+        sends_edits = modification_spec.get("action") == Action.MODIFY_MODEL
+        if sends_edits:
+            modification_spec.pop("message", None)
         if _dup_errors:
             modification_spec = self._apply_duplicate_end_post_guard(
                 modification_spec, _dup_errors, current_model,
@@ -4138,6 +4508,31 @@ class ClassDiagramHandler(BaseDiagramHandler):
         self._ensure_unique_ends_for_added_relationships(
             modification_spec, current_model,
         )
+        end_notes = modification_spec.pop("message", None) if sends_edits else None
+
+        # The reply is written last, from the edits that are sent: a guard
+        # above may have dropped, renamed or turned round what the model wrote.
+        if sends_edits and modification_spec.get("action") == Action.MODIFY_MODEL:
+            lines: List[str] = []
+            for mod in _ops(modification_spec):
+                line = next((text for sub, text in refactor_lines if sub is mod), None) or self._with_removed_links(
+                    self._describe_mod(mod, elements=elements), mod, current_model)
+                if line not in lines:
+                    lines.append(line)
+            modification_spec["message"] = (
+                lines[0] if len(lines) == 1 else f"Applied {len(lines)} changes:\n" + "\n".join(f"- {p}" for p in lines)
+            )
+            self._write_modification_message(modification_spec, elements)
+            unlinked = self._unlinked_note(_ops(modification_spec), current_model)
+            if unlinked:
+                not_found_notes = not_found_notes + [unlinked]
+        else:
+            guard_notes.clear()  # an assistant message already carries them
+        notes = " ".join(
+            guard_notes + list(dict.fromkeys(orientation_notes)) + not_found_notes + ([end_notes] if end_notes else []))
+        if notes:
+            existing = modification_spec.get("message") or ""
+            modification_spec["message"] = f"{existing}\n\n{notes}".strip() if existing else notes
 
         logger.info(
             f"[ClassDiagram] Modification spec: "
@@ -4147,6 +4542,262 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
         return modification_spec
     
+    def _answers_compact(self) -> bool:
+        """Whether an edit is asked for in the compact form: where the provider
+        enforces the schema, since there every key of the long form is written,
+        set or not. A model that only gets the schema as text (JSON mode)
+        leaves the unset keys out by itself and keeps the long form."""
+        return COMPACT_SPEC_ENABLED and self.llm_provider.supports_structured_outputs()
+
+    def _predict_edits(
+        self, user_prompt: str, system_prompt: str, unread: List[str], form: _EditForm,
+    ) -> ClassModificationResponse:
+        """The model's edits in the canonical form. With the compact schema the
+        answer lists only the fields it sets and is expanded here; an edit
+        without a canonical form is left out and reported in *unread*. When
+        nothing of a compact answer can be read, the same request is made once
+        in the long form, which *form* keeps from then on: a request takes at
+        most three calls (compact, long, correction)."""
+        if form.compact:
+            expanded, problems = None, []
+            try:
+                parsed = self.predict_structured(
+                    user_prompt, CompactClassModificationResponse, system_prompt=system_prompt,
+                    model=MODEL_GENERATION_SMALL, max_retries=0)
+                if isinstance(parsed, ClassModificationResponse):
+                    return parsed  # an answer already in the canonical form
+                expanded, problems = expand_compact_modifications(parsed)
+            except LLMPredictionError as exc:
+                if not _was_unreadable(exc):
+                    raise
+                problems = [str(exc)]
+            if expanded is not None:
+                unread.extend(problems)
+                return expanded
+            logger.warning("[ClassDiagram] The compact answer cannot be read (%s); asking in the long form", problems)
+            form.compact = False
+        if system_prompt == class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT:
+            system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        return self.predict_structured(
+            user_prompt, ClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
+
+    _TARGET_NAME_KEYS = ("className", "attributeName", "methodName", "constraintName", "sourceClass", "targetClass")
+
+    @staticmethod
+    def _classes_of(mod: Dict[str, Any]) -> set:
+        """Lowercased names of the classes an edit is about."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+        names = [target.get("className"), target.get("sourceClass"), target.get("targetClass"), changes.get("className")]
+        return {n.strip().lower() for n in names if isinstance(n, str) and n.strip()}
+
+    @classmethod
+    def _named_in(cls, mod: Dict[str, Any], request_text: Optional[str]) -> bool:
+        """Whether the user's message writes every name *mod* targets: a name
+        the model did not get from the message is its own slip."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        names = [v.strip().lower() for k in cls._TARGET_NAME_KEYS if isinstance(v := target.get(k), str) and v.strip()]
+        text = (request_text or "").lower()
+        return bool(names) and all(name in text for name in names)
+
+    def _is_form_of_existing(self, mod: Dict[str, Any], current_model: Optional[Dict[str, Any]]) -> bool:
+        """Whether a name *mod* targets is not in the diagram but close to one that is
+        (Customers for Customer, Kunden for Kunde): the model can point the edit at that one."""
+        def close(name: Any, known: Dict[str, Any]) -> bool:
+            key = self._plain_letters(name).strip().lower() if isinstance(name, str) else ""
+            return bool(key) and key not in known and bool(get_close_matches(key, list(known), n=1, cutoff=0.75))
+
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        classes = self._members_by_class(current_model)
+        own = classes.get(str(target.get("className") or "").strip().lower(), ("", {}))[1]
+        return any(close(target.get(key), classes) for key in ("className", "sourceClass", "targetClass")) or any(
+            close(self._clean_member_name(target.get(key)), own) for key in ("attributeName", "methodName") if target.get(key))
+
+    @staticmethod
+    def _set_parts(mod: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """``(target, changes)`` of an edit without the fields that are empty."""
+        return tuple(  # type: ignore[return-value]
+            {k: v for k, v in part.items() if v not in (None, [], "")} if isinstance(part := mod.get(key), dict) else {}
+            for key in ("target", "changes")
+        )
+
+    @classmethod
+    def _edit_line(cls, mod: Dict[str, Any]) -> str:
+        """One edit as the model wrote it, without the fields it left empty."""
+        target, changes = cls._set_parts(mod)
+        return json.dumps({"action": mod.get("action"), **({"target": target} if target else {}),
+                           **({"changes": changes} if changes else {})}, ensure_ascii=False, default=str)
+
+    def _edited_part(self, mod: Dict[str, Any]) -> Tuple[Any, ...]:
+        """What an edit is about besides its class: the member, the rule or the linked classes."""
+        target, changes = self._set_parts(mod)
+        if target.get("sourceClass") or target.get("targetClass"):
+            return ("link", frozenset(str(target.get(k) or "").strip().lower() for k in ("sourceClass", "targetClass")))
+        adds = str(mod.get("action")).startswith("add_")
+        name = next((v for v in (target.get("attributeName"), target.get("methodName"), target.get("constraintName"),
+                                 (changes.get("name") or changes.get("constraint")) if adds else None)
+                     if isinstance(v, str)), "")
+        return ("member", self._plain_letters(self._clean_member_name(name)).strip().lower())
+
+    def _repeats(self, mod: Dict[str, Any], kept: Dict[str, Any]) -> bool:
+        """Whether *mod* asks for nothing that the edit *kept* does not do. A class added
+        again is left to :meth:`_check_edits`, which adds the members that are new."""
+        action = mod.get("action")
+        if action != kept.get("action") or action == "add_class":
+            return False
+        (target, changes), (kept_target, kept_changes) = self._set_parts(mod), self._set_parts(kept)
+        if str(action).startswith("add_"):
+            return (
+                self._classes_of(mod) == self._classes_of(kept) and self._edited_part(mod) == self._edited_part(kept)
+                and (action != "add_relationship" or all(
+                    changes.get(k) == kept_changes.get(k) for k in ("name", "roleName", "relationshipType")))
+            )
+        if action == "modify_class" and kept_changes.get("name"):  # found by its new name by now
+            kept_target = {**kept_target, "className": kept_changes["name"]}
+        return target == kept_target and all(kept_changes.get(k) == v for k, v in changes.items())
+
+    def _stand_ins(self, refused: Sequence[Dict[str, Any]], answered: List[Dict[str, Any]]) -> List[Optional[str]]:
+        """For each refused edit how an edit of the second answer stands for it: ``"same part"``
+        (it does the same to the same member or link, perhaps of another class, or adds an
+        attribute of the same new enumeration to the class), ``"same class"``, or None. One edit
+        stands for one. A class that is added is what a refused edit needs, not what stands for it."""
+        new_enums = {name for m in answered if m.get("action") == "add_class" and self._set_parts(m)[1].get("isEnumeration")
+                     for name in self._classes_of(m)}
+
+        def link_name(mod: Dict[str, Any]) -> str:
+            changes = self._set_parts(mod)[1] if mod.get("action") == "add_relationship" else {}
+            return str(changes.get("name") or changes.get("roleName") or "").strip().lower()
+
+        def type_of(mod: Dict[str, Any]) -> str:
+            return str(self._set_parts(mod)[1].get("type") or "").strip().lower()
+
+        def closeness(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[str, float]:
+            if new.get("action") == "add_class" and old.get("action") != "add_class":
+                return "", 0
+            alike = SequenceMatcher(None, *(" ".join(sorted(self._classes_of(m))) for m in (old, new))).ratio()
+            part = self._edited_part(old)
+            if old.get("action") == new.get("action"):
+                names = {link_name(old), link_name(new)} - {""}  # two names are two links between the same classes
+                if part == self._edited_part(new) and (part[1] or alike > 0.75) and len(names) < 2:
+                    return "same part", 2 + alike
+                if old["action"] == "add_attribute" and type_of(old) == type_of(new) in new_enums and alike == 1:
+                    return "same part", 1 + alike
+            return ("same class", alike) if self._classes_of(old) & self._classes_of(new) else ("", 0)
+
+        found: List[Optional[str]] = [None] * len(refused)
+        used = set()
+        pairs = [(closeness(old, new), i, j) for i, old in enumerate(refused) for j, new in enumerate(answered)]
+        for (how, _), i, j in sorted(pairs, key=lambda pair: -pair[0][1]):
+            if how and found[i] is None and j not in used:
+                found[i] = how
+                used.add(j)
+        return found
+
+    _WANTED_LINK_KEY = "_wantedName"
+    _DIRECTED_KINDS = frozenset({"inheritance", "composition", "aggregation"})
+
+    def _with_link(self, mod: Dict[str, Any], links: ExistingLinks, link_id: str, label: Optional[str]) -> Dict[str, Any]:
+        """Also keeps the name the model gave the link until :meth:`_orient_relationship_edits` has read it."""
+        found = super()._with_link(mod, links, link_id, label)
+        if found.get("action") == "modify_relationship" and links.wanted:
+            found["target"][self._WANTED_LINK_KEY] = links.wanted
+        return found
+
+    def _orient_relationship_edits(
+        self, mods: List[Dict[str, Any]], model: Optional[Dict[str, Any]], notes: List[str],
+        dropped: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Bring each edit of an existing relationship into the direction the link is stored in.
+
+        A link is found whichever way round the model names its two classes, but
+        the editor applies ``sourceMultiplicity``, ``targetMultiplicity`` and
+        ``roleName`` to the ends as they are drawn. An edit written the other
+        way round therefore gets its classes and multiplicities exchanged here.
+        Its role then belongs to the source end, which the editor cannot rename
+        by an edit: that part is not sent and *notes* says so (it used to rename
+        the other end). The same holds when the model names the link by the
+        role of its source end. A change of kind to one whose ends differ
+        (inheritance, composition, aggregation) cannot be turned round in
+        place: the link is removed and added anew in the direction asked for.
+        A link of a class to itself has no direction to compare.
+        """
+        elements = model.get("elements") if isinstance(model, dict) else None
+        relationships = model.get("relationships") if isinstance(model, dict) else None
+        oriented: List[Dict[str, Any]] = []
+        for mod in mods:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            wanted = str(target.pop(self._WANTED_LINK_KEY, None) or "").strip().lower()
+            changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else None
+            if mod.get("action") == "add_relationship" and changes is not None:
+                changes["sourceRole"] = None  # the editor names the target end of a new link only
+            rel = (relationships or {}).get(target.get(self._LINK_ID_KEY)) if isinstance(relationships, dict) else None
+            if mod.get("action") != "modify_relationship" or changes is None or not isinstance(rel, dict) or not isinstance(elements, dict):
+                oriented.append(mod)
+                continue
+            ends = [rel.get(end) if isinstance(rel.get(end), dict) else {} for end in ("source", "target")]
+            stored = [str((elements.get(end.get("element")) or {}).get("name") or "").strip() for end in ends]
+            given = [str(target.get(key) or "").strip().lower() for key in ("sourceClass", "targetClass")]
+            turned = stored[0].lower() != stored[1].lower() and given == [stored[1].lower(), stored[0].lower()]
+            kind = str(changes.get("relationshipType") or "").lower()
+            # A composition has one whole per part. When the direction asked for would give a
+            # part several wholes, the link can only be a composition the way it is drawn:
+            # its kind changes in place, both ends keep their names, and the reply says so.
+            holds = not (kind == "composition" and is_reversed_composition(
+                changes.get("sourceMultiplicity") or ends[1].get("multiplicity") or "1",
+                changes.get("targetMultiplicity") or ends[0].get("multiplicity")))
+            if turned and kind in self._DIRECTED_KINDS and not holds:
+                notes.append(
+                    f"**{stored[1]}** is the whole of this composition and **{stored[0]}** its part: the other "
+                    f"way round one **{stored[1]}** would be a part of several, which a composition does not allow."
+                )
+            if turned and kind in self._DIRECTED_KINDS and holds:
+                added = {k: v for k, v in changes.items() if v is not None and k != "sourceRole"}
+                added.setdefault("sourceMultiplicity", ends[1].get("multiplicity") or None)
+                added.setdefault("targetMultiplicity", ends[0].get("multiplicity") or None)
+                if kind != "inheritance":
+                    # The new link ends at the class the old one started from: that end keeps
+                    # its role. The editor names only the target end of a new link, so the
+                    # role of the other end cannot move with it, which the reply says.
+                    added.setdefault("name", rel.get("name") or None)
+                    added.setdefault("roleName", ends[0].get("role") or None)
+                    if ends[1].get("role"):
+                        notes.append(
+                            f"The end at **{stored[1]}** lost its name **{ends[1]['role']}**: a link added "
+                            "by chat can name one end only. It can be set again in the relationship's panel."
+                        )
+                oriented.append({"action": "remove_element", "target": {
+                    "sourceClass": stored[0], "targetClass": stored[1], self._LINK_ID_KEY: target[self._LINK_ID_KEY]}})
+                oriented.append({"action": "add_relationship", "target": {
+                    "sourceClass": target.get("sourceClass"), "targetClass": target.get("targetClass")}, "changes": added})
+                continue
+            roles = [str(end.get("role") or "").strip().lower() for end in ends]
+            # The new names of the two ends, as the model wrote them, then as the link is stored.
+            new_roles = [changes.get("sourceRole"), changes.get("roleName")]
+            if turned:
+                target["sourceClass"], target["targetClass"] = stored
+                changes["sourceMultiplicity"], changes["targetMultiplicity"] = (
+                    changes.get("targetMultiplicity"), changes.get("sourceMultiplicity"))
+                new_roles.reverse()
+            # One new name for the end the model named by its role; the link's own name (by
+            # convention the role of its target end) says nothing about the end that is meant.
+            given = [r for r in new_roles if r]
+            if (len(given) == 1 and wanted and roles[0] != roles[1] and wanted in roles
+                    and wanted != str(rel.get("name") or "").strip().lower()):
+                new_roles = [given[0], None] if wanted == roles[0] else [None, given[0]]
+            changes["sourceRole"], changes["roleName"] = None, new_roles[1]
+            if new_roles[0]:
+                named = f" (**{ends[0].get('role')}**)" if ends[0].get("role") else ""
+                notes.append(
+                    f"The end of this relationship at **{stored[0]}**{named} cannot be renamed by chat yet, "
+                    "so I left it as it is; its name can be changed in the relationship's panel."
+                )
+                if not any(v not in (None, "", []) for v in changes.values()):
+                    if dropped is not None:
+                        dropped.append(mod)
+                    continue
+            oriented.append(mod)
+        return oriented
+
     _LINK_ID_KEY = "relationshipId"
     _LINK_NAME_KEY = "relationshipName"
     _LINK_END_KEYS = ("sourceClass", "targetClass")
@@ -4267,35 +4918,37 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def _prepare_modification_spec(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
+        lines: Optional[List[Tuple[Dict[str, Any], str]]] = None,
     ) -> Dict[str, Any]:
         """Expand refactoring actions into primitives, then guard against
-        any relationship whose endpoint is an enumeration."""
+        any relationship whose endpoint is an enumeration. *lines* receives,
+        per primitive of a refactoring, the primitive and the sentence that describes it."""
         # Before the expansion, so it sees only the relationships the LLM
         # wrote: the ones a refactoring synthesises are already oriented
         # and the ones a merge copies from the canvas are the user's.
         self._fix_reversed_composition_mods(spec)
         if self._is_refactoring_action(spec):
             logger.info("[ClassDiagram] Detected refactoring action, expanding into primitives")
-            spec = self._expand_refactoring_actions(spec, current_model)
+            spec = self._expand_refactoring_actions(spec, current_model, lines)
         self._rewrite_enum_relationship_mods(spec, current_model)
         return spec
 
     def _existing_classes(self, current_model: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        """``{id: {"name", "type", "members"}}`` of the classes of *current_model*;
-        *members* holds the lowercased attribute, literal and method names."""
+        """``{id: {"name", "type", "members", "methods"}}`` of the classes of *current_model*;
+        *members* holds the lowercased attribute and literal names, *methods* those of the methods."""
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         if not isinstance(elements, dict):
             return {}
         classes = {
-            eid: {"name": el["name"].strip(), "type": el["type"], "members": set()}
+            eid: {"name": el["name"].strip(), "type": el["type"], "members": set(), "methods": set()}
             for eid, el in elements.items()
             if isinstance(el, dict) and el.get("type") in self._CLASS_LIKE_TYPES
             and isinstance(el.get("name"), str) and el["name"].strip()
         }
         for el in elements.values():
-            if (isinstance(el, dict) and el.get("owner") in classes
-                    and el.get("type") in ("ClassAttribute", "ClassMethod")):
-                classes[el["owner"]]["members"].add(self._clean_member_name(el.get("name")).lower())
+            kind = {"ClassAttribute": "members", "ClassMethod": "methods"}.get(el.get("type")) if isinstance(el, dict) else None
+            if kind and el.get("owner") in classes:
+                classes[el["owner"]][kind].add(self._clean_member_name(el.get("name")).lower())
         return classes
 
     def _name_classes_given_by_id(
@@ -4317,7 +4970,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def _add_members_to_existing_classes(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
-        request_text: Optional[str] = None, references: str = "",
+        request_text: Optional[str] = None, references: str = "", already: Optional[set] = None,
     ) -> List[str]:
         """Turn an ``add_class`` of a class the diagram already has into
         ``add_attribute`` / ``add_method`` ops for the members it lacks.
@@ -4330,7 +4983,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
         as is for an enumeration, and when the batch removes or renames that
         class.
         Mutates *spec*, which keeps no op when nothing is left to apply, and
-        returns the notes for the reply."""
+        returns the notes for the reply; *already* collects the one that says
+        everything is there."""
         mods = spec.get("modifications")
         mods = mods if isinstance(mods, list) else [spec.get("modification")]
         mods = [m for m in mods if isinstance(m, dict)]
@@ -4364,13 +5018,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
             cls = {**classes[eid], "name": new_name or classes[eid]["name"]}
             self._strip_surrogate_ids([changes], request_text, references)
             line = self._inheritance_closure(current_model, {eid})
-            members = set().union(*(classes[i]["members"] for i in line if i in classes))
+            present_in = {k: set().union(*(classes[i][k] for i in line if i in classes)) for k in ("members", "methods")}
             added = [
                 {"action": action, "target": {"className": cls["name"]}, "changes": member}
-                for key, action in (("attributes", "add_attribute"), ("methods", "add_method"))
+                for key, action, has in (("attributes", "add_attribute", present_in["members"]),
+                                         ("methods", "add_method", present_in["methods"]))
                 for member in changes.get(key) or []
                 if isinstance(member, dict) and isinstance(member.get("name"), str)
-                and self._clean_member_name(member["name"]).lower() not in members
+                and self._clean_member_name(member["name"]).lower() not in has
             ]
             logger.info(
                 "[ClassDiagram] add_class '%s': the class exists; %d member op(s) instead",
@@ -4389,6 +5044,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
             verb = "is" if len(present) == 1 else "are"
             tail = "" if kept else ", so nothing changed"
             notes.insert(0, f"{listed} {verb} already in the diagram with those members{tail}.")
+            if already is not None:
+                already.add(notes[0])
         if kept:
             self._replace_ops(spec, kept)
         else:
@@ -4651,6 +5308,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
 
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
+        lines: Optional[List[Tuple[Dict[str, Any], str]]] = None,
     ) -> Dict[str, Any]:
         """Expand high-level refactoring actions into batches of primitive modifications.
 
@@ -4699,6 +5357,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 continue
             expanded.extend(sub_mods)
             messages.append(msg)
+            if lines is not None:
+                lines.extend((sub, msg) for sub in sub_mods)
 
         if not expanded:
             # Every refactor lacked a name it needs: say so, apply nothing.
@@ -4822,6 +5482,14 @@ class ClassDiagramHandler(BaseDiagramHandler):
         attrs, methods, absorbed_id = self._class_members(absorbed, current_model)
         survivor_attrs, survivor_methods, survivor_id = self._class_members(survivor, current_model)
         primitives: List[Dict[str, Any]] = []
+        # A class has one primary key: a second one that moves in stays an identifier.
+        keyed = created.setdefault("\0with a primary key", set())
+        if survivor in keyed or any(a.get("isId") for a in survivor_attrs):
+            for attr in attrs:
+                if attr.pop("isId", None):
+                    attr["isExternalId"] = True
+        if any(a.get("isId") for a in attrs + survivor_attrs):
+            keyed.add(survivor)
 
         if survivor_id is None and survivor not in created:
             # New class: the editor's add_class carries the members in one op.
@@ -5061,7 +5729,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 inline_type = el.get("type") if el.get("type") != "ClassAttribute" else None
                 spec["type"] = el.get("attributeType") or inline_type or (
                     raw.split(":", 1)[1].strip() if ":" in raw else "str")
-                for key in ("isOptional", "isDerived", "defaultValue"):
+                # Every flag the attribute stores: without the identifier marks the
+                # app stopped refusing duplicates after a merge or an extraction.
+                for key in ("isOptional", "isDerived", "defaultValue", "isId", "isExternalId"):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))

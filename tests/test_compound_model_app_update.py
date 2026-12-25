@@ -120,7 +120,7 @@ def test_the_edit_is_applied_and_the_app_update_offered_in_the_same_turn(run_tur
 
     edit, offer = payloads
     assert edit["action"] == "modify_model"
-    assert edit["message"] == "Updated attribute **capacity** in **Venue**."
+    assert edit["message"] == "Updated attribute **capacity** in **Venue**: required."
     assert offer["action"] == "assistant_message"
     assert offer["message"].startswith("I'll update your existing app to make that change.")
     assert offer["suggestedActions"] == [
@@ -244,3 +244,29 @@ def test_a_failed_step_after_the_confirmed_edit_offers_no_app_update(run_turn, m
     monkeypatch.setattr(confirmation, "execute_model_operation", lambda **kwargs: modeling.FAILED)
     _answer(session, "confirm")
     assert not pending_dialogs.is_open(session, pending_dialogs.SMART_GEN)
+
+
+HAS_CAPACITY = {"action": "add_attribute", "target": {"className": "Venue"}, "changes": {"name": "capacity", "type": "int"}}
+
+
+@pytest.mark.parametrize("there", [
+    HAS_CAPACITY,
+    {"action": "modify_attribute", "target": {"className": "Venue", "attributeName": "capacity"}, "changes": {"type": "int"}},
+    {"action": "add_class", "target": {}, "changes": {"className": "Venue", "attributes": [{"name": "capacity", "type": "int"}]}},
+])
+def test_an_edit_that_is_there_already_does_not_cancel_the_app_update(run_turn, there):
+    _session, (edit, offer) = run_turn(there, then_generate="smart")
+    assert "already" in edit["message"] and "nothingToDo" not in edit
+    assert offer["message"].startswith("I'll update your existing app")
+
+
+def test_an_edit_that_could_not_be_made_still_cancels_it(run_turn):
+    missing = {"action": "remove_element", "target": {"className": "Venue", "attributeName": "street"}, "changes": None}
+    _session, payloads = run_turn(missing, then_generate="smart")
+    assert len(payloads) == 1 and "couldn't" in payloads[0]["message"]
+
+
+def test_an_edit_that_is_there_already_still_asks_about_the_paused_generation(run_turn, monkeypatch):
+    monkeypatch.setattr(modeling, "_paused_generator", lambda *a: "django")
+    _session, payloads = run_turn(HAS_CAPACITY)
+    assert "continue with generating your" in payloads[0]["message"] and payloads[0]["suggestedActions"]

@@ -1123,11 +1123,13 @@ class TestAdapterBoundary:
         assert "Customer" in compact and "Order" in compact
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
-        assert "Customer | attributes: customerId: int" in detail
+        # A private attribute and a primary key are shown as such.
+        assert "Customer | attributes: - customerId: int {id}" in detail
         # The abstract parent (a stereotyped v4 class) is listed and named.
         assert "Person (abstract)" in detail
         assert "Generalizations (1): Customer extends Person" in detail
-        assert 'Customer -> Order (directed association) [Customer 1, Order 0..*] "places"' in detail
+        assert ('Customer -> Order (directed association) [Customer 1 role customer, Order 0..* role orders] "places"'
+                in detail)
 
     def test_class_modify_path_finds_v4_classes(self):
         model = parse_v2_payload(_v4_payload()).current_model

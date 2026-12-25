@@ -143,5 +143,5 @@ When the user asks to remove or modify an element, verify it exists in the curre
 - Set message to explain what was not found and list the current elements.
 Partial matches are valid (e.g. "Planner" matching "Planner Agent"). Only set elementFound: false when there is genuinely no match.
 
-If the user says 'undo', 'undo that', 'revert', or similar, do not emit any modifications. Reply with modifications: [], elementFound: false,
+If the user only says 'undo', 'undo that', 'revert', or similar, do not emit any modifications (undoing one named change is an ordinary edit). Reply with modifications: [], elementFound: false,
 and set message to: 'To undo, use Ctrl+Z or the undo button in the editor toolbar.'"""

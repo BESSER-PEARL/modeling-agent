@@ -36,6 +36,7 @@ from conversation.session_helpers import (
     reply_payload,
     replay_last_reply,
     reply_show_trace,
+    reply_undo_last_change,
     stream_llm_reply,
     stream_llm_response,
     user_key_reply,
@@ -464,13 +465,14 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-# The diagram prompts give the same reply when the model sees an undo request.
+# For an editor that cannot undo on request (``context.supportsUndo``). The
+# diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
 # guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
-    "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
+    "undo": ("Undo request", _UNDO_REPLY),
 }
 
 
@@ -522,12 +524,15 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and a bare
-    # undo are answered in prose instead of being modeled.
-    _guard = guards.modeling_guard(request.message, intent_name)
+    # Deterministic guards (routing/guards.py): injection input is declined and
+    # a bare undo is the editor's to do; neither is modeled.
+    _guard = guards.modeling_guard(request.message, _uc, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
+        if _guard == "undo" and request.context.supports_undo:
+            reply_undo_last_change(session)
+            return
         if _guard == "undo" and default_diagram_type(request) == "GUINoCodeDiagram":
             _reply = UNDO_GUI_REPLY
         reply_message(session, _reply)
@@ -658,15 +663,20 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
 
     # Track which diagram types we've already considered (avoid dupes)
     summarised: set[str] = set()
+    open_tab = request.context.get_diagram_from_snapshot(active_dt) if active_dt else None
 
     # 1. Active diagram — always first.  Include it even if "trivial" so the
     #    user gets a reply when they're staring at an empty tab and ask
     #    "what's in this?".  But still record triviality for the closing note.
     if isinstance(active_model, dict) and active_dt:
         active_info = get_diagram_type_info(active_dt)
+        # Its title tells it from the other tabs of its type, listed below.
+        several = len(request.context.get_all_diagrams_of_type(active_dt)) > 1
+        active_title = ((open_tab or {}).get("title") or "").strip() if several else ""
+        active_name = active_info["name"] + (f" — {active_title}" if active_title else "")
         if is_diagram_nontrivial(active_model, active_dt):
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 + detailed_model_summary(active_model, active_dt)
             )
             described_types.add(active_dt)
@@ -674,10 +684,11 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
             # Empty active diagram — still mention it so the LLM doesn't
             # silently ignore the tab the user is looking at.
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 f"(This diagram is empty.)"
             )
-        summarised.add(active_dt)
+        if not several:
+            summarised.add(active_dt)
 
     # 2. All other diagrams from project snapshot — filter out trivial ones.
     if isinstance(snapshot, dict):
@@ -692,13 +703,14 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
                     tabs_with_model = [
                         d for d in payload
                         if isinstance(d, dict) and isinstance(d.get("model"), dict)
+                        and d is not open_tab
                     ]
                     nontrivial_tabs = [
                         (i, tab) for i, tab in enumerate(tabs_with_model)
                         if is_diagram_nontrivial(tab["model"], dt)
                     ]
                     if not nontrivial_tabs:
-                        if tabs_with_model:
+                        if tabs_with_model and dt != active_dt:
                             skipped_types.add(dt_info["name"])
                         summarised.add(dt)
                         continue

@@ -19,15 +19,33 @@ def _say(action, target, changes=None):
 
 @pytest.mark.parametrize("action, target, changes, message", [
     ("modify_attribute", {"className": "Brand", "attributeName": "aliases"}, {"type": "str"},
-     "Updated attribute **aliases** in **Brand**."),
+     "Updated attribute **aliases** in **Brand**: type str."),
+    # what the edit sets is said, in a fixed order (assistant conversations, 2026-12-25)
+    ("modify_attribute", {"className": "Brand", "attributeName": "aliases"},
+     {"isOptional": True, "defaultValue": "none", "maxLength": 40},
+     "Updated attribute **aliases** in **Brand**: optional, at most 40 characters, default none."),
+    ("modify_attribute", {"className": "Brand", "attributeName": "aliases"}, {"isOptional": False, "defaultValue": ""},
+     "Updated attribute **aliases** in **Brand**: required, no default."),
+    ("modify_class", {"className": "Brand"}, {"isAbstract": True}, "Updated **Brand**: now abstract."),
+    ("modify_relationship", {"sourceClass": "Car", "targetClass": "Brand", "relationshipName": "madeBy"},
+     {"sourceMultiplicity": "0..*", "relationshipType": "Composition"},
+     "Updated relationship in **Car → Brand (madeBy)**: Car 0..*, now a composition."),
+    ("add_relationship", {"sourceClass": "Car", "targetClass": "Brand"},
+     {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1", "name": "madeBy"},
+     "Added an association **Car** (0..*) → **Brand** (1), named **madeBy**."),
+    ("add_relationship", {"sourceClass": "Car", "targetClass": "Vehicle"}, {"relationshipType": "Inheritance"},
+     "**Car** now inherits from **Vehicle**."),
     ("modify_attribute", {"className": "Brand", "attributeName": "aliases"}, {"name": "nicknames"},
      "Renamed attribute **aliases** to **nicknames** in **Brand**."),
     ("add_attribute", {"className": "Brand"}, {"name": "country", "type": "str"},
-     "Added attribute **country** to **Brand**."),
+     "Added attribute **country** to **Brand**: type str."),
+    # a flag that is off on a new attribute is not worth a word
+    ("add_attribute", {"className": "Brand"}, {"name": "rating", "type": "int", "minValue": 1, "maxValue": 5, "isOptional": False},
+     "Added attribute **rating** to **Brand**: type int, from 1 to 5."),
     ("remove_element", {"className": "Brand", "attributeName": "aliases"}, None,
      "Removed attribute **aliases** from **Brand**."),
     ("modify_method", {"className": "Car", "methodName": "drive"}, {"returnType": "bool"},
-     "Updated method **drive** in **Car**."),
+     "Updated method **drive** in **Car**: returns bool."),
     ("remove_element", {"className": "Car", "methodName": "drive"}, None,
      "Removed method **drive** from **Car**."),
     ("remove_element", {"className": "Car"}, None, "Removed **Car**."),
@@ -54,7 +72,7 @@ def test_a_batch_names_every_member():
         {"action": "add_method", "target": {"className": "Car"}, "changes": {"name": "drive"}},
     ]
     assert H._friendly_batch_message(mods) == (
-        "Applied 2 changes:\n- Updated attribute **aliases** in **Brand**.\n- Added method **drive** to **Car**."
+        "Applied 2 changes:\n- Updated attribute **aliases** in **Brand**: type str.\n- Added method **drive** to **Car**."
     )
 
 

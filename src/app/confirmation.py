@@ -41,6 +41,7 @@ from execution.model_operations import (
     gui_choice_from_label,
     reoffer_gui_choice,
 )
+from execution.tabs import aim
 from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation, _offer_app_update
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
@@ -144,53 +145,18 @@ _AUTO_KEYWORDS = ['auto', '1', 'deterministic', 'fast', 'standard', 'default', '
 _LLM_KEYWORDS = ['ai-generated', 'llm', '2', 'personali', 'ai', 'experimental', 'custom', 'design']
 
 
-def _build_auto_gui_message(request: Any, offer_generation: bool = True) -> str:
-    """Build the auto-generate GUI success message, naming the pages created.
-
-    The deterministic ("auto") path builds one page per class on the frontend.
-    We resolve the class diagram here so the assistant can CONFIRM completion
-    and name the pages rather than only saying "Generating GUI…".
-
-    Falls back to a generic completion message if the class diagram can't be
-    resolved (the frontend still generates the GUI; we just can't name pages).
-    """
+def _build_auto_gui_message(offer_generation: bool = True) -> str:
+    """The reply once the editor made the default screens. The editor chooses the
+    pages (one with the lines of an order, none for a part), so none is named here."""
     from conversation.suggestions import get_artifact_label
     from conversation.reply_copy import REFINE_SCREENS_PROMPT, continue_generating_prompt
     # Offer generation only when the user's own request asked for the app (a
     # web-app plan, PENDING_WEBAPP_GENERATE); screens laid out on their own get
     # a modeling follow-up (BESSER-PEARL/BESSER#747).
-    if offer_generation:
-        _follow_up = "\n\n" + continue_generating_prompt(get_artifact_label("web_app"))
-    else:
-        _follow_up = "\n\n" + REFINE_SCREENS_PROMPT
-
-    try:
-        from utilities.model_resolution import resolve_class_diagram
-        from utilities.class_metadata import extract_class_metadata
-
-        class_diagram = resolve_class_diagram(request)
-        class_metadata = extract_class_metadata(class_diagram) if class_diagram else []
-        page_names = [
-            c["name"] for c in class_metadata
-            if isinstance(c, dict) and c.get("name")
-        ]
-    except Exception:  # pragma: no cover — defensive; never block on the message
-        logger.debug("[GUIChoice] Could not resolve class names for auto-GUI message", exc_info=True)
-        page_names = []
-
-    if not page_names:
-        return (
-            "Every part of your app now has its own screen with a data view and "
-            "quick action buttons." + _follow_up
-        )
-
-    shown = page_names[:6]
-    names_str = ", ".join(f"**{n}**" for n in shown)
-    if len(page_names) > 6:
-        names_str += f" (+{len(page_names) - 6} more)"
+    follow_up = continue_generating_prompt(get_artifact_label("web_app")) if offer_generation else REFINE_SCREENS_PROMPT
     return (
-        f"I built **{len(page_names)}** screen(s) for your app — {names_str}. "
-        "Each one shows its data with quick action buttons." + _follow_up
+        "Your screens are ready: pages to list, create, edit and delete the "
+        "records of your class diagram.\n\n" + follow_up
     )
 
 
@@ -331,10 +297,10 @@ def handle_pending_gui_choice(session: Session) -> bool:
         reply_payload(session, {
             "action": Action.AUTO_GENERATE_GUI,
             "diagramType": "GUINoCodeDiagram",
-            # Frontend builds one page per class via autoGenerateGUIFromClassDiagram.
-            # The message CONFIRMS completion naming the pages that were created.
+            # The frontend builds the pages via autoGenerateGUIFromClassDiagram and
+            # shows this message once they are there.
             # suggestedActions give the user their next step.
-            "message": _build_auto_gui_message(request, offer_generation=_offer_generation),
+            "message": _build_auto_gui_message(_offer_generation),
             "suggestedActions": _suggestions,
         })
         # Resume any remaining operations from the original plan
@@ -663,7 +629,7 @@ _DESTRUCTIVE_REASKED = "reasked"
 
 def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
     """Answer the question stored by model_operations._build_destructive_modify_confirmation
-    ("that change would remove most of your model"): apply the stored payload,
+    ("that change would remove 3 of the 44 elements ..."): apply the stored payload,
     ask again with the buttons, or discard it so the model stays untouched."""
     if _no_verdict(uc):
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
@@ -675,6 +641,13 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
                 and getattr(uc, "pending_flow_answer", None) == "confirm")
     if not wants_cancel and is_bare_yes(user_msg):
         stored_payload = pending.get('precomputed_payload')
+        tab_id = stored_payload.get('diagramId') if isinstance(stored_payload, dict) else None
+        unaimed = aim(request, pending.get('diagram_type', 'ClassDiagram'), tab_id=tab_id) if tab_id else None
+        if unaimed:
+            logger.info("[PendingConfirm] The tab of the stored change cannot be edited — discarding plan")
+            reply_message(session, unaimed)
+            _abandon_plan(session, pending)
+            return True
         if isinstance(stored_payload, dict):
             logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
             reply_payload(session, stored_payload)
@@ -710,7 +683,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
     if not wants_cancel and (said_yes or not pending.get(_DESTRUCTIVE_REASKED)):
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
         reply_payload(session, assistant_message(
-            "This change removes most of your model, so I apply it only on a clear yes. "
+            f"That change {pending.get('change') or 'removes much of your model.'} I apply it only on a clear yes. "
             "**Confirm** to go ahead, or **cancel** to keep your model as is.",
             suggestedActions=destructive_confirm_actions(),
         ))

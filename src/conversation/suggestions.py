@@ -179,6 +179,60 @@ def _build_actions(candidates: List[tuple], limit: int = 4) -> List[Dict[str, st
 # Public API
 # ------------------------------------------------------------------
 
+def get_change_suggestions(
+    result: Dict[str, Any], available_diagrams: Optional[List[str]] = None, limit: int = 2,
+) -> List[Dict[str, str]]:
+    """Next steps that follow from the edits of a class diagram that were just sent.
+
+    Read from the edits themselves (``result`` is the ``modify_model`` reply),
+    never from the wording of the request: a new class nothing links yet, an
+    enumeration no attribute uses yet, and, in a project with screens, what the
+    screens do not show yet.
+    """
+    mods = result.get("modifications")
+    mods = mods if isinstance(mods, list) else [result.get("modification")]
+    mods = [m for m in mods if isinstance(m, dict) and isinstance(m.get("changes"), dict)]
+    if not mods:
+        return []
+
+    def text(value: Any) -> str:
+        return value.strip() if isinstance(value, str) else ""
+
+    def target(mod: Dict[str, Any]) -> Dict[str, Any]:
+        return mod["target"] if isinstance(mod.get("target"), dict) else {}
+
+    added = [m["changes"] for m in mods if m.get("action") == "add_class" and text(m["changes"].get("className"))]
+    classes = [text(c["className"]) for c in added if not c.get("isEnumeration")]
+    enumerations = [text(c["className"]) for c in added if c.get("isEnumeration")]
+    linked = {
+        text(target(m).get(key)).lower()
+        for m in mods if m.get("action") == "add_relationship" for key in ("sourceClass", "targetClass")
+    }
+    used_types = {
+        text(a.get("type")).lower()
+        for m in mods
+        for a in ([m["changes"]] if m.get("action") in ("add_attribute", "modify_attribute") else m["changes"].get("attributes") or [])
+        if isinstance(a, dict)
+    }
+    has_screens = _has_diagram(available_diagrams, "GUINoCodeDiagram")
+
+    candidates: List[tuple] = []
+    for name in classes:
+        if name.lower() not in linked:
+            candidates.append((f"Connect {name}", f"connect {name} to the classes it relates to"))
+    for name in enumerations:
+        if name.lower() not in used_types:
+            candidates.append((f"Use {name}", f"add an attribute of type {name} to the class it describes"))
+    if has_screens:
+        for name in classes:
+            candidates.append((f"Add a page for {name}", f"add a page to the screens that lists and edits {name}"))
+        for mod in mods:
+            owner, member = text(target(mod).get("className")), text(mod["changes"].get("name"))
+            if mod.get("action") == "add_attribute" and owner and member and mod["changes"].get("type"):
+                candidates.append((f"Show {member} on the screens", f"show {member} of {owner} on the screens of {owner}"))
+    return _build_actions(candidates, limit=limit)
+
+
 def get_artifact_label(detected_generator: Optional[str]) -> str:
     """Return the friendly artifact label for a generator type (e.g. 'sql' → 'database')."""
     return GENERATOR_ARTIFACT_LABELS.get(detected_generator, "application") if detected_generator else "application"

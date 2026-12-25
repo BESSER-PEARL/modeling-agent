@@ -416,3 +416,52 @@ def test_suggestions_name_the_elements_of_a_real_reply(envelope, diagram_type, l
     summary = _get_model_summary(_envelope(envelope))
     actions = get_suggested_actions(diagram_type, "complete_system", model_summary=summary)
     assert label in [a["label"] for a in actions]
+
+
+# ------------------------------------------------------------------
+# Next steps that follow from the edits of a class diagram
+# ------------------------------------------------------------------
+
+class TestChangeSuggestions:
+    ADD_INVOICE = {"action": "add_class", "target": {}, "changes": {
+        "className": "Invoice", "attributes": [{"name": "number", "type": "str"}]}}
+    LINK = {"action": "add_relationship", "target": {"sourceClass": "Invoice", "targetClass": "Order"},
+            "changes": {"relationshipType": "Association"}}
+    ADD_ENUM = {"action": "add_class", "target": {}, "changes": {
+        "className": "Priority", "isEnumeration": True, "attributes": [{"name": "LOW"}, {"name": "HIGH"}]}}
+
+    def _labels(self, mods, diagrams=None):
+        from conversation.suggestions import get_change_suggestions
+
+        actions = get_change_suggestions({"action": "modify_model", "modifications": mods}, diagrams)
+        _assert_valid_actions(actions)
+        return [a["label"] for a in actions]
+
+    def test_a_new_class_nothing_links_yet_is_offered_a_connection(self):
+        assert self._labels([self.ADD_INVOICE]) == ["Connect Invoice"]
+
+    def test_a_new_class_linked_in_the_same_change_is_not(self):
+        assert self._labels([self.ADD_INVOICE, self.LINK]) == []
+
+    def test_an_enumeration_no_attribute_uses_yet_is_offered_a_use(self):
+        assert self._labels([self.ADD_ENUM]) == ["Use Priority"]
+
+    def test_an_enumeration_used_in_the_same_change_is_not(self):
+        use = {"action": "add_attribute", "target": {"className": "Order"}, "changes": {"name": "priority", "type": "Priority"}}
+        assert self._labels([self.ADD_ENUM, use]) == []
+
+    def test_a_project_with_screens_is_offered_to_show_what_was_added(self):
+        phone = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "phone", "type": "str"}}
+        assert self._labels([phone], ["ClassDiagram", "GUINoCodeDiagram"]) == ["Show phone on the screens"]
+        assert self._labels([phone], ["ClassDiagram"]) == []
+        assert self._labels([self.ADD_INVOICE, self.LINK], ["GUINoCodeDiagram"]) == ["Add a page for Invoice"]
+
+    def test_a_removal_or_a_rename_offers_nothing(self):
+        mods = [{"action": "remove_element", "target": {"className": "Order"}},
+                {"action": "modify_class", "target": {"className": "Customer"}, "changes": {"name": "Client"}}]
+        assert self._labels(mods) == []
+
+    def test_a_single_edit_is_read_too(self):
+        from conversation.suggestions import get_change_suggestions
+
+        assert get_change_suggestions({"modification": self.ADD_INVOICE})[0]["label"] == "Connect Invoice"

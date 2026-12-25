@@ -179,3 +179,159 @@ def test_a_class_the_diagram_already_has_keeps_its_id(run_turn):
     products = next(p for p in gui_reply["model"]["pages"] if p["name"] == "Products")
     table = next(n for n in _nodes(products["frames"][0]["component"]) if n.get("type") == "table")
     assert table["attributes"]["data-source"] == "cls-Product"
+
+
+# ---------------------------------------------------------------------------
+# Every edit of the class step reaches the screen step, not only new classes
+# ---------------------------------------------------------------------------
+
+def _team_metadata():
+    return [
+        {"id": "c1", "name": "Team", "isAbstract": False, "methods": [], "associationEnds": [],
+         "attributes": [{"id": "a1", "name": "name", "type": "str", "isNumeric": False, "isString": True}]},
+        {"id": "c2", "name": "Player", "isAbstract": False, "methods": [], "associationEnds": [],
+         "attributes": [{"id": "a2", "name": "nick", "type": "str", "isNumeric": False, "isString": True}]},
+    ]
+
+
+def _after(*mods):
+    from utilities.class_metadata import apply_class_edits
+
+    return {cls["name"]: cls for cls in apply_class_edits(_team_metadata(), list(mods))}
+
+
+def test_an_attribute_added_in_the_same_message_can_be_shown():
+    """"Add a phone to Team and show it in the Teams table" answered "Team has no phone to show"."""
+    classes = _after({"action": "add_attribute", "target": {"className": "Team"}, "changes": {"name": "phone", "type": "str"}})
+    assert [a["name"] for a in classes["Team"]["attributes"]] == ["name", "phone"]
+    assert classes["Team"]["attributes"][1]["isString"] is True
+
+
+def test_a_rename_a_retype_and_a_removal_are_followed():
+    classes = _after(
+        {"action": "modify_attribute", "target": {"className": "Player", "attributeName": "nick"},
+         "changes": {"name": "nickname"}},
+        {"action": "add_attribute", "target": {"className": "Player"}, "changes": {"name": "goals", "type": "str"}},
+        {"action": "modify_attribute", "target": {"className": "Player", "attributeName": "goals"}, "changes": {"type": "int"}},
+        {"action": "remove_element", "target": {"className": "Team", "attributeName": "name"}},
+    )
+    player = {a["name"]: a for a in classes["Player"]["attributes"]}
+    assert list(player) == ["nickname", "goals"] and player["nickname"]["id"] == "a2"
+    assert player["goals"]["isNumeric"] is True
+    assert classes["Team"]["attributes"] == []
+
+
+def test_a_new_link_a_renamed_class_and_a_removed_class_are_followed():
+    classes = _after(
+        {"action": "add_relationship", "target": {"sourceClass": "Player", "targetClass": "Team"},
+         "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1", "name": "club"}},
+        {"action": "modify_class", "target": {"className": "Team"}, "changes": {"name": "Club"}},
+    )
+    assert [(e["role"], e["targetClassName"], e["isMany"]) for e in classes["Player"]["associationEnds"]] == [("club", "Club", False)]
+    assert [(e["role"], e["isMany"]) for e in classes["Club"]["associationEnds"]] == [("Player", True)]
+    assert list(_after({"action": "remove_element", "target": {"className": "Team"}})) == ["Player"]
+
+
+def test_the_metadata_the_turn_began_with_is_not_changed():
+    before = _team_metadata()
+    from utilities.class_metadata import apply_class_edits
+
+    apply_class_edits(before, [{"action": "add_attribute", "target": {"className": "Team"}, "changes": {"name": "phone"}}])
+    assert before == _team_metadata()
+
+
+def test_the_end_of_a_new_link_is_called_by_its_role_before_its_name():
+    """The editor names the target end by roleName, else by the name: "writtenBy" with the role
+    "author" gave the screen step an end "writtenBy", and "Review has no author to show"."""
+    classes = _after({"action": "add_relationship", "target": {"sourceClass": "Player", "targetClass": "Team"},
+                      "changes": {"relationshipType": "Association", "name": "playsFor", "roleName": "club"}})
+    assert [e["role"] for e in classes["Player"]["associationEnds"]] == ["club"]
+
+
+# ---- What an edit does not set stays, and links are followed ----
+
+def _shop_after(*mods):
+    from utilities.class_metadata import apply_class_edits
+
+    def attr(aid, owner, name, type_, **marks):
+        return {"id": aid, "type": "ClassAttribute", "owner": owner, "name": name, "attributeType": type_, **marks}
+
+    def cls(cid, name, type_="Class"):
+        return {"id": cid, "name": name, "type": type_, "owner": None}
+
+    elements = [
+        cls("c1", "Customer"), cls("c2", "Order"), cls("c3", "Person"), cls("e1", "Status", "Enumeration"),
+        attr("a1", "c1", "email", "str", isId=True, isExternalId=True, isOptional=True, defaultValue="x", maxLength=80),
+        attr("a2", "c2", "status", "Status"), attr("a3", "c2", "amount", "int", minValue=1, maxValue=9),
+        attr("l1", "e1", "OPEN", ""),
+    ]
+    model = {"elements": {e["id"]: e for e in elements}, "relationships": {
+        "r1": {"id": "r1", "type": "ClassBidirectional", "source": {"element": "c1", "multiplicity": "1", "role": "buyer"},
+               "target": {"element": "c2", "multiplicity": "0..*", "role": "orders"}},
+        "r2": {"id": "r2", "type": "ClassInheritance", "source": {"element": "c1"}, "target": {"element": "c3"}},
+    }}
+    return {c["name"]: c for c in apply_class_edits(extract_class_metadata(model), list(mods))}
+
+
+def _edit_of(action, changes=None, **target):
+    return {"action": action, "target": target, "changes": changes}
+
+
+LINK = {"sourceClass": "Customer", "targetClass": "Order", "relationshipId": "r1"}
+
+
+@pytest.mark.parametrize("name, changes, changed", [
+    ("email", {"name": "mail"}, {"name": "mail"}),
+    ("email", {"isOptional": False, "visibility": None}, {"isOptional": False}),
+    ("email", {"defaultValue": ""}, {"hasDefault": False}),
+    ("status", {"name": "state"}, {"name": "state"}),
+    ("amount", {"maxValue": 20}, {"maxValue": 20}),
+])
+def test_a_changed_attribute_keeps_its_other_marks(name, changes, changed):
+    """Renaming an optional field made a form require it."""
+    owner = "Customer" if name == "email" else "Order"
+    before = next(a for a in _shop_after()[owner]["attributes"] if a["name"] == name)
+    after = _shop_after(_edit_of("modify_attribute", changes, className=owner, attributeName=name))[owner]["attributes"]
+    assert {**before, **changed} in after
+
+
+def test_a_range_goes_with_the_number_type():
+    [amount] = [a for a in _shop_after(_edit_of("modify_attribute", {"type": "str"}, className="Order", attributeName="amount"))[
+        "Order"]["attributes"] if a["name"] == "amount"]
+    assert "minValue" not in amount and amount["isString"]
+
+
+def test_the_values_of_an_enumeration_follow_its_edits():
+    classes = _shop_after(
+        _edit_of("add_attribute", {"name": "CLOSED"}, className="Status"),
+        _edit_of("add_class", {"className": "Size", "isEnumeration": True, "attributes": [{"name": "S"}, {"name": "L"}]}),
+        _edit_of("add_attribute", {"name": "size", "type": "Size"}, className="Order"),
+    )
+    assert {a["name"]: a.get("enumLiterals") for a in classes["Order"]["attributes"]} == {
+        "status": ["OPEN", "CLOSED"], "amount": None, "size": ["S", "L"]}
+
+
+def test_a_removed_link_is_gone_from_both_classes():
+    classes = _shop_after(_edit_of("remove_element", **LINK))
+    assert classes["Customer"]["associationEnds"] == classes["Order"]["associationEnds"] == []
+    assert classes["Customer"]["inheritsFrom"] == ["Person"]
+
+
+def test_a_changed_link_is_followed():
+    classes = _shop_after(_edit_of("modify_relationship", {"targetMultiplicity": "1", "roleName": "order"}, **LINK))
+    assert [(e["role"], e["isMany"]) for e in classes["Customer"]["associationEnds"]] == [("order", False)]
+    assert [(e["role"], e["isMany"]) for e in classes["Order"]["associationEnds"]] == [("buyer", False)]
+
+
+def test_inheritance_is_followed():
+    ends = {"sourceClass": "Order", "targetClass": "Person"}
+    assert _shop_after(_edit_of("add_relationship", {"relationshipType": "Inheritance"}, **ends))["Order"]["inheritsFrom"] == ["Person"]
+    renamed = _shop_after(_edit_of("modify_class", {"name": "Human"}, className="Person"))
+    assert renamed["Customer"]["inheritsFrom"] == ["Human"]
+    gone = _shop_after(_edit_of("remove_element", sourceClass="Customer", targetClass="Person", relationshipId="r2"))
+    assert gone["Customer"]["inheritsFrom"] == [] and gone["Customer"]["associationEnds"]
+
+
+def test_a_link_shows_the_renamed_attribute():
+    classes = _shop_after(_edit_of("modify_attribute", {"name": "mail"}, className="Customer", attributeName="email"))
+    assert classes["Order"]["associationEnds"][0]["displayAttributeName"] == "mail"

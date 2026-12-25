@@ -21,10 +21,10 @@ from .fragments import (
 CLASS_ACTIONS_BLOCK = """COMMON ACTIONS:
 - add_class — create a NEW class with attributes and methods. Put className, attributes, and methods in "changes".
 - modify_class — rename a class or change its properties
-- add_attribute / modify_attribute — add or change an attribute on a class. Its flags go in "changes": isId (the primary key, at most one per class), isExternalId (an identifier the user names, such as a room number or ISBN), isOptional, isDerived. true sets a flag, false removes it, null leaves it as it is. The inclusive value range of an int or float attribute goes in "changes" too: minValue and/or maxValue (null leaves a bound as it is). The maximum number of characters of a str attribute goes in "changes" too: maxLength (null leaves it as it is).
+- add_attribute / modify_attribute — add or change an attribute on a class. Its flags go in "changes": isId (the primary key, at most one per class), isExternalId (an identifier the user names, such as a room number or ISBN), isOptional, isDerived. true sets a flag, false removes it, null leaves it as it is. The inclusive value range of an int or float attribute goes in "changes" too: minValue and/or maxValue (null leaves a bound as it is). The maximum number of characters of a str attribute goes in "changes" too: maxLength (null leaves it as it is). So do its default value, defaultValue (a text; "" removes the default), and its visibility.
 - add_method / modify_method — add or change a method on a class
 - add_relationship — create a NEW connection between two classes
-- modify_relationship — change an EXISTING relationship (multiplicity, type, name)
+- modify_relationship — change an EXISTING relationship (multiplicity, type, name; roleName names its end at the target class)
 - remove_element — delete a class, attribute, method, relationship, or OCL constraint
 
 ADVANCED ACTIONS (for structural refactoring):
@@ -59,6 +59,22 @@ MAX_LENGTH_RULE = (
 )
 
 
+# The same split as in a new diagram (SYSTEM_GENERATION_PROMPT, rule 13): one identifier, further unique values as OCL.
+UNIQUE_RULE = (
+    "UNIQUE VALUES: the attributes of a class marked as identifier ('!' in the current model) TOGETHER form its key. "
+    "When the user says an attribute identifies the objects or must be unique and the class has no identifier yet, "
+    "set changes.isExternalId=true on it. When the class already has one and the user means a further attribute that "
+    "is unique ON ITS OWN, do not flag it (two flags are unique only as a pair): add_ocl_constraint with exactly this "
+    "form, \"context Customer inv uniqueUsername: Customer.allInstances()->isUnique(username)\"."
+)
+
+
+CHANGE_CONSTRAINT_RULE = (
+    "CHANGE AN EXISTING OCL CONSTRAINT: there is no edit of its text. Give ONE add_ocl_constraint with the full new "
+    "block under the SAME name as listed under \"OCL constraints\"; the old block of that name is replaced for you."
+)
+
+
 CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 1. {EXACT_NAMES_RULE}
 2. {CHANGES_FIELD_RULE}
@@ -71,7 +87,9 @@ CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 9. When adding new classes, add relationships connecting them to existing classes. Include multiplicities. This is critical — isolated classes with no relationships are useless.
 10. {WHOLE_PART_DIRECTION_RULE}
 11. {VALUE_RANGE_RULE}
-12. {MAX_LENGTH_RULE}"""
+12. {MAX_LENGTH_RULE}
+13. {UNIQUE_RULE}
+14. {CHANGE_CONSTRAINT_RULE}"""
 
 
 CLASS_EXAMPLES_BLOCK = """Examples:
@@ -86,9 +104,10 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "a Person's name is at most 50 characters" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=50 — a maximum length of the attribute, NOT add_ocl_constraint
 - "a Person's name can be of any length again" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=0
 - "add a str attribute code to Item, up to 10 characters" → add_attribute target.className="Item", changes.name="code", changes.type="str", changes.maxLength=10
+- "new orders start as PENDING" → modify_attribute target.className="Order", target.attributeName="status", changes.defaultValue="PENDING"; "status has no default any more" → changes.defaultValue=""
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
-- "connect Order to Customer" → add_relationship (Association)
-- "change multiplicity to many" → modify_relationship
+- "connect Order to Customer" → add_relationship target.sourceClass="Order", target.targetClass="Customer", changes.relationshipType="Association", changes.sourceMultiplicity="0..*", changes.targetMultiplicity="1" (many orders for one customer, one customer for an order: always give both multiplicities, each at the end it counts)
+- "a customer can have several addresses" → modify_relationship with the multiplicity of the Address end set to "0..*" (written 0..*, 1..*, 1 or 0..1, never as a word)
 - "delete the Address class" → ONE remove_element with target.className="Address" (its relationships go with it)
 - "remove the book_has_title constraint" → remove_element with target.constraintName="book_has_title", target.className="Book" (the name as listed under "OCL constraints"). It removes the constraint only, never the class.
 - "remove all OCL constraints" → modifications array: one remove_element with target.constraintName per constraint listed under "OCL constraints" (only those of a class when the user names one).
@@ -101,6 +120,18 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "I also want to store users and books" → multiple add_class entries + add_relationship entries to connect them to existing classes"""
 
 
+# How the summary of the model is written (utilities.model_context), so that an
+# edit can read what an attribute or an end already carries.
+CLASS_MODEL_NOTATION = (
+    "READING THE CURRENT MODEL: an attribute is written 'name: type', with marks only for what it carries: "
+    "'/' before a derived one; '- ', '# ' or '~ ' before a private, protected or package one; after the type "
+    "'(n)' the maximum length of a str and '[min..max]' the value range; then '?' optional, '!' identifier "
+    "(isExternalId), '{id}' primary key (isId), '= value' default. A relationship lists each end as "
+    "'Class multiplicity role <name>'; the text in quotes is the relationship's name; 'with association class X' "
+    "names the class that holds the values of the link."
+)
+
+
 # Built once at import time so the system message is byte-stable across calls
 # — that's what lets OpenAI's prompt cache hit on every modification turn
 # after the first.
@@ -109,12 +140,52 @@ MODIFY_SYSTEM_PROMPT_CLASS = "\n\n".join([
     CLASS_ACTIONS_BLOCK,
     OCL_CONSTRAINT_BLOCK,
     MODIFY_CRITICAL_BLOCK,
+    CLASS_MODEL_NOTATION,
     NAMING_PASCAL_RULE,
     CLASS_KEY_RULES_BLOCK,
     ENUM_RULES_BLOCK,
     CLASS_EXAMPLES_BLOCK,
     OCL_EXAMPLES_BLOCK,
 ])
+
+
+# How an edit is written when the compact schema is on (schemas/compact_class_modification.py).
+COMPACT_EDIT_ENCODING_RULES = """
+
+COMPACT OUTPUT ENCODING: every rule above still applies, only the encoding differs.
+- target and changes are lists of {field, value} pairs. Write ONLY the fields you set; a field left out stays as it is.
+- Every value is text: "true", "18", "Order". defaultValue "" clears the default, maxLength "0" removes the length.
+- The attributes and methods of a new class are the modification's own "attributes" and "methods" lists (wherever a rule above says changes.attributes or changes.methods), written as strings.
+- attribute strings: "email: str", "age: int [18..]", "name: str(50)", "/total: float" (derived), "code: str!" (identifier), "note: str?" (optional), "- pin: str" (private), "status: Status = OPEN"; bare names for enumeration literals.
+- method strings: "total(rate: float) -> float". For add_method / modify_method give ONE such string in "methods"; its parameters replace the current ones.
+Examples (the first in full, then field=value for a pair):
+- add an age of at least 18: {"action":"add_attribute","target":[{"field":"className","value":"User"}],"changes":[{"field":"name","value":"age"},{"field":"type","value":"int"},{"field":"minValue","value":"18"}],"attributes":[],"methods":[]}
+- rename mail: modify_attribute, target className=User attributeName=mail, changes name=email
+- new Order of a User: add_class, changes className=Order, attributes ["number: str!", "date: date", "total: float"]; then add_relationship, target sourceClass=Order targetClass=User, changes relationshipType=Association sourceMultiplicity=0..* targetMultiplicity=1
+- unlink them: remove_element, target sourceClass=Order targetClass=User"""
+
+
+MODIFY_SYSTEM_PROMPT_CLASS_COMPACT = MODIFY_SYSTEM_PROMPT_CLASS + COMPACT_EDIT_ENCODING_RULES
+
+
+def correction_request(applied: list, wrong: list) -> str:
+    """Appended to the edit request when parts of the answer cannot be applied.
+
+    ``applied`` are the edits that are kept, ``wrong`` the reasons of those
+    that are not, one line each. The request before it is unchanged, so the
+    second call shares its beginning with the first.
+    """
+    kept = "\n".join(f"- {line}" for line in applied) or "- (none)"
+    reasons = "\n".join(f"- {line}" for line in wrong)
+    return (
+        "\n\nYOUR FIRST ANSWER, CHECKED AGAINST THE CURRENT MODEL\n"
+        f"These modifications are kept as they are. Do NOT repeat them:\n{kept}\n"
+        f"These parts cannot be applied:\n{reasons}\n"
+        "Answer again with ONLY the modifications that replace the parts that cannot be applied, "
+        "so that the user's request is met: use the exact names of the current model, add a class "
+        "before anything is put on it or linked to it, and link two classes with add_relationship "
+        "instead of an attribute typed by a class. When a part cannot be done at all, leave it out."
+    )
 
 
 SYSTEM_PROMPT = f"""You are a UML modeling expert. Create a focused class specification based on the user's request.
