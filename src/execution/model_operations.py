@@ -353,8 +353,13 @@ def _relationships_from_spec(spec: Any, elements: Dict[str, Any]) -> Dict[str, A
             "id": rel_id,
             "type": _SPEC_RELATIONSHIP_TYPES.get(kind, "ClassBidirectional"),
             "name": str(rel.get("name") or ""),
-            "source": {"element": source},
-            "target": {"element": target},
+            # Role and multiplicity of both ends, as the editor's converter stores
+            # them (the target end's role is the relationship's name): a step of
+            # the same message reads the links by these, like one message later.
+            "source": {"element": source, "multiplicity": str(rel.get("sourceMultiplicity") or ""),
+                       "role": str(rel.get("sourceRole") or "")},
+            "target": {"element": target, "multiplicity": str(rel.get("targetMultiplicity") or ""),
+                       "role": str(rel.get("name") or "")},
         }
     return relationships
 
