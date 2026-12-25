@@ -385,6 +385,22 @@ class TestAnEditIsTurnedToTheStoredDirection:
         assert ops(reply) == []
         assert "at **Customer** (**customer**) cannot be renamed by chat yet" in reply["message"]
 
+    def test_the_source_end_has_a_field_of_its_own_and_is_never_sent(self):
+        """Without a field for it the model had no way to say "the end at Customer"; the
+        editor cannot apply it yet, so it is told, not sent, and costs one call."""
+        reply, calls = edit("x", [self._change("Customer", "Order", sourceRole="buyer", targetMultiplicity="1..*")])
+        assert ops(reply)[0]["changes"] == {"targetMultiplicity": "1..*"}
+        assert "at **Customer** (**customer**) cannot be renamed by chat yet" in reply["message"]
+        reply, calls = edit("x", [self._change("Order", "Customer", sourceRole="purchases")])
+        assert ops(reply)[0]["changes"] == {"roleName": "purchases"} and len(calls) == 1
+
+    def test_an_edit_that_set_nothing_is_forgotten_once_the_end_is_named(self):
+        """Seen with a stand-in model: an empty edit first, then the role written from the other side."""
+        empty = self._change("Customer", "Order")
+        reply, calls = edit("x", [empty], [self._change("Order", "Customer", roleName="buyer")])
+        assert len(calls) == 2 and ops(reply) == []
+        assert "sets nothing" not in reply["message"] and "cannot be renamed by chat yet" in reply["message"]
+
     def test_the_name_of_the_link_does_not_choose_the_end(self):
         """Seen with a stand-in model: the link is named after the role of its target end,
         and naming the link sent the new role to that end although the edit was written

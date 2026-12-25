@@ -40,7 +40,7 @@ class CompactTargetField(BaseModel):
 class CompactChangeField(BaseModel):
     field: Literal[
         "name", "type", "visibility", "returnType", "relationshipType",
-        "sourceMultiplicity", "targetMultiplicity", "roleName", "className",
+        "sourceMultiplicity", "targetMultiplicity", "roleName", "sourceRole", "className",
         "isDerived", "defaultValue", "isOptional", "isId", "isExternalId",
         "minValue", "maxValue", "maxLength", "isAbstract", "implementationType",
         "code", "isEnumeration", "constraint", "text",
@@ -68,7 +68,8 @@ class CompactClassModification(BaseModel):
         "EVERY relationship between two classes, or of className."))
     changes: List[CompactChangeField] = Field(default_factory=list, description=(
         "The fields to set; [] for remove_element. name: name of a new member, or the new name in a rename; "
-        "className: name of a new class; roleName: new name of the relationship end at targetClass. "
+        "className: name of a new class; roleName / sourceRole: new name of the relationship end at targetClass / "
+        "at sourceClass. "
         "relationshipType: Association, Inheritance, Composition, Aggregation, Realization or Dependency. "
         "sourceMultiplicity / targetMultiplicity: how many objects of that end's class ONE object of the other "
         "end has (1, 0..1, 0..*, 1..*); give both for a new relationship. "

@@ -412,6 +412,14 @@ class ClassModificationChanges(BaseModel):
             "'name' renames the relationship label itself."
         ),
     )
+    sourceRole: Optional[str] = Field(
+        default=None,
+        max_length=50,
+        description=(
+            "New name for the association END at the SOURCE class side for modify_relationship: the name "
+            "written after 'role' at sourceClass in the current model. roleName is the end at targetClass."
+        ),
+    )
     className: Optional[str] = Field(default=None, max_length=30, description="Class name in PascalCase for add_class action (ONE word only, e.g. User, Order)")
     attributes: Optional[List[AttributeSpec]] = Field(default=None, description="Attributes for add_class action")
     methods: Optional[List[MethodSpec]] = Field(default=None, description="Methods for add_class action")

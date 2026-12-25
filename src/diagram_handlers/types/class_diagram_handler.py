@@ -4259,12 +4259,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                             continue
                         seen_class_removes.add(cn)
                 deduped.append(mod)
-            return self._orient_relationship_edits(deduped, current_model, orientation_notes)
+            return self._orient_relationship_edits(deduped, current_model, orientation_notes, not_sent)
 
         # Whether the refactoring expansion wrote the reply itself.
         refactor_reply = [False]
-        # What turning an edit to the direction its link is stored in could not carry over.
+        # What turning an edit to the direction its link is stored in could not carry over,
+        # and the edits of which nothing was left to send.
         orientation_notes: List[str] = []
+        not_sent: List[Dict[str, Any]] = []
         # The sentence of each primitive a refactoring was expanded into.
         refactor_lines: List[Tuple[Dict[str, Any], str]] = []
         # What the deterministic guards below changed, for the reply.
@@ -4312,6 +4314,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             *kept* are the edits of the first answer, which the editor applies before the new
             ones. A part is ``(reason, edit)``; the edit is None for one that could not be read."""
             unread: List[str] = []
+            del not_sent[:]
             try:
                 spec = self._execute_modification(
                     prompt, system_prompt, ClassModificationResponse,
@@ -4324,7 +4327,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             except _UnreadableAnswer:
                 spec = {"action": Action.MODIFY_MODEL, "diagramType": self.get_diagram_type()}
             if spec.get("action") != Action.MODIFY_MODEL:
-                return spec, [], [], []  # element-not-found short-circuit etc.
+                return spec, [], [], list(not_sent)  # element-not-found short-circuit etc.
             if kept:
                 ops = kept + [m for m in _ops(spec) if m not in kept]
                 spec.pop("modification", None)
@@ -4342,7 +4345,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             wrong = self._check_edits(spec, current_model)
             notes = notes + [w.reason for w in wrong]
             ask += [(w.reason, w.op) for w in wrong if w.ask]
-            return spec, notes, ask, [m for m in before if not any(m is k for k in kept)] + [w.op for w in wrong]
+            return spec, notes, ask, [m for m in before if not any(m is k for k in kept)] + [w.op for w in wrong] + not_sent
 
         def _unread_note(parts: int) -> List[str]:
             if not parts:
@@ -4359,13 +4362,25 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             kept = _ops(modification_spec)
             correction = class_prompts.correction_request(
                 [self._edit_line(m) for m in kept], [reason for reason, _ in ask])
+            answered: List[Dict[str, Any]] = []
+            second_notes: List[str] = []
+            second_ask: list = []
             try:
                 modification_spec, second_notes, second_ask, answered = _attempt(user_prompt + correction, kept)
             except LLMPredictionError as exc:
                 logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
                 modification_spec = None
+            # What the user was told stays told. A part that was asked again keeps its
+            # sentence unless the second answer has an edit about the same classes: then
+            # that edit, or the reason it was taken out, is what the user reads.
+            touched = set().union(*(self._classes_of(m) for m in answered)) if answered else set()
+            asked = [reason for reason, _ in ask]
+            told = [n for n in not_found_notes if n not in asked]
+            left = [reason for reason, op in ask if op is not None and not self._classes_of(op) & touched]
             if modification_spec is None or modification_spec.get("action") != Action.MODIFY_MODEL:
-                modification_spec, not_found_notes, guard_notes[:], link_notes = first
+                modification_spec, _, guard_notes[:], link_notes = first
+                not_found_notes = told + left
+                unread_parts = 0 if answered else unread_parts
                 if links:
                     links.notes[:] = link_notes
             else:
@@ -4373,14 +4388,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 guard_notes[:0] = [n for n in first[2] if n not in guard_notes]
                 if links:
                     links.notes[:0] = [n for n in first[3] if n not in links.notes]
-                # What the user was told stays told. A part that was asked again keeps its
-                # sentence unless the second answer has an edit about the same classes: then
-                # that edit, or the reason it was taken out, is what the user reads.
                 new = [m for m in _ops(modification_spec) if not any(m is k for k in kept)]
-                touched = set().union(*(self._classes_of(m) for m in answered)) if answered else set()
-                asked = [reason for reason, _ in ask]
-                told = [n for n in not_found_notes if n not in asked]
-                left = [reason for reason, op in ask if op is not None and not self._classes_of(op) & touched]
                 not_found_notes = told + left + [n for n in second_notes if n not in told and n not in left]
                 unread_parts = max(0 if new else unread_parts, sum(1 for _, op in second_ask if op is None))
         not_found_notes = not_found_notes + _unread_note(unread_parts)
@@ -4515,6 +4523,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     def _orient_relationship_edits(
         self, mods: List[Dict[str, Any]], model: Optional[Dict[str, Any]], notes: List[str],
+        dropped: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Bring each edit of an existing relationship into the direction the link is stored in.
 
@@ -4537,6 +4546,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
             wanted = str(target.pop(self._WANTED_LINK_KEY, None) or "").strip().lower()
             changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else None
+            if mod.get("action") == "add_relationship" and changes is not None:
+                changes["sourceRole"] = None  # the editor names the target end of a new link only
             rel = (relationships or {}).get(target.get(self._LINK_ID_KEY)) if isinstance(relationships, dict) else None
             if mod.get("action") != "modify_relationship" or changes is None or not isinstance(rel, dict) or not isinstance(elements, dict):
                 oriented.append(mod)
@@ -4558,23 +4569,29 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                     "sourceClass": target.get("sourceClass"), "targetClass": target.get("targetClass")}, "changes": added})
                 continue
             roles = [str(end.get("role") or "").strip().lower() for end in ends]
-            at_source = turned
-            # The end the model named by its role; the link's own name (by convention
-            # the role of its target end) says nothing about the end that is meant.
-            if wanted and roles[0] != roles[1] and wanted in roles and wanted != str(rel.get("name") or "").strip().lower():
-                at_source = wanted == roles[0]
+            # The new names of the two ends, as the model wrote them, then as the link is stored.
+            new_roles = [changes.get("sourceRole"), changes.get("roleName")]
             if turned:
                 target["sourceClass"], target["targetClass"] = stored
                 changes["sourceMultiplicity"], changes["targetMultiplicity"] = (
                     changes.get("targetMultiplicity"), changes.get("sourceMultiplicity"))
-            if changes.get("roleName") and at_source:
+                new_roles.reverse()
+            # One new name for the end the model named by its role; the link's own name (by
+            # convention the role of its target end) says nothing about the end that is meant.
+            given = [r for r in new_roles if r]
+            if (len(given) == 1 and wanted and roles[0] != roles[1] and wanted in roles
+                    and wanted != str(rel.get("name") or "").strip().lower()):
+                new_roles = [given[0], None] if wanted == roles[0] else [None, given[0]]
+            changes["sourceRole"], changes["roleName"] = None, new_roles[1]
+            if new_roles[0]:
                 named = f" (**{ends[0].get('role')}**)" if ends[0].get("role") else ""
                 notes.append(
                     f"The end of this relationship at **{stored[0]}**{named} cannot be renamed by chat yet, "
                     "so I left it as it is; its name can be changed in the relationship's panel."
                 )
-                changes["roleName"] = None
                 if not any(v not in (None, "", []) for v in changes.values()):
+                    if dropped is not None:
+                        dropped.append(mod)
                     continue
             oriented.append(mod)
         return oriented
