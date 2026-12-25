@@ -134,6 +134,9 @@ def execute_planned_operations(
     from common.session_keys import UNIFIED_CLASSIFICATION
 
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
+    # Only an edit: a build asks replace or keep, and its answer comes with the open tab.
+    if getattr(_uc, "intent", None) == "modify_model_intent" and getattr(_uc, "target_tab", None):
+        request.aim_at_tab(_uc.target_diagram_type or request.context.active_diagram_type, _uc.target_tab)
     _targets = verdict_targets(_uc, request, default_mode)
     # An editor the assistant cannot model in has its type normalized to
     # ClassDiagram: unless the verdict names a diagram, the request would edit

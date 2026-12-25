@@ -144,3 +144,30 @@ class AssistantRequest:
     @property
     def has_attachments(self) -> bool:
         return len(self.attachments) > 0
+
+    def aim_at_tab(self, diagram_type: str, title: str) -> bool:
+        """Work on the *diagram_type* tab called *title* as if it were the open one.
+
+        The reply carries that tab's id, and the editor opens it. False, and
+        nothing changes, when no tab or more than one has that title.
+        """
+        ctx = self.context
+        diagrams = (ctx.project_snapshot or {}).get("diagrams") or {}
+        tabs = diagrams.get(diagram_type)
+        wanted = title.strip().casefold()
+        found = [
+            i for i, tab in enumerate(tabs if isinstance(tabs, list) else [])
+            if isinstance(tab, dict) and isinstance(tab.get("model"), dict)
+            and str(tab.get("title") or "").strip().casefold() == wanted
+        ]
+        if len(found) != 1:
+            return False
+        if found[0] == ctx.get_active_index(diagram_type):
+            return True
+        ctx.current_diagram_indices = {**(ctx.current_diagram_indices or {}), diagram_type: found[0]}
+        if diagram_type == ctx.active_diagram_type:
+            tab = tabs[found[0]]
+            ctx.active_diagram_id = self.diagram_id = tab.get("id")
+            ctx.active_model = self.current_model = tab["model"]
+            ctx.gui_focus = None  # the page and selection of the tab that was open
+        return True

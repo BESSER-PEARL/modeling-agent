@@ -658,15 +658,20 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
 
     # Track which diagram types we've already considered (avoid dupes)
     summarised: set[str] = set()
+    open_tab = request.context.get_diagram_from_snapshot(active_dt) if active_dt else None
 
     # 1. Active diagram — always first.  Include it even if "trivial" so the
     #    user gets a reply when they're staring at an empty tab and ask
     #    "what's in this?".  But still record triviality for the closing note.
     if isinstance(active_model, dict) and active_dt:
         active_info = get_diagram_type_info(active_dt)
+        # Its title tells it from the other tabs of its type, listed below.
+        several = len(request.context.get_all_diagrams_of_type(active_dt)) > 1
+        active_title = ((open_tab or {}).get("title") or "").strip() if several else ""
+        active_name = active_info["name"] + (f" — {active_title}" if active_title else "")
         if is_diagram_nontrivial(active_model, active_dt):
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 + detailed_model_summary(active_model, active_dt)
             )
             described_types.add(active_dt)
@@ -674,10 +679,11 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
             # Empty active diagram — still mention it so the LLM doesn't
             # silently ignore the tab the user is looking at.
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 f"(This diagram is empty.)"
             )
-        summarised.add(active_dt)
+        if not several:
+            summarised.add(active_dt)
 
     # 2. All other diagrams from project snapshot — filter out trivial ones.
     if isinstance(snapshot, dict):
@@ -692,13 +698,14 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
                     tabs_with_model = [
                         d for d in payload
                         if isinstance(d, dict) and isinstance(d.get("model"), dict)
+                        and d is not open_tab
                     ]
                     nontrivial_tabs = [
                         (i, tab) for i, tab in enumerate(tabs_with_model)
                         if is_diagram_nontrivial(tab["model"], dt)
                     ]
                     if not nontrivial_tabs:
-                        if tabs_with_model:
+                        if tabs_with_model and dt != active_dt:
                             skipped_types.add(dt_info["name"])
                         summarised.add(dt)
                         continue

@@ -569,7 +569,7 @@ def _build_existing_model_confirmation(
 # (see diagram_handlers/core/base_handler.py::_execute_modification) returns
 # either a single "modification" dict or a batch "modifications" list of
 # {action, target, changes} entries; when that batch's *net effect* is to
-# remove most/all of the existing top-level elements, we must ask before
+# remove many of the existing top-level elements, we must ask before
 # applying it instead of trusting the LLM's plan blindly.
 # ------------------------------------------------------------------
 
@@ -611,6 +611,8 @@ _CHILD_ELEMENT_TYPES = {
 _DESTRUCTIVE_MIN_REMOVED = 3
 _DESTRUCTIVE_MIN_REMOVED_FOR_FRACTION = 2
 _DESTRUCTIVE_FRACTION = 0.5
+# How many of the removed elements the question names.
+_MAX_REMOVED_NAMES = 10
 
 
 def _is_top_level_removal(target: Any) -> bool:
@@ -626,30 +628,33 @@ def _is_top_level_removal(target: Any) -> bool:
     )
 
 
-def _count_removed_top_level_elements(result: Dict[str, Any]) -> int:
-    """Count how many TOP-LEVEL elements a modify_model result would delete.
+def _removed_top_level_elements(result: Dict[str, Any], elements: Any = None) -> List[str]:
+    """The names of the TOP-LEVEL elements a modify_model result would delete.
 
     Handles both the single-``modification`` and batch-``modifications``
     shapes emitted by every diagram handler's ``generate_modification``.
-    Returns 0 (never crashes) when the result doesn't have either shape --
+    Returns [] (never crashes) when the result doesn't have either shape --
     e.g. GUINoCodeDiagram's modify path returns an already-applied ``model``
     instead, and only ever performs one edit at a time, so it's out of
-    scope for this batch-plan guard.
+    scope for this batch-plan guard. A target that names its element only by
+    id is looked up in *elements*, the current model's element map.
     """
     if not isinstance(result, dict):
-        return 0
+        return []
     mods = result.get("modifications")
     if not isinstance(mods, list):
         single = result.get("modification")
         mods = [single] if isinstance(single, dict) else []
 
-    return sum(
-        1
-        for mod in mods
-        if isinstance(mod, dict)
-        and mod.get("action") == "remove_element"
-        and _is_top_level_removal(mod.get("target"))
-    )
+    names = []
+    for mod in mods:
+        if not (isinstance(mod, dict) and mod.get("action") == "remove_element"
+                and _is_top_level_removal(mod.get("target"))):
+            continue
+        given = next(v.strip() for v in mod["target"].values() if isinstance(v, str) and v.strip())
+        known = elements.get(given) if isinstance(elements, dict) else None
+        names.append((known.get("name") if isinstance(known, dict) else None) or given)
+    return names
 
 
 def _count_existing_top_level_elements(model: Optional[Dict[str, Any]]) -> int:
@@ -692,12 +697,12 @@ def _is_mass_deletion(removed: int, existing: int) -> bool:
 def _build_destructive_modify_confirmation(
     session: Session,
     target_diagram_type: str,
-    removed_count: int,
+    removed: List[str],
     existing_count: int,
     result: Dict[str, Any],
 ) -> None:
-    """Ask the user to confirm a modify_model plan that would wipe out most
-    or all of the existing model, instead of silently applying it.
+    """Ask the user to confirm a modify_model plan that deletes many elements
+    (see ``_is_mass_deletion``), instead of silently applying it.
 
     Stores the ALREADY-COMPUTED ``result`` payload (not an operation to
     re-run): re-invoking the LLM on confirm could produce a different plan
@@ -712,16 +717,14 @@ def _build_destructive_modify_confirmation(
     }
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
 
-    if existing_count > 0:
-        detail = f"remove {removed_count} of your {existing_count} existing element(s)"
-    else:
-        detail = f"remove {removed_count} element(s)"
-
+    shown = ", ".join(f"**{name}**" for name in removed[:_MAX_REMOVED_NAMES])
+    if len(removed) > _MAX_REMOVED_NAMES:
+        shown += f" (+{len(removed) - _MAX_REMOVED_NAMES} more)"
+    of_existing = f" of the {existing_count}" if existing_count > 0 else ""
     message = (
-        f"That change would {detail} — most or all of your current "
-        f"{target_diagram_type}. Since the instruction was short, I want to "
-        "confirm before applying such a large change. **Confirm** to go "
-        "ahead, or **cancel** to keep your model as is."
+        f"That change would remove {len(removed)}{of_existing} element(s) of your "
+        f"{target_diagram_type}: {shown}. **Confirm** to go ahead, or **cancel** "
+        "to keep your model as is."
     )
     reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
@@ -982,8 +985,8 @@ def execute_model_operation(
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
                     "How would you like me to create your screens?\n\n"
-                    "1️⃣ **Basic CRUD pages** — one page per class to list, "
-                    "create, edit and delete its records.\n"
+                    "1️⃣ **Basic CRUD pages** — pages to list, create, edit and "
+                    "delete the records of your classes.\n"
                     "2️⃣ **Experimental AI design** — custom-designed screens "
                     "with navigation, styling and realistic content."
                 ),
@@ -1407,23 +1410,24 @@ def execute_model_operation(
                     result["message"] += "\n\n" + REFINE_SCREENS_PROMPT
 
     # ── Destructive modify-model guard ───────────────────────────────────
-    # Block a modify_model plan whose net effect would delete most/all of
+    # Block a modify_model plan whose net effect would delete many of
     # the existing top-level elements (see the guard section above); ask
     # for confirmation instead of applying it silently.
     if operation_mode == "modify_model":
-        _removed_count = _count_removed_top_level_elements(result)
-        if _removed_count > 0:
+        _removed = _removed_top_level_elements(
+            result, target_model.get("elements") if isinstance(target_model, dict) else None)
+        if _removed:
             _existing_count = _count_existing_top_level_elements(target_model)
-            if _is_mass_deletion(_removed_count, _existing_count):
+            if _is_mass_deletion(len(_removed), _existing_count):
                 logger.warning(
                     f"[ModelOp] Blocking destructive modify_model on {target_diagram_type}: "
-                    f"would remove {_removed_count} top-level element(s) "
+                    f"would remove {len(_removed)} top-level element(s) "
                     f"(existing={_existing_count}) — asking for confirmation "
                     "instead of applying silently."
                 )
                 confirmation = {
                     "target_diagram_type": target_diagram_type,
-                    "removed_count": _removed_count,
+                    "removed": _removed,
                     "existing_count": _existing_count,
                     "result": result,
                 }

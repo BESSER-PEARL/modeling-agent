@@ -204,6 +204,10 @@ class UnifiedClassification(BaseModel):
         default=None,
         description="The diagram the message is about. Always set for create_complete_system_intent.",
     )
+    target_tab: Optional[str] = Field(
+        default=None,
+        description="The title of the tab the message names, when WORKSPACE CONTEXT lists it and it is not the open one.",
+    )
     also_diagram_types: List[_TARGET_DIAGRAM_TYPES] = Field(
         default_factory=list,
         description="Further diagrams the same message asks to build or edit, in order.",
@@ -406,7 +410,7 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                 return {
                     "kind": "destructive_confirm",
                     "question": (
-                        "This modification would delete most or all of the "
+                        "This modification would delete several elements of the "
                         "existing model — do you want to proceed?"
                     ),
                     "valid_answers": ["confirm", "cancel"],
@@ -883,12 +887,19 @@ def _diagram_element_names(model: Any, limit: int = 8) -> tuple[int, list[str]]:
     return count, names
 
 
+def _shown_names(names: list[str], count: int) -> str:
+    """`` (Book, Author, +3 more)``, or nothing when no element has a name."""
+    if not names:
+        return ""
+    return f" ({', '.join(names)}{f', +{count - len(names)} more' if count > len(names) else ''})"
+
+
 def _workspace_summary_lines(ctx: Any) -> list[str]:
     """Per-diagram-type summary of everything currently in the editor.
 
     One line per relevant diagram type: present types show their element
-    count + a few names (across tabs); missing types show "not present".
-    Never raises.
+    count + a few names, one line per tab when there are several;
+    missing types show "not present". Never raises.
     """
     out: list[str] = []
     for dtype, unit in _RELEVANT_DIAGRAM_TYPES:
@@ -896,24 +907,21 @@ def _workspace_summary_lines(ctx: Any) -> list[str]:
             diagrams = ctx.get_all_diagrams_of_type(dtype)
         except Exception:
             diagrams = []
-        total = 0
-        names: list[str] = []
-        for d in diagrams:
-            if not isinstance(d, dict):
-                continue
-            c, n = _diagram_element_names(d.get("model"))
-            total += c
-            for name in n:
-                if name not in names and len(names) < 8:
-                    names.append(name)
-        if total > 0:
-            tabs = f" across {len(diagrams)} tabs" if len(diagrams) > 1 else ""
-            shown = ", ".join(names)
-            more = f", +{total - len(names)} more" if names and total > len(names) else ""
-            detail = f" ({shown}{more})" if shown else ""
-            out.append(f"- {dtype}: {total} {unit}{tabs}{detail}")
-        else:
+        tabs = [(tab, *_diagram_element_names(tab.get("model"))) for tab in diagrams if isinstance(tab, dict)]
+        if not any(count for _tab, count, _names in tabs):
             out.append(f"- {dtype}: not present")
+        elif len(tabs) == 1:
+            _tab, count, names = tabs[0]
+            out.append(f"- {dtype}: {count} {unit}{_shown_names(names, count)}")
+        else:
+            # Which tab holds what: a message can name one that is not open.
+            open_tab = ctx.get_diagram_from_snapshot(dtype)
+            out.append(f"- {dtype}: {len(tabs)} tabs")
+            out.extend(
+                f'  - "{tab.get("title") or "untitled"}"{" (open)" if tab is open_tab else ""}: '
+                f"{count} {unit}{_shown_names(names, count)}"
+                for tab, count, names in tabs
+            )
     return out
 
 

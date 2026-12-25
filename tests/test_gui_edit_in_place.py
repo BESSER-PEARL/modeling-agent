@@ -217,6 +217,49 @@ def test_a_setting_that_cannot_be_is_said(model):
     assert "**weight**" in result["message"] and "no layout" in result["message"]
 
 
+def _customer_page(**bind):
+    return _generate(PAGES + [{"name": "Customer", "sections": [
+        {"bind": {"kind": "record_details", "className": "Customer", **bind}}]}])["model"]
+
+
+def _fields(model):
+    stated = _widget(model, "Customer", "record-details")["attributes"].get("fields")
+    return [f["field"] for f in json.loads(stated)] if stated else None
+
+
+def _change_record(model, **widget):
+    return _edit(model, {"operation": "update_widget", "pageName": "Customer", "widget": widget})
+
+
+@pytest.mark.parametrize("change, shown", [
+    ({"removeColumns": ["photo"]}, ["email"]),  # the name is the heading of the page
+    ({"columns": ["email", "name"]}, ["email", "name"]),
+])
+def test_the_fields_of_one_record_can_be_changed_when_it_shows_all(change, shown):
+    model = _customer_page()
+    assert _fields(model) is None
+    assert _fields(_change_record(model, **change)["model"]) == shown
+
+
+def test_a_field_is_added_to_the_chosen_ones():
+    result = _change_record(_customer_page(columns=["name"]), addColumns=["email"])
+    assert _fields(result["model"]) == ["name", "email"]
+
+
+def test_a_widget_without_a_title_is_named_by_what_it_shows(model):
+    """The reply read "Changed **section**" for the table of a list page, whose heading is another section."""
+    table = _widget(model, "Orders", "table")
+    table["attributes"].pop("chart-title")
+    assert H._widget_label(table, table, SHOP) == "table of Order"
+
+
+def test_a_field_that_is_there_already_is_said():
+    """After "add stockLevel to Product", "show it on the product page": the page shows every attribute already."""
+    result = _change_record(_customer_page(), addColumns=["email"])
+    assert "model" not in result
+    assert "already shows **Email**" in result["message"]
+
+
 def test_a_chart_changes_what_it_computes(model):
     result = _edit(model, {"operation": "update_widget", "sectionTitle": "Revenue", "widget": {"aggregation": "count"}})
     attrs = _widget(result["model"], "Home", "bar-chart")["attributes"]
