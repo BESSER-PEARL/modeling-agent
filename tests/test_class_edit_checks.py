@@ -219,6 +219,13 @@ class TestWrongPartsAreAskedAgain:
         reply, calls = edit("totals are positive", [rule])
         assert ops(reply) == [] and len(calls) == 2
 
+    def test_an_edit_that_sets_nothing_is_not_reported_as_done(self):
+        """Seen with a stand-in model: modify_class OrderLine with no change, answered "Updated OrderLine"."""
+        empty = {"action": "modify_class", "target": {"className": "Customer"}, "changes": {}}
+        reply, calls = edit("rename Customer to Order", [empty])
+        assert ops(reply) == [] and len(calls) == 2
+        assert "sets nothing" in reply["message"] and "Updated" not in reply["message"]
+
     def test_a_name_the_model_made_up_is_asked_again(self):
         slip = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "telephone"}}
         right = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "email"}}
@@ -357,6 +364,26 @@ class TestTheReplySaysWhatChanged:
             "className": "PaymentMethod", "isEnumeration": True, "attributes": [{"name": "CARD"}, {"name": "CASH"}]}}
         reply, _ = edit("add an enumeration PaymentMethod and a phone", [enum, ADD_PHONE])
         assert "PaymentMethod" in reply["message"] and "**phone**" in reply["message"]
+
+
+class TestAClassLeftAlone:
+    def test_a_new_class_without_a_link_is_said_and_not_linked_on_a_guess(self):
+        reply, calls = edit("add an invoice", [ADD_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_class"]
+        assert reply["message"].endswith("**Invoice** is not linked to another class yet.")
+        assert len(calls) == 1
+
+    def test_a_new_class_linked_in_the_same_answer_gets_no_such_sentence(self):
+        reply, _ = edit("add an invoice for each order", [ADD_INVOICE, LINK_INVOICE])
+        assert "not linked" not in reply["message"]
+
+    def test_the_first_class_of_a_diagram_and_an_enumeration_get_none(self):
+        reply, _ = edit("add an invoice", [ADD_INVOICE], model={"elements": {}, "relationships": {}})
+        assert "not linked" not in reply["message"]
+        enum = {"action": "add_class", "target": {}, "changes": {
+            "className": "Priority", "isEnumeration": True, "attributes": [{"name": "LOW"}]}}
+        reply, _ = edit("add a priority", [enum])
+        assert "not linked" not in reply["message"]
 
 
 class TestCompactAnswers:

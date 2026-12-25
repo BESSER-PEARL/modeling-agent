@@ -4313,6 +4313,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 lines[0] if len(lines) == 1 else f"Applied {len(lines)} changes:\n" + "\n".join(f"- {p}" for p in lines)
             )
             self._write_modification_message(modification_spec, elements)
+            unlinked = self._unlinked_note(_ops(modification_spec), current_model)
+            if unlinked:
+                not_found_notes = not_found_notes + [unlinked]
         else:
             guard_notes.clear()  # an assistant message already carries them
         notes = " ".join(guard_notes + not_found_notes + ([end_notes] if end_notes else []))

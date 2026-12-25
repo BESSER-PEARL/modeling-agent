@@ -197,6 +197,13 @@ class ClassEditChecks:
         def cls(name: Any) -> Optional[Dict[str, Any]]:
             return classes.get(_text(name).lower())
 
+        # An edit that sets nothing changes nothing, whatever the reply would say.
+        if action in ("modify_class", "modify_relationship", "modify_method") and not any(
+                value not in (None, "", []) for value in changes.values()):
+            named = _text(target.get("methodName")) or _text(target.get("className")) or " and ".join(
+                n for n in (_text(target.get("sourceClass")), _text(target.get("targetClass"))) if n)
+            return f"I could not tell what to change on **{named or 'the diagram'}**: the edit sets nothing.", True
+
         def missing(name: str, what: str) -> tuple:
             return f"There is no class **{name}** in the diagram, so I did not {what}; it has to be added first.", True
 
@@ -357,6 +364,28 @@ class ClassEditChecks:
                 state["parents"].pop(owner, None)
                 state["links"] = [link for link in state["links"] if owner not in link[0]]
         return None
+
+    def _unlinked_note(self, mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> Optional[str]:
+        """A sentence naming the classes the edits add to a diagram that has
+        classes and link to none: said, and offered as the next step, never
+        linked on a guess."""
+        if not any(not c["enum"] for c in self._edit_state(current_model)["classes"].values()):
+            return None
+        linked = {
+            _text((m.get("target") or {}).get(key)).lower()
+            for m in mods if m.get("action") == "add_relationship" and isinstance(m.get("target"), dict)
+            for key in ("sourceClass", "targetClass")
+        }
+        alone = [
+            _text(m["changes"].get("className")) for m in mods
+            if m.get("action") == "add_class" and isinstance(m.get("changes"), dict)
+            and not m["changes"].get("isEnumeration") and _text(m["changes"].get("className"))
+            and _text(m["changes"]["className"]).lower() not in linked
+        ]
+        if not alone:
+            return None
+        listed = " and ".join(f"**{name}**" for name in dict.fromkeys(alone))
+        return f"{listed} {'is' if len(set(alone)) == 1 else 'are'} not linked to another class yet."
 
     @staticmethod
     def _edit_ancestors(parents: Dict[str, set], name: str) -> set:
