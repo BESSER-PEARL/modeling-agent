@@ -5257,6 +5257,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         attrs, methods, absorbed_id = self._class_members(absorbed, current_model)
         survivor_attrs, survivor_methods, survivor_id = self._class_members(survivor, current_model)
         primitives: List[Dict[str, Any]] = []
+        # A class has one primary key: a second one that moves in stays an identifier.
+        keyed = created.setdefault("\0with a primary key", set())
+        if survivor in keyed or any(a.get("isId") for a in survivor_attrs):
+            for attr in attrs:
+                if attr.pop("isId", None):
+                    attr["isExternalId"] = True
+        if any(a.get("isId") for a in attrs + survivor_attrs):
+            keyed.add(survivor)
 
         if survivor_id is None and survivor not in created:
             # New class: the editor's add_class carries the members in one op.
@@ -5496,7 +5504,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 inline_type = el.get("type") if el.get("type") != "ClassAttribute" else None
                 spec["type"] = el.get("attributeType") or inline_type or (
                     raw.split(":", 1)[1].strip() if ":" in raw else "str")
-                for key in ("isOptional", "isDerived", "defaultValue"):
+                # Every flag the attribute stores: without the identifier marks the
+                # app stopped refusing duplicates after a merge or an extraction.
+                for key in ("isOptional", "isDerived", "defaultValue", "isId", "isExternalId"):
                     if el.get(key) not in (None, False, ""):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))
