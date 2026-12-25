@@ -179,3 +179,62 @@ def test_a_class_the_diagram_already_has_keeps_its_id(run_turn):
     products = next(p for p in gui_reply["model"]["pages"] if p["name"] == "Products")
     table = next(n for n in _nodes(products["frames"][0]["component"]) if n.get("type") == "table")
     assert table["attributes"]["data-source"] == "cls-Product"
+
+
+# ---------------------------------------------------------------------------
+# Every edit of the class step reaches the screen step, not only new classes
+# ---------------------------------------------------------------------------
+
+def _team_metadata():
+    return [
+        {"id": "c1", "name": "Team", "isAbstract": False, "methods": [], "associationEnds": [],
+         "attributes": [{"id": "a1", "name": "name", "type": "str", "isNumeric": False, "isString": True}]},
+        {"id": "c2", "name": "Player", "isAbstract": False, "methods": [], "associationEnds": [],
+         "attributes": [{"id": "a2", "name": "nick", "type": "str", "isNumeric": False, "isString": True}]},
+    ]
+
+
+def _after(*mods):
+    from utilities.class_metadata import apply_class_edits
+
+    return {cls["name"]: cls for cls in apply_class_edits(_team_metadata(), list(mods))}
+
+
+def test_an_attribute_added_in_the_same_message_can_be_shown():
+    """"Add a phone to Team and show it in the Teams table" answered "Team has no phone to show"."""
+    classes = _after({"action": "add_attribute", "target": {"className": "Team"}, "changes": {"name": "phone", "type": "str"}})
+    assert [a["name"] for a in classes["Team"]["attributes"]] == ["name", "phone"]
+    assert classes["Team"]["attributes"][1]["isString"] is True
+
+
+def test_a_rename_a_retype_and_a_removal_are_followed():
+    classes = _after(
+        {"action": "modify_attribute", "target": {"className": "Player", "attributeName": "nick"},
+         "changes": {"name": "nickname"}},
+        {"action": "add_attribute", "target": {"className": "Player"}, "changes": {"name": "goals", "type": "str"}},
+        {"action": "modify_attribute", "target": {"className": "Player", "attributeName": "goals"}, "changes": {"type": "int"}},
+        {"action": "remove_element", "target": {"className": "Team", "attributeName": "name"}},
+    )
+    player = {a["name"]: a for a in classes["Player"]["attributes"]}
+    assert list(player) == ["nickname", "goals"] and player["nickname"]["id"] == "a2"
+    assert player["goals"]["isNumeric"] is True
+    assert classes["Team"]["attributes"] == []
+
+
+def test_a_new_link_a_renamed_class_and_a_removed_class_are_followed():
+    classes = _after(
+        {"action": "add_relationship", "target": {"sourceClass": "Player", "targetClass": "Team"},
+         "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1", "name": "club"}},
+        {"action": "modify_class", "target": {"className": "Team"}, "changes": {"name": "Club"}},
+    )
+    assert [(e["role"], e["targetClassName"], e["isMany"]) for e in classes["Player"]["associationEnds"]] == [("club", "Club", False)]
+    assert [(e["role"], e["isMany"]) for e in classes["Club"]["associationEnds"]] == [("Player", True)]
+    assert list(_after({"action": "remove_element", "target": {"className": "Team"}})) == ["Player"]
+
+
+def test_the_metadata_the_turn_began_with_is_not_changed():
+    before = _team_metadata()
+    from utilities.class_metadata import apply_class_edits
+
+    apply_class_edits(before, [{"action": "add_attribute", "target": {"className": "Team"}, "changes": {"name": "phone"}}])
+    assert before == _team_metadata()

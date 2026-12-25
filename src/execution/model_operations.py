@@ -30,7 +30,7 @@ from utilities.model_resolution import (
     resolve_class_diagram,
 )
 from utilities.workspace_context import build_workspace_context_block
-from utilities.class_metadata import added_class_metadata, extract_class_metadata
+from utilities.class_metadata import apply_class_edits, extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
@@ -456,35 +456,34 @@ def _record_created_model_in_snapshot(
     return True
 
 
-# Classes a class-diagram edit of this turn added, kept in the request's
+# The edits a class-diagram step of this turn sent, kept in the request's
 # snapshot: the snapshot's class diagram is the one the turn began with.
-_ADDED_CLASSES_KEY = "addedClassesThisTurn"
+_CLASS_EDITS_KEY = "classEditsThisTurn"
 
 
 def _record_added_classes_in_snapshot(context: Any, result_payload: Dict[str, Any]) -> None:
-    """Make the classes a class-diagram edit adds visible to a later screen
-    step of the same plan ("add a class Supplier ... and a Suppliers screen")."""
+    """Make what a class-diagram edit changes visible to a later screen step of
+    the same plan ("add a phone to Team and show it in the Teams table")."""
     mods = result_payload.get("modifications") or [result_payload.get("modification")]
-    added = added_class_metadata(mods)
+    mods = [mod for mod in mods if isinstance(mod, dict)]
     snapshot = getattr(context, "project_snapshot", None)
-    if not added or context is None:
+    if not mods or context is None:
         return
     if not isinstance(snapshot, dict):
         snapshot = {}
         context.project_snapshot = snapshot
-    snapshot.setdefault(_ADDED_CLASSES_KEY, []).extend(added)
+    snapshot.setdefault(_CLASS_EDITS_KEY, []).extend(mods)
 
 
 def _with_added_classes(
     class_metadata: Optional[List[Dict[str, Any]]], request: AssistantRequest,
 ) -> Optional[List[Dict[str, Any]]]:
-    """*class_metadata* plus the classes this turn added that it lacks."""
+    """*class_metadata* with the class edits of this turn applied."""
     snapshot = getattr(request.context, "project_snapshot", None)
-    added = snapshot.get(_ADDED_CLASSES_KEY) if isinstance(snapshot, dict) else None
-    if not added:
+    edits = snapshot.get(_CLASS_EDITS_KEY) if isinstance(snapshot, dict) else None
+    if not edits:
         return class_metadata
-    known = {c["name"] for c in class_metadata or []}
-    return list(class_metadata or []) + [c for c in added if c["name"] not in known]
+    return apply_class_edits(class_metadata, edits)
 
 
 # ------------------------------------------------------------------

@@ -285,6 +285,104 @@ def _is_many(multiplicity: Any) -> bool:
     return upper in ("*", "n") or (upper.isdigit() and int(upper) > 1)
 
 
+def _added_attribute(attr: Any) -> Optional[Dict[str, Any]]:
+    """Metadata of an attribute an edit adds, named by its name (see ``added_class_metadata``)."""
+    attr_name = str(attr.get("name") or "").strip() if isinstance(attr, dict) else ""
+    if not attr_name:
+        return None
+    attr_type = str(attr.get("type") or "str").strip().lower()
+    return {
+        "id": attr_name,
+        "name": attr_name,
+        "type": attr_type,
+        "isNumeric": attr_type in _NUMERIC_TYPES,
+        "isString": attr_type in _STRING_TYPES,
+        "isId": bool(attr.get("isId")),
+        "isExternalId": bool(attr.get("isExternalId")),
+        "isOptional": bool(attr.get("isOptional")),
+        "isDerived": bool(attr.get("isDerived")),
+        "hasDefault": attr.get("defaultValue") not in (None, ""),
+        **_value_range_of(attr, attr_type),
+        **_max_length_of(attr, attr_type),
+    }
+
+
+def apply_class_edits(class_metadata: Optional[List[Dict[str, Any]]], modifications: Any) -> List[Dict[str, Any]]:
+    """*class_metadata* as it reads once *modifications* are applied.
+
+    *modifications* are the edits a class-diagram step of this turn sent to
+    the editor; the request's copy of the diagram is the one the turn began
+    with, so a later step of the same message ("add a phone to Team and show
+    it in the Teams table") would not see them. New classes, new, renamed,
+    retyped and removed attributes, renamed and removed classes and new
+    associations are applied, in order. New elements are named by their name,
+    as ``added_class_metadata`` does.
+    """
+    classes = [
+        {**cls, "attributes": [dict(a) for a in cls.get("attributes") or []],
+         "associationEnds": [dict(e) for e in cls.get("associationEnds") or []]}
+        for cls in class_metadata or []
+    ]
+
+    def find(name: Any) -> Optional[Dict[str, Any]]:
+        key = str(name or "").strip().lower()
+        return next((cls for cls in classes if key and cls["name"].lower() == key), None)
+
+    def attribute(cls: Dict[str, Any], name: Any) -> Optional[Dict[str, Any]]:
+        key = str(name or "").strip().lower()
+        return next((a for a in cls["attributes"] if key and a["name"].lower() == key), None)
+
+    for mod in modifications if isinstance(modifications, list) else []:
+        if not isinstance(mod, dict):
+            continue
+        action = mod.get("action")
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+        owner = find(target.get("className"))
+        if action == "add_class":
+            classes += [cls for cls in added_class_metadata([mod]) if not find(cls["name"])]
+        elif action == "add_attribute" and owner:
+            meta = _added_attribute(changes)
+            if meta and not attribute(owner, meta["name"]):
+                owner["attributes"].append(meta)
+        elif action == "modify_attribute" and owner:
+            found = attribute(owner, target.get("attributeName")) or attribute(owner, changes.get("name"))
+            if found:
+                merged = {"name": found["name"], "type": found.get("type"), **{
+                    k: v for k, v in changes.items() if v is not None}}
+                found.update({**(_added_attribute(merged) or {}), "id": found["id"]})
+        elif action == "modify_class" and owner and str(changes.get("name") or "").strip():
+            old, owner["name"] = owner["name"], changes["name"].strip()
+            for cls in classes:
+                for end in cls["associationEnds"]:
+                    if end.get("targetClassName") == old:
+                        end["targetClassName"] = owner["name"]
+        elif action == "remove_element" and owner:
+            if target.get("attributeName"):
+                owner["attributes"] = [a for a in owner["attributes"] if a is not attribute(owner, target["attributeName"])]
+            elif not any(target.get(k) for k in ("methodName", "constraintName", "relationshipName",
+                                                 "relationshipId", "sourceClass", "targetClass")):
+                classes.remove(owner)
+                for cls in classes:
+                    cls["associationEnds"] = [e for e in cls["associationEnds"] if e.get("targetClassId") != owner["id"]]
+        elif action == "add_relationship":
+            source, dest = find(target.get("sourceClass")), find(target.get("targetClass"))
+            kind = str(changes.get("relationshipType") or "Association").lower()
+            if source and dest and kind in ("association", "composition", "aggregation"):
+                rid = f"added-{source['name']}-{dest['name']}-{len(source['associationEnds'])}"
+                role = str(changes.get("name") or changes.get("roleName") or "").strip()
+                for holder, end, name, count in ((source, dest, role, changes.get("targetMultiplicity")),
+                                                 (dest, source, "", changes.get("sourceMultiplicity"))):
+                    shown = next((a for a in end["attributes"] if a.get("isString")),
+                                 end["attributes"][0] if end["attributes"] else {})
+                    holder["associationEnds"].append({
+                        "relationshipId": rid, "targetClassId": end["id"], "targetClassName": end["name"],
+                        "role": name or end["name"], "isMany": _is_many(count),
+                        "displayAttributeId": shown.get("id"), "displayAttributeName": shown.get("name"),
+                    })
+    return classes
+
+
 def added_class_metadata(modifications: Any) -> List[Dict[str, Any]]:
     """Metadata, as ``extract_class_metadata`` gives it, of the classes that
     *modifications* (a class-diagram edit) add.
@@ -302,26 +400,7 @@ def added_class_metadata(modifications: Any) -> List[Dict[str, Any]]:
         name = str(changes.get("className") or target.get("className") or "").strip()
         if not name or changes.get("isEnumeration"):
             continue
-        attributes = []
-        for attr in changes.get("attributes") or []:
-            attr_name = str(attr.get("name") or "").strip() if isinstance(attr, dict) else ""
-            if not attr_name:
-                continue
-            attr_type = str(attr.get("type") or "str").strip().lower()
-            attributes.append({
-                "id": attr_name,
-                "name": attr_name,
-                "type": attr_type,
-                "isNumeric": attr_type in _NUMERIC_TYPES,
-                "isString": attr_type in _STRING_TYPES,
-                "isId": bool(attr.get("isId")),
-                "isExternalId": bool(attr.get("isExternalId")),
-                "isOptional": bool(attr.get("isOptional")),
-                "isDerived": bool(attr.get("isDerived")),
-                "hasDefault": attr.get("defaultValue") not in (None, ""),
-                **_value_range_of(attr, attr_type),
-                **_max_length_of(attr, attr_type),
-            })
+        attributes = [meta for meta in map(_added_attribute, changes.get("attributes") or []) if meta]
         added.append({
             "id": name,
             "name": name,
