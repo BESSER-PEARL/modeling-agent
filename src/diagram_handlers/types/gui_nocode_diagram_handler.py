@@ -5409,10 +5409,10 @@ def _unshown_class_offers(model: Dict[str, Any], classes: Optional[List[Dict[str
         cls["name"]
         for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
         for cls in [_widget_class(node, classes)] if cls
-    } | {_clean_text(page.get("recordClass") or page.get("record_class")) for page in _pages_named(model, "")}
+    } | {_record_class_name(page, classes) for page in _pages_named(model, "")}
     return [
         {"label": f"Add a page for {cls['name']}", "prompt": f"Add a page that lists and edits {cls['name']}"}
-        for cls in classes if cls.get("name") and cls["name"] not in shown
+        for cls in classes if cls.get("name") and cls["name"] not in shown and not cls.get("isAbstract")
     ]
 
 

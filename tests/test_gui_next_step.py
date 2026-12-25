@@ -37,3 +37,9 @@ def test_a_chart_that_names_its_class_on_a_series_counts():
 
 def test_without_a_class_diagram_nothing_is_offered():
     assert _unshown_class_offers({"pages": [_page("Home")]}, None) == []
+
+
+def test_an_abstract_class_and_the_class_of_a_record_page_are_not_offered():
+    classes = CLASSES + [{"id": "c4", "name": "Person", "isAbstract": True, "attributes": [], "methods": []}]
+    model = {"pages": [_page("Books", "c1", "c2"), {**_page("Loan"), "record_class": "c3"}]}
+    assert _unshown_class_offers(model, classes) == []
