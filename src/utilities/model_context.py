@@ -157,7 +157,7 @@ _RELATIONSHIP_KINDS = {
 }
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
-_OCL_HEADER_RE = re.compile(
+OCL_HEADER_RE = re.compile(
     r"\bcontext\s+(?P<cls>\w+)(?:::(?P<op>\w+)\s*\([^)]*\))?"
     r"\s+(?P<kw>inv|pre|post)\b(?:\s+(?P<name>\w+))?\s*:",
     re.IGNORECASE,
@@ -183,7 +183,7 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
         text = el.get("constraint")
         if not isinstance(text, str):
             continue
-        headers = list(_OCL_HEADER_RE.finditer(text))
+        headers = list(OCL_HEADER_RE.finditer(text))
         for i, m in enumerate(headers):
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
             owner = f"{m.group('cls')}::{m.group('op')}" if m.group("op") else m.group("cls")
@@ -220,6 +220,30 @@ def value_range_suffix(attribute: Dict[str, Any]) -> str:
     if low is None and high is None:
         return ""
     return f" [{'' if low is None else low}..{'' if high is None else high}]"
+
+
+_VISIBILITY_MARKS = {"private": "- ", "protected": "# ", "package": "~ "}
+
+
+def attribute_marks(attribute: Dict[str, Any]) -> tuple:
+    """``(prefix, suffix)`` for what an attribute carries besides its type, in
+    the notation the compact class schema reads: '/' derived, '- ' private,
+    '?' optional, '!' identifier, ' {id}' primary key, ' = value' default.
+    Empty for a plain public attribute, so most lines read as before. Without
+    them the edit call could not see what it is asked to change back."""
+    prefix = _VISIBILITY_MARKS.get(attribute.get("visibility"), "") + ("/" if attribute.get("isDerived") is True else "")
+    suffix = ("?" if attribute.get("isOptional") is True else "") + ("!" if attribute.get("isExternalId") is True else "")
+    if attribute.get("isId") is True:
+        suffix += " {id}"
+    default = attribute.get("defaultValue")
+    if default is not None and str(default).strip():
+        suffix += f" = {str(default).strip()}"
+    return prefix, suffix
+
+
+def _role(end: Dict[str, Any]) -> str:
+    role = end.get("role")
+    return role.strip() if isinstance(role, str) else ""
 
 
 def _more(items: List[Any], cap: Optional[int]) -> str:
@@ -270,10 +294,13 @@ def _summarize_class_diagram(
             if not attr_type and ":" in raw_name:
                 attr_type = raw_name.rsplit(":", 1)[1].strip()
             type_str = f": {attribute_type_text(el, attr_type)}" if attr_type else ""
-            class_data[owner]["attrs"].append(f"{clean}{type_str}{value_range_suffix(el)}")
+            prefix, suffix = attribute_marks(el)
+            class_data[owner]["attrs"].append(f"{prefix}{clean}{type_str}{value_range_suffix(el)}{suffix}")
         elif el_type == "ClassMethod":
-            clean = _clean_attr_name(raw_name)
-            class_data[owner]["methods"].append(clean)
+            # The whole signature without the visibility mark: cutting at the first
+            # colon turned "cancel(reason: str): bool" into "cancel(reason".
+            signature = raw_name.strip().lstrip("+-#~").strip()
+            class_data[owner]["methods"].append(signature if "(" in signature else _clean_attr_name(raw_name))
 
     # Explicit class COUNT header first — so factual queries ("how many
     # classes?") are answered from a stated number, and relationships are
@@ -303,8 +330,16 @@ def _summarize_class_diagram(
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
     gens: List[str] = []
     assocs: List[str] = []
+    # An association class hangs on its association by a ClassLinkRel edge.
+    link_classes: Dict[str, str] = {}
+    for rel in relationships.values() if isinstance(relationships, dict) else ():
+        if isinstance(rel, dict) and rel.get("type") == "ClassLinkRel":
+            ends = [(rel.get(end) or {}).get("element") for end in ("source", "target")]
+            for end, other in (ends, ends[::-1]):
+                if end in relationships and other in names:
+                    link_classes[end] = names[other]
     if isinstance(relationships, dict):
-        for rel in relationships.values():
+        for rid, rel in relationships.items():
             if not isinstance(rel, dict) or rel.get("type") in _NON_ASSOCIATION_LINKS:
                 continue
             source = rel.get("source")
@@ -332,12 +367,18 @@ def _summarize_class_diagram(
                              f"diamond at {tgt_name}")
                 # One multiplicity per END, each tagged with its class: the old
                 # "[1..0..*]" read as a single range.
-                ends = [f"{n} {m}" for n, m in ((src_name, source.get("multiplicity", "")),
-                                                (tgt_name, target.get("multiplicity", ""))) if m]
+                # The role of an end follows its multiplicity: "Order 0..* role orders".
+                ends = [
+                    " ".join(part for part in (n, m, f"role {role}" if role else "") if part)
+                    for n, m, role in ((src_name, source.get("multiplicity", ""), _role(source)),
+                                       (tgt_name, target.get("multiplicity", ""), _role(target)))
+                    if m or role
+                ]
                 mult = f" [{', '.join(ends)}]" if ends else ""
                 rel_name = rel.get("name", "")
                 name_str = f' "{rel_name}"' if rel_name else ""
-                assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}")
+                linked = f" with association class {link_classes[rid]}" if rid in link_classes else ""
+                assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}{linked}")
     if gens:
         lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:_SECTION_CAP]))
     if assocs:

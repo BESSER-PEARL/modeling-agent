@@ -256,3 +256,32 @@ def test_listed_screens_bind_to_the_ids_and_fields_the_editor_keeps(monkeypatch)
     assert [m["id"] for m in metadata["Book"]["methods"]] == [sent["classes"][0]["methods"][0]["id"]]
     assert metadata["Book"]["associationEnds"][0]["relationshipId"] == sent["relationships"][0]["id"]
     assert metadata["Book"]["associationEnds"][0]["targetClassId"] == sent["classes"][1]["id"]
+
+
+def test_screens_of_the_same_message_see_the_ends_of_the_new_links():
+    """Match with a home team and an away team, screens listed in the same message: the
+    copy of the new model had no end names and no multiplicities, so the screen step saw
+    "Team, Team", every link as "one", and both table columns showed the away team."""
+    from utilities.class_metadata import extract_class_metadata
+
+    payload = {"action": "inject_complete_system", "systemSpec": {
+        "classes": [
+            {"className": "Match", "attributes": [{"name": "playedOn", "type": "date"}]},
+            {"className": "Team", "attributes": [{"name": "name", "type": "str"}]},
+        ],
+        "relationships": [
+            {"type": "Association", "source": "Match", "target": "Team", "name": "homeTeam",
+             "sourceRole": "homeMatches", "sourceMultiplicity": "0..*", "targetMultiplicity": "1"},
+            {"type": "Association", "source": "Match", "target": "Team", "name": "awayTeam",
+             "sourceRole": "awayMatches", "sourceMultiplicity": "0..*", "targetMultiplicity": "1"},
+        ],
+    }}
+    ctx = _ctx({"diagrams": {"ClassDiagram": [{"id": "d1", "title": "Class Diagram", "model": None}]}})
+    assert _record_created_model_in_snapshot(ctx, "ClassDiagram", payload) is True
+    model = ctx.project_snapshot["diagrams"]["ClassDiagram"][0]["model"]
+    classes = {c["name"]: c for c in extract_class_metadata(model)}
+
+    match_ends = {e["role"]: e["isMany"] for e in classes["Match"]["associationEnds"]}
+    team_ends = {e["role"]: e["isMany"] for e in classes["Team"]["associationEnds"]}
+    assert match_ends == {"homeTeam": False, "awayTeam": False}
+    assert team_ends == {"homeMatches": True, "awayMatches": True}

@@ -108,3 +108,43 @@ class TestIdentifierSanitize:
         handler._sanitize_identifier_names({"classes": None})
         handler._sanitize_identifier_names({"classes": ["not-a-dict", 5]})
         # all no-ops, no exception
+
+
+# ---------------------------------------------------------------------------
+# Accented letters become their base letter, in names and in the rules
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw, pascal, clean", [
+    ("Élève", True, "Eleve"), ("prénom", False, "prenom"), ("numéro", False, "numero"), ("état", False, "etat"),
+    ("DIPLÔMÉ", True, "DIPLOME"), ("Straße", True, "Strasse"), ("länge", False, "lange"),
+    ("Søren Æther", True, "SorenAEther"), ("date de naissance", False, "dateDeNaissance"),
+])
+def test_an_accented_letter_becomes_its_base_letter(raw, pascal, clean):
+    assert ClassDiagramHandler._to_identifier(raw, pascal=pascal) == clean
+
+
+@pytest.mark.parametrize("raw", ["学生", "Имя"])
+def test_a_name_in_another_script_has_no_plain_form(raw):
+    assert ClassDiagramHandler._to_identifier(raw, pascal=True) == ""
+
+
+def test_a_rule_follows_the_names_it_reads_and_keeps_its_quoted_values():
+    spec = {
+        "classes": [
+            {"className": "Élève", "attributes": [{"name": "prénom", "type": "str"}, {"name": "état", "type": "str"}]},
+            {"className": "Classe", "attributes": [{"name": "niveau", "type": "str"}]},
+        ],
+        "relationships": [{"type": "Association", "source": "Élève", "target": "Classe",
+                           "name": "classe", "sourceRole": "élèves"}],
+        "constraints": [{"context": "Élève",
+                         "expression": "context Élève inv nommé: self.prénom <> '' and self.état <> 'diplômé'"}],
+    }
+    ClassDiagramHandler(None)._sanitize_identifier_names(spec)
+
+    assert [c["className"] for c in spec["classes"]] == ["Eleve", "Classe"]
+    assert [a["name"] for a in spec["classes"][0]["attributes"]] == ["prenom", "etat"]
+    link = spec["relationships"][0]
+    assert (link["source"], link["sourceRole"]) == ("Eleve", "eleves")
+    rule = spec["constraints"][0]
+    assert rule["context"] == "Eleve"
+    assert rule["expression"] == "context Eleve inv nomme: self.prenom <> '' and self.etat <> 'diplômé'"

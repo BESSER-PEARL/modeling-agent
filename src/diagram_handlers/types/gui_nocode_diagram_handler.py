@@ -5423,6 +5423,22 @@ def _bind_offers(item: Dict[str, Any], page: str, class_metadata: Optional[List[
     return []
 
 
+def _unshown_class_offers(model: Dict[str, Any], classes: Optional[List[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """A page to offer for each class of the class diagram that no table, list,
+    form, chart or card of the app shows yet, in the order of the diagram. Read
+    from the model after the edit, never from the request."""
+    classes = classes or []
+    shown = {
+        cls["name"]
+        for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        for cls in [_widget_class(node, classes)] if cls
+    } | {_record_class_name(page, classes) for page in _pages_named(model, "")}
+    return [
+        {"label": f"Add a page for {cls['name']}", "prompt": f"Add a page that lists and edits {cls['name']}"}
+        for cls in classes if cls.get("name") and cls["name"] not in shown and not cls.get("isAbstract")
+    ]
+
+
 def _with_offers(reply: Dict[str, Any], offers: List[Optional[Dict[str, str]]]) -> Dict[str, Any]:
     """*reply* with up to three different *offers* as buttons."""
     chosen = list({offer["label"]: offer for offer in offers if offer}.values())[:3]
@@ -6011,6 +6027,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         for page in _pages_named(model, ""):
             _class_lists(_ensure_page_wrapper(page))
         kept = {id(page) for page in _pages_named(model, "")}
+        # After what this edit needs, what the app does not show yet.
+        offers += _unshown_class_offers(model, class_metadata)[:1]
         return _with_offers({
             **model_reply(Action.MODIFY_MODEL, self.get_diagram_type(), model, combined),
             # The editor takes over these pages only, so work on the others survives

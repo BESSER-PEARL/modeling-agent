@@ -120,7 +120,7 @@ def test_the_edit_is_applied_and_the_app_update_offered_in_the_same_turn(run_tur
 
     edit, offer = payloads
     assert edit["action"] == "modify_model"
-    assert edit["message"] == "Updated attribute **capacity** in **Venue**."
+    assert edit["message"] == "Updated attribute **capacity** in **Venue**: required."
     assert offer["action"] == "assistant_message"
     assert offer["message"].startswith("I'll update your existing app to make that change.")
     assert offer["suggestedActions"] == [

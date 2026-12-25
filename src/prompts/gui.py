@@ -412,13 +412,16 @@ Rules:
 
 
 def modification_request(history_block: str, outline: str, sources: str, request: str, focus: str = "") -> str:
-    """The user message of a GUI edit: earlier turns, the app outline, the
-    markup of its sections, where the user is in the editor, the request."""
+    """The user message of a GUI edit: the app outline and the markup of its
+    sections first, then what changes with every message (earlier turns, where
+    the user is in the editor, the request). The app is the long part and stays
+    the same from one message to the next up to the section that was edited,
+    so a provider's prompt cache can serve it."""
     focus_block = f"{focus} \"This\", \"here\" and \"it\" mean that.\n\n" if focus else ""
-    return f"""{history_block}CURRENT APP (pages with their sections, in order):
+    return f"""CURRENT APP (pages with their sections, in order):
 {outline}
 
 SECTION SOURCE (page / section, then its markup):
 {sources}
 
-{focus_block}User Request: {request}"""
+{history_block}{focus_block}User Request: {request}"""
