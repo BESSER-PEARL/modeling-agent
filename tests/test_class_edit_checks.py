@@ -725,3 +725,104 @@ class TestTheRequestSharesItsBeginning:
         shared = one[: one.index("User Request:")]
         assert "<section>X</section>" in shared
         assert two.startswith(shared)
+
+
+def _change(action, target=None, **changes):
+    return {"action": action, "target": target or {}, "changes": changes or None}
+
+
+_ENDS = {"sourceClass": "Customer", "targetClass": "Order"}
+_NEW_LINK = {"relationshipType": "Association", "sourceMultiplicity": "0..1", "targetMultiplicity": "0..*"}
+
+
+class TestALinkIsReplaced:
+    """The removal was not seen by the edit after it, so the diagram lost the old link and never got the new one."""
+
+    @pytest.mark.parametrize("removal, named", [
+        ({**_ENDS, "relationshipName": "Association"}, False),
+        ({**_ENDS, "relationshipName": "places"}, True),
+        ({"className": "Customer", "relationshipName": "places"}, True),
+        ({"relationshipName": "places"}, True),
+        ({"className": "Order", "removeAll": True}, False),
+    ])
+    def test_the_new_link_is_sent_after_the_removal(self, removal, named):
+        model = shop()
+        if not named:
+            model["relationships"]["r1"].update(name="", source={"element": "c1"}, target={"element": "c2"})
+        new = _change("add_relationship", dict(_ENDS), **_NEW_LINK, **({"name": "places"} if named else {}))
+        reply, calls = edit("replace the link", [_change("remove_element", removal), new], model=model)
+        assert [o["action"] for o in ops(reply)] == ["remove_element", "add_relationship"]
+        assert len(calls) == 1 and "already linked" not in reply["message"]
+
+    def test_the_name_a_renamed_link_had_is_free(self):
+        rename = _change("modify_relationship", {**_ENDS, "relationshipName": "places"}, name="buys")
+        again = _change("add_relationship", dict(_ENDS), name="places", **_NEW_LINK)
+        reply, _ = edit("rename places to buys, then add a new places link", [rename, again])
+        assert [o["action"] for o in ops(reply)] == ["modify_relationship", "add_relationship"]
+
+    def test_inheritance_is_replaced_too(self):
+        turn = [_change("remove_element", dict(_ENDS)),
+                _change("add_relationship", {"sourceClass": "Order", "targetClass": "Customer"}, relationshipType="Inheritance")]
+        model = shop()
+        model["relationships"]["r1"]["type"] = "ClassInheritance"
+        reply, _ = edit("turn the inheritance round", turn, model=model)
+        assert [o["action"] for o in ops(reply)] == ["remove_element", "add_relationship"]
+
+
+class TestNamesThatAreRespelled:
+    def _enumeration(self, *values, default, answers=1):
+        edits = [
+            _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": v} for v in values]),
+            _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue=default),
+        ]
+        reply, calls = edit("add a level to customers", edits)
+        assert len(calls) == 1
+        return [v["name"] for v in ops(reply)[0]["changes"]["attributes"]], ops(reply)[1]["changes"]["defaultValue"]
+
+    def test_a_default_is_respelled_like_its_value(self):
+        assert self._enumeration("Hoch", "Mittelmäßig", default="Mittelmäßig") == (["Hoch", "Mittelmassig"], "Mittelmassig")
+
+    def test_a_default_before_its_enumeration_is_respelled_too(self):
+        value = _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue="Mittelmäßig")
+        level = _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "Mittelmäßig"}])
+        reply, _ = edit("add a level to customers", [value, level])
+        assert ops(reply)[0]["changes"]["defaultValue"] == "Mittelmassig"
+
+    def test_values_that_would_become_equal_stay_apart(self):
+        """BESSER refuses two literals of one name, and a hyphen or a blank in a name."""
+        values, default = self._enumeration("A+", "A-", "B+", "B-", default="A-")
+        assert values == ["A+", "A_", "B+", "B_"] and default == "A_"
+
+    def test_values_the_second_answer_repeats_are_not_added_twice(self):
+        level = _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "Très basse"}, {"name": "Hoch"}])
+        wrong = _change("add_attribute", {"className": "Customer"}, name="level", type="Foo")
+        right = _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue="Très basse")
+        reply, _ = edit("add a level to customers", [level, wrong], [level, right])
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_attribute"]
+        assert ops(reply)[1]["changes"]["defaultValue"] == "TresBasse"
+        assert "already" not in reply["message"]
+
+    def test_a_rule_follows_the_attribute_it_reads(self):
+        """The rule may come before the attribute, and a quoted text is no name."""
+        rule = _change("add_ocl_constraint", {"className": "Customer"},
+                       constraint="context Customer inv adult: self.âge >= 18 or self.name = 'âge'")
+        age = _change("add_attribute", {"className": "Customer"}, name="âge", type="int")
+        model = shop()
+        del model["elements"]["c1-a2"]
+        for edits in ([age, rule], [rule, age]):
+            reply, _ = edit("customers have an âge of at least 18", edits, model=model)
+            sent = next(o for o in ops(reply) if o["action"] == "add_ocl_constraint")
+            assert sent["changes"]["constraint"].endswith("self.age >= 18 or self.name = 'âge'")
+
+    def test_two_names_of_another_script_stay_two(self):
+        reply, _ = edit("x", [_change("add_class", className="Заказ VIP"), _change("add_class", className="Клиент VIP")])
+        assert [o["changes"]["className"] for o in ops(reply)] == ["ЗаказVIP", "КлиентVIP"]
+
+
+def test_a_method_may_have_the_name_of_an_attribute():
+    total = _change("add_method", {"className": "Order"}, name="total", returnType="float")
+    reply, _ = edit("add a method total() to Order", [total])
+    assert [o["action"] for o in ops(reply)] == ["add_method"]
+    again = _change("add_class", className="Order", methods=[{"name": "total", "returnType": "float"}])
+    reply, _ = edit("add a method total() to Order", [again])
+    assert [o["action"] for o in ops(reply)] == ["add_method"]

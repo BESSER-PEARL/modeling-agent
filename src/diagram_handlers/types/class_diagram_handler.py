@@ -20,7 +20,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_OPTIONAL,
 )
 from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
-from .class_edit_checks import ClassEditChecks
+from .class_edit_checks import ClassEditChecks, rename_in_rule
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -835,8 +835,15 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         (for attribute/method/parameter names). A leading digit is prefixed with
         an underscore. Returns ``""`` when *raw* has no usable characters, so
         the caller can decide to leave the original alone.
+
+        A letter without a plain form (Заказ VIP) is part of the name: only the
+        ASCII signs and blanks between its words go, and one word stays as it is.
         """
-        parts = [p for p in re.split(r"[^A-Za-z0-9]+", cls._plain_letters(raw or "")) if p]
+        plain = cls._plain_letters(raw or "")
+        own_script = any(c.isalpha() and not c.isascii() for c in plain)
+        parts = [p for p in re.split(r"[\s!-/:-@\[-^`{-~]+" if own_script else r"[^A-Za-z0-9]+", plain) if p]
+        if own_script and len(parts) < 2:
+            return ""
         if not parts:
             return ""
         if pascal:
@@ -921,17 +928,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         renamed = {**member_map, **rename_map}
         constraints = system_spec.get("constraints")
         if isinstance(constraints, list):
-            pattern = re.compile(
-                r"(?<![\w'])(?:" + "|".join(re.escape(old) for old in sorted(renamed, key=len, reverse=True)) + r")(?![\w'])"
-            ) if renamed else None
             for con in constraints:
                 if isinstance(con, dict) and isinstance(con.get("expression"), str):
-                    parts = re.split(r"('[^']*')", con["expression"])
-                    con["expression"] = "".join(
-                        part if part.startswith("'") else self._plain_letters(
-                            pattern.sub(lambda m: renamed[m.group(0)], part) if pattern else part)
-                        for part in parts
-                    )
+                    con["expression"] = rename_in_rule(con["expression"], renamed, self._plain_letters)
 
         if not rename_map:
             return
@@ -4792,21 +4791,21 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         return spec
 
     def _existing_classes(self, current_model: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        """``{id: {"name", "type", "members"}}`` of the classes of *current_model*;
-        *members* holds the lowercased attribute, literal and method names."""
+        """``{id: {"name", "type", "members", "methods"}}`` of the classes of *current_model*;
+        *members* holds the lowercased attribute and literal names, *methods* those of the methods."""
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         if not isinstance(elements, dict):
             return {}
         classes = {
-            eid: {"name": el["name"].strip(), "type": el["type"], "members": set()}
+            eid: {"name": el["name"].strip(), "type": el["type"], "members": set(), "methods": set()}
             for eid, el in elements.items()
             if isinstance(el, dict) and el.get("type") in self._CLASS_LIKE_TYPES
             and isinstance(el.get("name"), str) and el["name"].strip()
         }
         for el in elements.values():
-            if (isinstance(el, dict) and el.get("owner") in classes
-                    and el.get("type") in ("ClassAttribute", "ClassMethod")):
-                classes[el["owner"]]["members"].add(self._clean_member_name(el.get("name")).lower())
+            kind = {"ClassAttribute": "members", "ClassMethod": "methods"}.get(el.get("type")) if isinstance(el, dict) else None
+            if kind and el.get("owner") in classes:
+                classes[el["owner"]][kind].add(self._clean_member_name(el.get("name")).lower())
         return classes
 
     def _name_classes_given_by_id(
@@ -4875,13 +4874,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             cls = {**classes[eid], "name": new_name or classes[eid]["name"]}
             self._strip_surrogate_ids([changes], request_text, references)
             line = self._inheritance_closure(current_model, {eid})
-            members = set().union(*(classes[i]["members"] for i in line if i in classes))
+            present_in = {k: set().union(*(classes[i][k] for i in line if i in classes)) for k in ("members", "methods")}
             added = [
                 {"action": action, "target": {"className": cls["name"]}, "changes": member}
-                for key, action in (("attributes", "add_attribute"), ("methods", "add_method"))
+                for key, action, has in (("attributes", "add_attribute", present_in["members"]),
+                                         ("methods", "add_method", present_in["methods"]))
                 for member in changes.get(key) or []
                 if isinstance(member, dict) and isinstance(member.get("name"), str)
-                and self._clean_member_name(member["name"]).lower() not in members
+                and self._clean_member_name(member["name"]).lower() not in has
             ]
             logger.info(
                 "[ClassDiagram] add_class '%s': the class exists; %d member op(s) instead",

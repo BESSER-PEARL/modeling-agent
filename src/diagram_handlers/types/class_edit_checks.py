@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, NamedTuple, Optional
+from collections import Counter
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from schemas.class_diagram import numeric_kind
 from utilities.model_context import OCL_HEADER_RE, ocl_constraint_blocks, relationship_kind
@@ -40,6 +41,18 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def rename_in_rule(rule: str, renamed: Dict[str, str], rest: Callable[[str], str] = str) -> str:
+    """*rule* with the names of *renamed* replaced; its quoted texts are values and stay.
+    *rest* is applied to everything outside the quotes afterwards."""
+    if renamed:
+        names = "|".join(re.escape(old) for old in sorted(renamed, key=len, reverse=True))
+        pattern = re.compile(rf"(?<![\w'])(?:{names})(?![\w'])")
+    return "".join(
+        part if part.startswith("'") else rest(pattern.sub(lambda m: renamed[m.group(0)], part) if renamed else part)
+        for part in re.split(r"('[^']*')", rule)
+    )
+
+
 class ClassEditChecks:
     """Mixin of ``ClassDiagramHandler``: uses its type tables and name helpers."""
 
@@ -51,7 +64,7 @@ class ClassEditChecks:
         classes = {
             c["name"].lower(): {
                 "name": c["name"], "enum": c["type"] == "Enumeration", "abstract": c["type"] == "AbstractClass",
-                "members": set(c["members"]), "types": {},
+                "members": set(c["members"]), "methods": set(c["methods"]), "types": {},
             }
             for c in by_id.values()
         }
@@ -63,9 +76,9 @@ class ClassEditChecks:
                 if owner["enum"]:
                     owner.setdefault("literals", []).append(member)
         parents: Dict[str, set] = {}
-        links: List[tuple] = []
+        links: List[Dict[str, Any]] = []
         relationships = model.get("relationships") if isinstance(model, dict) else None
-        for rel in (relationships.values() if isinstance(relationships, dict) else ()):
+        for link_id, rel in (relationships.items() if isinstance(relationships, dict) else ()):
             ends = [
                 by_id.get((rel.get(end) or {}).get("element"), {}).get("name", "").lower()
                 for end in ("source", "target")
@@ -74,9 +87,12 @@ class ClassEditChecks:
                 continue
             if rel.get("type") in ("ClassInheritance", "ClassGeneralization"):
                 parents.setdefault(ends[0], set()).add(ends[1])
+                links.append({"id": link_id, "ends": ends, "kind": _INHERITANCE, "name": "", "roles": ["", ""]})
             elif relationship_kind(rel):
-                names = [_text(rel.get("name")), *(_text((rel.get(end) or {}).get("role")) for end in ("source", "target"))]
-                links.append((frozenset(ends), relationship_kind(rel), [n for n in names if n]))
+                links.append({
+                    "id": link_id, "ends": ends, "kind": relationship_kind(rel), "name": _text(rel.get("name")),
+                    "roles": [_text((rel.get(end) or {}).get("role")) for end in ("source", "target")],
+                })
         constraints = {(b["context"].lower(), b["label"].lower()): b["label"] for b in ocl_constraint_blocks(model or {})}
         return {"classes": classes, "parents": parents, "links": links, "constraints": constraints}
 
@@ -114,13 +130,37 @@ class ClassEditChecks:
         return None
 
     @staticmethod
+    def _link_names(link: Dict[str, Any]) -> List[str]:
+        return [n for n in (link["name"], *link["roles"]) if n]
+
+    def _value_key(self, value: str) -> str:
+        """What makes two spellings one value of an enumeration: case, accents and the
+        blanks, hyphens and underscores between words do not count, other signs do (A+, A)."""
+        return re.sub(r"(?<=\w)[\s_-]+(?=\w)", "", self._plain_letters(value)).lower()
+
+    def _respell_values(self, values: List[Dict[str, Any]], respelled: Dict[str, str]) -> None:
+        """Give the values of a new enumeration names that are identifiers. Where that makes
+        two of them equal (A+ and A-), those keep their signs, with an underscore for a blank
+        or a hyphen, which BESSER refuses in a name."""
+        plain = {
+            name: name if _is_identifier(name) else self._to_identifier(name, pascal=False) or name
+            for name in (_text(value.get("name")) for value in values) if name
+        }
+        times = Counter(name.lower() for name in plain.values())
+        for value in values:
+            old = _text(value.get("name"))
+            if old:
+                new = plain[old] if times[plain[old].lower()] == 1 else re.sub(r"[\s-]+", "_", old)
+                if new != old:
+                    value["name"] = respelled[old] = new
+
     def _default_problem(
-        owner: str, name: str, type_name: str, changes: Dict[str, Any], state: Dict[str, Any],
+        self, owner: str, name: str, type_name: str, changes: Dict[str, Any], state: Dict[str, Any],
     ) -> Optional[str]:
         """Why the default an edit sets does not fit the attribute's type: a
         number for int and float, true or false for bool, a value of the
-        enumeration. A value of an enumeration written in another case is
-        respelled in *changes*; any other type takes any text."""
+        enumeration. A value of an enumeration is written in *changes* as the
+        enumeration spells it; any other type takes any text."""
         default = changes.get("defaultValue")
         if not isinstance(default, str) or not default.strip() or not type_name:
             return None
@@ -136,21 +176,30 @@ class ClassEditChecks:
             fits = value.lower() in ("true", "false")
         elif enumeration is not None and enumeration["enum"]:
             literal = value.rsplit(".", 1)[-1]
-            spelled = [m for m in enumeration.get("literals", ()) if m.lower() == literal.lower()]
-            fits = literal.lower() in enumeration["members"]
-            if fits and spelled and spelled[0] != literal:
+            literal = state["respelled"]["members"].get(literal, literal)
+            literals = enumeration.get("literals", ())
+            spelled = [m for m in literals if m.lower() == literal.lower()] or [
+                m for m in literals if self._value_key(m) == self._value_key(literal)]
+            fits = bool(spelled)
+            if fits and spelled[0] != value.rsplit(".", 1)[-1]:
                 changes["defaultValue"] = spelled[0]
         if fits:
             return None
         return f"**{owner}.{name}** is of type **{type_name}**, so its default cannot be **{value}**."
 
-    def _check_edits(self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]]) -> List[WrongEdit]:
+    def _check_edits(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+        respelled: Optional[Dict[str, Dict[str, str]]] = None,
+    ) -> List[WrongEdit]:
         """Take the edits that cannot be applied out of *spec* and say why.
 
         Names of new elements become identifiers in place. The edits are read in
         order: a class an earlier edit of the batch adds, renames or removes is
         seen as the editor will see it. An empty diagram is checked too. Edits
         the handler expands itself (refactorings) are not judged.
+        *respelled* collects the new names (``classes``, ``members``) that became
+        identifiers: the edits after them, a second answer included, still say
+        the name as written.
         """
         mods = spec.get("modifications")
         mods = mods if isinstance(mods, list) else [spec.get("modification")]
@@ -158,6 +207,9 @@ class ClassEditChecks:
         if not mods or not isinstance(current_model, dict) or not isinstance(current_model.get("elements"), dict):
             return []  # no model to check against (an empty diagram is one)
         state = self._edit_state(current_model)
+        state["respelled"] = respelled = {} if respelled is None else respelled
+        respelled.setdefault("classes", {})
+        respelled.setdefault("members", {})
         # Names the batch adds anywhere: an attribute may be typed by an enumeration added after it.
         coming = {
             _text(m["changes"].get("className")).lower(): bool(m["changes"].get("isEnumeration")) or m.get("action") == "add_enum"
@@ -165,21 +217,23 @@ class ClassEditChecks:
         }
         kept: List[Dict[str, Any]] = []
         wrong: List[WrongEdit] = []
-        # New classes whose name became an identifier: the edits after them still say the name as written.
-        respelled: Dict[str, str] = {}
         for written in mods:
-            self._follow_respelled(written, respelled)
-            for mod in self._as_new_values(written, state) or self._as_replacement(written, state) or [written]:
-                before = _text((mod.get("changes") or {}).get("className")) if mod.get("action") == "add_class" else ""
+            self._follow_respelled(written, respelled["classes"])
+            instead = self._as_new_members(written, state)
+            for mod in instead if instead is not None else self._as_replacement(written, state) or [written]:
                 problem = self._edit_problem(mod, state, coming)
-                after = _text((mod.get("changes") or {}).get("className")) if before else ""
-                if before and after and before != after:
-                    respelled[before] = after
                 if problem is None:
                     kept.append(mod)
                 else:
                     wrong.append(WrongEdit(mod, *problem))
                     logger.info("[ClassDiagram] Edit taken out (%s): %s", mod.get("action"), problem[0])
+        for mod in kept:  # what an edit names may be added, and respelled, after it
+            changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+            if isinstance(changes.get("constraint"), str):
+                changes["constraint"] = rename_in_rule(changes["constraint"], respelled["members"])
+            for holder in [changes, *(a for a in changes.get("attributes") or [] if isinstance(a, dict))]:
+                if _text(holder.get("type")).lower() in coming:
+                    self._default_problem("", "", _text(holder["type"]), holder, state)
         if wrong or len(kept) != len(mods) or any(a is not b for a, b in zip(kept, mods)):
             spec.pop("modification", None)
             spec.pop("modifications", None)
@@ -201,25 +255,38 @@ class ClassEditChecks:
         for holder in [changes, *(a for a in changes.get("attributes") or [] if isinstance(a, dict))]:
             if _text(holder.get("type")) in respelled:
                 holder["type"] = respelled[_text(holder["type"])]
-        rule = changes.get("constraint")
-        if isinstance(rule, str):
-            for old, new in respelled.items():
-                rule = re.sub(rf"(?<![\w']){re.escape(old)}(?![\w'])", new, rule)
-            changes["constraint"] = rule
+        if isinstance(changes.get("constraint"), str):
+            changes["constraint"] = rename_in_rule(changes["constraint"], respelled)
 
-    @staticmethod
-    def _as_new_values(mod: Dict[str, Any], state: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """An enumeration added under the name of one the diagram has is the
-        addition of its values to that one: the editor skips the whole edit
-        otherwise. Empty when *mod* is anything else."""
+    def _as_new_members(self, mod: Dict[str, Any], state: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """An enumeration added under the name of one the diagram has, or a
+        class an earlier edit already added, is the addition of its members to
+        that one: the editor skips the whole edit otherwise. ``None`` when
+        *mod* is anything else."""
         changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
-        existing = state["classes"].get(_text(changes.get("className")).lower())
-        if mod.get("action") != "add_class" or not changes.get("isEnumeration") or not existing or not existing["enum"]:
-            return []
-        return [
-            {"action": "add_attribute", "target": {"className": existing["name"]}, "changes": {"name": _text(value["name"])}}
-            for value in changes.get("attributes") or [] if isinstance(value, dict) and _text(value.get("name"))
+        name = _text(changes.get("className"))
+        existing = state["classes"].get(state["respelled"]["classes"].get(name, name).lower())
+        if mod.get("action") != "add_class" or not existing or existing["enum"] != bool(changes.get("isEnumeration")):
+            return None
+        if not existing["enum"] and not existing.get("added"):
+            return None
+        members = [
+            {"action": action, "target": {"className": existing["name"]},
+             "changes": {"name": _text(member["name"])} if existing["enum"] else dict(member)}
+            for key, action in (("attributes", "add_attribute"), ("methods", "add_method"))
+            for member in changes.get(key) or [] if isinstance(member, dict) and _text(member.get("name"))
         ]
+        # The one who repeats what an earlier edit added is not told that it is there.
+        return [m for m in members if not (existing.get("added") and self._has_member(existing, m, state))]
+
+    def _has_member(self, owner: Dict[str, Any], mod: Dict[str, Any], state: Dict[str, Any]) -> bool:
+        """Whether *owner* has the attribute, value or method *mod* adds. BESSER keeps the
+        names of attributes and methods apart, so ``total()`` stands beside ``total``."""
+        name = _text(mod["changes"].get("name"))
+        name = state["respelled"]["members"].get(name, name)
+        if owner["enum"]:
+            return self._value_key(name) in {self._value_key(v) for v in owner.get("literals", ())}
+        return self._clean_member_name(name).lower() in owner["methods" if mod.get("action") == "add_method" else "members"]
 
     @staticmethod
     def _as_replacement(mod: Dict[str, Any], state: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -256,32 +323,42 @@ class ClassEditChecks:
                 n for n in (_text(target.get("sourceClass")), _text(target.get("targetClass"))) if n)
             return f"I could not tell what to change on **{named or 'the diagram'}**: the edit sets nothing.", True
 
+        def identifier(name: str, *, pascal: bool, known: str) -> str:
+            """*name* as an identifier; the change is remembered for the edits that say it as written."""
+            if not name or _is_identifier(name):
+                return name
+            new = self._to_identifier(name, pascal=pascal) or name
+            if new != name:
+                state["respelled"][known][name] = new
+            return new
+
         def missing(name: str, what: str) -> tuple:
             return f"There is no class **{name}** in the diagram, so I did not {what}; it has to be added first.", True
 
         if action == "add_class":
-            name = _text(changes.get("className"))
-            if name and not _is_identifier(name):
-                name = changes["className"] = self._to_identifier(name, pascal=True) or name
+            name = identifier(_text(changes.get("className")), pascal=True, known="classes")
+            if name:
+                changes["className"] = name
             is_enum = bool(changes.get("isEnumeration"))
-            for attribute in changes.get("attributes") or []:
-                if not isinstance(attribute, dict):
-                    continue
-                member = _text(attribute.get("name"))
-                if member and not _is_identifier(member):
-                    attribute["name"] = self._to_identifier(member, pascal=False) or member
+            attributes = [a for a in changes.get("attributes") or [] if isinstance(a, dict)]
+            if is_enum:
+                self._respell_values(attributes, state["respelled"]["members"])
+            for attribute in attributes:
+                if _text(attribute.get("name")) and not is_enum:
+                    attribute["name"] = identifier(_text(attribute["name"]), pascal=False, known="members")
                 problem = None if is_enum else self._attribute_problem(name, attribute, state, coming) or (
                     self._default_problem(name, _text(attribute.get("name")), _text(attribute.get("type")), attribute, state))
                 if problem:
                     return problem, True
             if name and cls(name) is None:
-                classes[name.lower()] = {"name": name, "enum": is_enum, "members": {
-                    self._clean_member_name(m.get("name")).lower()
-                    for key in ("attributes", "methods") for m in changes.get(key) or [] if isinstance(m, dict)
-                }, "types": {
-                    _text(a.get("name")).lower(): _text(a.get("type"))
-                    for a in changes.get("attributes") or [] if isinstance(a, dict)
-                }, "literals": [_text(a.get("name")) for a in changes.get("attributes") or [] if isinstance(a, dict)]}
+                classes[name.lower()] = {
+                    "name": name, "enum": is_enum, "added": True,
+                    "members": {self._clean_member_name(a.get("name")).lower() for a in attributes},
+                    "methods": {self._clean_member_name(m.get("name")).lower()
+                                for m in changes.get("methods") or [] if isinstance(m, dict)},
+                    "types": {_text(a.get("name")).lower(): _text(a.get("type")) for a in attributes},
+                    "literals": [_text(a.get("name")) for a in attributes],
+                }
             return None
 
         if action in ("add_attribute", "add_method"):
@@ -290,11 +367,11 @@ class ClassEditChecks:
                 named, member = _text(target.get("className")), _text(changes.get("name"))
                 return missing(named, f"add **{member or 'a member'}** to it") if named else None
             member = _text(changes.get("name"))
-            if member and not _is_identifier(member) and not owner["enum"]:
-                member = changes["name"] = self._to_identifier(member, pascal=False) or member
             if not member:
                 return None
-            if self._clean_member_name(member).lower() in owner["members"]:
+            if not owner["enum"]:
+                member = changes["name"] = identifier(member, pascal=False, known="members")
+            if self._has_member(owner, mod, state):
                 kind = "value" if owner["enum"] else "attribute" if action == "add_attribute" else "method"
                 return f"**{owner['name']}** already has the {kind} **{member}**, so I did not add it again.", False
             if action == "add_attribute" and not owner["enum"]:
@@ -303,7 +380,7 @@ class ClassEditChecks:
                 if problem:
                     return problem, True
                 owner["types"][member.lower()] = _text(changes.get("type"))
-            owner["members"].add(self._clean_member_name(member).lower())
+            owner["methods" if action == "add_method" else "members"].add(self._clean_member_name(member).lower())
             if owner["enum"]:
                 owner.setdefault("literals", []).append(member)
             return None
@@ -329,10 +406,11 @@ class ClassEditChecks:
             if owner is not None and new:
                 if new.lower() != old.lower() and new.lower() in owner["members"]:
                     return f"**{owner['name']}** already has a member named **{new}**, so I did not rename **{old}**.", False
-                if not _is_identifier(new) and not owner["enum"]:
-                    new = changes["name"] = self._to_identifier(new, pascal=False) or new
+                if not owner["enum"]:
+                    new = changes["name"] = identifier(new, pascal=False, known="members")
                 owner["members"].discard(old.lower())
                 owner["members"].add(new.lower())
+                owner["literals"] = [new if v.lower() == old.lower() else v for v in owner.get("literals", ())]
             return None
 
         if action == "modify_class":
@@ -346,8 +424,7 @@ class ClassEditChecks:
                 existing["abstract"] = wanted
             if not new:
                 return None
-            if not _is_identifier(new):
-                new = changes["name"] = self._to_identifier(new, pascal=True) or new
+            new = changes["name"] = identifier(new, pascal=True, known="classes")
             if new.lower() != old.lower() and cls(new) is not None:
                 return f"The diagram already has a class **{cls(new)['name']}**, so I did not rename **{old}** to it.", False
             if cls(old) is not None:
@@ -357,10 +434,8 @@ class ClassEditChecks:
                     state["parents"][child] = {new.lower() if p == old.lower() else p for p in line}
                 if old.lower() in state["parents"]:
                     state["parents"][new.lower()] = state["parents"].pop(old.lower())
-                state["links"] = [
-                    (frozenset(new.lower() if e == old.lower() else e for e in ends), kind, names)
-                    for ends, kind, names in state["links"]
-                ]
+                for link in state["links"]:
+                    link["ends"] = [new.lower() if e == old.lower() else e for e in link["ends"]]
             return None
 
         if action == "add_relationship":
@@ -380,6 +455,7 @@ class ClassEditChecks:
                 if ends[1] in state["parents"].get(ends[0], ()):
                     return f"**{source}** already inherits from **{dest}**.", False
                 state["parents"].setdefault(ends[0], set()).add(ends[1])
+                state["links"].append({"id": None, "ends": ends, "kind": _INHERITANCE, "name": "", "roles": ["", ""]})
                 return None
             kind = _text(changes.get("relationshipType")).lower() or "association"
             if kind == "association":
@@ -388,16 +464,28 @@ class ClassEditChecks:
                 for side in ("sourceMultiplicity", "targetMultiplicity"):
                     if not _text(changes.get(side)):
                         changes[side] = "0..*"
-            name = [n for n in (_text(changes.get(k)) for k in ("name", "roleName")) if n]
-            for linked, existing_kind, names in state["links"]:
+            new_link = {"id": None, "ends": ends, "kind": kind, "name": _text(changes.get("name")),
+                        "roles": ["", _text(changes.get("roleName"))]}
+            name = self._link_names(new_link)
+            for link in state["links"]:
+                names = self._link_names(link)
                 same_name = {n.lower() for n in name} & {n.lower() for n in names}
-                if linked == frozenset(ends) and existing_kind.endswith(kind) and (not name or same_name):
+                if set(link["ends"]) == set(ends) and link["kind"].endswith(kind) and (not name or same_name):
                     called = f" ({names[0]})" if names else ""
                     return (
                         f"**{source}** and **{dest}** are already linked by {'an' if kind[0] in 'ai' else 'a'} "
                         f"{kind}{called}; a second one needs a name of its own.", False,
                     )
-            state["links"].append((frozenset(ends), kind, name))
+            state["links"].append(new_link)
+            return None
+
+        if action == "modify_relationship":
+            # Its classes and ends are in the stored direction by now.
+            for link in state["links"]:
+                if link["id"] and link["id"] == target.get("relationshipId"):
+                    link["kind"] = _text(changes.get("relationshipType")).lower() or link["kind"]
+                    link["name"] = _text(changes.get("name")) or link["name"]
+                    link["roles"][1] = _text(changes.get("roleName")) or link["roles"][1]
             return None
 
         if action == "add_ocl_constraint":
@@ -421,20 +509,25 @@ class ClassEditChecks:
             member = _text(target.get("attributeName")) or _text(target.get("methodName"))
             if _text(target.get("constraintName")):
                 state["constraints"].pop((owner, _text(target["constraintName"]).lower()), None)
-            elif source and dest:
-                ends = frozenset((source, dest))
-                state["links"] = [
-                    link for link in state["links"]
-                    if link[0] != ends or (wanted and wanted not in {n.lower() for n in link[2]})
+            elif target.get("relationshipId") or (source and dest):
+                # By the id of the link; one this batch added has none and goes by its classes and name.
+                gone = [link for link in state["links"] if link["id"] == target.get("relationshipId")] if target.get(
+                    "relationshipId") else [
+                    link for link in state["links"] if set(link["ends"]) == {source, dest}
+                    and (not wanted or link["kind"].endswith(wanted) or wanted in {n.lower() for n in self._link_names(link)})
                 ]
-                for child, parent in ((source, dest), (dest, source)):
-                    state["parents"].get(child, set()).discard(parent)
+                for link in gone:
+                    state["links"].remove(link)
+                    if link["kind"] == _INHERITANCE:
+                        state["parents"].get(link["ends"][0], set()).discard(link["ends"][1])
             elif member and owner in classes:
-                classes[owner]["members"].discard(self._clean_member_name(member).lower())
+                gone_name = self._clean_member_name(member).lower()
+                classes[owner]["members" if _text(target.get("attributeName")) else "methods"].discard(gone_name)
+                classes[owner]["literals"] = [v for v in classes[owner].get("literals", ()) if v.lower() != gone_name]
             elif owner and not any(target.get(k) for k in ("constraintName", "relationshipName", "relationshipId", "removeAll")):
                 classes.pop(owner, None)
                 state["parents"].pop(owner, None)
-                state["links"] = [link for link in state["links"] if owner not in link[0]]
+                state["links"] = [link for link in state["links"] if owner not in link["ends"]]
         return None
 
     def _unlinked_note(self, mods: List[Dict[str, Any]], current_model: Optional[Dict[str, Any]]) -> Optional[str]:
