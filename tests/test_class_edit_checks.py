@@ -446,6 +446,23 @@ class TestAnEditIsTurnedToTheStoredDirection:
         assert (added["changes"]["name"], added["changes"]["roleName"]) == ("places", "customer")
         assert "The end at **Order** lost its name **orders**" in reply["message"]
 
+    def test_a_composition_that_cannot_hold_the_other_way_round_changes_in_place(self):
+        """Found by a replay: "make Customer a part of Order" on Order (many) -> Customer (one). The
+        link was removed, added the way asked, turned back by the composition guard, and had lost
+        both end names; the reply named one."""
+        model = shop()
+        model["relationships"]["r1"] = {
+            "id": "r1", "type": "ClassBidirectional", "name": "places",
+            "source": {"element": "c2", "multiplicity": "0..*", "role": "orders"},
+            "target": {"element": "c1", "multiplicity": "1", "role": "customer"}}
+        reply, _ = edit("x", [self._change("Customer", "Order", relationshipType="Composition")], model=model)
+        sent = ops(reply)
+        assert [o["action"] for o in sent] == ["modify_relationship"]
+        assert (sent[0]["target"]["sourceClass"], sent[0]["target"]["targetClass"]) == ("Order", "Customer")
+        assert sent[0]["changes"] == {"relationshipType": "Composition"}
+        assert "**Customer** is the whole of this composition and **Order** its part" in reply["message"]
+        assert "lost its name" not in reply["message"]
+
     def test_a_link_of_a_class_to_itself_is_not_turned(self):
         model = shop()
         model["relationships"]["r2"] = {

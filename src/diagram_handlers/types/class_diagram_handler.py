@@ -4597,8 +4597,19 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             given = [str(target.get(key) or "").strip().lower() for key in ("sourceClass", "targetClass")]
             turned = stored[0].lower() != stored[1].lower() and given == [stored[1].lower(), stored[0].lower()]
             kind = str(changes.get("relationshipType") or "").lower()
-            if turned and kind in self._DIRECTED_KINDS:
-                added = {k: v for k, v in changes.items() if v is not None}
+            # A composition has one whole per part. When the direction asked for would give a
+            # part several wholes, the link can only be a composition the way it is drawn:
+            # its kind changes in place, both ends keep their names, and the reply says so.
+            holds = not (kind == "composition" and is_reversed_composition(
+                changes.get("sourceMultiplicity") or ends[1].get("multiplicity") or "1",
+                changes.get("targetMultiplicity") or ends[0].get("multiplicity")))
+            if turned and kind in self._DIRECTED_KINDS and not holds:
+                notes.append(
+                    f"**{stored[1]}** is the whole of this composition and **{stored[0]}** its part: the other "
+                    f"way round one **{stored[1]}** would be a part of several, which a composition does not allow."
+                )
+            if turned and kind in self._DIRECTED_KINDS and holds:
+                added = {k: v for k, v in changes.items() if v is not None and k != "sourceRole"}
                 added.setdefault("sourceMultiplicity", ends[1].get("multiplicity") or None)
                 added.setdefault("targetMultiplicity", ends[0].get("multiplicity") or None)
                 if kind != "inheritance":
