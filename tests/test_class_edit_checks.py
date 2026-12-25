@@ -247,6 +247,35 @@ class TestWrongPartsAreAskedAgain:
         assert ops(reply) == [right] and len(calls) == 2
 
 
+class TestAConstraintIsReplaced:
+    def _model(self):
+        model = shop()
+        model["elements"]["o1"] = {"id": "o1", "type": "ClassOCLConstraint", "owner": None, "name": "",
+                                   "constraint": "context Order inv positiveTotal: self.total > 0"}
+        return model
+
+    NEW = {"action": "add_ocl_constraint", "target": {"className": "Order"},
+           "changes": {"constraint": "context Order inv positiveTotal: self.total >= 0"}}
+
+    def test_a_constraint_given_under_an_existing_name_replaces_the_old_one(self):
+        reply, calls = edit("totals may be zero", [self.NEW], model=self._model())
+        sent = ops(reply)
+        assert [o["action"] for o in sent] == ["remove_element", "add_ocl_constraint"]
+        assert sent[0]["target"] == {"className": "Order", "constraintName": "positiveTotal"}
+        assert "Removed OCL constraint **positiveTotal**" in reply["message"] and len(calls) == 1
+
+    def test_a_constraint_under_a_new_name_is_only_added(self):
+        other = {"action": "add_ocl_constraint", "target": {"className": "Order"},
+                 "changes": {"constraint": "context Order inv numbered: self.number <> ''"}}
+        reply, _ = edit("orders have a number", [other], model=self._model())
+        assert [o["action"] for o in ops(reply)] == ["add_ocl_constraint"]
+
+    def test_a_removal_the_model_wrote_itself_is_not_doubled(self):
+        gone = {"action": "remove_element", "target": {"className": "Order", "constraintName": "positiveTotal"}}
+        reply, _ = edit("totals may be zero", [gone, self.NEW], model=self._model())
+        assert [o["action"] for o in ops(reply)] == ["remove_element", "add_ocl_constraint"]
+
+
 class TestDefaults:
     def _default(self, attribute, value, klass="Order"):
         return {"action": "modify_attribute", "target": {"className": klass, "attributeName": attribute},

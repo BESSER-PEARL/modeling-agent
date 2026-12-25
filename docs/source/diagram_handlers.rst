@@ -188,13 +188,17 @@ Features
   identifier (names of existing elements are never touched), a multiplicity is
   read like one of a new diagram (``many`` -> ``0..*``), and an enumeration
   "added" under the name of one the diagram has becomes the addition of its
-  values. It takes out, with a sentence that says why: an attribute, method,
+  values, and a constraint given under the name of one its class has replaces
+  that one (the old block is removed first; there is no edit of a constraint's
+  text). It takes out, with a sentence that says why: an attribute, method,
   constraint or relationship on a class that does not exist (the editor would
   create an empty class for a link, and refuse the rest), an attribute the
   class already has (the editor skips it while the reply said "Added"), an
   attribute typed by a class or by a type the diagram does not have, a second
   identical link between two classes, a rename to the name of another class, an
-  inheritance that closes a circle and a constraint that is not OCL.
+  inheritance that closes a circle, a constraint that is not OCL, a default that
+  does not fit the type of its attribute, an edit that sets nothing, and a class
+  made abstract that already is.
 - **One Correction Call, Only For The Wrong Part:** when a part that was taken
   out is one the model may know better (a class to add first, a relationship
   instead of an attribute, a name it made up, an edit it wrote in a form that

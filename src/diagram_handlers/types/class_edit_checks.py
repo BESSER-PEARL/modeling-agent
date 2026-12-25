@@ -15,7 +15,7 @@ import logging
 from typing import Any, Dict, List, NamedTuple, Optional
 
 from schemas.class_diagram import numeric_kind
-from utilities.model_context import OCL_HEADER_RE, relationship_kind
+from utilities.model_context import OCL_HEADER_RE, ocl_constraint_blocks, relationship_kind
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,8 @@ class ClassEditChecks:
             elif relationship_kind(rel):
                 names = [_text(rel.get("name")), *(_text((rel.get(end) or {}).get("role")) for end in ("source", "target"))]
                 links.append((frozenset(ends), relationship_kind(rel), [n for n in names if n]))
-        return {"classes": classes, "parents": parents, "links": links}
+        constraints = {(b["context"].lower(), b["label"].lower()): b["label"] for b in ocl_constraint_blocks(model or {})}
+        return {"classes": classes, "parents": parents, "links": links, "constraints": constraints}
 
     def _known_type(self, type_name: str, state: Dict[str, Any], coming: Dict[str, bool]) -> Optional[str]:
         """'primitive', 'enum' or 'class' for a type the model can carry, else None."""
@@ -158,7 +159,7 @@ class ClassEditChecks:
         kept: List[Dict[str, Any]] = []
         wrong: List[WrongEdit] = []
         for written in mods:
-            for mod in self._as_new_values(written, state) or [written]:
+            for mod in self._as_new_values(written, state) or self._as_replacement(written, state) or [written]:
                 problem = self._edit_problem(mod, state, coming)
                 if problem is None:
                     kept.append(mod)
@@ -185,6 +186,20 @@ class ClassEditChecks:
             {"action": "add_attribute", "target": {"className": existing["name"]}, "changes": {"name": _text(value["name"])}}
             for value in changes.get("attributes") or [] if isinstance(value, dict) and _text(value.get("name"))
         ]
+
+    @staticmethod
+    def _as_replacement(mod: Dict[str, Any], state: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """A constraint added under the name of one its class has replaces that
+        one: the old block is removed first, as there is no edit of a
+        constraint's text. Empty when *mod* is anything else."""
+        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+        header = OCL_HEADER_RE.search(_text(changes.get("constraint"))) if mod.get("action") == "add_ocl_constraint" else None
+        if header is None or not header.group("name"):
+            return []
+        label = state["constraints"].get((header.group("cls").lower(), header.group("name").lower()))
+        if label is None:
+            return []
+        return [{"action": "remove_element", "target": {"className": header.group("cls"), "constraintName": label}}, mod]
 
     def _edit_problem(self, mod: Dict[str, Any], state: Dict[str, Any], coming: Dict[str, bool]) -> Optional[tuple]:
         """``(reason, ask)`` when *mod* cannot be applied on *state*; else None, with *state* moved on."""
@@ -353,6 +368,8 @@ class ClassEditChecks:
                 )
             if cls(header.group("cls")) is None:
                 return missing(header.group("cls"), "add a constraint on it")
+            if header.group("name"):
+                state["constraints"][(header.group("cls").lower(), header.group("name").lower())] = header.group("name")
             return None
 
         if action == "remove_element":
@@ -360,7 +377,9 @@ class ClassEditChecks:
             owner, source, dest = (_text(target.get(k)).lower() for k in ("className", "sourceClass", "targetClass"))
             wanted = _text(target.get("relationshipName")).lower()
             member = _text(target.get("attributeName")) or _text(target.get("methodName"))
-            if source and dest:
+            if _text(target.get("constraintName")):
+                state["constraints"].pop((owner, _text(target["constraintName"]).lower()), None)
+            elif source and dest:
                 ends = frozenset((source, dest))
                 state["links"] = [
                     link for link in state["links"]

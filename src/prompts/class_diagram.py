@@ -59,6 +59,22 @@ MAX_LENGTH_RULE = (
 )
 
 
+# The same split as in a new diagram (SYSTEM_GENERATION_PROMPT, rule 13): one identifier, further unique values as OCL.
+UNIQUE_RULE = (
+    "UNIQUE VALUES: the attributes of a class marked as identifier ('!' in the current model) TOGETHER form its key. "
+    "When the user says an attribute identifies the objects or must be unique and the class has no identifier yet, "
+    "set changes.isExternalId=true on it. When the class already has one and the user means a further attribute that "
+    "is unique ON ITS OWN, do not flag it (two flags are unique only as a pair): add_ocl_constraint with exactly this "
+    "form, \"context Customer inv uniqueUsername: Customer.allInstances()->isUnique(username)\"."
+)
+
+
+CHANGE_CONSTRAINT_RULE = (
+    "CHANGE AN EXISTING OCL CONSTRAINT: there is no edit of its text. Give ONE add_ocl_constraint with the full new "
+    "block under the SAME name as listed under \"OCL constraints\"; the old block of that name is replaced for you."
+)
+
+
 CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 1. {EXACT_NAMES_RULE}
 2. {CHANGES_FIELD_RULE}
@@ -71,7 +87,9 @@ CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 9. When adding new classes, add relationships connecting them to existing classes. Include multiplicities. This is critical — isolated classes with no relationships are useless.
 10. {WHOLE_PART_DIRECTION_RULE}
 11. {VALUE_RANGE_RULE}
-12. {MAX_LENGTH_RULE}"""
+12. {MAX_LENGTH_RULE}
+13. {UNIQUE_RULE}
+14. {CHANGE_CONSTRAINT_RULE}"""
 
 
 CLASS_EXAMPLES_BLOCK = """Examples:
