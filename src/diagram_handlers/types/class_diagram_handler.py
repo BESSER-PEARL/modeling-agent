@@ -4266,7 +4266,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         # What turning an edit to the direction its link is stored in could not carry over.
         orientation_notes: List[str] = []
         # The sentence of each primitive a refactoring was expanded into.
-        refactor_lines: Dict[int, str] = {}
+        refactor_lines: List[Tuple[Dict[str, Any], str]] = []
         # What the deterministic guards below changed, for the reply.
         guard_notes: List[str] = []
         request_text = kwargs.get("raw_request") or user_request
@@ -4426,7 +4426,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         if sends_edits and modification_spec.get("action") == Action.MODIFY_MODEL:
             lines: List[str] = []
             for mod in _ops(modification_spec):
-                line = refactor_lines.get(id(mod)) or self._with_removed_links(
+                line = next((text for sub, text in refactor_lines if sub is mod), None) or self._with_removed_links(
                     self._describe_mod(mod, elements=elements), mod, current_model)
                 if line not in lines:
                     lines.append(line)
@@ -4697,11 +4697,11 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     def _prepare_modification_spec(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
-        lines: Optional[Dict[int, str]] = None,
+        lines: Optional[List[Tuple[Dict[str, Any], str]]] = None,
     ) -> Dict[str, Any]:
         """Expand refactoring actions into primitives, then guard against
         any relationship whose endpoint is an enumeration. *lines* receives,
-        per primitive of a refactoring, the sentence that describes it."""
+        per primitive of a refactoring, the primitive and the sentence that describes it."""
         # Before the expansion, so it sees only the relationships the LLM
         # wrote: the ones a refactoring synthesises are already oriented
         # and the ones a merge copies from the canvas are the user's.
@@ -5083,7 +5083,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
-        lines: Optional[Dict[int, str]] = None,
+        lines: Optional[List[Tuple[Dict[str, Any], str]]] = None,
     ) -> Dict[str, Any]:
         """Expand high-level refactoring actions into batches of primitive modifications.
 
@@ -5133,7 +5133,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             expanded.extend(sub_mods)
             messages.append(msg)
             if lines is not None:
-                lines.update((id(sub), msg) for sub in sub_mods)
+                lines.extend((sub, msg) for sub in sub_mods)
 
         if not expanded:
             # Every refactor lacked a name it needs: say so, apply nothing.
