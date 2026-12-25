@@ -152,6 +152,14 @@ def test_a_part_of_the_app_is_not_its_target():
     assert "part of the software" in rule and "scheduled job that cancels unpaid orders" in rule
 
 
+def test_another_stack_states_the_target_again():
+    """"Use React and FastAPI instead" after "Vue web app on a Go API" left target_kind null, so the
+    old stack was sent above the new one. Measured by the rule-target-new-stack-* rows."""
+    from prompts.classifier import SYSTEM_PROMPT
+    [rule] = [line for line in SYSTEM_PROMPT.splitlines() if line.startswith("REMEMBERED TARGET:")]
+    assert "Another language or framework is a new statement too" in rule
+
+
 class TestNoInsteadIsACorrection:
     def test_correction_at_the_confirmation_reissues_it_with_the_new_target(self, monkeypatch):
         import codegen.generation_handler as generation
@@ -317,28 +325,92 @@ class TestConfirmationNamesTheTarget:
         assert run["action"] == "trigger_smart_generator"
         assert line in run["instructions"].splitlines()
 
-    @pytest.mark.parametrize("kind, description, instructions", [
-        ("web_app", "Vue web app on a Go API", "vue web app on a Go API. Build the shop."),
-        ("backend", "REST API", "A REST API for the shop."),
-        ("backend", ".NET API", "Build a .NET API for the shop."),
-        ("other", "Python script", "Target: Python script (not a web app).\nBuild the shop."),
+    @pytest.mark.parametrize("target, line, instructions", [
+        ({"target_kind": "backend", "target_description": "REST API"}, "Target: REST API.",
+         "Build the shop. It reads stock from the supplier's REST API."),
+        ({"target_kind": "backend", "target_description": "Go"}, "Target: Go.",
+         "Build the shop. Customers go to the checkout."),
+        ({"target_kind": "other", "target_description": "desktop app"}, "Target: desktop app (not a web app).",
+         "Build the shop. It opens links from the desktop app."),
+        ({"architecture": "layered"}, "Architecture: layered.", "Build the shop for layered cakes."),
     ])
-    def test_a_target_the_instructions_name_is_not_said_twice(self, monkeypatch, kind, description, instructions):
-        session, card = self._confirm(
-            monkeypatch, instructions=instructions, target_kind=kind, target_description=description)
-        assert f"**{description}**" in card["message"]
+    def test_words_the_summary_uses_for_something_else_do_not_name_the_target(
+            self, monkeypatch, target, line, instructions):
+        session, _ = self._confirm(monkeypatch, instructions=instructions, **target)
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == f"{line}\n{instructions}"
+
+    def test_a_line_that_is_there_is_not_said_twice(self, monkeypatch):
+        # The card is made again after a mismatch rebuild, from instructions that hold the lines.
+        instructions = "Target: Python script (not a web app).\nArchitecture: MVC.\nBuild the shop."
+        session, _ = self._confirm(monkeypatch, instructions=instructions, architecture="MVC",
+                                   target_kind="other", target_description="Python script")
         assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == instructions
 
-    @pytest.mark.parametrize("kind, description, told", [
-        ("web_app", "Vue web app", "Build the inventory application."),
-        ("other", "desktop app", "Target: desktop app (not a web app).\nBuild the inventory application."),
-    ])
-    def test_an_update_card_promises_no_stack_and_sends_none(self, monkeypatch, kind, description, told):
-        # The app may have been built in another stack: an update must not read as a rewrite in this one.
-        session, card = self._confirm(monkeypatch, remembered={"kind": kind, "description": description},
-                                      updates_app=True)
-        assert "update your existing app" in card["message"] and description not in card["message"]
-        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == told
+    @pytest.mark.parametrize("kind", ["web_app", "backend", "other"])
+    def test_an_update_sends_only_what_the_message_states(self, monkeypatch, kind):
+        # A target can be remembered from a run the user cancelled: "add dark mode" must not switch the app to it.
+        session, card = self._confirm(
+            monkeypatch, remembered={"kind": kind, "description": "native Android app", "architecture": "MVC"},
+            updates_app=True)
+        assert "update your existing app" in card["message"]
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == "Build the inventory application."
+        session, _ = self._confirm(
+            monkeypatch, remembered={"kind": "other", "description": "native Android app"},
+            updates_app=True, target_kind=kind, target_description="new kind of app", architecture="hexagonal")
+        told = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS).splitlines()
+        assert told[0].startswith("Target: new kind of app") and told[1] == "Architecture: hexagonal."
+
+    def test_a_restated_stack_replaces_the_remembered_one(self, monkeypatch):
+        session, card = self._confirm(
+            monkeypatch, remembered={"kind": "web_app", "description": "Vue web app on a Go API"},
+            target_kind="web_app", target_description="React web app on FastAPI")
+        told = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+        assert "Target: React web app on FastAPI." in told and "Vue" not in told + card["message"]
+
+    @pytest.mark.parametrize("repo", [True, False], ids=["linked repo", "last result"])
+    def test_a_rebuild_card_names_the_target_it_sends(self, monkeypatch, repo):
+        import codegen.generation_handler as generation
+        monkeypatch.setattr(generation, "repo_holds_app", lambda s: repo)
+        monkeypatch.setattr(generation, "linked_repo_name", lambda s: "acme/shop" if repo else None)
+        session, card = self._confirm(
+            monkeypatch, remembered={"kind": "web_app", "description": "Vue web app", "architecture": "MVC"},
+            updates_app=True, start_over=True)
+        assert card["suggestedActions"][0]["label"] == "Rebuild"
+        assert "I'll rebuild your **Vue web app** from scratch" in card["message"]
+        assert "**MVC** architecture" in card["message"]
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS).startswith(
+            "Target: Vue web app.\nArchitecture: MVC.\n")
+
+    @pytest.mark.parametrize("updates_app", [False, True])
+    def test_generate_anyway_on_a_mismatch_is_told_the_target(self, monkeypatch, updates_app):
+        import codegen.generation_handler as generation
+        from utilities.original_request import remember_target
+        session = make_session("build a shoe store", active_model=_MODEL, project_snapshot=_SNAPSHOT)
+        monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop-1")
+        monkeypatch.setattr(generation, "_editor_edits_last_result", lambda s: updates_app)
+        remember_target(session, "shop-1", kind="web_app", description="Vue web app")
+        verdict = _uc(generation_route="smart", refined_instructions="Build a shoe store.")
+        session.set(UNIFIED_CLASSIFICATION, verdict)
+        generation._build_mismatch_confirmation(
+            session, generation._classification_to_legacy(verdict), "a shoe store", user_message="build a shoe store")
+        run = generation._answer_pending_smart_gen(session, "generate anyway with my current model")
+        assert ("Target: Vue web app." in run["instructions"].splitlines()) is not updates_app
+
+    @pytest.mark.parametrize("room, kept", [(500, True), (0, False)])
+    def test_a_very_long_request_keeps_the_target_lines_while_they_fit(self, room, kept):
+        from codegen.smart_generation_handler import (
+            GenerationClassification,
+            build_trigger_smart_generator_payload,
+        )
+        from common.agent_config import MAX_USER_MESSAGE_CHARS
+        original = "x" * (MAX_USER_MESSAGE_CHARS - room)
+        lines = "Target: Vue web app.\nArchitecture: MVC."
+        told = build_trigger_smart_generator_payload(
+            GenerationClassification(route="smart", provider="anthropic", reason="confirmed",
+                                     refined_instructions=f"{lines}\nBuild the shop."),
+            original_request=original)["instructions"]
+        assert told.endswith(original) and "Build the shop." not in told
+        assert told.startswith(lines + "\n\n") is kept and len(told) <= MAX_USER_MESSAGE_CHARS
 
     def test_non_web_target_is_named_without_a_promise_about_checks(self, monkeypatch):
         session, payload = self._confirm(

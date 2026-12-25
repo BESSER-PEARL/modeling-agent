@@ -32,7 +32,9 @@ Fixes
   confirmation has one wording for every target and no longer says that BESSER
   cannot compile a non-web app, which is wrong for several languages. The target
   and the architecture it names are now in the run's instructions too, also for a
-  web app or an API stated earlier in the project. The answer to "how do I run
+  web app or an API stated earlier in the project, and a new language or
+  framework replaces the earlier one. An update of an app gets only what the
+  message states. The answer to "how do I run
   it?" names a README, a ``start.py`` and a ``docker-compose.yml`` only for a
   result that has them, an API target no longer gets the **Create the screens**
   chip, and scripts, data pipelines and scheduled jobs are named as non-web

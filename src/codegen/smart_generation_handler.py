@@ -9,6 +9,7 @@ The unified classifier decides the generation sub-route
 from __future__ import annotations
 
 import logging
+from itertools import takewhile
 from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel
@@ -35,6 +36,13 @@ class GenerationClassification(BaseModel):
 # ---------------------------------------------------------------------
 # Payload assembly for the smart-gen path
 # ---------------------------------------------------------------------
+
+
+def _agreed_lines(instructions: str) -> str:
+    """The target and architecture lines the instructions start with
+    (``generation_handler._agreed_target``)."""
+    return "\n".join(takewhile(lambda line: line.startswith(("Target: ", "Architecture: ")),
+                               instructions.splitlines()))
 
 
 def build_trigger_smart_generator_payload(
@@ -81,6 +89,7 @@ def build_trigger_smart_generator_payload(
     if not instructions:
         raise ValueError("smart classification has no refined_instructions")
 
+    agreed = _agreed_lines(instructions)
     original = (original_request or "").strip()
     validate_message_length(original, label="The original specification")
     point = spec_prompts.starting_point(bool(original)) if previous_result_gone else ""
@@ -99,6 +108,11 @@ def build_trigger_smart_generator_payload(
         # The machine summary is optional; the accepted user specification is
         # not. Do not reject or clip a 64k spec just because framing was added.
         instructions = spec_prompts.with_starting_point(original, point)
+        # The target the user confirmed stays while it fits.
+        with_target = spec_prompts.with_starting_point(
+            f"{agreed}\n\n{spec_prompts.VERBATIM_MARKER}\n\n{original}", point)
+        if agreed and len(with_target) <= MAX_USER_MESSAGE_CHARS:
+            instructions = with_target
     validate_message_length(instructions, label="The generation instructions")
 
     provider = classification.provider or "anthropic"

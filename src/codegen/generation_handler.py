@@ -15,7 +15,7 @@ from protocol.types import AssistantRequest
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     clear_original_request, current_target, original_request_for_project,
-    remember_original_request,
+    remember_original_request, stated_target,
 )
 from common.session_keys import (
     ORIGINAL_APP_REQUEST,
@@ -458,6 +458,16 @@ def _looks_like_fix_request(
     )
 
 
+def _updates_the_app(
+    session: Session, user_message: Optional[str], project_id: Optional[str], *, resumed: bool = False,
+) -> bool:
+    """True when a run that does not start over edits the project's existing app."""
+    return not _run_starts_from_the_model(session) and (
+        _editor_edits_last_result(session)
+        or (not resumed and _looks_like_fix_request(session, user_message, project_id))
+    )
+
+
 def _asks_to_start_over(session: Session) -> bool:
     """True when the verdict asks to rebuild the generated app from scratch."""
     return getattr(session.get(UNIFIED_CLASSIFICATION), "start_over", False) is True
@@ -526,10 +536,8 @@ def _build_smart_gen_confirmation(
             f"from {sources}.\n\n"
         )
 
-    is_fix = (not starting_over) and (not mode) and (not result_expired) and (
-        _editor_edits_last_result(session)
-        or (not reason_prefix and _looks_like_fix_request(session, user_message, project_id))
-    )
+    is_fix = (not starting_over) and (not mode) and _updates_the_app(
+        session, user_message, project_id, resumed=bool(reason_prefix))
     product, architecture_note, refined = _agreed_target(session, instructions, updates_app=is_fix)
     _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
                      remember_newest=not states_nothing_new)
@@ -543,16 +551,16 @@ def _build_smart_gen_confirmation(
     # ``wme:specdriven-open-byok``); it never navigates anywhere.
     if replaces_repo_app:
         message = (
-            f"{prefix}I'll rebuild the app from scratch instead of changing the code in "
-            f"**{linked_repo_name(session)}**. Pushing the result will replace that code. "
+            f"{prefix}I'll rebuild {product or 'the app'} from scratch instead of changing the code in "
+            f"**{linked_repo_name(session)}**. Pushing the result will replace that code.{architecture_note} "
             f"{_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
         confirm_label = "Rebuild"
     elif rebuilds_app:
         message = (
-            f"{prefix}I'll rebuild the app from scratch instead of updating it. Changes made to "
-            f"it in earlier runs will be dropped. {_key_note(session, short=True)}\n\n"
+            f"{prefix}I'll rebuild {product or 'the app'} from scratch instead of updating it. Changes made to "
+            f"it in earlier runs will be dropped.{architecture_note} {_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
         confirm_label = "Rebuild"
@@ -565,8 +573,8 @@ def _build_smart_gen_confirmation(
         confirm_label = "Update the app"
     else:
         message = (
-            f"{prefix}BESSER will build {product} from the designed specs. It starts from one of its "
-            f"own generators where one fits, and an AI model writes the rest. The result says what "
+            f"{prefix}BESSER will build {product or 'your application'} from the designed specs. It starts "
+            f"from one of its own generators where one fits, and an AI model writes the rest. The result says what "
             f"was checked and what was not.{architecture_note}\n\n"
             f"{_key_note(session, short=False)}\n\n"
             f"Do you want to continue?"
@@ -697,27 +705,25 @@ def _key_note(session: Session, *, short: bool) -> str:
 
 
 def _agreed_target(session: Session, instructions: str, *, updates_app: bool) -> Tuple[str, str, str]:
-    """The card's words for what will be built, its sentence on the architecture,
-    and the run's instructions, made together so that BESSER is told whatever the
-    card promises: a target or architecture the instructions do not name gets a line.
+    """The card's words for what will be built ("" when no target is described),
+    its sentence on the architecture, and the run's instructions with a line for
+    each. Made together, so that BESSER is told whatever the card promises.
 
-    The card of an update promises no target. A web or backend one is then not
-    sent: the app may have been built in another stack, and the update keeps it.
+    An update sends only what this message states: the app keeps what it was
+    built as, whatever was remembered since.
     """
-    target = _request_target(session)
-    kind, description, architecture = (target.get(key) for key in ("kind", "description", "architecture"))
-    product, architecture_note, lines = "your application", "", []
+    target = (stated_target(session) if updates_app else _request_target(session)) or {}
+    description, architecture = target.get("description"), target.get("architecture")
+    product, architecture_note, lines = "", "", []
     if description:
         product = f"your **{description}**"
-        if kind == "other":
-            lines.append((description, f"Target: {description} (not a web app)."))
-        elif not updates_app:
-            lines.append((description, f"Target: {description}."))
+        lines.append(f"Target: {description}{' (not a web app)' if target.get('kind') == 'other' else ''}.")
     if architecture:
         architecture_note = f" It will follow the **{architecture}** architecture you asked for."
-        lines.append((architecture, f"Architecture: {architecture}."))
+        lines.append(f"Architecture: {architecture}.")
     instructions = (instructions or "").strip()
-    missing = [line for name, line in lines if not _names(name.lower(), instructions.lower())]
+    # Whole lines only: a summary can hold the same words for something else ("the supplier's REST API").
+    missing = [line for line in lines if line not in instructions.splitlines()]
     return product, architecture_note, "\n".join([*missing, instructions]).strip()
 
 
@@ -737,7 +743,6 @@ def _build_mismatch_confirmation(
       runs the stash against the current model.
     * "Cancel"                  → clears all stashed state and stops.
     """
-    refined = (classification.refined_instructions or "").strip()
     provider = _suggested_provider(session)
     rebuild_prompt = f"create a class diagram for {suggested}"
     original = _original_for_smart_generation(session, user_message, replace=True)
@@ -745,6 +750,9 @@ def _build_mismatch_confirmation(
         _clear_pending_smart_gen(session)
         return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
     mode = "generate" if _asks_to_start_over(session) else None
+    updates_app = not mode and not _starting_over_on_linked_repo(session) and _updates_the_app(
+        session, user_message, _active_project_id(session))
+    _, _, refined = _agreed_target(session, classification.refined_instructions, updates_app=updates_app)
     _stash_smart_gen(session, refined, provider, original_request=original, mode=mode)
     # "Generate anyway" fires the run at once: this card is a rebuild's only confirmation.
     dropped = ""
@@ -849,7 +857,7 @@ _DIALECT_ALIASES: Dict[str, str] = {
 
 def _names(word: str, lower_message: str) -> bool:
     """Whether *lower_message* contains *word* as a whole word."""
-    return bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", lower_message))
+    return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
 
 
 def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
