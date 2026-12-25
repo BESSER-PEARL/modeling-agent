@@ -553,7 +553,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         cannot arbitrate.
 
         A single inverted link with no shared end is left alone -- there is no
-        evidence to act on.
+        evidence to act on. So is a class whose several parents have an
+        ancestor in common: that is multiple inheritance as written.
         """
         rels = [r for r in system_spec.get("relationships", [])
                 if isinstance(r, dict) and r.get("type") == "Inheritance"]
@@ -568,9 +569,18 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             if child in names and parent in names and child != parent:
                 by_source.setdefault(child, []).append(rel)
 
+        # Two parents with an ancestor in common are a real diamond (a
+        # TeachingAssistant is a Student and an Employee, both a Person): an
+        # inverted hierarchy has no class above the supposed parents that both reach.
+        edges = [(rel.get("source"), rel.get("target")) for rel in rels]
+
+        def _is_diamond(group: list) -> bool:
+            lines = [self._ancestors(edges, rel["target"]) - {rel["target"]} for rel in group]
+            return any(a & b for i, a in enumerate(lines) for b in lines[i + 1:])
+
         flipped = []
         for child, group in by_source.items():
-            if len(group) < 2:
+            if len(group) < 2 or _is_diamond(group):
                 continue
             for rel in group:
                 rel["source"], rel["target"] = rel["target"], rel["source"]
