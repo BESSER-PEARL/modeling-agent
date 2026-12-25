@@ -1,99 +1,48 @@
-"""Tests for the relationship-name dedup guard.
+"""Two classes may reach a third by the same role name.
 
-A generated class diagram must never carry two associations with the same name:
-they are ambiguous on the canvas and collide when the BUML domain model is built
-(association names must be unique). ``_dedupe_relationship_names`` renames each
-duplicate deterministically — preferring a ``sourceTarget`` camelCase name,
-falling back to a numeric suffix — while leaving unnamed associations alone.
-
-Exercises the deterministic post-process guard directly (no LLM), mirroring
-test_enum_relationship_guard.py.
+A relationship's name is the role of its target end. "customer" reached from
+Order and from Review is two ends of two classes, which is legal and usual.
+A step used to rename the second one (``reviewCustomer``): the odd name went
+into the generated app, and a rule that read ``self.customer`` on Review was
+refused by BESSER ("Property 'customer' not found in context 'Review'") while
+the reply said the rule had been added. In saved production logs the step
+fired in about one generation in three.
 """
 
-import pytest
-
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
+from schemas.compact_class_diagram import CompactSystemClassSpec
+
+RULE = "context Review inv notBlocked: self.customer.blocked = false"
 
 
-@pytest.fixture
-def handler():
-    return ClassDiagramHandler(llm=None)
+def _generate(rels, ocl=()):
+    handler = ClassDiagramHandler(llm=None)
+    answer = CompactSystemClassSpec(
+        name="Shop",
+        classes=[
+            {"n": "Customer", "a": ["name: str", "blocked: bool"], "m": [], "k": ""},
+            {"n": "Order", "a": ["number: str"], "m": [], "k": ""},
+            {"n": "Review", "a": ["text: str"], "m": [], "k": ""},
+        ],
+        rels=rels, ocl=list(ocl),
+    )
+    handler.predict_two_pass_structured = lambda *args, **kwargs: answer
+    return handler.generate_complete_system("a shop with customers, orders and reviews")["systemSpec"]
 
 
-def _names(spec):
-    return [r.get("name") for r in spec["relationships"]]
+def _to_customer(source, role="customer", back=None):
+    return {"f": source, "t": "Customer", "k": "assoc", "how_many_TARGET_for_one_SOURCE": "1",
+            "how_many_SOURCE_for_one_TARGET": "0..*", "l": role, "ls": back or f"{source.lower()}s"}
 
 
-class TestDedupeRelationshipNames:
-    def test_duplicate_names_are_made_unique(self, handler):
-        spec = {
-            "relationships": [
-                {"name": "task", "source": "User", "target": "Task", "type": "Association"},
-                {"name": "task", "source": "Project", "target": "Task", "type": "Association"},
-                {"name": "task", "source": "Comment", "target": "Task", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        names = _names(spec)
-        # First occurrence keeps the original name; the rest get unique names.
-        assert names[0] == "task"
-        assert len(names) == len({n.lower() for n in names})
+def test_the_same_role_from_two_classes_keeps_its_name_and_the_rule_that_reads_it():
+    spec = _generate([_to_customer("Order"), _to_customer("Review")], [RULE])
+    assert [r["name"] for r in spec["relationships"]] == ["customer", "customer"]
+    assert [c["expression"] for c in spec["constraints"]] == [RULE]
 
-    def test_prefers_source_target_derived_name(self, handler):
-        spec = {
-            "relationships": [
-                {"name": "task", "source": "User", "target": "Task", "type": "Association"},
-                {"name": "task", "source": "Project", "target": "Task", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        assert _names(spec) == ["task", "projectTask"]
 
-    def test_numeric_fallback_when_no_endpoints(self, handler):
-        spec = {
-            "relationships": [
-                {"name": "link", "type": "Association"},
-                {"name": "link", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        assert _names(spec) == ["link", "link2"]
-
-    def test_unnamed_relationships_left_alone(self, handler):
-        spec = {
-            "relationships": [
-                {"name": None, "source": "User", "target": "Task", "type": "Association"},
-                {"name": "", "source": "Project", "target": "Task", "type": "Association"},
-                {"source": "Comment", "target": "Task", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        assert _names(spec) == [None, "", None]
-
-    def test_case_insensitive_collision(self, handler):
-        spec = {
-            "relationships": [
-                {"name": "Owner", "source": "Project", "target": "User", "type": "Association"},
-                {"name": "owner", "source": "Task", "target": "User", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        names = _names(spec)
-        assert names[0] == "Owner"
-        assert names[1] != "owner"  # the case-only duplicate was renamed
-        assert len({n.lower() for n in names}) == 2
-
-    def test_distinct_names_unchanged(self, handler):
-        spec = {
-            "relationships": [
-                {"name": "owns", "source": "User", "target": "Project", "type": "Association"},
-                {"name": "assignedTo", "source": "Task", "target": "User", "type": "Association"},
-            ]
-        }
-        handler._dedupe_relationship_names(spec)
-        assert _names(spec) == ["owns", "assignedTo"]
-
-    def test_no_relationships_is_safe(self, handler):
-        spec = {"classes": []}
-        handler._dedupe_relationship_names(spec)  # must not raise
-        assert "relationships" not in spec or spec.get("relationships") is None
+def test_two_links_of_one_class_to_another_still_get_ends_of_their_own():
+    """The step that keeps the end names of one class apart is another one and stays."""
+    spec = _generate([_to_customer("Order", "customer", "orders"), _to_customer("Order", "customer", "billedOrders")])
+    names = [r["name"] for r in spec["relationships"]]
+    assert len(names) == len(set(names))

@@ -625,6 +625,5 @@ def test_attribute_restating_a_composition_leaves_one_relationship(handler):
     }
     handler._rewrite_class_typed_attributes(spec)
     handler._merge_redundant_parallel_associations(spec)
-    handler._dedupe_relationship_names(spec)
     assert _pairs(spec) == [("InvoiceLine", "Invoice", "0..*", "1", "invoice")]
     assert _rels(spec)[0]["type"] == "Composition"
