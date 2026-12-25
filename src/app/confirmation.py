@@ -144,53 +144,18 @@ _AUTO_KEYWORDS = ['auto', '1', 'deterministic', 'fast', 'standard', 'default', '
 _LLM_KEYWORDS = ['ai-generated', 'llm', '2', 'personali', 'ai', 'experimental', 'custom', 'design']
 
 
-def _build_auto_gui_message(request: Any, offer_generation: bool = True) -> str:
-    """Build the auto-generate GUI success message, naming the pages created.
-
-    The deterministic ("auto") path builds one page per class on the frontend.
-    We resolve the class diagram here so the assistant can CONFIRM completion
-    and name the pages rather than only saying "Generating GUI…".
-
-    Falls back to a generic completion message if the class diagram can't be
-    resolved (the frontend still generates the GUI; we just can't name pages).
-    """
+def _build_auto_gui_message(offer_generation: bool = True) -> str:
+    """The reply once the editor made the default screens. The editor chooses the
+    pages (one with the lines of an order, none for a part), so none is named here."""
     from conversation.suggestions import get_artifact_label
     from conversation.reply_copy import REFINE_SCREENS_PROMPT, continue_generating_prompt
     # Offer generation only when the user's own request asked for the app (a
     # web-app plan, PENDING_WEBAPP_GENERATE); screens laid out on their own get
     # a modeling follow-up (BESSER-PEARL/BESSER#747).
-    if offer_generation:
-        _follow_up = "\n\n" + continue_generating_prompt(get_artifact_label("web_app"))
-    else:
-        _follow_up = "\n\n" + REFINE_SCREENS_PROMPT
-
-    try:
-        from utilities.model_resolution import resolve_class_diagram
-        from utilities.class_metadata import extract_class_metadata
-
-        class_diagram = resolve_class_diagram(request)
-        class_metadata = extract_class_metadata(class_diagram) if class_diagram else []
-        page_names = [
-            c["name"] for c in class_metadata
-            if isinstance(c, dict) and c.get("name")
-        ]
-    except Exception:  # pragma: no cover — defensive; never block on the message
-        logger.debug("[GUIChoice] Could not resolve class names for auto-GUI message", exc_info=True)
-        page_names = []
-
-    if not page_names:
-        return (
-            "Every part of your app now has its own screen with a data view and "
-            "quick action buttons." + _follow_up
-        )
-
-    shown = page_names[:6]
-    names_str = ", ".join(f"**{n}**" for n in shown)
-    if len(page_names) > 6:
-        names_str += f" (+{len(page_names) - 6} more)"
+    follow_up = continue_generating_prompt(get_artifact_label("web_app")) if offer_generation else REFINE_SCREENS_PROMPT
     return (
-        f"I built **{len(page_names)}** screen(s) for your app — {names_str}. "
-        "Each one shows its data with quick action buttons." + _follow_up
+        "Your screens are ready: pages to list, create, edit and delete the "
+        "records of your class diagram.\n\n" + follow_up
     )
 
 
@@ -331,10 +296,10 @@ def handle_pending_gui_choice(session: Session) -> bool:
         reply_payload(session, {
             "action": Action.AUTO_GENERATE_GUI,
             "diagramType": "GUINoCodeDiagram",
-            # Frontend builds one page per class via autoGenerateGUIFromClassDiagram.
-            # The message CONFIRMS completion naming the pages that were created.
+            # The frontend builds the pages via autoGenerateGUIFromClassDiagram and
+            # shows this message once they are there.
             # suggestedActions give the user their next step.
-            "message": _build_auto_gui_message(request, offer_generation=_offer_generation),
+            "message": _build_auto_gui_message(_offer_generation),
             "suggestedActions": _suggestions,
         })
         # Resume any remaining operations from the original plan

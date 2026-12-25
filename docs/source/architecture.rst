@@ -352,8 +352,8 @@ settings answer reaches the generation state body through routing.
      - A mixed modeling + generation plan pauses after the modeling step and
        waits for an explicit "generate" before running the generator
    * - Destructive-modification confirmation (``src/execution/model_operations.py``)
-     - A ``modify_model`` plan that would delete most or all of the existing
-       diagram asks before applying
+     - A ``modify_model`` plan that would delete several elements of the
+       diagram names them and asks before applying
    * - Domain-mismatch confirmation
      - The smart request describes a different domain than the existing class
        diagram — confirm before rewriting
