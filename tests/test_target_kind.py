@@ -396,7 +396,7 @@ class TestConfirmationNamesTheTarget:
         run = generation._answer_pending_smart_gen(session, "generate anyway with my current model")
         assert ("Target: Vue web app." in run["instructions"].splitlines()) is not updates_app
 
-    @pytest.mark.parametrize("room, kept", [(500, True), (0, False)])
+    @pytest.mark.parametrize("room, kept", [(200, True), (0, False)])
     def test_a_very_long_request_keeps_the_target_lines_while_they_fit(self, room, kept):
         from codegen.smart_generation_handler import (
             GenerationClassification,
