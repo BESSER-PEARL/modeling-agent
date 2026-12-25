@@ -4,12 +4,12 @@ from typing import Any, Dict
 
 # Code the user already generated or downloaded: how to start it.
 _RUN_GENERATED_CODE = (
-    "If they ask how to run code they generated or downloaded: unzip it; if it has a "
-    "docker-compose.yml, run `docker compose up --build` and open the URL it prints (usually "
-    "http://localhost:8000 for the backend, http://localhost:3000 for the frontend). Otherwise, "
-    "by stack: FastAPI / Python, `pip install -r requirements.txt` then `uvicorn main:app --reload`; "
-    "Django, `pip install -r requirements.txt`, `python manage.py migrate`, `python manage.py runserver`; "
-    "React / Next.js, `npm install` then `npm run dev`. The project's README has the exact command."
+    "If they ask how to run code they generated or downloaded: unzip it and follow the project's "
+    "README, which has the exact commands. If it has a start.py, `python3 start.py` (`python start.py` "
+    "on Windows) starts the app; if it has a docker-compose.yml, `docker compose up --build` does. "
+    "Otherwise give the usual install and start commands of the language and framework it is written in, "
+    "and ask which one when you cannot tell. It may be a mobile or desktop app, a command-line tool or a "
+    "library: do not assume a web app, a browser or a port."
 )
 
 

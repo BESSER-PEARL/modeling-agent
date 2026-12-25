@@ -156,8 +156,8 @@ def _non_web_target_label(session, request):
 
 
 def _has_non_web_target(session, request) -> bool:
-    """True when this message states, or the project remembers, a non-web platform."""
-    return (current_target(session, request) or {}).get("kind") == "other"
+    """True when this message states, or the project remembers, a target without web pages."""
+    return (current_target(session, request) or {}).get("kind") in ("other", "backend")
 
 
 def _verdict_plans_screens(session) -> bool:

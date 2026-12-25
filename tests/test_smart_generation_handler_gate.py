@@ -115,7 +115,7 @@ def test_smart_route_stashes_and_asks_instead_of_firing(monkeypatch):
     # (they read as fabricated requirements). The new confirmation copy
     # describes the spec-driven flow instead; the instructions live in the
     # stash (asserted below).
-    assert "built-in generators" in result["message"]
+    assert "BESSER will build your application" in result["message"]
     assert "Rails" not in result["message"]
 
     actions = result["suggestedActions"]

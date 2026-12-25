@@ -44,7 +44,6 @@ def build_trigger_smart_generator_payload(
     previous_result_gone: bool = False,
     remember_newest: bool = True,
     primary_kind: Optional[str] = None,
-    target_generator: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble the WebSocket ``trigger_smart_generator`` action payload.
 
@@ -69,12 +68,10 @@ def build_trigger_smart_generator_payload(
     ``remember_newest: false`` so the editor does not keep it as part of the
     project's request.
 
-    ``primary_kind`` and ``target_generator`` are the run's plan where facts
-    settle it (``generation_handler._run_plan``), sent as
-    ``primaryKindOverride`` / ``targetGeneratorOverride``: the editor passes them
-    to BESSER as ``primary_kind_override`` / ``target_generator_override``, and
-    a generator BESSER is handed spares the run its own generator choice. Unset,
-    BESSER decides both itself.
+    ``primary_kind`` is the model that drives the run, where facts settle it
+    (``generation_handler._primary_kind``), sent as ``primaryKindOverride``: the
+    editor passes it to BESSER as ``primary_kind_override``. Unset, BESSER
+    decides it. The generator is always BESSER's choice.
     """
     if classification.route != "smart":
         raise ValueError(
@@ -120,6 +117,4 @@ def build_trigger_smart_generator_payload(
         payload["remember_newest"] = False
     if primary_kind:
         payload["primaryKindOverride"] = primary_kind
-    if target_generator:
-        payload["targetGeneratorOverride"] = target_generator
     return payload

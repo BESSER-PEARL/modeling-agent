@@ -239,13 +239,13 @@ def get_suggested_actions(
         client_mode: The surface that sent the request: ``"workspace"`` (the drawer,
             the agentic interface) puts "Generate the code" first after a complete
             class diagram; ``"widget"`` or unknown keeps modeling follow-ups only.
-        non_web_target: The project's target (stated or remembered) is a non-web
-            platform; the GUI editor designs web pages, so no screens are offered.
+        non_web_target: The project's target (stated or remembered) is an API or a
+            non-web platform; the GUI editor designs web pages, so no screens are offered.
         screens_planned: This request's plan already builds the GUI diagram.
 
     After a complete class diagram, "Create the screens" is offered (after the
     explain and review chips) when the project has no GUI diagram, none is
-    planned and the target is not a non-web platform.
+    planned and the target is neither an API nor a non-web platform.
     """
     actions = _modeling_suggestions(diagram_type, operation_mode, available_diagrams, model_summary, generator_type)
     if diagram_type != "ClassDiagram" or operation_mode != "complete_system":

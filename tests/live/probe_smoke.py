@@ -123,7 +123,7 @@ def _is_resume(frames):
         if a == "assistant_message" and ("model rebuilt and ready" in low
                                          or "from the specification" in low
                                          or "from your model" in low
-                                         or "built-in generators" in low):
+                                         or "from the designed specs" in low):
             return True
     return False
 

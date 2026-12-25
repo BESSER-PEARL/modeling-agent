@@ -565,22 +565,12 @@ def _build_smart_gen_confirmation(
             f"Do you want to continue?"
         )
         confirm_label = "Update the app"
-    elif target.get("kind") == "other" and target.get("description"):
-        message = (
-            f"{prefix}I'll build a **{target['description']}** from your "
-            f"designed specs. BESSER has no built-in generator for it, so the "
-            f"AI writes the code; our build server can't compile it, so it "
-            f"isn't test-run before you get it.{_architecture_note(target)}\n\n"
-            f"{_key_note(session, short=False)}\n\n"
-            f"Do you want to continue?"
-        )
-        confirm_label = "Continue"
     else:
+        product = f"your **{target['description']}**" if target.get("description") else "your application"
         message = (
-            f"{prefix}BESSER will generate your application from the "
-            f"designed specs using its built-in generators. If some of your "
-            f"requirements are not supported by these generators, BESSER can "
-            f"use an LLM to handle them.{_architecture_note(target)}\n\n"
+            f"{prefix}BESSER will build {product} from the designed specs. It starts from one of its "
+            f"own generators where one fits, and an AI model writes the rest. The result says what "
+            f"was checked and what was not.{_architecture_note(target)}\n\n"
             f"{_key_note(session, short=False)}\n\n"
             f"Do you want to continue?"
         )
@@ -646,22 +636,12 @@ def _run_starts_from_the_model(session: Session) -> bool:
     return _previous_result_gone(session) and not linked_repo_name(session)
 
 
-def _run_plan(session: Session) -> Tuple[Optional[str], Optional[str]]:
-    """The primary model kind and the BESSER generator of the run, where facts
-    settle them; None leaves the choice to BESSER.
-
-    The run is driven by the class diagram when the project has one. BESSER's
-    web-app generator is named only for a web-app target (stated or remembered)
-    with no architecture asked for, in a project holding the class and GUI
-    models it needs: BESSER then skips its own generator choice.
-    """
+def _primary_kind(session: Session) -> Optional[str]:
+    """The model that drives the run: the class diagram when the project has
+    one, else None. BESSER chooses the generator itself: it reads which stack
+    the user asked for, which no fact known here settles."""
     context = _request_context(session)
-    if context is None or not _project_has_diagram_model(context, "ClassDiagram"):
-        return None, None
-    target = _request_target(session)
-    web_app = (target.get("kind") == "web_app" and not target.get("architecture")
-               and not _missing_generator_prerequisites(context, "web_app"))
-    return "class", "generate_web_app" if web_app else None
+    return "class" if context is not None and _project_has_diagram_model(context, "ClassDiagram") else None
 
 
 # A model value that is not shown: markup, a URL, or what looks like a key.
@@ -1242,7 +1222,6 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     if not stashed_instructions.strip():
         return None
     session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
-    primary_kind, target_generator = _run_plan(session)
     return build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart",
@@ -1254,8 +1233,7 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         mode=stashed_mode,
         previous_result_gone=_run_starts_from_the_model(session),
         remember_newest=stashed_remember_newest,
-        primary_kind=primary_kind,
-        target_generator=target_generator,
+        primary_kind=_primary_kind(session),
     )
 
 

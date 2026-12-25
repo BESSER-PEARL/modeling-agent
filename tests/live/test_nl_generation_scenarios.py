@@ -189,7 +189,7 @@ def detect_generator(reply: dict) -> str:
         "spec-driven" in text
         or "ready to run" in text
         or "from the specification" in text
-        or "built-in generators" in text
+        or "from the designed specs" in text
     ):
         return "smart"
     # Config-collection prompts (GENERATOR_REQUIRED_FIELDS).

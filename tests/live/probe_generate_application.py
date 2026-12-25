@@ -90,7 +90,7 @@ def _verdict(frame) -> str:
     text = (frame.get("message") or "")
     text = text if isinstance(text, str) else json.dumps(text)
     low = text.lower()
-    if a == "trigger_smart_generator" or "besser will generate your application" in low \
+    if a == "trigger_smart_generator" or "besser will build your application" in low \
             or "update your existing app" in low:
         return "smart"
     if "what would you like me to generate" in low:

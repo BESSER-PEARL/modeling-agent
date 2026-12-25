@@ -43,9 +43,9 @@ _MODEL = {"elements": {"c1": {"type": "Class", "name": "Product", "owner": None}
 _SNAPSHOT = {"id": "shop-1", "name": "Shop", "diagrams": {"ClassDiagram": [{"model": _MODEL}]}}
 
 _WEB_CONFIRMATION_START = (
-    "BESSER will generate your application from the designed specs using its "
-    "built-in generators. If some of your requirements are not supported by "
-    "these generators, BESSER can use an LLM to handle them.\n\n"
+    "BESSER will build your application from the designed specs. It starts from one of its own "
+    "generators where one fits, and an AI model writes the rest. The result says what was checked "
+    "and what was not.\n\n"
     "BESSER includes a free model by default"
 )
 
@@ -233,6 +233,14 @@ def _empty_request(message):
     return AssistantRequest(message=message, context=WorkspaceContext(active_diagram_type="ClassDiagram"))
 
 
+@pytest.mark.parametrize("kind, without_pages", [
+    ("other", True), ("backend", True), ("web_app", False), (None, False)])
+def test_screens_are_offered_only_where_web_pages_make_sense(monkeypatch, kind, without_pages):
+    import execution.model_operations as operations
+    monkeypatch.setattr(operations, "current_target", lambda session, request: {"kind": kind} if kind else None)
+    assert operations._has_non_web_target(FakeSession(), _request("an API for my shop")) is without_pages
+
+
 class TestPlannerForNonWebTargets:
     def test_ui_request_for_a_native_app_plans_no_web_gui(self):
         from orchestrator import plan_assistant_operations
@@ -278,12 +286,12 @@ class TestConfirmationNamesTheTarget:
             user_message="generate the application")
         return session, payload
 
-    def test_non_web_target_is_named_and_honestly_unverified(self, monkeypatch):
+    def test_non_web_target_is_named_without_a_promise_about_checks(self, monkeypatch):
         session, payload = self._confirm(
             monkeypatch, target_kind="other", target_description="Windows 11 desktop app")
         assert "**Windows 11 desktop app**" in payload["message"]
-        assert "no built-in generator" in payload["message"]
-        assert "can't compile" in payload["message"]
+        assert "compile" not in payload["message"]
+        assert "The result says what was checked and what was not." in payload["message"]
         assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS).startswith(
             "Target: Windows 11 desktop app (not a web app).")
         assert payload["suggestedActions"][0]["prompt"] == "continue with the generation"
@@ -316,10 +324,15 @@ class TestConfirmationNamesTheTarget:
         assert "**MVC** architecture" in payload["message"]
         assert "Architecture: MVC." in pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
 
-    @pytest.mark.parametrize("target", [{}, {"target_kind": "web_app", "target_description": "web app"}])
-    def test_web_wording_is_unchanged(self, monkeypatch, target):
-        session, payload = self._confirm(monkeypatch, **target)
+    def test_a_request_without_a_platform_is_your_application(self, monkeypatch):
+        session, payload = self._confirm(monkeypatch)
         assert payload["message"].startswith(_WEB_CONFIRMATION_START)
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == "Build the inventory application."
+
+    def test_a_web_app_is_named_as_the_user_described_it(self, monkeypatch):
+        session, payload = self._confirm(
+            monkeypatch, target_kind="web_app", target_description="Vue web app on a Go API")
+        assert payload["message"].startswith("BESSER will build your **Vue web app on a Go API** from")
         assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == "Build the inventory application."
 
     def test_post_spec_button_names_the_target(self):

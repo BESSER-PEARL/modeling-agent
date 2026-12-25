@@ -1333,13 +1333,6 @@ Built by ``build_trigger_smart_generator_payload()`` in
      - Optional, ``"class"`` when the project has a class diagram: the run is
        driven by it. The frontend sends it to BESSER as
        ``primary_kind_override``.
-   * - ``targetGeneratorOverride``
-     - Optional, ``"generate_web_app"`` only for a web-app target (stated or
-       remembered for the project) with no architecture asked for, in a project
-       with a class diagram and a GUI diagram. The frontend sends it as
-       ``target_generator_override``, and BESSER then skips its own generator
-       choice. Both fields only narrow the run's choices: BESSER ignores, with a
-       warning, a value it does not know, and checks the result as usual.
    * - ``message``
      - A neutral banner that names neither mode, since the frontend picks
        edit or rebuild after receiving the action. Current editors replace it
