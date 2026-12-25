@@ -220,6 +220,14 @@ generation are inherited. Details: `docs/source/diagram_handlers.rst`.
 - **Deterministic post-generation repair** (`_validate_and_refine` / `_connect_orphaned_nodes` in
   `bpmn_diagram_handler.py`): prefer fixing the root cause in the prompt; add a repair pass only for invariants the
   LLM statistically violates and where a cheap, evidence-grounded heuristic exists — never a blind guess.
+- **A class-diagram edit is checked like a new diagram, and its reply is written last.** `_check_edits`
+  (`diagram_handlers/types/class_edit_checks.py`) reads the edits in the order the editor applies them: it repairs
+  what has one right reading and takes out what the editor would skip or the B-UML conversion refuse, with the
+  reason. Only the parts the model may know better are asked again, once, with the first request plus
+  `class_prompts.correction_request` (never a second identical prompt). The model answers in the compact form of
+  `schemas/compact_class_modification.py`, expanded into `ClassModificationResponse` before any guard runs; a new
+  guard works on the canonical edits and adds its sentence to the notes, never to `spec["message"]`, which
+  `_build_modification` writes at the end from the edits that are sent (`_describe_modification`).
 - **LLMs never emit positions, and neither do the handlers.** The editor arranges a generated diagram with its own
   auto-layout.
 
