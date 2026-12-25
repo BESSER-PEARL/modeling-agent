@@ -316,6 +316,65 @@ class TestDefaults:
         assert ops(reply) == []
 
 
+class TestAnEditIsTurnedToTheStoredDirection:
+    """The link is stored Customer (1, role customer) -> Order (0..*, role orders), named places."""
+
+    def _change(self, source, dest, name=None, **changes):
+        target = {"sourceClass": source, "targetClass": dest, **({"relationshipName": name} if name else {})}
+        return {"action": "modify_relationship", "target": target, "changes": changes}
+
+    def test_multiplicities_written_from_the_other_side_land_on_the_right_ends(self):
+        """"An order may have no customer", answered Order -> Customer: the customer end becomes 0..1."""
+        reply, _ = edit("an order may have no customer",
+                        [self._change("Order", "Customer", sourceMultiplicity="0..*", targetMultiplicity="0..1")])
+        sent = ops(reply)[0]
+        assert (sent["target"]["sourceClass"], sent["target"]["targetClass"]) == ("Customer", "Order")
+        assert sent["changes"] == {"sourceMultiplicity": "0..1", "targetMultiplicity": "0..*"}
+        assert reply["message"].endswith(": Customer 0..1, Order 0..*.")
+
+    def test_one_multiplicity_written_from_the_other_side_too(self):
+        reply, _ = edit("x", [self._change("Order", "Customer", targetMultiplicity="0..1")])
+        assert ops(reply)[0]["changes"] == {"sourceMultiplicity": "0..1"}
+
+    def test_an_edit_in_the_stored_direction_is_left_as_written(self):
+        written = self._change("Customer", "Order", targetMultiplicity="1..*", roleName="purchases")
+        reply, _ = edit("x", [written])
+        assert ops(reply)[0]["changes"] == {"targetMultiplicity": "1..*", "roleName": "purchases"}
+
+    def test_a_role_written_from_the_other_side_does_not_rename_the_wrong_end(self):
+        """It used to rename the end at Order, although the model wrote the end at Customer."""
+        reply, _ = edit("x", [self._change("Order", "Customer", roleName="buyer")])
+        assert ops(reply) == []
+        assert "at **Customer** (**customer**) cannot be renamed by chat yet" in reply["message"]
+
+    def test_the_end_the_model_names_by_its_role_is_the_one_meant(self):
+        reply, _ = edit("x", [self._change("Customer", "Order", name="customer", roleName="buyer")])
+        assert ops(reply) == [] and "at **Customer**" in reply["message"]
+        reply, _ = edit("x", [self._change("Order", "Customer", name="orders", roleName="purchases")])
+        assert ops(reply)[0]["changes"] == {"roleName": "purchases"}
+        assert ops(reply)[0]["target"]["sourceClass"] == "Customer"
+
+    def test_a_kind_with_a_direction_is_added_in_the_direction_asked_for(self):
+        """"Make Order a part of Customer" on Customer -> Order made Customer the part."""
+        reply, _ = edit("x", [self._change("Order", "Customer", relationshipType="Composition")])
+        removed, added = ops(reply)
+        assert removed["action"] == "remove_element" and removed["target"]["relationshipId"] == "r1"
+        assert added["action"] == "add_relationship"
+        assert (added["target"]["sourceClass"], added["target"]["targetClass"]) == ("Order", "Customer")
+        assert added["changes"]["relationshipType"] == "Composition"
+        assert (added["changes"]["sourceMultiplicity"], added["changes"]["targetMultiplicity"]) == ("0..*", "1")
+
+    def test_a_link_of_a_class_to_itself_is_not_turned(self):
+        model = shop()
+        model["relationships"]["r2"] = {
+            "id": "r2", "type": "ClassBidirectional", "name": "refers",
+            "source": {"element": "c1", "multiplicity": "0..1", "role": "referrer"},
+            "target": {"element": "c1", "multiplicity": "0..*", "role": "referred"}}
+        written = self._change("Customer", "Customer", name="refers", sourceMultiplicity="1", targetMultiplicity="0..*")
+        reply, _ = edit("x", [written], model=model)
+        assert ops(reply)[0]["changes"] == {"sourceMultiplicity": "1", "targetMultiplicity": "0..*"}
+
+
 class TestAMemberIsLookedForOnItsOwnClass:
     """Customer has name, email, age; Product has name and first-name; Order has number, total, status."""
 

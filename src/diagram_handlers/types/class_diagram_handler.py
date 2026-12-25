@@ -4212,10 +4212,12 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                             continue
                         seen_class_removes.add(cn)
                 deduped.append(mod)
-            return deduped
+            return self._orient_relationship_edits(deduped, current_model, orientation_notes)
 
         # Whether the refactoring expansion wrote the reply itself.
         refactor_reply = [False]
+        # What turning an edit to the direction its link is stored in could not carry over.
+        orientation_notes: List[str] = []
         # The sentence of each primitive a refactoring was expanded into.
         refactor_lines: Dict[int, str] = {}
         # What the deterministic guards below changed, for the reply.
@@ -4352,7 +4354,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         ):
             # With what the guards said about edits that were then taken out.
             carried = guard_notes if modification_spec.get("action") == Action.MODIFY_MODEL else []
-            return assistant_message(" ".join(carried + not_found_notes))
+            return assistant_message(" ".join(carried + list(dict.fromkeys(orientation_notes)) + not_found_notes))
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
@@ -4390,7 +4392,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 not_found_notes = not_found_notes + [unlinked]
         else:
             guard_notes.clear()  # an assistant message already carries them
-        notes = " ".join(guard_notes + not_found_notes + ([end_notes] if end_notes else []))
+        notes = " ".join(
+            guard_notes + list(dict.fromkeys(orientation_notes)) + not_found_notes + ([end_notes] if end_notes else []))
         if notes:
             existing = modification_spec.get("message") or ""
             modification_spec["message"] = f"{existing}\n\n{notes}".strip() if existing else notes
@@ -4452,6 +4455,80 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         def lean(part: Any) -> Any:
             return {k: v for k, v in part.items() if v not in (None, [], "")} if isinstance(part, dict) else part
         return json.dumps({k: lean(v) for k, v in mod.items() if v is not None}, ensure_ascii=False, default=str)
+
+    _WANTED_LINK_KEY = "_wantedName"
+    _DIRECTED_KINDS = frozenset({"inheritance", "composition", "aggregation"})
+
+    def _with_link(self, mod: Dict[str, Any], links: ExistingLinks, link_id: str, label: Optional[str]) -> Dict[str, Any]:
+        """Also keeps the name the model gave the link until :meth:`_orient_relationship_edits` has read it."""
+        found = super()._with_link(mod, links, link_id, label)
+        if found.get("action") == "modify_relationship" and links.wanted:
+            found["target"][self._WANTED_LINK_KEY] = links.wanted
+        return found
+
+    def _orient_relationship_edits(
+        self, mods: List[Dict[str, Any]], model: Optional[Dict[str, Any]], notes: List[str],
+    ) -> List[Dict[str, Any]]:
+        """Bring each edit of an existing relationship into the direction the link is stored in.
+
+        A link is found whichever way round the model names its two classes, but
+        the editor applies ``sourceMultiplicity``, ``targetMultiplicity`` and
+        ``roleName`` to the ends as they are drawn. An edit written the other
+        way round therefore gets its classes and multiplicities exchanged here.
+        Its role then belongs to the source end, which the editor cannot rename
+        by an edit: that part is not sent and *notes* says so (it used to rename
+        the other end). The same holds when the model names the link by the
+        role of its source end. A change of kind to one whose ends differ
+        (inheritance, composition, aggregation) cannot be turned round in
+        place: the link is removed and added anew in the direction asked for.
+        A link of a class to itself has no direction to compare.
+        """
+        elements = model.get("elements") if isinstance(model, dict) else None
+        relationships = model.get("relationships") if isinstance(model, dict) else None
+        oriented: List[Dict[str, Any]] = []
+        for mod in mods:
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            wanted = str(target.pop(self._WANTED_LINK_KEY, None) or "").strip().lower()
+            changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else None
+            rel = (relationships or {}).get(target.get(self._LINK_ID_KEY)) if isinstance(relationships, dict) else None
+            if mod.get("action") != "modify_relationship" or changes is None or not isinstance(rel, dict) or not isinstance(elements, dict):
+                oriented.append(mod)
+                continue
+            ends = [rel.get(end) if isinstance(rel.get(end), dict) else {} for end in ("source", "target")]
+            stored = [str((elements.get(end.get("element")) or {}).get("name") or "").strip() for end in ends]
+            given = [str(target.get(key) or "").strip().lower() for key in ("sourceClass", "targetClass")]
+            turned = stored[0].lower() != stored[1].lower() and given == [stored[1].lower(), stored[0].lower()]
+            kind = str(changes.get("relationshipType") or "").lower()
+            if turned and kind in self._DIRECTED_KINDS:
+                added = {k: v for k, v in changes.items() if v is not None}
+                added.setdefault("sourceMultiplicity", ends[1].get("multiplicity") or None)
+                added.setdefault("targetMultiplicity", ends[0].get("multiplicity") or None)
+                if kind != "inheritance":
+                    added.setdefault("name", rel.get("name") or None)
+                oriented.append({"action": "remove_element", "target": {
+                    "sourceClass": stored[0], "targetClass": stored[1], self._LINK_ID_KEY: target[self._LINK_ID_KEY]}})
+                oriented.append({"action": "add_relationship", "target": {
+                    "sourceClass": target.get("sourceClass"), "targetClass": target.get("targetClass")}, "changes": added})
+                continue
+            roles = [str(end.get("role") or "").strip().lower() for end in ends]
+            at_source = turned
+            if wanted and roles[0] != roles[1] and wanted in roles:
+                at_source = wanted == roles[0]  # the end the model named by its role
+            if turned:
+                target["sourceClass"], target["targetClass"] = stored
+                changes["sourceMultiplicity"], changes["targetMultiplicity"] = (
+                    changes.get("targetMultiplicity"), changes.get("sourceMultiplicity"))
+            if changes.get("roleName") and at_source:
+                named = f" (**{ends[0].get('role')}**)" if ends[0].get("role") else ""
+                notes.append(
+                    f"The end of this relationship at **{stored[0]}**{named} cannot be renamed by chat yet, "
+                    "so I left it as it is; its name can be changed in the relationship's panel."
+                )
+                changes["roleName"] = None
+                if not any(v not in (None, "", []) for v in changes.values()):
+                    continue
+            oriented.append(mod)
+        return oriented
 
     _LINK_ID_KEY = "relationshipId"
     _LINK_NAME_KEY = "relationshipName"
