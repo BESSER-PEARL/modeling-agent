@@ -910,6 +910,14 @@ class TestTheSecondAnswerIsCombinedWithTheFirst:
         assert [o["action"] for o in ops(reply)] == [change["action"], "add_attribute"]
         assert ops(reply)[1]["target"]["className"] in ("Client", "Eleve")
 
+    def test_a_rename_the_second_answer_repeats_is_not_reported(self):
+        rename = _change("modify_class", {"className": "Customer"}, name="Client")
+        wrong = _change("add_attribute", {"className": "Client"}, name="phone", type="Tel")
+        right = _change("add_attribute", {"className": "Client"}, name="phone", type="str")
+        reply, _ = edit("rename Customer to Client and add a phone", [rename, wrong], [rename, right])
+        assert [o["action"] for o in ops(reply)] == ["modify_class", "add_attribute"]
+        assert "could not tell" not in reply["message"]
+
     def test_a_kept_class_the_second_answer_writes_again_only_gains_members(self):
         fuller = _change("add_class", className="Invoice", attributes=[
             {"name": "number", "type": "str"}, {"name": "amount", "type": "float"}])

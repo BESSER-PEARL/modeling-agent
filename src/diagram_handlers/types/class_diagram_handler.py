@@ -4652,6 +4652,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 and (action != "add_relationship" or all(
                     changes.get(k) == kept_changes.get(k) for k in ("name", "roleName", "relationshipType")))
             )
+        if action == "modify_class" and kept_changes.get("name"):  # found by its new name by now
+            kept_target = {**kept_target, "className": kept_changes["name"]}
         return target == kept_target and all(kept_changes.get(k) == v for k, v in changes.items())
 
     def _stand_ins(self, refused: Sequence[Dict[str, Any]], answered: List[Dict[str, Any]]) -> List[Optional[str]]:
