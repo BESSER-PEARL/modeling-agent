@@ -214,8 +214,10 @@ class ClassEditChecks:
             return classes.get(_text(name).lower())
 
         # An edit that sets nothing changes nothing, whatever the reply would say.
+        # (A class "renamed" to the name it has is such an edit.)
+        same_name = action == "modify_class" and _text(changes.get("name")) == _text(target.get("className"))
         if action in ("modify_class", "modify_relationship", "modify_method") and not any(
-                value not in (None, "", []) for value in changes.values()):
+                value not in (None, "", []) for key, value in changes.items() if not (same_name and key == "name")):
             named = _text(target.get("methodName")) or _text(target.get("className")) or " and ".join(
                 n for n in (_text(target.get("sourceClass")), _text(target.get("targetClass"))) if n)
             return f"I could not tell what to change on **{named or 'the diagram'}**: the edit sets nothing.", True

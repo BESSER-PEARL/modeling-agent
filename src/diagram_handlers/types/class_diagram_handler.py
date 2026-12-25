@@ -4205,9 +4205,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         links = kwargs.get("links")
 
         def _attempt(prompt: str, kept: List[Dict[str, Any]]):
-            """``(spec, notes, parts to ask again about)`` for one answer; *kept* are the
-            edits of the first answer, which the editor applies before the new ones.
-            A part is ``(reason, edit)``; the edit is None for one that could not be read."""
+            """``(spec, notes, parts to ask again about, edits of the answer)`` for one answer;
+            *kept* are the edits of the first answer, which the editor applies before the new
+            ones. A part is ``(reason, edit)``; the edit is None for one that could not be read."""
             unread: List[str] = []
             try:
                 spec = self._execute_modification(
@@ -4221,7 +4221,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             except _UnreadableAnswer:
                 spec = {"action": Action.MODIFY_MODEL, "diagramType": self.get_diagram_type()}
             if spec.get("action") != Action.MODIFY_MODEL:
-                return spec, [], []  # element-not-found short-circuit etc.
+                return spec, [], [], []  # element-not-found short-circuit etc.
             if kept:
                 ops = kept + [m for m in _ops(spec) if m not in kept]
                 spec.pop("modification", None)
@@ -4239,7 +4239,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             wrong = self._check_edits(spec, current_model)
             notes = notes + [w.reason for w in wrong]
             ask += [(w.reason, w.op) for w in wrong if w.ask]
-            return spec, notes, ask
+            return spec, notes, ask, [m for m in before if not any(m is k for k in kept)] + [w.op for w in wrong]
 
         def _unread_note(parts: int) -> List[str]:
             if not parts:
@@ -4247,7 +4247,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             return ["I could not read one part of the change, so I left it out." if parts == 1
                     else f"I could not read {parts} parts of the change, so I left them out."]
 
-        modification_spec, not_found_notes, ask = _attempt(user_prompt, [])
+        modification_spec, not_found_notes, ask, _ = _attempt(user_prompt, [])
         unread_parts = sum(1 for _, op in ask if op is None)
         corrected = False
         if ask and modification_spec.get("action") == Action.MODIFY_MODEL:
@@ -4257,7 +4257,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             correction = class_prompts.correction_request(
                 [self._edit_line(m) for m in kept], [reason for reason, _ in ask])
             try:
-                modification_spec, second_notes, second_ask = _attempt(user_prompt + correction, kept)
+                modification_spec, second_notes, second_ask, answered = _attempt(user_prompt + correction, kept)
             except LLMPredictionError as exc:
                 logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
                 modification_spec = None
@@ -4271,9 +4271,10 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 if links:
                     links.notes[:0] = [n for n in first[3] if n not in links.notes]
                 # What the user was told stays told. A part that was asked again keeps its
-                # sentence unless a new edit is about the same classes (it was replaced).
+                # sentence unless the second answer has an edit about the same classes: then
+                # that edit, or the reason it was taken out, is what the user reads.
                 new = [m for m in _ops(modification_spec) if not any(m is k for k in kept)]
-                touched = set().union(*(self._classes_of(m) for m in new)) if new else set()
+                touched = set().union(*(self._classes_of(m) for m in answered)) if answered else set()
                 asked = [reason for reason, _ in ask]
                 told = [n for n in not_found_notes if n not in asked]
                 left = [reason for reason, op in ask if op is not None and not self._classes_of(op) & touched]
@@ -4295,7 +4296,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             modification_spec.get("modification")
             or modification_spec.get("modifications")
         ):
-            return assistant_message(" ".join(not_found_notes))
+            # With what the guards said about edits that were then taken out.
+            carried = guard_notes if modification_spec.get("action") == Action.MODIFY_MODEL else []
+            return assistant_message(" ".join(carried + not_found_notes))
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.

@@ -240,6 +240,14 @@ class TestWrongPartsAreAskedAgain:
         assert ops(reply) == [] and len(calls) == 2
         assert "sets nothing" in reply["message"] and "Updated" not in reply["message"]
 
+    def test_a_class_renamed_to_its_own_name_is_not_reported_as_done(self):
+        """Seen with a stand-in model for "rename OrderLine to Order", where Order exists."""
+        same = {"action": "modify_class", "target": {"className": "Product"}, "changes": {"name": "Product"}}
+        clash = {"action": "modify_class", "target": {"className": "Product"}, "changes": {"name": "Order"}}
+        reply, calls = edit("rename Product to Order", [same], [clash])
+        assert ops(reply) == [] and len(calls) == 2
+        assert reply["message"] == "The diagram already has a class **Order**, so I did not rename **Product** to it."
+
     def test_a_name_the_model_made_up_is_asked_again(self):
         slip = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "telephone"}}
         right = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "email"}}
