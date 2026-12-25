@@ -166,7 +166,7 @@ one of them:
 2. **generation_intent**: the route (``deterministic`` / ``smart``), the
    three fixed actions (``export``, ``deploy``, ``github``), the smart-gen
    follow-up, ``refined_instructions`` and ``domain_mismatch``.
-3. **Which diagrams**: ``target_diagram_type``, ``also_diagram_types``,
+3. **Which diagrams**: ``target_diagram_type``, ``target_tab``, ``also_diagram_types``,
    ``then_generate`` and ``model_disposition``.
 4. **What kind of software**: ``target_kind``, ``target_description``,
    ``architecture`` and the remembered target.
@@ -288,6 +288,11 @@ LLM call:
        Always set for ``create_complete_system_intent`` (``ClassDiagram`` for
        a new system or app). ``None`` on a modify keeps the open diagram.
        ``_TARGET_DIAGRAM_TYPES`` lists every supported token
+   * - ``target_tab``
+     - The title of the tab the message names when it is not the open one
+       ("in the warehouse diagram, rename Shelf to Rack"). WORKSPACE CONTEXT
+       lists the tabs of a type that has several. An edit then works on that
+       tab (``AssistantRequest.aim_at_tab``) and the editor opens it
    * - ``also_diagram_types``
      - Further diagrams the same message asks for, in order: "a class
        diagram and a state machine for orders". A new app is ``ClassDiagram``
