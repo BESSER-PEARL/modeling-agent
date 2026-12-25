@@ -208,7 +208,7 @@ EXPECTED = {
     "gui.UNDO_GUI_REPLY": "213683b24e01a04f",
     "gui.modification_prompt": "02b9b38c0b6c8eff",
     "gui.modification_prompt[class_metadata=[]]": "2bde1c0e6d173d8f",
-    "gui.modification_request": "6b6bd6ca0df7c5be",
+    "gui.modification_request": "5e8c41ee52624ac2",
     "gui.reasoning_prompt": "9209345b96765cc7",
     "gui.system_prompt": "973ddb6fc8296eff",
     "model_operations.spec_block": "85d83868c96c8225",

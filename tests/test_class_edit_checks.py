@@ -391,3 +391,14 @@ class TestTheRequestSharesItsBeginning:
         assert "Customer" in shared and "OrderStatus" in shared
         assert second[0][0].startswith(shared)
         assert first[0][2] == second[0][2]
+
+    def test_a_page_edit_puts_the_app_before_the_history(self):
+        from prompts import gui as gui_prompts
+
+        one = gui_prompts.modification_request("", "- Home: hero", "## Home / hero\n<section>X</section>", "add a table")
+        two = gui_prompts.modification_request(
+            "Recent messages:\n  user: add a table\n\n", "- Home: hero", "## Home / hero\n<section>X</section>",
+            "make it blue", "The user has the page \"Home\" open.")
+        shared = one[: one.index("User Request:")]
+        assert "<section>X</section>" in shared
+        assert two.startswith(shared)
