@@ -888,6 +888,30 @@ class TestTheSecondAnswerIsCombinedWithTheFirst:
         reply, _ = edit("orders have a priority", [typed], [level, better])
         assert [o["action"] for o in ops(reply)] == ["add_class", "add_attribute"]
 
+    @pytest.mark.parametrize("again", ["issues", "pays"])
+    def test_two_links_between_the_same_classes_are_two_edits(self, again):
+        """The one the second answer left out was neither sent nor told."""
+        links = {name: _change("add_relationship", {"sourceClass": "Customer", "targetClass": "Invoice"},
+                               relationshipType="Association", name=name) for name in ("issues", "pays")}
+        reply, _ = edit("customers issue and pay invoices", list(links.values()), [ADD_INVOICE, links[again]])
+        # As when one answer holds all three (the second link is turned, to keep the names of the ends unique).
+        first = [links.pop(again), *links.values()]
+        assert ops(reply) == ops(edit("customers issue and pay invoices", [ADD_INVOICE, *first])[0])
+        assert len(ops(reply)) == 3
+
+    @pytest.mark.parametrize("refused, answered, sent", [
+        (["kind"], ["customerKind"], ["customerKind"]),  # the same attribute under a better name
+        (["kind", "formerKind"], ["kind"], ["kind", "formerKind"]),  # two attributes of one enumeration
+    ])
+    def test_an_attribute_of_the_new_enumeration_is_added_under_one_name(self, refused, answered, sent):
+        kind = _change("add_class", className="CustomerKind", isEnumeration=True, attributes=[{"name": "PRIVATE"}])
+
+        def typed(name):
+            return _change("add_attribute", {"className": "Customer"}, name=name, type="CustomerKind")
+        reply, _ = edit("customers have a kind", [typed(n) for n in refused], [kind, *map(typed, answered)])
+        assert [o["changes"].get("name") for o in ops(reply)[1:]] == sent
+        assert "does not have" not in reply["message"]
+
     def test_the_reply_does_not_say_that_a_replaced_edit_is_missing(self):
         slip = _change("add_attribute", {"className": "Customers"}, name="phone", type="str")
         reply, _ = edit("add a phone", [slip], [ADD_PHONE])

@@ -4658,16 +4658,30 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     def _stand_ins(self, refused: Sequence[Dict[str, Any]], answered: List[Dict[str, Any]]) -> List[Optional[str]]:
         """For each refused edit how an edit of the second answer stands for it: ``"same part"``
-        (it does the same to the same member or link, perhaps of another class), ``"same class"``,
-        or None. One edit stands for one. A class that is added is what a refused edit needs,
-        not what stands for it."""
+        (it does the same to the same member or link, perhaps of another class, or adds an
+        attribute of the same new enumeration to the class), ``"same class"``, or None. One edit
+        stands for one. A class that is added is what a refused edit needs, not what stands for it."""
+        new_enums = {name for m in answered if m.get("action") == "add_class" and self._set_parts(m)[1].get("isEnumeration")
+                     for name in self._classes_of(m)}
+
+        def link_name(mod: Dict[str, Any]) -> str:
+            changes = self._set_parts(mod)[1] if mod.get("action") == "add_relationship" else {}
+            return str(changes.get("name") or changes.get("roleName") or "").strip().lower()
+
+        def type_of(mod: Dict[str, Any]) -> str:
+            return str(self._set_parts(mod)[1].get("type") or "").strip().lower()
+
         def closeness(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[str, float]:
             if new.get("action") == "add_class" and old.get("action") != "add_class":
                 return "", 0
             alike = SequenceMatcher(None, *(" ".join(sorted(self._classes_of(m))) for m in (old, new))).ratio()
             part = self._edited_part(old)
-            if old.get("action") == new.get("action") and part == self._edited_part(new) and (part[1] or alike > 0.75):
-                return "same part", 1 + alike
+            if old.get("action") == new.get("action"):
+                names = {link_name(old), link_name(new)} - {""}  # two names are two links between the same classes
+                if part == self._edited_part(new) and (part[1] or alike > 0.75) and len(names) < 2:
+                    return "same part", 2 + alike
+                if old["action"] == "add_attribute" and type_of(old) == type_of(new) in new_enums and alike == 1:
+                    return "same part", 1 + alike
             return ("same class", alike) if self._classes_of(old) & self._classes_of(new) else ("", 0)
 
         found: List[Optional[str]] = [None] * len(refused)
