@@ -389,10 +389,13 @@ The classifier sees it as a ``REMEMBERED TARGET`` line, so
 request planner never plans ``web_app`` and never adds the GUI diagram on its
 own (the GUI editor designs web pages); it keeps the GUI diagram only when the
 user asks for it (``target_diagram_type="GUINoCodeDiagram"``). The
-smart-generation confirmation names the target
-and says the code is AI-written and not compiled on the build server. A
-"no, X instead" in any language is a correction of the pending generation,
-not ``decline_intent``.
+smart-generation confirmation names the target and the architecture, and the
+run's instructions name both too (``_agreed_target`` in
+``src/codegen/generation_handler.py`` makes the two together; the card of an
+update names neither). A script, job, bot or API that the application gets is
+a feature of it and leaves the remembered target as it is. A "no, X instead"
+in any language is a correction of the pending generation, not
+``decline_intent``.
 
 ``reply_language`` is kept in ``REPLY_LANGUAGE`` (a quick-action click, which
 sends the button's English prompt, does not change it). LLM-written replies

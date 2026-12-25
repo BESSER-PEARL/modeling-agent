@@ -496,8 +496,6 @@ def _build_smart_gen_confirmation(
     projects that have actually produced an app before.
     """
     provider = provider or "anthropic"
-    target = _request_target(session)
-    refined = _instructions_naming_target((instructions or "").strip(), target)
     # Resolve the open project BEFORE stashing: _stash_smart_gen records the
     # armed project too, and the fix decision must never read state this very
     # call wrote.
@@ -518,9 +516,6 @@ def _build_smart_gen_confirmation(
         mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
     replaces_repo_app = mode == "generate" and repo_holds_app(session)
     rebuilds_app = mode == "generate" and not replaces_repo_app and _editor_edits_last_result(session)
-    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
-                     remember_newest=not states_nothing_new)
-
     # Without the previous result the run is not an update of the existing app.
     result_expired = _run_starts_from_the_model(session)
     prefix = f"{reason_prefix}\n\n" if reason_prefix else ""
@@ -535,6 +530,9 @@ def _build_smart_gen_confirmation(
         _editor_edits_last_result(session)
         or (not reason_prefix and _looks_like_fix_request(session, user_message, project_id))
     )
+    product, architecture_note, refined = _agreed_target(session, instructions, updates_app=is_fix)
+    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
+                     remember_newest=not states_nothing_new)
 
     # The instructions are NOT echoed back to the user: showing the LLM's
     # refined instructions read as fabricated requirements the user never
@@ -566,11 +564,10 @@ def _build_smart_gen_confirmation(
         )
         confirm_label = "Update the app"
     else:
-        product = f"your **{target['description']}**" if target.get("description") else "your application"
         message = (
             f"{prefix}BESSER will build {product} from the designed specs. It starts from one of its "
             f"own generators where one fits, and an AI model writes the rest. The result says what "
-            f"was checked and what was not.{_architecture_note(target)}\n\n"
+            f"was checked and what was not.{architecture_note}\n\n"
             f"{_key_note(session, short=False)}\n\n"
             f"Do you want to continue?"
         )
@@ -699,22 +696,29 @@ def _key_note(session: Session, *, short: bool) -> str:
     )
 
 
-def _architecture_note(target: Dict[str, Any]) -> str:
-    architecture = target.get("architecture")
-    return f" It will follow the **{architecture}** architecture you asked for." if architecture else ""
+def _agreed_target(session: Session, instructions: str, *, updates_app: bool) -> Tuple[str, str, str]:
+    """The card's words for what will be built, its sentence on the architecture,
+    and the run's instructions, made together so that BESSER is told whatever the
+    card promises: a target or architecture the instructions do not name gets a line.
 
-
-def _instructions_naming_target(instructions: str, target: Dict[str, Any]) -> str:
-    """Make sure the run's instructions name a non-web target and a requested
-    architecture, whatever the classifier's summary kept."""
-    lines = []
-    description = target.get("description")
-    if target.get("kind") == "other" and description and description.lower() not in instructions.lower():
-        lines.append(f"Target: {description} (not a web app).")
-    architecture = target.get("architecture")
-    if architecture and architecture.lower() not in instructions.lower():
-        lines.append(f"Architecture: {architecture}.")
-    return "\n".join(lines + [instructions]).strip() if lines else instructions
+    The card of an update promises no target. A web or backend one is then not
+    sent: the app may have been built in another stack, and the update keeps it.
+    """
+    target = _request_target(session)
+    kind, description, architecture = (target.get(key) for key in ("kind", "description", "architecture"))
+    product, architecture_note, lines = "your application", "", []
+    if description:
+        product = f"your **{description}**"
+        if kind == "other":
+            lines.append((description, f"Target: {description} (not a web app)."))
+        elif not updates_app:
+            lines.append((description, f"Target: {description}."))
+    if architecture:
+        architecture_note = f" It will follow the **{architecture}** architecture you asked for."
+        lines.append((architecture, f"Architecture: {architecture}."))
+    instructions = (instructions or "").strip()
+    missing = [line for name, line in lines if not _names(name.lower(), instructions.lower())]
+    return product, architecture_note, "\n".join([*missing, instructions]).strip()
 
 
 def _build_mismatch_confirmation(
@@ -845,7 +849,7 @@ _DIALECT_ALIASES: Dict[str, str] = {
 
 def _names(word: str, lower_message: str) -> bool:
     """Whether *lower_message* contains *word* as a whole word."""
-    return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
+    return bool(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", lower_message))
 
 
 def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:

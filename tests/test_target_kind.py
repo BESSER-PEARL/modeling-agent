@@ -13,6 +13,7 @@ import itertools
 import json
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -140,6 +141,15 @@ class TestClassifierCarriesTheTarget:
     def test_reply_language_shape(self, raw, expected):
         result = _post_validate(_uc(intent="hello_intent", reply_language=raw or None), "hola")
         assert result.reply_language == expected
+
+
+def test_a_part_of_the_app_is_not_its_target():
+    """"Add a scheduled job that cancels unpaid orders" in a web shop asks for a feature: as a
+    target it would replace the remembered web app. The rule-target-* rows of
+    tests/routing_eval/cases/rulebook.jsonl measure the rule against the model."""
+    from prompts.classifier import SYSTEM_PROMPT
+    [rule] = [line for line in SYSTEM_PROMPT.splitlines() if line.startswith("target_kind,")]
+    assert "part of the software" in rule and "scheduled job that cancels unpaid orders" in rule
 
 
 class TestNoInsteadIsACorrection:
@@ -276,15 +286,59 @@ class TestPlannerForNonWebTargets:
 # ---------------------------------------------------------------------
 
 class TestConfirmationNamesTheTarget:
-    def _confirm(self, monkeypatch, **target):
+    def _confirm(self, monkeypatch, *, instructions="Build the inventory application.", remembered=None,
+                 updates_app=False, **target):
         import codegen.generation_handler as generation
+        from utilities.original_request import remember_target
         session = make_session("generate the application", active_model=_MODEL, project_snapshot=_SNAPSHOT)
+        monkeypatch.setattr(generation, "_editor_edits_last_result", lambda s: updates_app)
         monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop-1")
+        if remembered:
+            remember_target(session, "shop-1", **remembered)
         session.set(UNIFIED_CLASSIFICATION, _uc(generation_route="smart", **target))
         payload = generation._build_smart_gen_confirmation(
-            session, "Build the inventory application.", "anthropic",
-            user_message="generate the application")
+            session, instructions, "anthropic", user_message="generate the application")
         return session, payload
+
+    @pytest.mark.parametrize("remembered", [True, False], ids=["remembered", "stated"])
+    @pytest.mark.parametrize("kind, description, line", [
+        ("web_app", "Vue web app on a Go API", "Target: Vue web app on a Go API."),
+        ("backend", "REST API", "Target: REST API."),
+        ("other", "Python script", "Target: Python script (not a web app)."),
+    ])
+    def test_the_run_is_told_the_target_the_card_promises(self, monkeypatch, kind, description, line, remembered):
+        # "restaurant" holds the letters of "REST": only the whole name counts as naming it.
+        target = ({"remembered": {"kind": kind, "description": description}} if remembered
+                  else {"target_kind": kind, "target_description": description})
+        session, card = self._confirm(monkeypatch, instructions="Build the restaurant application.", **target)
+        assert f"BESSER will build your **{description}** from" in card["message"]
+        import codegen.generation_handler as generation
+        run = generation._answer_pending_smart_gen(session, "continue with the generation")
+        assert run["action"] == "trigger_smart_generator"
+        assert line in run["instructions"].splitlines()
+
+    @pytest.mark.parametrize("kind, description, instructions", [
+        ("web_app", "Vue web app on a Go API", "vue web app on a Go API. Build the shop."),
+        ("backend", "REST API", "A REST API for the shop."),
+        ("backend", ".NET API", "Build a .NET API for the shop."),
+        ("other", "Python script", "Target: Python script (not a web app).\nBuild the shop."),
+    ])
+    def test_a_target_the_instructions_name_is_not_said_twice(self, monkeypatch, kind, description, instructions):
+        session, card = self._confirm(
+            monkeypatch, instructions=instructions, target_kind=kind, target_description=description)
+        assert f"**{description}**" in card["message"]
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == instructions
+
+    @pytest.mark.parametrize("kind, description, told", [
+        ("web_app", "Vue web app", "Build the inventory application."),
+        ("other", "desktop app", "Target: desktop app (not a web app).\nBuild the inventory application."),
+    ])
+    def test_an_update_card_promises_no_stack_and_sends_none(self, monkeypatch, kind, description, told):
+        # The app may have been built in another stack: an update must not read as a rewrite in this one.
+        session, card = self._confirm(monkeypatch, remembered={"kind": kind, "description": description},
+                                      updates_app=True)
+        assert "update your existing app" in card["message"] and description not in card["message"]
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == told
 
     def test_non_web_target_is_named_without_a_promise_about_checks(self, monkeypatch):
         session, payload = self._confirm(
@@ -297,8 +351,8 @@ class TestConfirmationNamesTheTarget:
         assert payload["suggestedActions"][0]["prompt"] == "continue with the generation"
 
     def test_target_line_reaches_the_spec_driven_agent_in_its_parsed_format(self, monkeypatch):
-        # Cross-repo contract: BESSER's spec-driven agent reads this line with
-        # TARGET_LINE_RE in besser/spec_driven_agent/planning/target.py.
+        # Cross-repo contract: BESSER's tests (tests/spec_driven_agent/test_target_kind.py)
+        # pin that this line, on its own, reaches the call that decides the target.
         from codegen.smart_generation_handler import (
             GenerationClassification,
             build_trigger_smart_generator_payload,
@@ -333,7 +387,17 @@ class TestConfirmationNamesTheTarget:
         session, payload = self._confirm(
             monkeypatch, target_kind="web_app", target_description="Vue web app on a Go API")
         assert payload["message"].startswith("BESSER will build your **Vue web app on a Go API** from")
-        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == "Build the inventory application."
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS) == (
+            "Target: Vue web app on a Go API.\nBuild the inventory application.")
+
+    def test_the_live_probe_reads_every_card_as_a_smart_route(self, monkeypatch):
+        monkeypatch.syspath_prepend(str(Path(__file__).parent / "live"))
+        from probe_generate_application import _verdict
+        for case in ({}, {"target_kind": "backend", "target_description": "REST API"},
+                     {"updates_app": True}, {"updates_app": True, "start_over": True}):
+            _, card = self._confirm(monkeypatch, **case)
+            assert _verdict(card) == "smart", card["message"]
+        assert _verdict({"action": "assistant_message", "message": "What would you like me to generate?"}) == "menu"
 
     def test_post_spec_button_names_the_target(self):
         from conversation.suggestions import get_post_spec_suggestions

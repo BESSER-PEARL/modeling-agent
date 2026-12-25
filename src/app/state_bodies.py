@@ -338,11 +338,11 @@ _QUICK_RESPONSES = {
     ),
     "how_to_run": (
         "**Running what you generated:**\n\n"
-        "1. **Unzip** the download.\n"
-        "2. Follow its **README**: it has the exact commands.\n"
-        "3. If it includes a **`start.py`**, `python3 start.py` (`python start.py` on Windows) starts "
-        "the app. If it includes a **`docker-compose.yml`**, `docker compose up --build` does.\n\n"
-        "Tell me what you generated if you get stuck, and I'll give you the commands for it."
+        "If the download is a zip file, **unzip** it first. Then:\n\n"
+        "- If it has a **README**, follow it: it has the exact commands.\n"
+        "- If it has a **`start.py`**, `python3 start.py` (`python start.py` on Windows) starts the app.\n"
+        "- If it has a **`docker-compose.yml`**, `docker compose up --build` starts the app.\n\n"
+        "None of these? Tell me what you generated, and I'll give you the commands for it."
     ),
 }
 
