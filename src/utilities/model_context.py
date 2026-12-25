@@ -297,8 +297,10 @@ def _summarize_class_diagram(
             prefix, suffix = attribute_marks(el)
             class_data[owner]["attrs"].append(f"{prefix}{clean}{type_str}{value_range_suffix(el)}{suffix}")
         elif el_type == "ClassMethod":
-            clean = _clean_attr_name(raw_name)
-            class_data[owner]["methods"].append(clean)
+            # The whole signature without the visibility mark: cutting at the first
+            # colon turned "cancel(reason: str): bool" into "cancel(reason".
+            signature = raw_name.strip().lstrip("+-#~").strip()
+            class_data[owner]["methods"].append(signature if "(" in signature else _clean_attr_name(raw_name))
 
     # Explicit class COUNT header first — so factual queries ("how many
     # classes?") are answered from a stated number, and relationships are

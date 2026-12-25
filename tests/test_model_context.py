@@ -75,3 +75,37 @@ def test_every_dependency_of_a_deployment_diagram_is_listed():
     for a, b in pairs:
         assert f"Dependency: [n{a}] Node{a} ---> [n{b}] Node{b}" in summary
     assert "Dependencies (14)" in summary
+
+
+def test_the_class_summary_shows_what_an_attribute_an_end_and_a_method_carry():
+    """The edit call reads this summary: what it does not show, the model cannot change back.
+    Flags, default, visibility, end roles and the association class were missing, and a
+    method was cut at its first colon ("cancel(reason")."""
+    from utilities.model_context import detailed_model_summary
+
+    def attr(aid, owner, name, type_, **more):
+        return {"id": aid, "name": f"+ {name}: {type_}", "type": "ClassAttribute", "owner": owner,
+                "attributeType": type_, **more}
+
+    model = {"elements": {
+        "c1": {"id": "c1", "name": "Student", "type": "Class"},
+        "c2": {"id": "c2", "name": "Course", "type": "Class"},
+        "c3": {"id": "c3", "name": "Enrollment", "type": "Class"},
+        "a1": attr("a1", "c1", "number", "str", isExternalId=True, maxLength=10),
+        "a2": attr("a2", "c1", "nick", "str", isOptional=True, visibility="private", defaultValue="none"),
+        "a3": attr("a3", "c1", "average", "float", isDerived=True, minValue=0, maxValue=20),
+        "a4": attr("a4", "c2", "code", "int", isId=True),
+        "a5": attr("a5", "c2", "title", "str"),
+        "m1": {"id": "m1", "name": "+ cancel(reason: str): bool", "type": "ClassMethod", "owner": "c2"},
+    }, "relationships": {
+        "r1": {"id": "r1", "type": "ClassBidirectional", "name": "enrolls",
+               "source": {"element": "c1", "multiplicity": "0..*", "role": "students"},
+               "target": {"element": "c2", "multiplicity": "0..*", "role": "courses"}},
+        "r2": {"id": "r2", "type": "ClassLinkRel", "source": {"element": "r1"}, "target": {"element": "c3"}},
+    }}
+    summary = detailed_model_summary(model, "ClassDiagram", every_class=True)
+
+    assert "Student | attributes: number: str(10)!, - nick: str? = none, /average: float [0..20]" in summary
+    assert "Course | attributes: code: int {id}, title: str | methods: cancel(reason: str): bool" in summary
+    assert ('Student -> Course (association) [Student 0..* role students, Course 0..* role courses] '
+            '"enrolls" with association class Enrollment') in summary
