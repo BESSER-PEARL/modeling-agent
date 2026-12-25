@@ -41,6 +41,7 @@ from execution.model_operations import (
     gui_choice_from_label,
     reoffer_gui_choice,
 )
+from execution.tabs import aim
 from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation, _offer_app_update
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
@@ -628,7 +629,7 @@ _DESTRUCTIVE_REASKED = "reasked"
 
 def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
     """Answer the question stored by model_operations._build_destructive_modify_confirmation
-    ("that change would remove most of your model"): apply the stored payload,
+    ("that change would remove 3 of the 44 elements ..."): apply the stored payload,
     ask again with the buttons, or discard it so the model stays untouched."""
     if _no_verdict(uc):
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
@@ -640,6 +641,13 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
                 and getattr(uc, "pending_flow_answer", None) == "confirm")
     if not wants_cancel and is_bare_yes(user_msg):
         stored_payload = pending.get('precomputed_payload')
+        tab_id = stored_payload.get('diagramId') if isinstance(stored_payload, dict) else None
+        unaimed = aim(request, pending.get('diagram_type', 'ClassDiagram'), tab_id=tab_id) if tab_id else None
+        if unaimed:
+            logger.info("[PendingConfirm] The tab of the stored change cannot be edited — discarding plan")
+            reply_message(session, unaimed)
+            _abandon_plan(session, pending)
+            return True
         if isinstance(stored_payload, dict):
             logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
             reply_payload(session, stored_payload)
@@ -675,7 +683,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
     if not wants_cancel and (said_yes or not pending.get(_DESTRUCTIVE_REASKED)):
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
         reply_payload(session, assistant_message(
-            "This change removes most of your model, so I apply it only on a clear yes. "
+            f"That change {pending.get('change') or 'removes much of your model.'} I apply it only on a clear yes. "
             "**Confirm** to go ahead, or **cancel** to keep your model as is.",
             suggestedActions=destructive_confirm_actions(),
         ))

@@ -34,6 +34,7 @@ from .model_operations import (
     FAILED, SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
 )
 from .progress import _report_progress
+from .tabs import aim, keep_tabs
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,11 @@ def execute_planned_operations(
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
     # Only an edit: a build asks replace or keep, and its answer comes with the open tab.
     if getattr(_uc, "intent", None) == "modify_model_intent" and getattr(_uc, "target_tab", None):
-        request.aim_at_tab(_uc.target_diagram_type or request.context.active_diagram_type, _uc.target_tab)
+        _unaimed = aim(
+            request, _uc.target_diagram_type or request.context.active_diagram_type, title=_uc.target_tab)
+        if _unaimed:
+            reply_message(session, _unaimed)
+            return
     _targets = verdict_targets(_uc, request, default_mode)
     # An editor the assistant cannot model in has its type normalized to
     # ClassDiagram: unless the verdict names a diagram, the request would edit
@@ -452,7 +457,7 @@ def _store_remaining_ops(
     for key in slots or (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
         pending = pending_dialogs.get(session, key)
         if isinstance(pending, dict):
-            pending['remaining_operations'] = remaining
+            pending['remaining_operations'] = keep_tabs(request, remaining)
             pending['original_message'] = request.message
             pending['app_update'] = app_update
             pending_dialogs.put(session, key, pending)

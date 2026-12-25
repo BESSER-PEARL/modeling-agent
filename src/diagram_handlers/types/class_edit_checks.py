@@ -25,10 +25,12 @@ _INHERITANCE = "inheritance"
 
 
 class WrongEdit(NamedTuple):
-    """An edit that cannot be applied. *ask*: the model may know a better edit."""
+    """An edit that cannot be applied. *ask*: the model may know a better edit.
+    *there*: the diagram already has what it asks for, so nothing is missing."""
     op: Dict[str, Any]
     reason: str
     ask: bool
+    there: bool = False
 
 
 def _is_identifier(name: str) -> bool:
@@ -373,7 +375,7 @@ class ClassEditChecks:
                 member = changes["name"] = identifier(member, pascal=False, known="members")
             if self._has_member(owner, mod, state):
                 kind = "value" if owner["enum"] else "attribute" if action == "add_attribute" else "method"
-                return f"**{owner['name']}** already has the {kind} **{member}**, so I did not add it again.", False
+                return f"**{owner['name']}** already has the {kind} **{member}**, so I did not add it again.", False, True
             if action == "add_attribute" and not owner["enum"]:
                 problem = self._attribute_problem(owner["name"], changes, state, coming) or self._default_problem(
                     owner["name"], member, _text(changes.get("type")), changes, state)
@@ -420,7 +422,7 @@ class ClassEditChecks:
             if existing is not None and isinstance(wanted, bool) and not existing["enum"]:
                 others = [k for k, v in changes.items() if k != "isAbstract" and v not in (None, "", [])]
                 if wanted == existing.get("abstract", False) and not others:
-                    return f"**{existing['name']}** is {'already' if wanted else 'not'} abstract, so nothing changed.", False
+                    return f"**{existing['name']}** is {'already' if wanted else 'not'} abstract, so nothing changed.", False, True
                 existing["abstract"] = wanted
             if not new:
                 return None
@@ -453,7 +455,7 @@ class ClassEditChecks:
                 if ends[0] == ends[1] or ends[0] in self._edit_ancestors(state["parents"], ends[1]):
                     return f"**{source}** cannot inherit from **{dest}**: that would make a class its own parent.", False
                 if ends[1] in state["parents"].get(ends[0], ()):
-                    return f"**{source}** already inherits from **{dest}**.", False
+                    return f"**{source}** already inherits from **{dest}**.", False, True
                 state["parents"].setdefault(ends[0], set()).add(ends[1])
                 state["links"].append({"id": None, "ends": ends, "kind": _INHERITANCE, "name": "", "roles": ["", ""]})
                 return None
@@ -474,7 +476,7 @@ class ClassEditChecks:
                     called = f" ({names[0]})" if names else ""
                     return (
                         f"**{source}** and **{dest}** are already linked by {'an' if kind[0] in 'ai' else 'a'} "
-                        f"{kind}{called}; a second one needs a name of its own.", False,
+                        f"{kind}{called}; a second one needs a name of its own.", False, True,
                     )
             state["links"].append(new_link)
             return None

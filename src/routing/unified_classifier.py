@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from llm.byok_config import get_current
 from llm.tracking import call_site
 from prompts.classifier import SYSTEM_PROMPT
-from protocol.types import AssistantRequest
+from protocol.types import UNTITLED_TAB, AssistantRequest
 from routing.guards import (
     auto_fix_verdict,
     frontend_event_verdict,
@@ -923,7 +923,7 @@ def _workspace_summary_lines(ctx: Any) -> list[str]:
             open_tab = ctx.get_diagram_from_snapshot(dtype)
             out.append(f"- {dtype}: {len(tabs)} tabs")
             out.extend(
-                f'  - "{tab.get("title") or "untitled"}"{" (open)" if tab is open_tab else ""}: '
+                f'  - "{tab.get("title") or UNTITLED_TAB}"{" (open)" if tab is open_tab else ""}: '
                 f"{count} {unit}{_shown_names(names, count)}"
                 for tab, count, names in tabs
             )

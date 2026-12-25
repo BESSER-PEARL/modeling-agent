@@ -15,6 +15,7 @@ from ..core.base_handler import (
     BaseDiagramHandler,
     LLMPredictionError,
     ModelRefusal,
+    NOTHING_TO_DO,
     ReplyNow,
     _after_transport_retries,
     record_rename,
@@ -4332,6 +4333,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         refactor_lines: List[Tuple[Dict[str, Any], str]] = []
         # What the deterministic guards below changed, for the reply.
         guard_notes: List[str] = []
+        # The notes that say the diagram already has what an edit asks for.
+        already: set = set()
         request_text = kwargs.get("raw_request") or user_request
 
         def _ops(spec):
@@ -4344,12 +4347,18 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             # an OCL rule added in the same request may read the id
             return " ".join(str((m.get("changes") or {}).get("constraint") or "") for m in _ops(spec))
 
+        def _nothing_sent(notes):
+            reply = assistant_message(" ".join(notes))
+            if already.issuperset(notes):
+                reply[NOTHING_TO_DO] = True
+            return reply
+
         def _expand_refactoring(handler, spec):
             handler._name_classes_given_by_id(spec, current_model)
             guard_notes[:] = handler._add_members_to_existing_classes(
-                spec, current_model, request_text, _references(spec))
+                spec, current_model, request_text, _references(spec), already)
             if not _ops(spec):
-                return assistant_message(" ".join(guard_notes))
+                return _nothing_sent(guard_notes)
             spec = handler._prepare_modification_spec(spec, current_model, refactor_lines)
             refactor_reply[0] = "message" in spec
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
@@ -4408,6 +4417,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             ask += [(note, m) for note, m in dropped
                     if not self._named_in(m, request_text) or self._is_form_of_existing(m, current_model)]
             wrong = self._check_edits(spec, current_model, respelled)
+            already.update(w.reason for w in wrong if w.there)
             ask += [(w.reason, w.op) for w in wrong if w.ask]
             return spec, dropped + [(w.reason, w.op) for w in wrong], ask, answered + not_sent
 
@@ -4465,7 +4475,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         # An edit to the values an attribute already has is reported, not applied
         # (after the loop: it is no reason to sample again).
         if not refactor_reply[0]:
-            not_found_notes = not_found_notes + self._drop_unchanged_attribute_ops(modification_spec, current_model)
+            unchanged = self._drop_unchanged_attribute_ops(modification_spec, current_model)
+            already.update(unchanged)
+            not_found_notes = not_found_notes + unchanged
         not_found_notes = not_found_notes + self._guard_inherited_attribute_ops(
             modification_spec, current_model, request_text)
 
@@ -4478,7 +4490,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         ):
             # With what the guards said about edits that were then taken out.
             carried = guard_notes if modification_spec.get("action") == Action.MODIFY_MODEL else []
-            return assistant_message(" ".join(carried + list(dict.fromkeys(orientation_notes)) + not_found_notes))
+            return _nothing_sent(carried + list(dict.fromkeys(orientation_notes)) + not_found_notes)
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
@@ -4942,7 +4954,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     def _add_members_to_existing_classes(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
-        request_text: Optional[str] = None, references: str = "",
+        request_text: Optional[str] = None, references: str = "", already: Optional[set] = None,
     ) -> List[str]:
         """Turn an ``add_class`` of a class the diagram already has into
         ``add_attribute`` / ``add_method`` ops for the members it lacks.
@@ -4955,7 +4967,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         as is for an enumeration, and when the batch removes or renames that
         class.
         Mutates *spec*, which keeps no op when nothing is left to apply, and
-        returns the notes for the reply."""
+        returns the notes for the reply; *already* collects the one that says
+        everything is there."""
         mods = spec.get("modifications")
         mods = mods if isinstance(mods, list) else [spec.get("modification")]
         mods = [m for m in mods if isinstance(m, dict)]
@@ -5015,6 +5028,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             verb = "is" if len(present) == 1 else "are"
             tail = "" if kept else ", so nothing changed"
             notes.insert(0, f"{listed} {verb} already in the diagram with those members{tail}.")
+            if already is not None:
+                already.add(notes[0])
         if kept:
             self._replace_ops(spec, kept)
         else:

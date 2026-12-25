@@ -292,7 +292,9 @@ LLM call:
      - The title of the tab the message names when it is not the open one
        ("in the warehouse diagram, rename Shelf to Rack"). WORKSPACE CONTEXT
        lists the tabs of a type that has several. An edit then works on that
-       tab (``AssistantRequest.aim_at_tab``) and the editor opens it
+       tab (``execution.tabs.aim``) and the editor opens it. When no tab or
+       several have that title, nothing is changed and the user is asked;
+       screens are edited in the open tab only
    * - ``also_diagram_types``
      - Further diagrams the same message asks for, in order: "a class
        diagram and a state machine for orders". A new app is ``ClassDiagram``

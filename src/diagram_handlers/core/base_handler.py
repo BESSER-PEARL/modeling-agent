@@ -134,6 +134,11 @@ _CONCISE_RETRY_NOTE = (
 )
 
 
+#: Marks a handler's assistant message that sends no edit because the diagram already has
+#: everything the request asks for: the step is done, not failed. Never sent to the editor.
+NOTHING_TO_DO = "nothingToDo"
+
+
 def _raise_if_provider_fault(error: Exception) -> None:
     """A refused or limited key (the user's or the shared one), or a model the
     provider no longer serves, is no case for "please rephrase" or a fallback
@@ -626,6 +631,7 @@ class BaseDiagramHandler(ABC):
             logger.error(f"[{tag}] generate_modification FAILED: {exc}", exc_info=True)
             spec = self._modification_crash_reply(exc, user_request, current_model, prepared=prepared, **kwargs)
         if links.notes:
+            spec.pop(NOTHING_TO_DO, None)
             spec["message"] = "\n\n".join([spec.get("message") or "", *links.notes]).strip()
         return spec
 

@@ -7,7 +7,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 import logging
 import threading
 import uuid
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from baf.core.session import Session
 
@@ -18,6 +18,7 @@ from common.flow_answers import is_bare_flow_answer, normalize_flow_token
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
 from utilities.model_utils import model_has_elements, project_is_empty
+from diagram_handlers.core.base_handler import NOTHING_TO_DO
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
 from prompts import model_operations as operation_prompts
@@ -59,6 +60,8 @@ from common.pending_dialogs import (
 )
 from protocol.actions import Action, assistant_message
 from schemas.class_diagram import clean_max_length, clean_value_range
+
+from .tabs import TAB_OP_KEY, aim, tab_name
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +189,18 @@ def _paused_generator(session, operation) -> Optional[str]:
         return None
     generator = pending_dialogs.get(session, PENDING_GENERATOR_TYPE)
     return generator if isinstance(generator, str) and generator else None
+
+
+def _paused_generation_closing(session, request, operation) -> Tuple[str, List[dict]]:
+    """The question that ends the reply of an edit whose plan paused a generation, and its buttons; ``("", [])``
+    when there is none (the web app has a question of its own)."""
+    generator = _paused_generator(session, operation)
+    if not generator or generator == "web_app":
+        return "", []
+    label = _non_web_target_label(session, request)
+    artifact = label or get_artifact_label(generator)
+    return (f"\n\nWant to keep refining, or continue with generating your {artifact}?",
+            get_post_spec_suggestions(generator, label=label))
 
 
 def original_request_to_stash(request, operation_mode, target_diagram_type):
@@ -706,6 +721,7 @@ def _build_destructive_modify_confirmation(
     removed: List[str],
     existing_count: int,
     result: Dict[str, Any],
+    tab: Optional[str] = None,
 ) -> None:
     """Ask the user to confirm a modify_model plan that deletes many elements
     (see ``_is_mass_deletion``), instead of silently applying it.
@@ -714,24 +730,22 @@ def _build_destructive_modify_confirmation(
     re-run): re-invoking the LLM on confirm could produce a different plan
     than the one the user just approved, so ``handle_pending_system_
     confirmation`` in confirmation.py sends this exact payload back on a
-    "confirm" answer, or discards it entirely otherwise.
+    "confirm" answer, or discards it entirely otherwise. *tab*: the title of the
+    tab it is for, when the project has several.
     """
-    pending_data = {
-        "destructive_modify": True,
-        "diagram_type": target_diagram_type,
-        "precomputed_payload": result,
-    }
-    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
-
     shown = ", ".join(f"**{name}**" for name in removed[:_MAX_REMOVED_NAMES])
     if len(removed) > _MAX_REMOVED_NAMES:
         shown += f" (+{len(removed) - _MAX_REMOVED_NAMES} more)"
     of_existing = f" of the {existing_count}" if existing_count > 0 else ""
-    message = (
-        f"That change would remove {len(removed)}{of_existing} element(s) of your "
-        f"{target_diagram_type}: {shown}. **Confirm** to go ahead, or **cancel** "
-        "to keep your model as is."
-    )
+    in_tab = f" in the {tab} tab" if tab else ""
+    what = f"would remove {len(removed)}{of_existing} element(s) of your {target_diagram_type}{in_tab}: {shown}."
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
+        "destructive_modify": True,
+        "diagram_type": target_diagram_type,
+        "precomputed_payload": result,
+        "change": what,
+    })
+    message = f"That change {what} **Confirm** to go ahead, or **cancel** to keep your model as is."
     reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
 
@@ -808,6 +822,13 @@ def execute_model_operation(
     if not isinstance(operation_request, str) or not operation_request.strip():
         operation_request = request.message
     operation_request = operation_request.strip()
+
+    # A step that waited for an answer: another tab may be open by now.
+    if operation.get(TAB_OP_KEY):
+        unaimed = aim(request, target_diagram_type, tab_id=operation[TAB_OP_KEY])
+        if unaimed:
+            reply_message(session, unaimed)
+            return FAILED
 
     # A bare answer ("replace") is no description: building from it invents a
     # model from the project name (prod, 2026-11-20).
@@ -1341,6 +1362,14 @@ def execute_model_operation(
             reply_message(session, AUTO_FIX_UNFIXED)
         elif result.get("suggestedActions"):
             reply_payload(session, result)
+        elif result.pop(NOTHING_TO_DO, None):
+            # The diagram already has what the step asks for: the steps after it still run.
+            closing, actions = _paused_generation_closing(session, request, operation)
+            if closing:
+                reply_payload(session, assistant_message(result["message"] + closing, suggestedActions=actions))
+            else:
+                reply_message(session, result["message"])
+            return target_diagram_type
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
         return FAILED
@@ -1400,17 +1429,12 @@ def execute_model_operation(
         _detected_gen = _paused_gen or ("web_app" if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE) else None)
         if _detected_gen != "web_app":
             if _paused_gen:
-                _artifact = _non_web_target_label(session, request) or get_artifact_label(_detected_gen)
+                _closing, _actions = _paused_generation_closing(session, request, operation)
                 if operation_mode == "complete_system":
-                    result["message"] += "\n\n" + continue_generating_prompt(_artifact)
-                else:
-                    result["message"] += (
-                        f"\n\nWant to keep refining, or continue with generating your "
-                        f"{_artifact}?"
-                    )
-                result["suggestedActions"] = offered + get_post_spec_suggestions(
-                    _detected_gen, label=_non_web_target_label(session, request),
-                )
+                    _closing = "\n\n" + continue_generating_prompt(
+                        _non_web_target_label(session, request) or get_artifact_label(_detected_gen))
+                result["message"] += _closing
+                result["suggestedActions"] = offered + _actions
             elif operation_mode == "complete_system":
                 if target_diagram_type != "GUINoCodeDiagram":
                     result["message"] += "\n\n" + REFINE_MODEL_PROMPT
@@ -1439,6 +1463,7 @@ def execute_model_operation(
                     "removed": _removed,
                     "existing_count": _existing_count,
                     "result": result,
+                    "tab": tab_name(request, target_diagram_type),
                 }
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
                     return Deferred({**operation, _QUEUED_DESTRUCTIVE: confirmation})
