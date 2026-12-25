@@ -162,9 +162,12 @@ class AssistantRequest:
         ]
         if len(found) != 1:
             return False
+        if found[0] == ctx.get_active_index(diagram_type):
+            return True
         ctx.current_diagram_indices = {**(ctx.current_diagram_indices or {}), diagram_type: found[0]}
         if diagram_type == ctx.active_diagram_type:
             tab = tabs[found[0]]
             ctx.active_diagram_id = self.diagram_id = tab.get("id")
             ctx.active_model = self.current_model = tab["model"]
+            ctx.gui_focus = None  # the page and selection of the tab that was open
         return True

@@ -66,7 +66,10 @@ def test_an_edit_aims_at_the_tab_it_names():
     from utilities.model_resolution import resolve_target_model
 
     request = _request(SHOP, WAREHOUSE)
+    focus = request.context.gui_focus = {"page": "Home"}
+    assert request.aim_at_tab("ClassDiagram", "Shop") and request.context.gui_focus is focus
     assert request.aim_at_tab("ClassDiagram", " warehouse ")
+    assert request.context.gui_focus is None
     assert resolve_diagram_id(request, "ClassDiagram") == "tab-Warehouse"
     assert "Shelf" in json.dumps(resolve_target_model(request, "ClassDiagram"))
 
