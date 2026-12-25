@@ -508,7 +508,20 @@ def test_how_to_run_downloaded_code_is_still_answered_by_the_help_prompt():
     help; the run instructions the canned reply gave now come from its prompt."""
     replies, prompts = _run_text_body(sb.modeling_help_body, "I downloaded the zip, how do I start it", HELP)
     assert replies == []
-    assert "docker compose up --build" in prompts[0] and "npm run dev" in prompts[0]
+    assert "if it has a README, follow it" in prompts[0]
+    assert "start.py" in prompts[0] and "docker compose up --build" in prompts[0]
+    assert "do not assume a web app" in prompts[0]
+
+
+def test_how_to_run_without_a_verdict_promises_no_file():
+    """A Django project or a single SQLAlchemy file has no README: the canned reply
+    names each file only for a download that has it, and says what to do without them."""
+    [reply], prompts = _run_text_body(sb.modeling_help_body, "how do I run the zip I downloaded", None)
+    assert prompts == []
+    for name in ("README", "start.py", "docker-compose.yml"):
+        [line] = [line for line in reply.splitlines() if name in line]
+        assert line.startswith("- If it has a "), line
+    assert "None of these?" in reply
 
 
 def test_a_hello_verdict_is_greeted_not_given_a_canned_reply():

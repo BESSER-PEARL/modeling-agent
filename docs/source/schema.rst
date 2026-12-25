@@ -329,8 +329,8 @@ BESSER built-in.
    }
 
 An optional ``mode`` (``"generate"``) forces a rebuild, and the optional
-``primaryKindOverride`` / ``targetGeneratorOverride`` hand over the run's plan
-where facts settle it; see :doc:`websocket_protocol`.
+``primaryKindOverride`` names the model that drives the run; see
+:doc:`websocket_protocol`.
 
 trigger_github_import
 ~~~~~~~~~~~~~~~~~~~~~

@@ -9,6 +9,7 @@ The unified classifier decides the generation sub-route
 from __future__ import annotations
 
 import logging
+from itertools import takewhile
 from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel
@@ -37,6 +38,13 @@ class GenerationClassification(BaseModel):
 # ---------------------------------------------------------------------
 
 
+def _agreed_lines(instructions: str) -> str:
+    """The target and architecture lines the instructions start with
+    (``generation_handler._agreed_target``)."""
+    return "\n".join(takewhile(lambda line: line.startswith(("Target: ", "Architecture: ")),
+                               instructions.splitlines()))
+
+
 def build_trigger_smart_generator_payload(
     classification: GenerationClassification,
     original_request: str = "",
@@ -44,7 +52,6 @@ def build_trigger_smart_generator_payload(
     previous_result_gone: bool = False,
     remember_newest: bool = True,
     primary_kind: Optional[str] = None,
-    target_generator: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble the WebSocket ``trigger_smart_generator`` action payload.
 
@@ -69,12 +76,10 @@ def build_trigger_smart_generator_payload(
     ``remember_newest: false`` so the editor does not keep it as part of the
     project's request.
 
-    ``primary_kind`` and ``target_generator`` are the run's plan where facts
-    settle it (``generation_handler._run_plan``), sent as
-    ``primaryKindOverride`` / ``targetGeneratorOverride``: the editor passes them
-    to BESSER as ``primary_kind_override`` / ``target_generator_override``, and
-    a generator BESSER is handed spares the run its own generator choice. Unset,
-    BESSER decides both itself.
+    ``primary_kind`` is the model that drives the run, where facts settle it
+    (``generation_handler._primary_kind``), sent as ``primaryKindOverride``: the
+    editor passes it to BESSER as ``primary_kind_override``. Unset, BESSER
+    decides it. The generator is always BESSER's choice.
     """
     if classification.route != "smart":
         raise ValueError(
@@ -84,6 +89,7 @@ def build_trigger_smart_generator_payload(
     if not instructions:
         raise ValueError("smart classification has no refined_instructions")
 
+    agreed = _agreed_lines(instructions)
     original = (original_request or "").strip()
     validate_message_length(original, label="The original specification")
     point = spec_prompts.starting_point(bool(original)) if previous_result_gone else ""
@@ -102,6 +108,11 @@ def build_trigger_smart_generator_payload(
         # The machine summary is optional; the accepted user specification is
         # not. Do not reject or clip a 64k spec just because framing was added.
         instructions = spec_prompts.with_starting_point(original, point)
+        # The target the user confirmed stays while it fits.
+        with_target = spec_prompts.with_starting_point(
+            f"{agreed}\n\n{spec_prompts.VERBATIM_MARKER}\n\n{original}", point)
+        if agreed and len(with_target) <= MAX_USER_MESSAGE_CHARS:
+            instructions = with_target
     validate_message_length(instructions, label="The generation instructions")
 
     provider = classification.provider or "anthropic"
@@ -120,6 +131,4 @@ def build_trigger_smart_generator_payload(
         payload["remember_newest"] = False
     if primary_kind:
         payload["primaryKindOverride"] = primary_kind
-    if target_generator:
-        payload["targetGeneratorOverride"] = target_generator
     return payload

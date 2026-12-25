@@ -337,22 +337,12 @@ _QUICK_RESPONSES = {
         "- Ask *\"What can you do?\"* for a full list of capabilities"
     ),
     "how_to_run": (
-        "**Running the app you generated:**\n\n"
-        "1. **Unzip** the download.\n"
-        "2. If it includes a **`docker-compose.yml`** (most web apps do):\n"
-        "   ```\n"
-        "   docker compose up --build\n"
-        "   ```\n"
-        "   then open the URL it prints — usually **http://localhost:8000** "
-        "(backend) or **http://localhost:3000** (frontend).\n\n"
-        "3. Otherwise, by stack:\n"
-        "   - **FastAPI / Python backend** — `pip install -r requirements.txt`, "
-        "then `uvicorn main:app --reload` (or `python main.py`).\n"
-        "   - **Django** — `pip install -r requirements.txt`, "
-        "`python manage.py migrate`, `python manage.py runserver`.\n"
-        "   - **React / Next.js frontend** — `npm install`, then `npm run dev`.\n\n"
-        "The generated project ships a **README** with the exact command — "
-        "check it if you're unsure."
+        "**Running what you generated:**\n\n"
+        "If the download is a zip file, **unzip** it first. Then:\n\n"
+        "- If it has a **README**, follow it: it has the exact commands.\n"
+        "- If it has a **`start.py`**, `python3 start.py` (`python start.py` on Windows) starts the app.\n"
+        "- If it has a **`docker-compose.yml`**, `docker compose up --build` starts the app.\n\n"
+        "None of these? Tell me what you generated, and I'll give you the commands for it."
     ),
 }
 

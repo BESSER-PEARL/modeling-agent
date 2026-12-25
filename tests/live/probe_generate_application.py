@@ -90,8 +90,9 @@ def _verdict(frame) -> str:
     text = (frame.get("message") or "")
     text = text if isinstance(text, str) else json.dumps(text)
     low = text.lower()
-    if a == "trigger_smart_generator" or "besser will generate your application" in low \
-            or "update your existing app" in low:
+    # Every confirmation card carries this button prompt, whatever its text names or its language.
+    confirms_run = any(s.get("prompt") == "continue with the generation" for s in frame.get("suggestedActions") or [])
+    if a == "trigger_smart_generator" or confirms_run:
         return "smart"
     if "what would you like me to generate" in low:
         return "menu"
