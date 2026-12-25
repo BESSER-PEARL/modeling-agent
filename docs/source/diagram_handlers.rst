@@ -883,7 +883,7 @@ model in place, and only the part they name:
   turns, the open page and the request (``modification_request``): the long part is the
   same bytes from one message to the next up to the section that was edited.
 - A question, or a request no operation can do, comes back as ``answer`` without
-  operations. "undo" is answered with where the button is: the editor takes a change back.
+  operations. A bare "undo" that gets this far is answered with where the button is: the editor takes a change back.
 - When nothing changed the reply is an ``assistant_message`` without a model;
   otherwise it names the ``changedPages`` and ``removedPages``.
 

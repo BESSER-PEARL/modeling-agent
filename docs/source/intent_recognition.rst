@@ -327,6 +327,10 @@ LLM call:
      - True when the message only asks what the last generation run produced
        ("what did you generate?"). The generation handler answers it from the
        run's outcome or the linked repository's recap instead of arming a run
+   * - ``undo_last_change``
+     - ``modify_model_intent`` only: true when the message only asks to take
+       back the assistant's last change as a whole. The editor undoes it
+       (``undo_last_change`` action); undoing one named part is an edit
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -524,12 +528,11 @@ only maps the decision to a reply. The tables in
      - create / modify states
      - The classifier's create-vs-modify verdict over the state's default
        (they differ when a pending flow suppressed intent routing)
-   * - ``modeling_guard(message, intent_name)``
+   * - ``modeling_guard(message, verdict, intent_name)``
      - create / modify states
      - First match wins: ``non_modeling`` (prompt injection, persona
-       hijack, shell commands; both states), then ``undo`` (modify only: a
-       message that only asks to undo or revert is pointed to the editor's
-       undo). An empty or contentless create is the classifier's
+       hijack, shell commands; both states), then ``undo`` (modify only: the
+       verdict's ``undo_last_change`` is the editor's to do). An empty or contentless create is the classifier's
        ``needs_clarification``
    * - ``quick_response_key()``
      - a message with no verdict (``fallback_intent``) in the global

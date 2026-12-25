@@ -408,7 +408,7 @@ Rules:
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
 5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
 6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
-7. A question about the app, or a request to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
+7. A question about the app, or a message that only says to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
 
 
 def modification_request(history_block: str, outline: str, sources: str, request: str, focus: str = "") -> str:

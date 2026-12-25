@@ -229,6 +229,11 @@ class UnifiedClassification(BaseModel):
         default=None, description="How the request relates to the model in the workspace (section 3).",
     )
 
+    undo_last_change: bool = Field(
+        default=False,
+        description="modify_model_intent only: true when the message only asks to take back the assistant's last change as a whole.",
+    )
+
     # --- What kind of software (any intent; section 4) ---
     target_kind: Optional[Literal["web_app", "backend", "other"]] = Field(
         default=None, description="The platform the message names; null when it names none.",
@@ -289,7 +294,7 @@ class UnifiedClassification(BaseModel):
 
     @field_validator(
         "start_over", "states_requirements", "needs_clarification", "also_diagram_types",
-        "about_last_run",
+        "about_last_run", "undo_last_change",
         mode="before",
     )
     @classmethod
