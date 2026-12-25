@@ -4559,8 +4559,10 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 continue
             roles = [str(end.get("role") or "").strip().lower() for end in ends]
             at_source = turned
-            if wanted and roles[0] != roles[1] and wanted in roles:
-                at_source = wanted == roles[0]  # the end the model named by its role
+            # The end the model named by its role; the link's own name (by convention
+            # the role of its target end) says nothing about the end that is meant.
+            if wanted and roles[0] != roles[1] and wanted in roles and wanted != str(rel.get("name") or "").strip().lower():
+                at_source = wanted == roles[0]
             if turned:
                 target["sourceClass"], target["targetClass"] = stored
                 changes["sourceMultiplicity"], changes["targetMultiplicity"] = (

@@ -165,9 +165,16 @@ class ClassEditChecks:
         }
         kept: List[Dict[str, Any]] = []
         wrong: List[WrongEdit] = []
+        # New classes whose name became an identifier: the edits after them still say the name as written.
+        respelled: Dict[str, str] = {}
         for written in mods:
+            self._follow_respelled(written, respelled)
             for mod in self._as_new_values(written, state) or self._as_replacement(written, state) or [written]:
+                before = _text((mod.get("changes") or {}).get("className")) if mod.get("action") == "add_class" else ""
                 problem = self._edit_problem(mod, state, coming)
+                after = _text((mod.get("changes") or {}).get("className")) if before else ""
+                if before and after and before != after:
+                    respelled[before] = after
                 if problem is None:
                     kept.append(mod)
                 else:
@@ -179,6 +186,26 @@ class ClassEditChecks:
             if kept:
                 self._replace_ops(spec, kept)
         return wrong
+
+    @staticmethod
+    def _follow_respelled(mod: Dict[str, Any], respelled: Dict[str, str]) -> None:
+        """Point *mod* at the names earlier edits of the batch were given: the
+        class it sits on or links, the type of an attribute, the context of a rule."""
+        if not respelled:
+            return
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+        for key in ("className", "sourceClass", "targetClass"):
+            if _text(target.get(key)) in respelled:
+                target[key] = respelled[_text(target[key])]
+        for holder in [changes, *(a for a in changes.get("attributes") or [] if isinstance(a, dict))]:
+            if _text(holder.get("type")) in respelled:
+                holder["type"] = respelled[_text(holder["type"])]
+        rule = changes.get("constraint")
+        if isinstance(rule, str):
+            for old, new in respelled.items():
+                rule = re.sub(rf"(?<![\w']){re.escape(old)}(?![\w'])", new, rule)
+            changes["constraint"] = rule
 
     @staticmethod
     def _as_new_values(mod: Dict[str, Any], state: Dict[str, Any]) -> List[Dict[str, Any]]:

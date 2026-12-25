@@ -181,6 +181,19 @@ class TestRepairs:
         assert sent[0]["changes"]["className"] == "Eleve" and sent[0]["changes"]["attributes"][0]["name"] == "prenom"
         assert sent[1]["changes"]["name"] == "numero"
 
+    def test_the_edits_after_a_respelled_class_follow_its_new_name(self):
+        """Seen with a stand-in model: add_class Élève, then a link from Élève, cost a second call."""
+        new = {"action": "add_class", "target": {}, "changes": {"className": "Élève", "attributes": [{"name": "prénom", "type": "str"}]}}
+        link = {"action": "add_relationship", "target": {"sourceClass": "Élève", "targetClass": "Customer"},
+                "changes": {"relationshipType": "Association", "sourceMultiplicity": "0..*", "targetMultiplicity": "1"}}
+        rule = {"action": "add_ocl_constraint", "target": {"className": "Élève"},
+                "changes": {"constraint": "context Élève inv named: self.prenom <> ''"}}
+        reply, calls = edit("ajoute une classe Élève liée aux clients", [new, link, rule])
+        sent = ops(reply)
+        assert len(calls) == 1 and [o["action"] for o in sent] == ["add_class", "add_relationship", "add_ocl_constraint"]
+        assert sent[1]["target"]["sourceClass"] == "Eleve"
+        assert sent[2]["changes"]["constraint"].startswith("context Eleve inv named")
+
     def test_a_value_of_an_enumeration_keeps_its_spelling(self):
         value = {"action": "add_attribute", "target": {"className": "OrderStatus"}, "changes": {"name": "ON_HOLD"}}
         reply, _ = edit("add ON_HOLD to OrderStatus", [value])
@@ -371,6 +384,15 @@ class TestAnEditIsTurnedToTheStoredDirection:
         reply, _ = edit("x", [self._change("Order", "Customer", roleName="buyer")])
         assert ops(reply) == []
         assert "at **Customer** (**customer**) cannot be renamed by chat yet" in reply["message"]
+
+    def test_the_name_of_the_link_does_not_choose_the_end(self):
+        """Seen with a stand-in model: the link is named after the role of its target end,
+        and naming the link sent the new role to that end although the edit was written
+        towards the other one."""
+        model = shop()
+        model["relationships"]["r1"]["name"] = "orders"   # the link's name is its target role
+        reply, _ = edit("x", [self._change("Order", "Customer", name="orders", roleName="buyer")], model=model)
+        assert ops(reply) == [] and "at **Customer**" in reply["message"]
 
     def test_the_end_the_model_names_by_its_role_is_the_one_meant(self):
         reply, _ = edit("x", [self._change("Customer", "Order", name="customer", roleName="buyer")])
