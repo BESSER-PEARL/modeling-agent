@@ -4747,8 +4747,8 @@ def _series_of(
 # Which kinds of widget have a setting; the ones not listed are for every kind.
 _SETTING_KINDS = {
     **dict.fromkeys(
-        ("columns", "addColumns", "removeColumns", "columnSettings", "rowsPerPage", "editable", "stripedRows",
-         "searchable"), {"table"}),
+        ("columnSettings", "rowsPerPage", "editable", "stripedRows", "searchable"), {"table"}),
+    **dict.fromkeys(("columns", "addColumns", "removeColumns"), {"table", "record-details"}),
     **dict.fromkeys(("sortField", "sortDirection", "rowPage", "relationship"), {"table", "card-list"}),
     **dict.fromkeys(("layout", "titleField", "subtitleField", "badgeField", "imageField"), {"card-list"}),
     **dict.fromkeys(("formMode", "successPage", "successMessage"), {"form"}),
@@ -4779,18 +4779,31 @@ def _widget_word(node: Dict[str, Any]) -> str:
     return _widget_kind(node).replace("-", " ")
 
 
+def _widget_label(node: Dict[str, Any], comp: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
+    """How a reply names the widget *node* of the section *comp*: its title or heading, else what it shows."""
+    cls = _widget_class(node, classes)
+    shows = f"{_widget_word(node)} of {cls['name']}" if cls else ""
+    return _widget_title(node) or _heading_text(comp) or shows or _section_label(comp)
+
+
 def _update_columns(
     node: Dict[str, Any], settings: Dict[str, Any], cls: Dict[str, Any], classes: List[Dict[str, Any]],
 ) -> Tuple[List[str], List[str]]:
-    """Change the columns of a table; the ones that stay keep their header, format and lookup."""
+    """Change the columns of a table, or the fields of a record's details; the ones that stay keep their header,
+    format and lookup. Without a list a widget shows every attribute and each single related record."""
     done: List[str] = []
     problems: List[str] = []
-    columns = _read_list(node, "columns") or _table_columns(cls, [], classes)
+    is_record = _widget_kind(node) == "record-details"
+    word = "field" if is_record else "column"
+    if is_record:
+        columns = _table_columns(cls, [f.get("field") for f in _read_list(node, "fields")], classes)
+    else:
+        columns = _read_list(node, "columns") or _table_columns(cls, [], classes)
 
     def missing(names: List[str]) -> None:
         if names:
             problems.append(
-                f"{cls['name']} has no " + ", ".join(f"**{n}**" for n in names) + " to show as a column."
+                f"{cls['name']} has no " + ", ".join(f"**{n}**" for n in names) + f" to show as a {word}."
             )
 
     def wanted(names: Any) -> List[Dict[str, Any]]:
@@ -4808,32 +4821,36 @@ def _update_columns(
         chosen = wanted(settings["columns"])
         if chosen:
             columns = chosen
-            done.append("columns " + ", ".join(str(c.get("label")) for c in columns))
+            done.append(f"{word}s " + ", ".join(str(c.get("label")) for c in columns))
     removed, absent = [], []
     for name in settings.get("removeColumns") or []:
         column = _find_column(columns, name)
         if column is None:
             absent.append(_clean_text(name))
         elif len(columns) == 1:
-            problems.append(f"**{column.get('label')}** is the last column, so I kept it.")
+            problems.append(f"**{column.get('label')}** is the last {word}, so I kept it.")
         else:
             columns = [c for c in columns if c is not column]
             removed.append(str(column.get("label")))
     if absent:
-        problems.append("The table has no column " + ", ".join(f"**{n}**" for n in absent) + ".")
+        problems.append(f"The {_widget_word(node)} has no {word} " + ", ".join(f"**{n}**" for n in absent) + ".")
     if removed:
         done.append("without " + ", ".join(removed))
-    added = [c for c in wanted(settings.get("addColumns")) if c not in columns]
+    asked = wanted(settings.get("addColumns"))
+    added = [c for c in asked if c not in columns]
     if added:
         columns = columns + added
         done.append("with " + ", ".join(str(c["label"]) for c in added))
+    elif asked:
+        problems.append(f"This {_widget_word(node)} already shows " + ", ".join(f"**{c['label']}**" for c in asked) + ".")
     if settings.get("columnSettings"):
         before = json.dumps(columns)
         missing(_apply_column_settings(columns, settings["columnSettings"]))
         if json.dumps(columns) != before:
             done.append("new column headers or formats")
     if done:
-        _write_list(node, "columns", columns)
+        shown = [{k: c[k] for k in ("field", "fieldId") if k in c} for c in columns] if is_record else columns
+        _write_list(node, "fields" if is_record else "columns", shown)
     return done, problems
 
 
@@ -5073,9 +5090,10 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
 
     others = [c["name"] for c in classes for s in series if s.get("data-source") in (c["id"], c["name"]) and c is not cls]
     parts = [cls["name"]] + [f"also series of {name}" for name in dict.fromkeys(others)]
-    columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "columns")]
-    if columns:
-        parts.append("columns: " + ", ".join(columns))
+    is_record = _widget_kind(node) == "record-details"
+    columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "fields" if is_record else "columns")]
+    if columns or is_record:
+        parts.append("columns: " + (", ".join(columns) or "every attribute"))
     for name in ("label-field", "group-by", "data-field", "aggregation", "filter", "rows-per-page", "sort-field", "sort-direction",
                  "title-field", "subtitle-field", "badge-field", "image-field"):
         # Every saved table has its rows per page; only another number says something
@@ -6570,10 +6588,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             fits = [w for w in found if all(_widget_kind(w[0]) in _SETTING_KINDS.get(k, {_widget_kind(w[0])}) for k in settings)]
             found = fits or found
         if len(found) > 1:
-            names = ", ".join(f"**{_widget_title(n) or _section_label(comp)}** ({_widget_word(n)})" for n, comp in found)
+            names = ", ".join(f"**{_widget_label(n, comp, classes)}** ({_widget_word(n)})" for n, comp in found)
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
-        name = _widget_title(node) or _section_label(comp)
+        name = _widget_label(node, comp, classes)
         done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):
             done.insert(0, f"title **{_clean_text(settings['title'])}**")
