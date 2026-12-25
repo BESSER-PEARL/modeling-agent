@@ -214,7 +214,9 @@ Features
   **OrderStatus**." (a value of an enumeration is not called an attribute).
   A refactoring keeps its own sentence and no longer hides the other edits of
   the batch. Nothing in the reply is taken from the model's prose.
-- **Compact Edits:** with ``BESSER_AGENT_COMPACT_SPEC`` on (the default) the
+- **Compact Edits:** with ``BESSER_AGENT_COMPACT_SPEC`` on (the default), and
+  where the provider enforces the schema (structured outputs: there every key of
+  the long form is written, set or not), the
   model answers an edit through ``CompactClassModificationResponse``: ``target``
   and ``changes`` are lists of ``{field, value}`` pairs holding only the fields
   that are set, and the members of a new class are the strings of the compact
@@ -222,7 +224,9 @@ Features
   canonical ``ClassModificationResponse``, whose validators then run; every
   guard above works on the canonical form. Under strict structured outputs one
   ``add_attribute`` is 79 tokens instead of 218 and the schema sent with every
-  call is 884 tokens instead of 3,943.
+  call is 884 tokens instead of 3,943. A model that only reads the schema as
+  text (JSON mode: a user's Anthropic, Mistral or custom key) leaves unset keys
+  out by itself and keeps the long form (``_answers_compact``).
 - **What The Edit Call Reads:** the summary of the diagram
   (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
   only for what it carries, in the notation of the compact schema: ``/`` derived,

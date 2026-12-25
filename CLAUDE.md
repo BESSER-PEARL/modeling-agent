@@ -224,7 +224,7 @@ generation are inherited. Details: `docs/source/diagram_handlers.rst`.
   (`diagram_handlers/types/class_edit_checks.py`) reads the edits in the order the editor applies them: it repairs
   what has one right reading and takes out what the editor would skip or the B-UML conversion refuse, with the
   reason. Only the parts the model may know better are asked again, once, with the first request plus
-  `class_prompts.correction_request` (never a second identical prompt). The model answers in the compact form of
+  `class_prompts.correction_request` (never a second identical prompt). Where the provider enforces the schema, the model answers in the compact form of
   `schemas/compact_class_modification.py`, expanded into `ClassModificationResponse` before any guard runs; a new
   guard works on the canonical edits and adds its sentence to the notes, never to `spec["message"]`, which
   `_build_modification` writes at the end from the edits that are sent (`_describe_modification`).

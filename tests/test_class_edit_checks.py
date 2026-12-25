@@ -6,7 +6,7 @@ sent to the editor, the reply, and how often the model was asked.
 
 import pytest
 
-from diagram_handlers.core.base_handler import LLMPredictionError
+from diagram_handlers.core.base_handler import BaseDiagramHandler, LLMPredictionError
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from prompts import class_diagram as class_prompts
 from schemas.class_diagram import ClassModificationResponse
@@ -39,11 +39,22 @@ def shop():
     return {"version": "3.0.0", "type": "ClassDiagram", "elements": elements, "relationships": relationships}
 
 
-def edit(request, *answers, model=None):
+class _EnforcingProvider:
+    """A provider that enforces the schema (strict structured outputs)."""
+
+    def supports_structured_outputs(self) -> bool:
+        return True
+
+
+def edit(request, *answers, model=None, strict=False):
     """``(reply, calls)``: the handler's reply to *request* when the model writes
-    *answers* in turn; *calls* are the ``(prompt, schema, system prompt)`` it was asked with."""
+    *answers* in turn; *calls* are the ``(prompt, schema, system prompt)`` it was asked with.
+    *strict*: the provider enforces the schema, as OpenAI structured outputs do."""
     handler = ClassDiagramHandler(llm=None)
     calls = []
+    patches = pytest.MonkeyPatch()
+    if strict:
+        patches.setattr(BaseDiagramHandler, "llm_provider", property(lambda self: _EnforcingProvider()))
 
     def predict(prompt, schema, **kwargs):
         calls.append((prompt, schema, kwargs.get("system_prompt")))
@@ -54,7 +65,10 @@ def edit(request, *answers, model=None):
             answer[0].get("target")) else ClassModificationResponse(modifications=answer)
 
     handler.predict_structured = predict
-    reply = handler.generate_modification(request, shop() if model is None else model, raw_request=request)
+    try:
+        reply = handler.generate_modification(request, shop() if model is None else model, raw_request=request)
+    finally:
+        patches.undo()
     return reply, calls
 
 
@@ -292,6 +306,16 @@ class TestWhatTheUserIsToldWithoutASecondCall:
         reply, _ = edit("an order is also billed to a customer", [billed])
         assert [o["action"] for o in ops(reply)] == ["add_relationship"]
 
+    def test_a_class_that_is_abstract_is_not_made_abstract_again(self):
+        model = shop()
+        model["elements"]["c1"]["type"] = "AbstractClass"
+        make = {"action": "modify_class", "target": {"className": "Customer"}, "changes": {"isAbstract": True}}
+        reply, calls = edit("make Customer abstract", [make], model=model)
+        assert ops(reply) == [] and len(calls) == 1
+        assert reply["message"] == "**Customer** is already abstract, so nothing changed."
+        reply, _ = edit("make Order abstract", [{**make, "target": {"className": "Order"}}], model=model)
+        assert reply["message"] == "Updated **Order**: now abstract."
+
     def test_a_class_is_not_renamed_to_the_name_of_another(self):
         rename = {"action": "modify_class", "target": {"className": "Product"}, "changes": {"name": "Order"}}
         reply, calls = edit("rename Product to Order", [rename])
@@ -387,25 +411,65 @@ class TestAClassLeftAlone:
 
 
 class TestCompactAnswers:
-    def test_the_model_is_asked_in_the_compact_encoding(self):
-        compact = [{"action": "add_attribute", "target": [{"field": "className", "value": "Customer"}],
-                    "changes": [{"field": "name", "value": "phone"}, {"field": "type", "value": "str"}]}]
-        reply, calls = edit("add phone to Customer", compact)
+    COMPACT_PHONE = {"action": "add_attribute", "target": [{"field": "className", "value": "Customer"}],
+                     "changes": [{"field": "name", "value": "phone"}, {"field": "type", "value": "str"}]}
+
+    def test_a_provider_that_enforces_the_schema_is_asked_in_the_compact_form(self):
+        reply, calls = edit("add phone to Customer", [self.COMPACT_PHONE], strict=True)
         assert calls[0][1] is CompactClassModificationResponse
         assert calls[0][2] == class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT
         assert ops(reply) == [ADD_PHONE]
 
+    def test_a_model_that_only_reads_the_schema_keeps_the_long_form(self):
+        """In JSON mode a model leaves unset keys out by itself; the long form is the shorter answer there."""
+        reply, calls = edit("add phone to Customer", [ADD_PHONE])
+        assert calls[0][1] is ClassModificationResponse
+        assert calls[0][2] == class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        assert ops(reply) == [ADD_PHONE]
+
+    def test_the_compact_form_can_be_switched_off(self, monkeypatch):
+        from diagram_handlers.types import class_diagram_handler
+
+        monkeypatch.setattr(class_diagram_handler, "COMPACT_SPEC_ENABLED", False)
+        _, calls = edit("add phone to Customer", [ADD_PHONE], strict=True)
+        assert calls[0][1] is ClassModificationResponse
+
     def test_an_edit_that_cannot_be_read_is_asked_again_and_the_rest_is_kept(self):
-        compact = [
-            {"action": "add_attribute", "target": [{"field": "className", "value": "Customer"}],
-             "changes": [{"field": "name", "value": "phone"}, {"field": "type", "value": "str"}]},
-            {"action": "modify_attribute", "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
-             "changes": [{"field": "minValue", "value": "eighteen"}]},
-        ]
+        unreadable = {"action": "modify_attribute",
+                      "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
+                      "changes": [{"field": "minValue", "value": "eighteen"}]}
         fixed = [{"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "age"}, "changes": {"minValue": 18}}]
-        reply, calls = edit("add a phone; customers are adults", compact, fixed)
+        reply, calls = edit("add a phone; customers are adults", [self.COMPACT_PHONE, unreadable], fixed, strict=True)
         assert len(calls) == 2 and "was left out" in calls[1][0]
         assert [o["action"] for o in ops(reply)] == ["add_attribute", "modify_attribute"]
+        assert "could not read" not in reply["message"]
+
+    def test_a_part_that_stays_unreadable_is_told(self):
+        unreadable = {"action": "modify_attribute",
+                      "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
+                      "changes": [{"field": "minValue", "value": "eighteen"}]}
+        reply, calls = edit("add a phone; customers are adults", [self.COMPACT_PHONE, unreadable], [unreadable], strict=True)
+        assert ops(reply) == [ADD_PHONE] and len(calls) == 2
+        assert reply["message"].endswith("I could not read one part of the change, so I left it out.")
+
+
+class TestWhatWasToldStaysTold:
+    LINK = {"action": "add_relationship", "target": {"sourceClass": "Invoice", "targetClass": "Order"},
+            "changes": {"relationshipType": "Association"}}
+    AGAIN = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "email", "type": "str"}}
+
+    def test_a_note_of_the_first_answer_survives_the_correction(self):
+        reply, calls = edit("add email to customers and link orders to invoices", [self.AGAIN, self.LINK], [ADD_INVOICE, LINK_INVOICE])
+        assert len(calls) == 2
+        assert "already has the attribute **email**" in reply["message"]
+        assert "no class **Invoice**" not in reply["message"]
+
+    def test_a_part_the_second_answer_leaves_out_is_still_told(self):
+        slip = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "telephone"}}
+        reply, calls = edit("drop the phone of customers and link orders to invoices", [slip, self.LINK], [ADD_INVOICE, LINK_INVOICE])
+        assert len(calls) == 2
+        assert "telephone" in reply["message"]
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_relationship"]
 
 
 class TestTheRequestSharesItsBeginning:

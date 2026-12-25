@@ -75,14 +75,14 @@ def test_an_add_reply_names_the_added_attribute(target_text):
     result = _modify(_add_attribute("Product", target_text, "stock", "int"),
                      "add a stock attribute (int) to Product")
     assert result["action"] == "modify_model"
-    assert result["message"] == "Added attribute **stock** to **Product**."
+    assert result["message"] == "Added attribute **stock** to **Product**: type int."
 
 
 def test_an_add_method_reply_names_the_added_method():
     result = _modify({"action": "add_method",
                       "target": {"className": "Brand", "methodName": "isActive(): bool on Brand"},
                       "changes": {"name": "isActive", "returnType": "bool"}})
-    assert result["message"] == "Added method **isActive** to **Brand**."
+    assert result["message"] == "Added method **isActive** to **Brand**: returns bool."
 
 
 def test_a_rename_without_the_member_name_is_not_reported_as_done():
@@ -206,18 +206,19 @@ def test_a_kept_rename_is_still_named_after_another_op_is_dropped():
      "Removed method **get-age** from **Person**."),
     ({"action": "modify_attribute", "target": {"className": "Person", "attributeName": "price: int"},
       "changes": {"type": "float"}},
-     "Updated attribute **price** in **Person**."),
+     "Updated attribute **price** in **Person**: type float."),
 ], ids=["method-with-parens", "attribute-with-type"])
 def test_a_member_written_with_its_signature_is_named_bare(mod, reply):
     assert _modify_person(mod)["message"] == reply
 
 
 def test_a_rename_to_a_name_that_is_not_an_identifier_is_still_reported():
-    """The editor sets changes.name as written; hiding it reported "Updated"."""
+    """The reply names what is sent: a new name becomes an identifier, as in a new diagram."""
     result = _modify_person({"action": "modify_attribute",
                              "target": {"className": "Person", "attributeName": "price"},
                              "changes": {"name": "unit-price"}})
-    assert result["message"] == "Renamed attribute **price** to **unit-price** in **Person**."
+    assert result["modification"]["changes"]["name"] == "unitPrice"
+    assert result["message"] == "Renamed attribute **price** to **unitPrice** in **Person**."
 
 
 def test_a_type_change_naming_the_attribute_only_in_changes_name_is_kept():
@@ -225,7 +226,7 @@ def test_a_type_change_naming_the_attribute_only_in_changes_name_is_kept():
     result = _modify_person({"action": "modify_attribute", "target": {"className": "Person"},
                              "changes": {"name": "price", "type": "float"}})
     assert result["action"] == "modify_model"
-    assert result["message"] == "Updated attribute **price** in **Person**."
+    assert result["message"] == "Updated attribute **price** in **Person**: type float."
 
 
 def test_the_prompt_shows_an_attribute_rename():

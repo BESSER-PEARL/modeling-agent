@@ -4064,7 +4064,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             return ReplyNow(self._repair_duplicate_ends(current_model, _dup_errors))
 
         system_prompt = (
-            class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT if COMPACT_SPEC_ENABLED
+            class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT if self._answers_compact()
             else class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
         )
 
@@ -4206,7 +4206,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
         def _attempt(prompt: str, kept: List[Dict[str, Any]]):
             """``(spec, notes, parts to ask again about)`` for one answer; *kept* are the
-            edits of the first answer, which the editor applies before the new ones."""
+            edits of the first answer, which the editor applies before the new ones.
+            A part is ``(reason, edit)``; the edit is None for one that could not be read."""
             unread: List[str] = []
             try:
                 spec = self._execute_modification(
@@ -4232,27 +4233,31 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             notes = self._drop_phantom_target_ops(spec, current_model)
             after = _ops(spec)
             dropped = [m for m in before if not any(m is k for k in after)]
+            ask = [(problem, None) for problem in unread]
             # A missing name the user wrote is the user's reference: asking the model again cannot find it.
-            ask = unread + [note for note, m in zip(notes, dropped) if not self._named_in(m, request_text)]
+            ask += [(note, m) for note, m in zip(notes, dropped) if not self._named_in(m, request_text)]
             wrong = self._check_edits(spec, current_model)
             notes = notes + [w.reason for w in wrong]
-            ask += [w.reason for w in wrong if w.ask]
-            if unread:
-                notes.append(
-                    "I could not read one part of the change, so I left it out." if len(unread) == 1
-                    else f"I could not read {len(unread)} parts of the change, so I left them out."
-                )
+            ask += [(w.reason, w.op) for w in wrong if w.ask]
             return spec, notes, ask
 
+        def _unread_note(parts: int) -> List[str]:
+            if not parts:
+                return []
+            return ["I could not read one part of the change, so I left it out." if parts == 1
+                    else f"I could not read {parts} parts of the change, so I left them out."]
+
         modification_spec, not_found_notes, ask = _attempt(user_prompt, [])
+        unread_parts = sum(1 for _, op in ask if op is None)
         corrected = False
         if ask and modification_spec.get("action") == Action.MODIFY_MODEL:
             logger.info("[ClassDiagram] Asking again for %d part(s) that cannot be applied", len(ask))
             first = (modification_spec, not_found_notes, guard_notes[:], list(links.notes) if links else [])
             kept = _ops(modification_spec)
-            correction = class_prompts.correction_request([self._edit_line(m) for m in kept], ask)
+            correction = class_prompts.correction_request(
+                [self._edit_line(m) for m in kept], [reason for reason, _ in ask])
             try:
-                modification_spec, not_found_notes, _ = _attempt(user_prompt + correction, kept)
+                modification_spec, second_notes, second_ask = _attempt(user_prompt + correction, kept)
             except LLMPredictionError as exc:
                 logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
                 modification_spec = None
@@ -4265,8 +4270,16 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 guard_notes[:0] = [n for n in first[2] if n not in guard_notes]
                 if links:
                     links.notes[:0] = [n for n in first[3] if n not in links.notes]
-                if not _ops(modification_spec) and not not_found_notes:
-                    not_found_notes = first[1]
+                # What the user was told stays told. A part that was asked again keeps its
+                # sentence unless a new edit is about the same classes (it was replaced).
+                new = [m for m in _ops(modification_spec) if not any(m is k for k in kept)]
+                touched = set().union(*(self._classes_of(m) for m in new)) if new else set()
+                asked = [reason for reason, _ in ask]
+                told = [n for n in not_found_notes if n not in asked]
+                left = [reason for reason, op in ask if op is not None and not self._classes_of(op) & touched]
+                not_found_notes = told + left + [n for n in second_notes if n not in told and n not in left]
+                unread_parts = max(0 if new else unread_parts, sum(1 for _, op in second_ask if op is None))
+        not_found_notes = not_found_notes + _unread_note(unread_parts)
 
         # An edit to the values an attribute already has is reported, not applied
         # (after the loop: it is no reason to sample again).
@@ -4286,7 +4299,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         # Mixed repair request (duplicate-end error alongside other
         # validation errors): the LLM handled the rest — enforce end-name
         # uniqueness deterministically on top of its output.
-        modification_spec.pop("message", None)
+        sends_edits = modification_spec.get("action") == Action.MODIFY_MODEL
+        if sends_edits:
+            modification_spec.pop("message", None)
         if _dup_errors:
             modification_spec = self._apply_duplicate_end_post_guard(
                 modification_spec, _dup_errors, current_model,
@@ -4298,11 +4313,11 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         self._ensure_unique_ends_for_added_relationships(
             modification_spec, current_model,
         )
-        end_notes = modification_spec.pop("message", None)
+        end_notes = modification_spec.pop("message", None) if sends_edits else None
 
         # The reply is written last, from the edits that are sent: a guard
         # above may have dropped, renamed or turned round what the model wrote.
-        if modification_spec.get("action") == Action.MODIFY_MODEL:
+        if sends_edits and modification_spec.get("action") == Action.MODIFY_MODEL:
             lines: List[str] = []
             for mod in _ops(modification_spec):
                 line = refactor_lines.get(id(mod)) or self._with_removed_links(
@@ -4331,11 +4346,18 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
         return modification_spec
     
+    def _answers_compact(self) -> bool:
+        """Whether an edit is asked for in the compact form: where the provider
+        enforces the schema, since there every key of the long form is written,
+        set or not. A model that only gets the schema as text (JSON mode)
+        leaves the unset keys out by itself and keeps the long form."""
+        return COMPACT_SPEC_ENABLED and self.llm_provider.supports_structured_outputs()
+
     def _predict_edits(self, user_prompt: str, system_prompt: str, unread: List[str]) -> ClassModificationResponse:
         """The model's edits in the canonical form. With the compact schema the
         answer lists only the fields it sets and is expanded here; an edit
         without a canonical form is left out and reported in *unread*."""
-        if not COMPACT_SPEC_ENABLED:
+        if not self._answers_compact():
             return self.predict_structured(
                 user_prompt, ClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
         parsed = self.predict_structured(
@@ -4349,6 +4371,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         return expanded
 
     _TARGET_NAME_KEYS = ("className", "attributeName", "methodName", "constraintName", "sourceClass", "targetClass")
+
+    @staticmethod
+    def _classes_of(mod: Dict[str, Any]) -> set:
+        """Lowercased names of the classes an edit is about."""
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        changes = mod.get("changes") if isinstance(mod.get("changes"), dict) else {}
+        names = [target.get("className"), target.get("sourceClass"), target.get("targetClass"), changes.get("className")]
+        return {n.strip().lower() for n in names if isinstance(n, str) and n.strip()}
 
     @classmethod
     def _named_in(cls, mod: Dict[str, Any], request_text: Optional[str]) -> bool:

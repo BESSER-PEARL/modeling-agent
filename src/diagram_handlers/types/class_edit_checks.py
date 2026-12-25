@@ -43,7 +43,8 @@ class ClassEditChecks:
         by_id = self._existing_classes(model)
         classes = {
             c["name"].lower(): {
-                "name": c["name"], "enum": c["type"] == "Enumeration", "members": set(c["members"]), "types": {},
+                "name": c["name"], "enum": c["type"] == "Enumeration", "abstract": c["type"] == "AbstractClass",
+                "members": set(c["members"]), "types": {},
             }
             for c in by_id.values()
         }
@@ -263,7 +264,10 @@ class ClassEditChecks:
                     owner["name"], {"name": target.get("attributeName"), "type": changes["type"]}, state, coming)
                 if problem:
                     return problem, True
-            new, old = _text(changes.get("name")), _text(target.get("attributeName"))
+            new, old = _text(changes.get("name")), self._clean_member_name(_text(target.get("attributeName")))
+            if not old:
+                # No target name: the editor finds the attribute by changes.name, which is then no rename.
+                old, new = new, ""
             if owner is not None and not owner["enum"]:
                 type_name = _text(changes.get("type")) or owner["types"].get(old.lower(), "")
                 problem = self._default_problem(owner["name"], old, type_name, changes, state)
@@ -282,6 +286,13 @@ class ClassEditChecks:
 
         if action == "modify_class":
             new, old = _text(changes.get("name")), _text(target.get("className"))
+            existing = cls(old)
+            wanted = changes.get("isAbstract")
+            if existing is not None and isinstance(wanted, bool) and not existing["enum"]:
+                others = [k for k, v in changes.items() if k != "isAbstract" and v not in (None, "", [])]
+                if wanted == existing.get("abstract", False) and not others:
+                    return f"**{existing['name']}** is {'already' if wanted else 'not'} abstract, so nothing changed.", False
+                existing["abstract"] = wanted
             if not new:
                 return None
             if not new.isidentifier():
