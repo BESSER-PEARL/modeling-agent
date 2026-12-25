@@ -12,6 +12,7 @@ takes out the rest with the reason.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, NamedTuple, Optional
 
 from schemas.class_diagram import numeric_kind
@@ -27,6 +28,12 @@ class WrongEdit(NamedTuple):
     op: Dict[str, Any]
     reason: str
     ask: bool
+
+
+def _is_identifier(name: str) -> bool:
+    """A name BESSER's rule reader takes: plain letters, digits and the underscore, as in a new diagram.
+    (``str.isidentifier`` also says yes to ``Élève``.)"""
+    return re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name) is not None
 
 
 def _text(value: Any) -> str:
@@ -227,14 +234,14 @@ class ClassEditChecks:
 
         if action == "add_class":
             name = _text(changes.get("className"))
-            if name and not name.isidentifier():
+            if name and not _is_identifier(name):
                 name = changes["className"] = self._to_identifier(name, pascal=True) or name
             is_enum = bool(changes.get("isEnumeration"))
             for attribute in changes.get("attributes") or []:
                 if not isinstance(attribute, dict):
                     continue
                 member = _text(attribute.get("name"))
-                if member and not member.isidentifier():
+                if member and not _is_identifier(member):
                     attribute["name"] = self._to_identifier(member, pascal=False) or member
                 problem = None if is_enum else self._attribute_problem(name, attribute, state, coming) or (
                     self._default_problem(name, _text(attribute.get("name")), _text(attribute.get("type")), attribute, state))
@@ -256,7 +263,7 @@ class ClassEditChecks:
                 named, member = _text(target.get("className")), _text(changes.get("name"))
                 return missing(named, f"add **{member or 'a member'}** to it") if named else None
             member = _text(changes.get("name"))
-            if member and not member.isidentifier() and not owner["enum"]:
+            if member and not _is_identifier(member) and not owner["enum"]:
                 member = changes["name"] = self._to_identifier(member, pascal=False) or member
             if not member:
                 return None
@@ -295,7 +302,7 @@ class ClassEditChecks:
             if owner is not None and new:
                 if new.lower() != old.lower() and new.lower() in owner["members"]:
                     return f"**{owner['name']}** already has a member named **{new}**, so I did not rename **{old}**.", False
-                if not new.isidentifier() and not owner["enum"]:
+                if not _is_identifier(new) and not owner["enum"]:
                     new = changes["name"] = self._to_identifier(new, pascal=False) or new
                 owner["members"].discard(old.lower())
                 owner["members"].add(new.lower())
@@ -312,7 +319,7 @@ class ClassEditChecks:
                 existing["abstract"] = wanted
             if not new:
                 return None
-            if not new.isidentifier():
+            if not _is_identifier(new):
                 new = changes["name"] = self._to_identifier(new, pascal=True) or new
             if new.lower() != old.lower() and cls(new) is not None:
                 return f"The diagram already has a class **{cls(new)['name']}**, so I did not rename **{old}** to it.", False

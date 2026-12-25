@@ -172,6 +172,15 @@ class TestRepairs:
         assert changes["attributes"][0]["name"] == "issuedOn"
         assert "**DeliveryNote**" in reply["message"] and "`issuedOn`" in reply["message"]
 
+    def test_a_name_with_accents_added_by_an_edit_gets_plain_letters(self):
+        new = {"action": "add_class", "target": {}, "changes": {
+            "className": "Élève", "attributes": [{"name": "prénom", "type": "str"}]}}
+        more = {"action": "add_attribute", "target": {"className": "Customer"}, "changes": {"name": "numéro", "type": "str"}}
+        reply, _ = edit("ajoute une classe Élève", [new, more])
+        sent = ops(reply)
+        assert sent[0]["changes"]["className"] == "Eleve" and sent[0]["changes"]["attributes"][0]["name"] == "prenom"
+        assert sent[1]["changes"]["name"] == "numero"
+
     def test_a_value_of_an_enumeration_keeps_its_spelling(self):
         value = {"action": "add_attribute", "target": {"className": "OrderStatus"}, "changes": {"name": "ON_HOLD"}}
         reply, _ = edit("add ON_HOLD to OrderStatus", [value])
