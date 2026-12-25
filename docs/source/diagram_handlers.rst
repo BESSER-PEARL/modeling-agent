@@ -832,6 +832,12 @@ model in place, and only the part they name:
   the editor, wins over ``href``. An edit sets no address outside the app: the reply says to enter it in the editor.
 - A class the class diagram does not have is not faked: the reply offers to add it
   (``suggestedActions``), also next to changes that were made.
+- After an edit that changed the app, the reply offers one next step read from the
+  result: a page for the first class of the class diagram that no table, list, form,
+  chart or card shows yet (``_unshown_class_offers``).
+- The request puts the outline and the markup of the pages first, then the earlier
+  turns, the open page and the request (``modification_request``): the long part is the
+  same bytes from one message to the next up to the section that was edited.
 - A question, or a request no operation can do, comes back as ``answer`` without
   operations. "undo" is answered with where the button is: the editor takes a change back.
 - When nothing changed the reply is an ``assistant_message`` without a model;
