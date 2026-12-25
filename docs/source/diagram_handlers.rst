@@ -233,6 +233,11 @@ Features
   Before, flags, defaults, visibility, end roles and association classes were
   not shown, so "remove the default" or "make it required again" were edits on
   something the model could not see.
+- **Next Steps From The Change:** after an edit, ``get_change_suggestions``
+  (``conversation/suggestions.py``) offers what the edits that were sent leave
+  open, ahead of the general chips: a new class nothing links yet ("Connect
+  Invoice"), an enumeration no attribute uses yet, and, in a project with
+  screens, a page for a new class or showing a new attribute.
 - **OCL Constraints:** The model summary lists every OCL constraint, one per
   ``context`` block (a box may hold several), under its label: the block's own
   name, else ``Class::op pre`` / ``Class inv`` (``ocl_constraint_blocks``). A

@@ -38,7 +38,9 @@ from utilities.original_request import (
 from conversation.reply_copy import (
     AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
 )
-from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
+from conversation.suggestions import (
+    get_artifact_label, get_change_suggestions, get_post_spec_suggestions, get_suggested_actions,
+)
 from common.session_keys import UNIFIED_CLASSIFICATION
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -1370,6 +1372,9 @@ def execute_model_operation(
     )
     # What the handler offers (a class its screens need) comes first
     offered = result.get("suggestedActions") or []
+    if operation_mode == "modify_model" and target_diagram_type == "ClassDiagram":
+        # then what this change leaves open
+        offered = offered + get_change_suggestions(result, available_diagrams)
     if suggestions:
         result["suggestedActions"] = (offered + suggestions)[:4]
 
