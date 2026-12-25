@@ -36,6 +36,7 @@ from common.pending_dialogs import (
     PENDING_GENERATOR_TYPE,
     PENDING_SMART_GEN_INSTRUCTIONS,
     PENDING_SMART_GEN_MODE,
+    PENDING_SMART_GEN_UPDATES_APP,
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_REMEMBER_NEWEST,
@@ -112,7 +113,7 @@ def _smart_gen_stash_is_fresh(timestamp: Any) -> bool:
 
 def _stash_smart_gen(
     session: Session, instructions: str, provider: str, *, original_request: str = "", mode: Optional[str] = None,
-    remember_newest: bool = True,
+    remember_newest: bool = True, updates_app: bool = False,
 ) -> None:
     """Stash a smart-gen payload with a fresh timestamp (see TTL above).
 
@@ -129,6 +130,7 @@ def _stash_smart_gen(
     pending_dialogs.put(session, PENDING_SMART_GEN_ORIGINAL_REQUEST, original_request)
     pending_dialogs.put(session, PENDING_SMART_GEN_MODE, mode)
     pending_dialogs.put(session, PENDING_SMART_GEN_REMEMBER_NEWEST, remember_newest)
+    pending_dialogs.put(session, PENDING_SMART_GEN_UPDATES_APP, updates_app)
     session.set(SMART_GEN_ARMED_PROJECT_ID, _active_project_id(session))
 
 
@@ -479,6 +481,12 @@ def _starting_over_on_linked_repo(session: Session) -> Optional[str]:
     return disposition if disposition in _STARTING_OVER_DISPOSITIONS and repo_holds_app(session) else None
 
 
+def _start_over(session: Session) -> Tuple[Optional[str], Optional[str]]:
+    """``(starting-over disposition on a linked repo, run mode to force)`` of the message at hand."""
+    starting_over = _starting_over_on_linked_repo(session)
+    return starting_over, "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
+
+
 def _build_smart_gen_confirmation(
     session: Session,
     instructions: str,
@@ -517,13 +525,12 @@ def _build_smart_gen_confirmation(
             return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
         original = ""
     if reason_prefix:
-        # A resume: the request that armed it decided the mode. The user went on
+        # A resume: the request that armed it decided the mode and whether it is an update. The user went on
         # with that request (the model was rebuilt for it), so a cancel keeps it.
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
         pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
     else:
-        starting_over = _starting_over_on_linked_repo(session)
-        mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
+        starting_over, mode = _start_over(session)
     replaces_repo_app = mode == "generate" and repo_holds_app(session)
     rebuilds_app = mode == "generate" and not replaces_repo_app and _editor_edits_last_result(session)
     # Without the previous result the run is not an update of the existing app.
@@ -536,11 +543,13 @@ def _build_smart_gen_confirmation(
             f"from {sources}.\n\n"
         )
 
-    is_fix = (not starting_over) and (not mode) and _updates_the_app(
+    decided = pending_dialogs.get(session, PENDING_SMART_GEN_UPDATES_APP) if reason_prefix else None
+    is_fix = (not starting_over) and (not mode) and decided is not False and _updates_the_app(
         session, user_message, project_id, resumed=bool(reason_prefix))
-    product, architecture_note, refined = _agreed_target(session, instructions, updates_app=is_fix)
+    product, architecture_note, refined = _agreed_target(
+        session, instructions, updates_app=is_fix, resumed=bool(reason_prefix))
     _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
-                     remember_newest=not states_nothing_new)
+                     remember_newest=not states_nothing_new, updates_app=is_fix)
 
     # The instructions are NOT echoed back to the user: showing the LLM's
     # refined instructions read as fabricated requirements the user never
@@ -704,27 +713,35 @@ def _key_note(session: Session, *, short: bool) -> str:
     )
 
 
-def _agreed_target(session: Session, instructions: str, *, updates_app: bool) -> Tuple[str, str, str]:
+_NOT_WEB = " (not a web app)"
+
+
+def _agreed_target(
+    session: Session, instructions: str, *, updates_app: bool, resumed: bool = False,
+) -> Tuple[str, str, str]:
     """The card's words for what will be built ("" when no target is described),
     its sentence on the architecture, and the run's instructions with a line for
     each. Made together, so that BESSER is told whatever the card promises.
 
     An update sends only what this message states: the app keeps what it was
-    built as, whatever was remembered since.
+    built as, whatever was remembered since. A *resumed* run keeps the lines its
+    instructions begin with: the click that resumes it may read as another target.
     """
     target = (stated_target(session) if updates_app else _request_target(session)) or {}
-    description, architecture = target.get("description"), target.get("architecture")
-    product, architecture_note, lines = "", "", []
-    if description:
-        product = f"your **{description}**"
-        lines.append(f"Target: {description}{' (not a web app)' if target.get('kind') == 'other' else ''}.")
-    if architecture:
-        architecture_note = f" It will follow the **{architecture}** architecture you asked for."
-        lines.append(f"Architecture: {architecture}.")
     instructions = (instructions or "").strip()
+    told = {"Target": target.get("description"), "Architecture": target.get("architecture")}
+    if told["Target"] and target.get("kind") == "other":
+        told["Target"] += _NOT_WEB
+    decided = dict(line.removesuffix(".").split(": ", 1) for line in instructions.splitlines()[:2]
+                   if resumed and line.startswith(("Target: ", "Architecture: ")))
     # Whole lines only: a summary can hold the same words for something else ("the supplier's REST API").
-    missing = [line for line in lines if line not in instructions.splitlines()]
-    return product, architecture_note, "\n".join([*missing, instructions]).strip()
+    lines = [line for label, words in told.items() if words and label not in decided
+             and (line := f"{label}: {words}.") not in instructions.splitlines()]
+    told.update(decided)
+    product = f"your **{told['Target'].removesuffix(_NOT_WEB)}**" if told["Target"] else ""
+    architecture_note = (
+        f" It will follow the **{told['Architecture']}** architecture you asked for." if told["Architecture"] else "")
+    return product, architecture_note, "\n".join([*lines, instructions]).strip()
 
 
 def _build_mismatch_confirmation(
@@ -749,11 +766,11 @@ def _build_mismatch_confirmation(
     if original is None:
         _clear_pending_smart_gen(session)
         return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
-    mode = "generate" if _asks_to_start_over(session) else None
-    updates_app = not mode and not _starting_over_on_linked_repo(session) and _updates_the_app(
+    starting_over, mode = _start_over(session)
+    updates_app = not mode and not starting_over and _updates_the_app(
         session, user_message, _active_project_id(session))
     _, _, refined = _agreed_target(session, classification.refined_instructions, updates_app=updates_app)
-    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode)
+    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode, updates_app=updates_app)
     # "Generate anyway" fires the run at once: this card is a rebuild's only confirmation.
     dropped = ""
     if mode and repo_holds_app(session):
@@ -1120,6 +1137,7 @@ def _clear_pending_smart_gen(session: Session) -> None:
         PENDING_SMART_GEN_ORIGINAL_REQUEST,
         PENDING_SMART_GEN_MODE,
         PENDING_SMART_GEN_REMEMBER_NEWEST,
+        PENDING_SMART_GEN_UPDATES_APP,
         PENDING_SMART_GEN_REPLACED_REQUEST,
         MISMATCH_REGEN_PENDING,
     )

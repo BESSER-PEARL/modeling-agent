@@ -82,6 +82,8 @@ PENDING_SMART_GEN_TIMESTAMP = "_pending_smart_gen_timestamp"
 PENDING_SMART_GEN_ORIGINAL_REQUEST = "_pending_smart_gen_original_request"
 # The run mode to force on the editor; unset leaves the choice to the editor.
 PENDING_SMART_GEN_MODE = "_pending_smart_gen_mode"
+# Whether the card is an update of the existing app: decided by the request that made it, also for a resume.
+PENDING_SMART_GEN_UPDATES_APP = "_pending_smart_gen_updates_app"
 # False when the stashed request ends with a message that states nothing new.
 PENDING_SMART_GEN_REMEMBER_NEWEST = "_pending_smart_gen_remember_newest"
 # ``{"request", "project"}`` remembered before this card's request replaced it,
