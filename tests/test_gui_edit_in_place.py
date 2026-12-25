@@ -1264,3 +1264,64 @@ def test_a_filter_takes_no_other_value_in_another_script():
     states = {"name": "state", "type": "State", "enumLiterals": ["OPEN", "Новый"]}
     assert H._filter_value(states, "Закрыт", True) is None
     assert H._filter_value(states, "новый", True) == "Новый"
+
+
+# ---- What a new menu entry copies from the others ----
+
+def _page_menu(current, *grouped, base=("screen-link",), mark="screen-link-current", group="screen-link-below", saved=True):
+    """The menu of the default screens on the page *current*; the pages in *grouped* are set in under another."""
+    def entry(name):
+        names = [*base, *([group] if name in grouped else []), *([mark] if name == current else [])]
+        look = {"classes": [{"name": n} for n in names]} if saved else {"attributes": {"class": " ".join(names)}}
+        return {"tagName": "a", "type": "link", "components": [{"type": "textnode", "content": name}],
+                "classes": [], **look, "attributes": {"href": f"/{name.lower()}", **look.get("attributes", {})}}
+    links = [entry(n) for n in ("Overview", "Branches", "Shelves", "Rows")]
+    return {"tagName": "nav", "components": [{"tagName": "div", "classes": ["screen-links"], "components": links}]}
+
+
+MENU_ROUTES = {f"/{n.lower()}": {"id": n, "name": n, "route": f"/{n.lower()}"}
+               for n in ("Overview", "Branches", "Shelves", "Rows", "Report")}
+
+
+def _menu_classes(nav):
+    return {e["components"][0]["content"]: _classes_of(e) for e in nav["components"][0]["components"]}
+
+
+@pytest.mark.parametrize("current", ["Overview", "Rows"])
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_new_entry_is_not_set_in_under_the_page_above_it(current, saved):
+    nav = _page_menu(current, "Shelves", "Rows", saved=saved)
+    H._list_pages(nav, MENU_ROUTES, f"/{current.lower()}", [MENU_ROUTES["/report"]])
+    assert _menu_classes(nav)["Report"] == ["screen-link"]
+
+
+@pytest.mark.parametrize("names", [{}, {"base": ("item",), "mark": "active", "group": "sub"}])
+@pytest.mark.parametrize("current, to", [("Overview", "Rows"), ("Rows", "Overview"), ("Shelves", "Rows")])
+def test_only_the_mark_of_the_open_page_moves_with_a_menu(names, current, to):
+    twin = H._band_copy(_page_menu(current, "Shelves", "Rows", **names), MENU_ROUTES, f"/{current.lower()}", f"/{to.lower()}")
+    assert _menu_classes(twin) == _menu_classes(_page_menu(to, "Shelves", "Rows", **names))
+
+
+def test_a_look_made_of_many_classes_still_moves_whole():
+    nav = _page_menu("Overview", base=())
+    for entry in nav["components"][0]["components"]:
+        entry["classes"] = ["px-2", "text-white", "bg-blue"] if entry["classes"] else ["px-2", "text-gray"]
+    twin = _menu_classes(H._band_copy(nav, MENU_ROUTES, "/overview", "/rows"))
+    assert twin["Rows"] == ["px-2", "text-white", "bg-blue"] and twin["Overview"] == ["px-2", "text-gray"]
+
+
+# ---- Passwords are shown only when they are asked for ----
+
+ACCOUNT = [{"id": "c-acc", "name": "Account", "methods": [], "inheritsFrom": [], "associationEnds": [], "attributes": [
+    _attr("acc", "username"), _attr("acc", "passwordHash"), _attr("acc", "passcode", "int"), _attr("acc", "bio")]}]
+
+
+@pytest.mark.parametrize("change, shown", [
+    ({"removeColumns": ["bio"]}, ["username", "passcode"]),
+    ({"removeColumns": ["bio"], "addColumns": ["passwordHash"]}, ["username", "passcode", "passwordHash"]),
+    ({"columns": ["username", "passwordHash"]}, ["username", "passwordHash"]),
+])
+def test_hiding_a_field_does_not_show_the_password(change, shown):
+    node = {"type": "record-details", "attributes": {}}
+    H._update_columns(node, change, ACCOUNT[0], ACCOUNT)
+    assert [f["field"] for f in json.loads(node["attributes"]["fields"])] == shown

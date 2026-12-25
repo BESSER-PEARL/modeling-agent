@@ -14,7 +14,7 @@ import unicodedata
 from datetime import datetime
 from decimal import Decimal
 from html import escape as _html_escape
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from ..core.base_handler import BaseDiagramHandler, ModelRefusal
 from .gui_html_converter import (
@@ -48,7 +48,7 @@ from schemas import (
     AuthoredSystemGUISpec,
     GUIModificationBatchSpec,
 )
-from utilities.class_metadata import format_class_metadata_for_prompt
+from utilities.class_metadata import format_class_metadata_for_prompt, is_password_field
 from protocol.actions import Action, assistant_message, model_reply
 
 logger = logging.getLogger(__name__)
@@ -582,6 +582,11 @@ def _ensure_page_wrapper(page: Dict[str, Any]) -> Dict[str, Any]:
 # Page / section lookup + edit helpers (used by generate_modification)
 # ----------------------------------------------------------------------
 
+def _class_name(item: Any) -> Any:
+    """The name of an entry of ``classes``: a string, or ``{"name": ...}`` as the editor saves it."""
+    return item.get("name") if isinstance(item, dict) else item
+
+
 def _classes_of(node: Dict[str, Any]) -> List[str]:
     """A component's classes: ``attributes.class`` as the agent writes it, and
     ``classes`` (names or ``{"name": ...}``) as the editor saves it."""
@@ -589,7 +594,7 @@ def _classes_of(node: Dict[str, Any]) -> List[str]:
     cls = attrs.get("class") if isinstance(attrs, dict) else None
     names = cls.split() if isinstance(cls, str) else []
     for item in node.get("classes") or []:
-        name = item.get("name") if isinstance(item, dict) else item
+        name = _class_name(item)
         if isinstance(name, str) and name not in names:
             names.append(name)
     return names
@@ -1790,7 +1795,7 @@ def _table_columns(
     The *designed* columns that name an attribute or a related record, in the
     designed order, when at least half of them do; otherwise (headers written
     as free labels) every attribute, inherited ones included, and each single
-    related record. The surrogate ``id`` is a column only when the design asks for it.
+    related record. The surrogate ``id`` and a password are columns only when the design asks for them.
     """
     columns, unknown = _match_columns(designed, cls, classes)
     kept = columns and len(unknown) <= len(designed) / 2
@@ -1802,7 +1807,7 @@ def _table_columns(
         )
     if kept:
         return columns
-    attrs = _all_attributes(cls, classes)
+    attrs = [a for a in _all_attributes(cls, classes) if not is_password_field(a.get("name"), a.get("type"))]
     shown_attrs = [a for a in attrs if a.get("isId") or a.get("name") != "id"] or attrs
     return [_field_column(a) for a in shown_attrs] + [
         _lookup_column(e, classes) for e in _all_ends(cls, classes) if not e.get("isMany")
@@ -4291,28 +4296,6 @@ def _page_list_entries(nav: Dict[str, Any], routes: Dict[str, Dict[str, str]]) -
     return entries if listed else []
 
 
-def _swap_look(a: Dict[str, Any], b: Dict[str, Any]) -> None:
-    """Swap the style and classes of two components."""
-    for key in ("style", "classes"):
-        if key in a or key in b:
-            a[key], b[key] = b.get(key), a.get(key)
-    aa, ba = a.setdefault("attributes", {}), b.setdefault("attributes", {})
-    if "class" in aa or "class" in ba:
-        aa["class"], ba["class"] = ba.get("class"), aa.get("class")
-    for node, attrs in ((a, aa), (b, ba)):
-        for key in ("style", "classes"):
-            if key in node and node[key] is None:
-                del node[key]
-        if "class" in attrs and attrs["class"] is None:
-            del attrs["class"]
-    if "aria-current" in aa or "aria-current" in ba:
-        current_a, current_b = aa.pop("aria-current", None), ba.pop("aria-current", None)
-        if current_b:
-            aa["aria-current"] = current_b
-        if current_a:
-            ba["aria-current"] = current_a
-
-
 # The entry of the open page in the menus of the editor's default screens and of the assistant
 _CURRENT_CLASSES = {"screen-link-current", "assistant-nav-link-active"}
 # Until its menu had class rules, the assistant gave each entry a look of its own; this is the one of the others
@@ -4324,16 +4307,55 @@ def _is_marked(link: Dict[str, Any]) -> bool:
     return bool(_CURRENT_CLASSES & set(_classes_of(link)) or (link.get("attributes") or {}).get("aria-current"))
 
 
+def _move_current_look(a: Dict[str, Any], b: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
+    """Give *b* the look the menu entry *a* has as the open page, and *a* that of the others.
+
+    Of the classes of *a* only those that mark the open page move: the known
+    ones, else those no other entry has, in exchange for those every other
+    entry has. The rest (an entry set in under another one) stays where it is.
+    """
+    if a is b:
+        return
+    others = [set(_classes_of(entry)) for entry in entries if entry is not a]
+    mine = set(_classes_of(a))
+    marks, plain = mine & _CURRENT_CLASSES, set()
+    if not marks:
+        marks, plain = mine - set().union(*others), set.intersection(*others) - mine
+    attrs_a, attrs_b = a.setdefault("attributes", {}), b.setdefault("attributes", {})
+    # ``attributes.class`` as the agent writes it, ``classes`` as the editor saves it
+    for holder_a, holder_b, key in ((attrs_a, attrs_b, "class"), (a, b, "classes")):
+        old_a, old_b = (v.split() if isinstance(v, str) else v or [] for v in (holder_a.get(key), holder_b.get(key)))
+        new_a = [c for c in old_a if _class_name(c) not in marks] + [c for c in old_b if _class_name(c) in plain]
+        new_b = [c for c in old_b if _class_name(c) not in plain] + [c for c in old_a if _class_name(c) in marks]
+        if {_class_name(c) for c in new_b} == {_class_name(c) for c in old_a}:
+            new_a, new_b = old_b, old_a  # all of it moves: in the order it was written
+        for holder, new in ((holder_a, new_a), (holder_b, new_b)):
+            if new:
+                holder[key] = " ".join(new) if key == "class" else new
+            else:
+                holder.pop(key, None)
+    for holder_a, holder_b, key in ((a, b, "style"), (attrs_a, attrs_b, "aria-current")):
+        look_a, look_b = holder_a.pop(key, None), holder_b.pop(key, None)
+        if look_b is not None:
+            holder_a[key] = look_b
+        if look_a is not None:
+            holder_b[key] = look_a
+
+
+def _drop_classes(node: Dict[str, Any], keep: Callable[[str], bool]) -> None:
+    """Keep only the classes of *node* whose name *keep* says yes to."""
+    attrs = node.get("attributes")
+    if isinstance(attrs, dict) and isinstance(attrs.get("class"), str):
+        attrs["class"] = " ".join(name for name in attrs["class"].split() if keep(name))
+    if node.get("classes"):
+        node["classes"] = [c for c in node["classes"] if keep(_class_name(c))]
+
+
 def _unmark(link: Dict[str, Any], nav: Dict[str, Any], model: Dict[str, Any]) -> None:
     """Take the look of the open page off *link*, an entry of *nav* that has no other entry to copy a look from."""
     attrs = link["attributes"]
     attrs.pop("aria-current", None)
-    if isinstance(attrs.get("class"), str):
-        attrs["class"] = " ".join(name for name in attrs["class"].split() if name not in _CURRENT_CLASSES)
-    if link.get("classes"):
-        link["classes"] = [
-            c for c in link["classes"] if (c.get("name") if isinstance(c, dict) else c) not in _CURRENT_CLASSES
-        ]
+    _drop_classes(link, lambda name: name not in _CURRENT_CLASSES)
     if "assistant-nav-header" in _classes_of(nav):
         for own in _own_styles(link, model):
             if str(own.get("font-weight")) == "600":
@@ -4356,6 +4378,8 @@ def _list_pages(
     item, parent, _, copied = next(
         (e for e in reversed(entries) if e[3] != current_route and not _is_marked(e[2])), entries[-1])
     pos = max(i for i, x in enumerate(parent) if any(x is e[0] for e in entries))
+    # What only some entries have (one set in under another, a button at the end) says something about those pages.
+    shared = [set.intersection(*(set(_classes_of(e[part])) for e in entries)) for part in (0, 2)]
     for page in new_pages:
         if page["route"] in listed:
             continue
@@ -4363,8 +4387,12 @@ def _list_pages(
         _point_link(_single_link(clone), page)
         if model is not None:
             _fresh_ids(clone, model)
-        if copied == current_route or _is_marked(_single_link(clone)):
-            _unmark(_single_link(clone), nav, model or {})
+        link = _single_link(clone)
+        if copied == current_route or _is_marked(link):
+            _unmark(link, nav, model or {})
+        for node, names in zip((clone, link), shared):
+            if names:
+                _drop_classes(node, names.__contains__)
         pos += 1
         parent.insert(pos, clone)
 
@@ -4417,14 +4445,14 @@ def _band_copy(src: Dict[str, Any], routes: Dict[str, Any], src_route: str, dst_
         src_route = next((route for route, link in links.items() if _is_marked(link)), src_route)
     if src_route in links and dst_route in links:
         a, b = links[src_route], links[dst_route]
-        _swap_look(a, b)
+        _move_current_look(a, b, list(links.values()))
         # A look kept in ``#id`` style rules moves with the id.
         if a["attributes"].get("id") and b["attributes"].get("id"):
             a["attributes"]["id"], b["attributes"]["id"] = b["attributes"]["id"], a["attributes"]["id"]
     elif src_route in links and len(links) > 1:
         plain = next(link for route, link in links.items() if route != src_route)
         twin_look = copy.deepcopy(plain)
-        _swap_look(links[src_route], twin_look)
+        _move_current_look(links[src_route], twin_look, list(links.values()))
         if twin_look["attributes"].get("id"):
             # Two entries of one id until they get their own, each with these rules
             links[src_route]["attributes"]["id"] = twin_look["attributes"]["id"]
