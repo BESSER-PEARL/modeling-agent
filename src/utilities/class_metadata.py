@@ -370,7 +370,8 @@ def apply_class_edits(class_metadata: Optional[List[Dict[str, Any]]], modificati
             kind = str(changes.get("relationshipType") or "Association").lower()
             if source and dest and kind in ("association", "composition", "aggregation"):
                 rid = f"added-{source['name']}-{dest['name']}-{len(source['associationEnds'])}"
-                role = str(changes.get("name") or changes.get("roleName") or "").strip()
+                # As the editor names the target end: the role, else the relationship's name.
+                role = str(changes.get("roleName") or changes.get("name") or "").strip()
                 for holder, end, name, count in ((source, dest, role, changes.get("targetMultiplicity")),
                                                  (dest, source, "", changes.get("sourceMultiplicity"))):
                     shown = next((a for a in end["attributes"] if a.get("isString")),

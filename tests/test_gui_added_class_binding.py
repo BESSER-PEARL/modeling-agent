@@ -238,3 +238,11 @@ def test_the_metadata_the_turn_began_with_is_not_changed():
 
     apply_class_edits(before, [{"action": "add_attribute", "target": {"className": "Team"}, "changes": {"name": "phone"}}])
     assert before == _team_metadata()
+
+
+def test_the_end_of_a_new_link_is_called_by_its_role_before_its_name():
+    """The editor names the target end by roleName, else by the name: "writtenBy" with the role
+    "author" gave the screen step an end "writtenBy", and "Review has no author to show"."""
+    classes = _after({"action": "add_relationship", "target": {"sourceClass": "Player", "targetClass": "Team"},
+                      "changes": {"relationshipType": "Association", "name": "playsFor", "roleName": "club"}})
+    assert [e["role"] for e in classes["Player"]["associationEnds"]] == ["club"]
