@@ -143,13 +143,13 @@ class ClassEditChecks:
         two of them equal (A+ and A-), those keep their signs, with an underscore for a blank
         or a hyphen, which BESSER refuses in a name."""
         plain = {
-            name: name if _is_identifier(name) else self._to_identifier(name, pascal=False) or name
+            name: self._to_identifier(name, pascal=False) or name
             for name in (_text(value.get("name")) for value in values) if name
         }
         times = Counter(name.lower() for name in plain.values())
         for value in values:
             old = _text(value.get("name"))
-            if old:
+            if old and not _is_identifier(old):
                 new = plain[old] if times[plain[old].lower()] == 1 else re.sub(r"[\s-]+", "_", old)
                 if new != old:
                     value["name"] = respelled[old] = new

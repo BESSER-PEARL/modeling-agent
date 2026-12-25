@@ -229,9 +229,12 @@ Features
   first one plus ``correction_request``: the edits that are kept and the reasons
   of those that are not, so both calls share their beginning and the answer
   holds only the replacements. The kept edits are sent first, then the new
-  ones; if the second call fails, the kept edits are still sent. A missing
-  element whose name the user wrote, a duplicate and a rename clash are told to
-  the user without a second call.
+  ones, then the refused ones that nothing replaces and that can be applied by
+  now (the second answer added the class they need); a refused edit is applied,
+  replaced by an edit for the same part, or told. If the second call fails, the
+  kept edits are still sent. A missing element whose name the user wrote (unless
+  it is a form of a name the diagram has: "Customers" for ``Customer``), a
+  duplicate and a rename clash are told to the user without a second call.
 - **The Reply Is Written Last, From The Edits That Are Sent:** after every guard
   has run, each edit becomes one sentence with the values it sets
   (``_describe_modification``): "Updated attribute **age** in **Customer**:
@@ -253,7 +256,9 @@ Features
   ``add_attribute`` is about 70 tokens instead of about 220 and the schema sent
   with every call about 940 tokens instead of about 4,100. A model that only reads the schema as
   text (JSON mode: a user's Anthropic, Mistral or custom key) leaves unset keys
-  out by itself and keeps the long form (``_answers_compact``).
+  out by itself and keeps the long form (``_answers_compact``). When nothing of
+  a compact answer can be read, the request is made once more in the long form,
+  which the correction call then uses too: three calls at most.
 - **What The Edit Call Reads:** the summary of the diagram
   (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
   only for what it carries, in the notation of the compact schema: ``/`` derived,

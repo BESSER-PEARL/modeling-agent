@@ -6,11 +6,19 @@ sent to the editor, the reply, and how often the model was asked.
 
 import pytest
 
-from diagram_handlers.core.base_handler import BaseDiagramHandler, LLMPredictionError
+from diagram_handlers.core.base_handler import BaseDiagramHandler, LLMPredictionError, ModelRefusal
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from prompts import class_diagram as class_prompts
 from schemas.class_diagram import ClassModificationResponse
 from schemas.compact_class_modification import CompactClassModificationResponse
+
+COMPACT = CompactClassModificationResponse
+
+
+def _failed_with(cause):
+    error = LLMPredictionError("Structured parse failed")
+    error.__cause__ = cause
+    return error
 
 
 def shop():
@@ -61,8 +69,11 @@ def edit(request, *answers, model=None, strict=False):
         answer = answers[min(len(calls), len(answers)) - 1]
         if isinstance(answer, Exception):
             raise answer
-        return schema(modifications=answer) if schema is CompactClassModificationResponse and answer and "field" in str(
-            answer[0].get("target")) else ClassModificationResponse(modifications=answer)
+        compact = schema is CompactClassModificationResponse and answer and "field" in str(answer[0].get("target"))
+        try:
+            return (schema if compact else ClassModificationResponse)(modifications=answer)
+        except ValueError as exc:  # what predict_structured makes of an answer outside the schema
+            raise LLMPredictionError("Structured parse failed") from exc
 
     handler.predict_structured = predict
     try:
@@ -681,8 +692,34 @@ class TestCompactAnswers:
                       "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
                       "changes": [{"field": "minValue", "value": "eighteen"}]}
         reply, calls = edit("add a phone; customers are adults", [self.COMPACT_PHONE, unreadable], [unreadable], strict=True)
-        assert ops(reply) == [ADD_PHONE] and len(calls) == 2
+        assert ops(reply) == [ADD_PHONE]
+        assert [schema for _, schema, _ in calls] == [COMPACT, COMPACT, ClassModificationResponse]
         assert reply["message"].endswith("I could not read one part of the change, so I left it out.")
+
+    BAD_AGE = {"action": "modify_attribute",
+               "target": [{"field": "className", "value": "Customer"}, {"field": "attributeName", "value": "age"}],
+               "changes": [{"field": "minValue", "value": "eighteen"}]}
+
+    @pytest.mark.parametrize("unreadable", [
+        [BAD_AGE], [{"action": "add_attribute", "target": "field: Customer"}],
+    ])
+    def test_an_answer_that_cannot_be_read_is_asked_once_in_the_long_form(self, unreadable):
+        link = {"action": "add_relationship", "target": {"sourceClass": "Invoice", "targetClass": "Order"},
+                "changes": {"relationshipType": "Association"}}
+        reply, calls = edit("link orders to invoices", unreadable, [link], [ADD_INVOICE, link], strict=True)
+        # At most three calls: compact, long, correction; and each form with its own rules.
+        assert [(schema, system) for _, schema, system in calls] == [
+            (COMPACT, class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT),
+            (ClassModificationResponse, class_prompts.MODIFY_SYSTEM_PROMPT_CLASS),
+            (ClassModificationResponse, class_prompts.MODIFY_SYSTEM_PROMPT_CLASS),
+        ]
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_relationship"]
+        assert "could not read" not in reply["message"]
+
+    @pytest.mark.parametrize("failure", [ModelRefusal("openai"), _failed_with(ConnectionError("down"))])
+    def test_a_refusal_or_an_outage_is_not_asked_again_in_the_long_form(self, failure):
+        _, calls = edit("add phone to Customer", failure, [ADD_PHONE], strict=True)
+        assert len(calls) == 1
 
 
 class TestWhatWasToldStaysTold:
@@ -728,7 +765,7 @@ class TestTheRequestSharesItsBeginning:
 
 
 def _change(action, target=None, **changes):
-    return {"action": action, "target": target or {}, "changes": changes or None}
+    return {"action": action, "target": target or {}, **({"changes": changes} if changes else {})}
 
 
 _ENDS = {"sourceClass": "Customer", "targetClass": "Order"}
@@ -826,3 +863,80 @@ def test_a_method_may_have_the_name_of_an_attribute():
     again = _change("add_class", className="Order", methods=[{"name": "total", "returnType": "float"}])
     reply, _ = edit("add a method total() to Order", [again])
     assert [o["action"] for o in ops(reply)] == ["add_method"]
+
+
+class TestTheSecondAnswerIsCombinedWithTheFirst:
+    INVOICE_LINK = _change("add_relationship", {"sourceClass": "Invoice", "targetClass": "Order"}, relationshipType="Association")
+    AMOUNT = _change("add_attribute", {"className": "Invoice"}, name="amount", type="float")
+
+    @pytest.mark.parametrize("refused", [INVOICE_LINK, AMOUNT])
+    def test_a_refused_edit_is_tried_again_once_its_class_is_there(self, refused):
+        reply, calls = edit("orders have invoices", [refused], [ADD_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_class", refused["action"]] and len(calls) == 2
+        assert "There is no class" not in reply["message"]
+
+    def test_a_refused_edit_that_stays_wrong_is_told_with_its_new_reason(self):
+        money = _change("add_attribute", {"className": "Invoice"}, name="amount", type="Money")
+        reply, _ = edit("invoices have an amount of money", [money], [ADD_INVOICE])
+        assert [o["action"] for o in ops(reply)] == ["add_class"]
+        assert "**Money**" in reply["message"] and "There is no class" not in reply["message"]
+
+    def test_a_refused_edit_the_second_answer_writes_otherwise_is_not_sent_twice(self):
+        typed = _change("add_attribute", {"className": "Order"}, name="priority", type="Priority", defaultValue="HIGH")
+        level = _change("add_class", className="Priority", isEnumeration=True, attributes=[{"name": "HIGH"}])
+        better = _change("add_attribute", {"className": "Order"}, name="priority", type="Priority")
+        reply, _ = edit("orders have a priority", [typed], [level, better])
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_attribute"]
+
+    def test_the_reply_does_not_say_that_a_replaced_edit_is_missing(self):
+        slip = _change("add_attribute", {"className": "Customers"}, name="phone", type="str")
+        reply, _ = edit("add a phone", [slip], [ADD_PHONE])
+        assert ops(reply) == [ADD_PHONE] and "Customers" not in reply["message"]
+
+    def test_one_edit_stands_for_one_refused_edit(self):
+        slips = [_change("add_attribute", {"className": name}, name="phone", type="str") for name in ("Suppliers", "Customers")]
+        reply, _ = edit("add a phone", slips, [ADD_PHONE])
+        assert ops(reply) == [ADD_PHONE]
+        assert "**Suppliers**" in reply["message"] and "Customers" not in reply["message"]
+
+    @pytest.mark.parametrize("change", [
+        _change("modify_class", {"className": "Customer"}, name="Client"),
+        _change("add_class", className="Élève"),
+    ])
+    def test_a_second_answer_may_say_the_name_a_kept_edit_changed(self, change):
+        old = change["changes"].get("className") or "Customer"
+        phone = _change("add_attribute", {"className": old}, name="phone", type="str")
+        reply, _ = edit("change it and add a phone", [change, {**phone, "changes": {"name": "phone", "type": "Tel"}}], [phone])
+        assert [o["action"] for o in ops(reply)] == [change["action"], "add_attribute"]
+        assert ops(reply)[1]["target"]["className"] in ("Client", "Eleve")
+
+    def test_a_kept_class_the_second_answer_writes_again_only_gains_members(self):
+        fuller = _change("add_class", className="Invoice", attributes=[
+            {"name": "number", "type": "str"}, {"name": "amount", "type": "float"}])
+        lost = _change("add_attribute", {"className": "Payment"}, name="sum", type="float")
+        payment = _change("add_class", className="Payment", attributes=[{"name": "sum", "type": "float"}])
+        reply, _ = edit("invoices and payments", [ADD_INVOICE, lost], [fuller, payment])
+        sent = ops(reply)
+        assert [o["action"] for o in sent] == ["add_class", "add_attribute", "add_class"]
+        assert sent[1]["target"]["className"] == "Invoice" and sent[1]["changes"]["name"] == "amount"
+        assert "already" not in reply["message"]
+
+
+class TestAFormOfAnExistingName:
+    @pytest.mark.parametrize("said, change", [
+        ("Customers", _change("modify_class", {"className": "Customers"}, name="Client")),
+        ("Customers", _change("remove_element", {"className": "Customers", "attributeName": "age"})),
+        ("emails", _change("remove_element", {"className": "Customer", "attributeName": "emails"})),
+    ])
+    def test_a_name_in_another_form_is_asked_again(self, said, change):
+        right = {**change, "target": {**change["target"], "className": "Customer"}}
+        if said == "emails":
+            right["target"]["attributeName"] = "email"
+        reply, calls = edit(f"change the {said} of the customer", [change], [right])
+        assert ops(reply) == [right] and len(calls) == 2
+
+    def test_a_member_of_a_class_that_does_not_exist_is_not_reported_as_removed(self):
+        gone = _change("remove_element", {"className": "Supplier", "attributeName": "age"})
+        reply, calls = edit("remove the age of Supplier", [gone])
+        assert ops(reply) == [] and len(calls) == 1
+        assert "couldn't find **Supplier**" in reply["message"]

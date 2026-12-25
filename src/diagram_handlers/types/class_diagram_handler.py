@@ -3,10 +3,12 @@ Class Diagram Handler
 Handles generation of UML Class Diagrams
 """
 
+import copy
 import json
 import logging
 import re
 import unicodedata
+from difflib import SequenceMatcher, get_close_matches
 from typing import Dict, Any, FrozenSet, List, Optional, Sequence, Tuple
 
 from ..core.base_handler import (
@@ -28,7 +30,7 @@ from .class_diagram_requirements import (
     extraction_model,
     resolve_realizations,
 )
-from common.errors import ErrorCode, classify_error, non_recoverable_cause, partial_result_reason
+from common.errors import ErrorCode, OutputTruncated, classify_error, non_recoverable_cause, partial_result_reason
 from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
@@ -114,8 +116,18 @@ def _provider_rejected(error: Optional[BaseException]) -> bool:
     return False
 
 
-class _UnreadableAnswer(Exception):
-    """No edit of the model's answer has a canonical form."""
+def _was_unreadable(error: LLMPredictionError) -> bool:
+    """Whether the call failed because its answer could not be read (or was cut off), not a refusal or a provider error."""
+    # Bad JSON and an answer outside the schema (json, pydantic) are ValueErrors, no provider error is one;
+    # an empty answer comes without a cause.
+    return not isinstance(error, ModelRefusal) and isinstance(error.__cause__, (ValueError, OutputTruncated, type(None)))
+
+
+class _EditForm:
+    """The form edits are asked for in, for one request: ``compact`` turns false for good after an unreadable answer."""
+
+    def __init__(self, compact: bool) -> None:
+        self.compact = compact
 
 
 class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
@@ -3155,9 +3167,12 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                         else ""
                     )
                     return f"**{owner_name}** has no **{asked}** {noun} to {verb}.{hint}"
-            elif any(self._clean_member_name(c).lower() in known for c in candidates):
+            elif any(self._clean_member_name(c).lower() in known for c in candidates) and (
+                    not members_of or not cn or cn.lower() in class_names):
                 return None
             # Missing, or not a name (prose, garbled tokens): ask instead of quoting it.
+            if own is None and members_of and cn and cn.lower() not in class_names and self._member_name(cn):
+                return f"I couldn't find **{cn}** to {verb} its {noun} **{candidates[0] if candidates else ''}**."
             quoted = self._member_name(named, frozenset(known))
             if not quoted:
                 owner = self._member_name(cn)
@@ -3318,6 +3333,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             m["changes"]["name"].strip().lower() for m in mods
             if isinstance(m, dict) and m.get("action") == "modify_class"
             and isinstance(m.get("changes"), dict) and isinstance(m["changes"].get("name"), str)
+        } | {
+            name for m in mods if isinstance(m, dict) and m.get("action") == "add_class" for name in self._classes_of(m)
         }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
         class_links = self._class_links(current_model, mods)
@@ -4228,9 +4245,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
     ) -> Dict[str, Any]:
         """Generate modifications for existing class diagram elements."""
         _dup_errors, system_prompt, user_prompt = prepared
+        form = _EditForm(self._answers_compact())
+        # The edits of the first answer that are kept, while a second one is read, and the names that changed.
+        kept_edits: List[Dict[str, Any]] = []
+        respelled: Dict[str, Dict[str, str]] = {"classes": {}, "members": {}}
 
         def _normalize_class_mods(mod_list):
-            self._rewrite_renamed_class_refs(mod_list)
+            # A second answer may say the name a class had before a kept edit changed it.
+            self._rewrite_renamed_class_refs(copy.deepcopy(kept_edits) + mod_list)
             self._find_plain_spellings(mod_list, current_model)
 
             # Normalize remove_element targets — some LLMs misplace the class
@@ -4348,43 +4370,46 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         links = kwargs.get("links")
 
-        def _attempt(prompt: str, kept: List[Dict[str, Any]]):
-            """``(spec, notes, parts to ask again about, edits of the answer)`` for one answer;
-            *kept* are the edits of the first answer, which the editor applies before the new
-            ones. A part is ``(reason, edit)``; the edit is None for one that could not be read."""
+        def _attempt(prompt: str, refused: Sequence[Dict[str, Any]] = ()):
+            """``(spec, notes, parts to ask again about, edits of the answer)`` for one answer.
+
+            With *kept_edits* it is the second answer: the editor applies those before the new
+            ones, and the *refused* edits of the first answer that nothing replaces are tried
+            again after them (a class one of them needs may be there now). A note is
+            ``(reason, edit)``; the edit is None for a part that could not be read."""
             unread: List[str] = []
             del not_sent[:]
-            try:
-                spec = self._execute_modification(
-                    prompt, system_prompt, ClassModificationResponse,
-                    post_processor=_normalize_class_mods,
-                    spec_processor=_expand_refactoring,
-                    elements=elements,
-                    links=links,
-                    predict=lambda: self._predict_edits(prompt, system_prompt, unread),
-                )
-            except _UnreadableAnswer:
-                spec = {"action": Action.MODIFY_MODEL, "diagramType": self.get_diagram_type()}
+            spec = self._execute_modification(
+                prompt, system_prompt, ClassModificationResponse,
+                post_processor=_normalize_class_mods,
+                spec_processor=_expand_refactoring,
+                elements=elements,
+                links=links,
+                predict=lambda: self._predict_edits(prompt, system_prompt, unread, form),
+            )
             if spec.get("action") != Action.MODIFY_MODEL:
                 return spec, [], [], list(not_sent)  # element-not-found short-circuit etc.
-            if kept:
-                ops = kept + [m for m in _ops(spec) if m not in kept]
+            answered = _ops(spec)
+            if kept_edits or refused:
+                new = [m for m in answered if not any(self._repeats(m, k) for k in kept_edits)]
+                stand_ins = self._stand_ins(refused, answered + not_sent)
                 spec.pop("modification", None)
-                spec["modifications"] = ops
+                spec["modifications"] = kept_edits + new + [m for m, by in zip(refused, stand_ins) if by != "same part"]
             # Deterministic missing-target validation: drop any removal/
             # edit op whose named target doesn't exist in the model, and
             # tell the user what couldn't be found.
             before = _ops(spec)
             notes = self._drop_phantom_target_ops(spec, current_model)
             after = _ops(spec)
-            dropped = [m for m in before if not any(m is k for k in after)]
+            dropped = list(zip(notes, (m for m in before if not any(m is k for k in after))))
             ask = [(problem, None) for problem in unread]
-            # A missing name the user wrote is the user's reference: asking the model again cannot find it.
-            ask += [(note, m) for note, m in zip(notes, dropped) if not self._named_in(m, request_text)]
-            wrong = self._check_edits(spec, current_model)
-            notes = notes + [w.reason for w in wrong]
+            # A missing name the user wrote is the user's reference: asking the model again cannot find it,
+            # unless it is a form of a name the diagram has.
+            ask += [(note, m) for note, m in dropped
+                    if not self._named_in(m, request_text) or self._is_form_of_existing(m, current_model)]
+            wrong = self._check_edits(spec, current_model, respelled)
             ask += [(w.reason, w.op) for w in wrong if w.ask]
-            return spec, notes, ask, [m for m in before if not any(m is k for k in kept)] + [w.op for w in wrong] + not_sent
+            return spec, dropped + [(w.reason, w.op) for w in wrong], ask, answered + not_sent
 
         def _unread_note(parts: int) -> List[str]:
             if not parts:
@@ -4392,43 +4417,48 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             return ["I could not read one part of the change, so I left it out." if parts == 1
                     else f"I could not read {parts} parts of the change, so I left them out."]
 
-        modification_spec, not_found_notes, ask, _ = _attempt(user_prompt, [])
+        modification_spec, found, ask, _ = _attempt(user_prompt)
+        not_found_notes = [reason for reason, _ in found]
         unread_parts = sum(1 for _, op in ask if op is None)
-        corrected = False
         if ask and modification_spec.get("action") == Action.MODIFY_MODEL:
             logger.info("[ClassDiagram] Asking again for %d part(s) that cannot be applied", len(ask))
-            first = (modification_spec, not_found_notes, guard_notes[:], list(links.notes) if links else [])
-            kept = _ops(modification_spec)
+            first = (modification_spec, guard_notes[:], list(links.notes) if links else [])
+            kept_edits.extend(_ops(modification_spec))
             correction = class_prompts.correction_request(
-                [self._edit_line(m) for m in kept], [reason for reason, _ in ask])
+                [self._edit_line(m) for m in kept_edits], [reason for reason, _ in ask])
+            asked = [(reason, op) for reason, op in ask if op is not None]
+            told = [reason for reason, op in found if not any(op is m for _, m in asked)]
+            retried = [copy.deepcopy(op) for _, op in asked]
             answered: List[Dict[str, Any]] = []
-            second_notes: List[str] = []
+            second: List[Tuple[str, Dict[str, Any]]] = []
             second_ask: list = []
             try:
-                modification_spec, second_notes, second_ask, answered = _attempt(user_prompt + correction, kept)
+                modification_spec, second, second_ask, answered = _attempt(user_prompt + correction, retried)
             except LLMPredictionError as exc:
                 logger.warning("[ClassDiagram] The correction call failed (%s); keeping the first answer", exc)
                 modification_spec = None
-            # What the user was told stays told. A part that was asked again keeps its
-            # sentence unless the second answer has an edit about the same classes: then
-            # that edit, or the reason it was taken out, is what the user reads.
-            touched = set().union(*(self._classes_of(m) for m in answered)) if answered else set()
-            asked = [reason for reason, _ in ask]
-            told = [n for n in not_found_notes if n not in asked]
-            left = [reason for reason, op in ask if op is not None and not self._classes_of(op) & touched]
+            stand_ins = self._stand_ins(retried, answered)
             if modification_spec is None or modification_spec.get("action") != Action.MODIFY_MODEL:
-                modification_spec, _, guard_notes[:], link_notes = first
-                not_found_notes = told + left
+                modification_spec, guard_notes[:], link_notes = first
+                not_found_notes = told + [reason for (reason, _), by in zip(asked, stand_ins) if by is None]
                 unread_parts = 0 if answered else unread_parts
                 if links:
                     links.notes[:] = link_notes
             else:
-                corrected = True
-                guard_notes[:0] = [n for n in first[2] if n not in guard_notes]
+                guard_notes[:0] = [n for n in first[1] if n not in guard_notes]
                 if links:
-                    links.notes[:0] = [n for n in first[3] if n not in links.notes]
-                new = [m for m in _ops(modification_spec) if not any(m is k for k in kept)]
-                not_found_notes = told + left + [n for n in second_notes if n not in told and n not in left]
+                    links.notes[:0] = [n for n in first[2] if n not in links.notes]
+                # What the user was told stays told. A part that was refused again keeps its sentence,
+                # unless the second answer has another edit for it or it asks for what is there by now.
+                left = []
+                for (reason, _), op, by in zip(asked, retried, stand_ins):
+                    again = next((r for r, m in second if m is op), None)
+                    to_ask = any(m is op for _, m in second_ask)
+                    if again is not None and (again != reason and to_ask or again == reason and by is None):
+                        left.append(again)
+                new_notes = [r for r, m in second if not any(m is op for op in retried)]
+                not_found_notes = told + left + [n for n in new_notes if n not in told and n not in left]
+                new = [m for m in _ops(modification_spec) if not any(m is k for k in kept_edits)]
                 unread_parts = max(0 if new else unread_parts, sum(1 for _, op in second_ask if op is None))
         not_found_notes = not_found_notes + _unread_note(unread_parts)
 
@@ -4507,22 +4537,37 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         leaves the unset keys out by itself and keeps the long form."""
         return COMPACT_SPEC_ENABLED and self.llm_provider.supports_structured_outputs()
 
-    def _predict_edits(self, user_prompt: str, system_prompt: str, unread: List[str]) -> ClassModificationResponse:
+    def _predict_edits(
+        self, user_prompt: str, system_prompt: str, unread: List[str], form: _EditForm,
+    ) -> ClassModificationResponse:
         """The model's edits in the canonical form. With the compact schema the
         answer lists only the fields it sets and is expanded here; an edit
-        without a canonical form is left out and reported in *unread*."""
-        if not self._answers_compact():
-            return self.predict_structured(
-                user_prompt, ClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
-        parsed = self.predict_structured(
-            user_prompt, CompactClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
-        if isinstance(parsed, ClassModificationResponse):
-            return parsed  # an answer already in the canonical form
-        expanded, problems = expand_compact_modifications(parsed)
-        unread.extend(problems)
-        if expanded is None:
-            raise _UnreadableAnswer()
-        return expanded
+        without a canonical form is left out and reported in *unread*. When
+        nothing of a compact answer can be read, the same request is made once
+        in the long form, which *form* keeps from then on: a request takes at
+        most three calls (compact, long, correction)."""
+        if form.compact:
+            expanded, problems = None, []
+            try:
+                parsed = self.predict_structured(
+                    user_prompt, CompactClassModificationResponse, system_prompt=system_prompt,
+                    model=MODEL_GENERATION_SMALL, max_retries=0)
+                if isinstance(parsed, ClassModificationResponse):
+                    return parsed  # an answer already in the canonical form
+                expanded, problems = expand_compact_modifications(parsed)
+            except LLMPredictionError as exc:
+                if not _was_unreadable(exc):
+                    raise
+                problems = [str(exc)]
+            if expanded is not None:
+                unread.extend(problems)
+                return expanded
+            logger.warning("[ClassDiagram] The compact answer cannot be read (%s); asking in the long form", problems)
+            form.compact = False
+        if system_prompt == class_prompts.MODIFY_SYSTEM_PROMPT_CLASS_COMPACT:
+            system_prompt = class_prompts.MODIFY_SYSTEM_PROMPT_CLASS
+        return self.predict_structured(
+            user_prompt, ClassModificationResponse, system_prompt=system_prompt, model=MODEL_GENERATION_SMALL)
 
     _TARGET_NAME_KEYS = ("className", "attributeName", "methodName", "constraintName", "sourceClass", "targetClass")
 
@@ -4543,12 +4588,82 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         text = (request_text or "").lower()
         return bool(names) and all(name in text for name in names)
 
+    def _is_form_of_existing(self, mod: Dict[str, Any], current_model: Optional[Dict[str, Any]]) -> bool:
+        """Whether a name *mod* targets is not in the diagram but close to one that is
+        (Customers for Customer, Kunden for Kunde): the model can point the edit at that one."""
+        def close(name: Any, known: Dict[str, Any]) -> bool:
+            key = self._plain_letters(name).strip().lower() if isinstance(name, str) else ""
+            return bool(key) and key not in known and bool(get_close_matches(key, list(known), n=1, cutoff=0.75))
+
+        target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+        classes = self._members_by_class(current_model)
+        own = classes.get(str(target.get("className") or "").strip().lower(), ("", {}))[1]
+        return any(close(target.get(key), classes) for key in ("className", "sourceClass", "targetClass")) or any(
+            close(self._clean_member_name(target.get(key)), own) for key in ("attributeName", "methodName") if target.get(key))
+
     @staticmethod
-    def _edit_line(mod: Dict[str, Any]) -> str:
+    def _set_parts(mod: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """``(target, changes)`` of an edit without the fields that are empty."""
+        return tuple(  # type: ignore[return-value]
+            {k: v for k, v in part.items() if v not in (None, [], "")} if isinstance(part := mod.get(key), dict) else {}
+            for key in ("target", "changes")
+        )
+
+    @classmethod
+    def _edit_line(cls, mod: Dict[str, Any]) -> str:
         """One edit as the model wrote it, without the fields it left empty."""
-        def lean(part: Any) -> Any:
-            return {k: v for k, v in part.items() if v not in (None, [], "")} if isinstance(part, dict) else part
-        return json.dumps({k: lean(v) for k, v in mod.items() if v is not None}, ensure_ascii=False, default=str)
+        target, changes = cls._set_parts(mod)
+        return json.dumps({"action": mod.get("action"), **({"target": target} if target else {}),
+                           **({"changes": changes} if changes else {})}, ensure_ascii=False, default=str)
+
+    def _edited_part(self, mod: Dict[str, Any]) -> Tuple[Any, ...]:
+        """What an edit is about besides its class: the member, the rule or the linked classes."""
+        target, changes = self._set_parts(mod)
+        if target.get("sourceClass") or target.get("targetClass"):
+            return ("link", frozenset(str(target.get(k) or "").strip().lower() for k in ("sourceClass", "targetClass")))
+        adds = str(mod.get("action")).startswith("add_")
+        name = next((v for v in (target.get("attributeName"), target.get("methodName"), target.get("constraintName"),
+                                 (changes.get("name") or changes.get("constraint")) if adds else None)
+                     if isinstance(v, str)), "")
+        return ("member", self._plain_letters(self._clean_member_name(name)).strip().lower())
+
+    def _repeats(self, mod: Dict[str, Any], kept: Dict[str, Any]) -> bool:
+        """Whether *mod* asks for nothing that the edit *kept* does not do. A class added
+        again is left to :meth:`_check_edits`, which adds the members that are new."""
+        action = mod.get("action")
+        if action != kept.get("action") or action == "add_class":
+            return False
+        (target, changes), (kept_target, kept_changes) = self._set_parts(mod), self._set_parts(kept)
+        if str(action).startswith("add_"):
+            return (
+                self._classes_of(mod) == self._classes_of(kept) and self._edited_part(mod) == self._edited_part(kept)
+                and (action != "add_relationship" or all(
+                    changes.get(k) == kept_changes.get(k) for k in ("name", "roleName", "relationshipType")))
+            )
+        return target == kept_target and all(kept_changes.get(k) == v for k, v in changes.items())
+
+    def _stand_ins(self, refused: Sequence[Dict[str, Any]], answered: List[Dict[str, Any]]) -> List[Optional[str]]:
+        """For each refused edit how an edit of the second answer stands for it: ``"same part"``
+        (it does the same to the same member or link, perhaps of another class), ``"same class"``,
+        or None. One edit stands for one. A class that is added is what a refused edit needs,
+        not what stands for it."""
+        def closeness(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[str, float]:
+            if new.get("action") == "add_class" and old.get("action") != "add_class":
+                return "", 0
+            alike = SequenceMatcher(None, *(" ".join(sorted(self._classes_of(m))) for m in (old, new))).ratio()
+            part = self._edited_part(old)
+            if old.get("action") == new.get("action") and part == self._edited_part(new) and (part[1] or alike > 0.75):
+                return "same part", 1 + alike
+            return ("same class", alike) if self._classes_of(old) & self._classes_of(new) else ("", 0)
+
+        found: List[Optional[str]] = [None] * len(refused)
+        used = set()
+        pairs = [(closeness(old, new), i, j) for i, old in enumerate(refused) for j, new in enumerate(answered)]
+        for (how, _), i, j in sorted(pairs, key=lambda pair: -pair[0][1]):
+            if how and found[i] is None and j not in used:
+                found[i] = how
+                used.add(j)
+        return found
 
     _WANTED_LINK_KEY = "_wantedName"
     _DIRECTED_KINDS = frozenset({"inheritance", "composition", "aggregation"})
