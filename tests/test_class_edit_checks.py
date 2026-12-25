@@ -316,6 +316,43 @@ class TestDefaults:
         assert ops(reply) == []
 
 
+class TestAMemberIsLookedForOnItsOwnClass:
+    """Customer has name, email, age; Product has name and first-name; Order has number, total, status."""
+
+    def test_removing_what_only_another_class_has_removes_nothing(self):
+        """"Remove the number from Customer": the editor would match nothing or, by part of a name, the wrong row."""
+        gone = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "number"}}
+        reply, calls = edit("remove the number from Customer", [gone])
+        assert ops(reply) == [] and len(calls) == 1
+        assert reply["message"] == "**Customer** has no **number** field to remove."
+
+    def test_the_reply_names_the_close_one_instead_of_deleting_it(self):
+        model = shop()
+        model["elements"]["c1-a0"]["name"] = "+ fullName: str"
+        gone = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "name"}}
+        reply, _ = edit("remove the name from Customer", [gone], model=model)
+        assert ops(reply) == []
+        assert reply["message"] == (
+            "**Customer** has no **name** field to remove. It has **fullName**: say so if you meant that one.")
+
+    def test_a_rename_of_what_the_class_lacks_is_refused_too(self):
+        rename = {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "total"},
+                  "changes": {"name": "sum"}}
+        reply, _ = edit("rename total of Customer to sum", [rename])
+        assert ops(reply) == [] and "**Customer** has no **total** field to update." in reply["message"]
+
+    def test_an_inherited_member_and_one_added_in_the_batch_are_found(self):
+        model = shop()
+        model["elements"]["c9"] = {"id": "c9", "name": "Company", "type": "Class", "owner": None}
+        model["relationships"]["g1"] = {"id": "g1", "type": "ClassInheritance",
+                                        "source": {"element": "c9"}, "target": {"element": "c1"}}
+        add = {"action": "add_attribute", "target": {"className": "Company"}, "changes": {"name": "vat", "type": "str"}}
+        change = {"action": "modify_attribute", "target": {"className": "Company", "attributeName": "vat"},
+                  "changes": {"isOptional": True}}
+        reply, _ = edit("add an optional vat to Company", [add, change], model=model)
+        assert [o["action"] for o in ops(reply)] == ["add_attribute", "modify_attribute"]
+
+
 class TestWhatTheUserIsToldWithoutASecondCall:
     def test_a_missing_element_the_user_named_costs_one_call(self):
         gone = {"action": "remove_element", "target": {"className": "Customer", "attributeName": "fax"}}

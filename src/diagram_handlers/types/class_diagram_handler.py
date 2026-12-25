@@ -3039,13 +3039,18 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         self, mod: Dict[str, Any], class_names: set, attr_names: set, method_names: set,
         constraint_labels: FrozenSet[str] = frozenset(),
         class_links: Optional[FrozenSet[FrozenSet[str]]] = None,
+        members_of: Optional[Dict[str, Tuple[str, Dict[str, str]]]] = None,
     ) -> Optional[str]:
         """Return a plain-language "couldn't find" note when *mod* removes or
         edits a target that doesn't exist in the model, else ``None`` (keep it).
 
-        Conservative: an attribute/method is treated as missing only when it is
-        absent from EVERY class (so an op that names the wrong class but a real
-        field is still applied), and additions are never validated.
+        An attribute or method is looked for on the class the edit names and on
+        its generalization line (*members_of*, :meth:`_members_by_class`): the
+        editor looks there only, and takes a member whose name merely contains
+        the wanted one, so "remove name from Customer" deleted ``fullName``
+        because Product has a ``name``. Without *members_of*, or for a class
+        the model does not have, a member counts as missing when no class has
+        it. Additions are never validated.
         *class_links*: the connected class-name pairs (:meth:`_class_links`);
         ``None`` skips the connection check.
         """
@@ -3080,7 +3085,22 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             candidates = [c.strip() for c in candidates if isinstance(c, str) and c.strip()]
             # A real member is kept whatever it is called: "first-name" is
             # exactly what a hyphen-error repair renames.
-            if any(self._clean_member_name(c).lower() in known for c in candidates):
+            owner_name, own = (members_of or {}).get(cn.lower(), (cn, None))
+            if own is not None:
+                wanted = [self._clean_member_name(c).lower() for c in candidates]
+                if any(w in own for w in wanted):
+                    return None
+                if any(w in known for w in wanted):
+                    # Another class has it; this one does not. Name what this one has that is close.
+                    asked = self._clean_member_name(candidates[0])
+                    close = [shown for key, shown in own.items() if asked.lower() in key or key in asked.lower()]
+                    hint = (
+                        f" It has **{close[0]}**: say so if you meant that one." if len(close) == 1
+                        else f" It has {', '.join(f'**{c}**' for c in close[:4])}: which one did you mean?" if close
+                        else ""
+                    )
+                    return f"**{owner_name}** has no **{asked}** {noun} to {verb}.{hint}"
+            elif any(self._clean_member_name(c).lower() in known for c in candidates):
                 return None
             # Missing, or not a name (prose, garbled tokens): ask instead of quoting it.
             quoted = self._member_name(named, frozenset(known))
@@ -3120,6 +3140,39 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 return f"I couldn't find **{cn}** to {verb}."
             return None
         return None
+
+    def _members_by_class(
+        self, current_model: Optional[Dict[str, Any]], mods: Optional[list] = None,
+    ) -> Dict[str, Tuple[str, Dict[str, str]]]:
+        """Lowercased class name -> ``(name, {lowercased member: member})`` with the
+        attributes, values and methods of the class and of its generalization
+        line, plus those the batch *mods* adds there. A class the batch renames
+        is also found under its new name."""
+        classes = self._existing_classes(current_model)
+        elements = (current_model or {}).get("elements") or {}
+        shown: Dict[str, Dict[str, str]] = {eid: {} for eid in classes}
+        for el in elements.values():
+            if isinstance(el, dict) and el.get("owner") in shown and el.get("type") in ("ClassAttribute", "ClassMethod"):
+                name = self._clean_member_name(el.get("name"))
+                if name:
+                    shown[el["owner"]][name.lower()] = name
+        members: Dict[str, Tuple[str, Dict[str, str]]] = {}
+        for eid, cls in classes.items():
+            own: Dict[str, str] = {}
+            for line_id in self._inheritance_closure(current_model, {eid}):
+                own.update(shown.get(line_id, {}))
+            members[cls["name"].lower()] = (cls["name"], own)
+        for mod in mods or []:
+            target, changes = (mod.get("target"), mod.get("changes")) if isinstance(mod, dict) else (None, None)
+            if not isinstance(target, dict) or not isinstance(changes, dict):
+                continue
+            owner = members.get(str(target.get("className") or "").strip().lower())
+            new = changes.get("name")
+            if mod.get("action") == "modify_class" and owner and isinstance(new, str) and new.strip():
+                members[new.strip().lower()] = (new.strip(), owner[1])
+            elif owner and isinstance(new, str) and new.strip() and mod.get("action") in ("add_attribute", "add_method"):
+                owner[1][self._clean_member_name(new).lower()] = self._clean_member_name(new)
+        return members
 
     @staticmethod
     def _rewrite_renamed_class_refs(mod_list: List[Dict[str, Any]]) -> None:
@@ -3183,13 +3236,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         }
         constraint_labels = frozenset(b["label"].lower() for b in ocl_constraint_blocks(current_model))
         class_links = self._class_links(current_model, mods)
+        members_of = self._members_by_class(current_model, mods)
 
         kept: List[Any] = []
         notes: List[str] = []
         for mod in mods:
             note = (
                 self._phantom_note_for_mod(
-                    mod, class_names, attr_names, method_names, constraint_labels, class_links,
+                    mod, class_names, attr_names, method_names, constraint_labels, class_links, members_of,
                 )
                 if isinstance(mod, dict) else None
             )
