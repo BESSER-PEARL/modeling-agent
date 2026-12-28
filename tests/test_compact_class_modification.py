@@ -368,3 +368,13 @@ def test_the_range_after_the_primary_key_is_kept():
 def test_a_comma_inside_a_type_does_not_split_the_parameters():
     changes = changes_of(op("add_method", {"className": "Order"}, None, methods=["put(m: Dict[str, int], x: float)"]))
     assert [(p.name, p.type) for p in changes.parameters] == [("m", "Dict[str, int]"), ("x", "float")]
+
+
+@pytest.mark.parametrize("params", [
+    [("sep", "str = ','"), ("n", "int = 1")],
+    [("msg", 'str = "it\'s, ok"'), ("s", "str = it's"), ("n", "int")],
+    [("m", 'dict = {"a": 1, "b": 2}'), ("t", "tuple = (1, (2, 3))")],
+])
+def test_a_comma_inside_a_default_is_part_of_it(params):
+    changes = changes_of(op("add_method", {"className": "Order"}, None, methods=[f"join({', '.join(f'{n}: {t}' for n, t in params)}) -> str"]))
+    assert [(p.name, p.type) for p in changes.parameters] == params

@@ -112,6 +112,26 @@ def split_length(type_):
     return m.group("base"), int(m.group("length"))
 
 
+_CLOSING = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+def split_parameters(text: str) -> List[str]:
+    """The parameters of a method, split at the commas outside quotes and brackets, as BESSER reads them:
+    the apostrophe of ``it's`` opens no text, and a quote or bracket that stays open is a character like any other."""
+    parts, open_ = [""], []
+    for token in re.finditer(r"""(?<!\w)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|.""", text, re.DOTALL):
+        sign = token.group()
+        if sign == "," and not open_:
+            parts.append("")
+            continue
+        if open_ and sign == open_[-1]:
+            open_.pop()
+        elif sign in _CLOSING and _CLOSING[sign] in text[token.end():]:
+            open_.append(_CLOSING[sign])
+        parts[-1] += sign
+    return parts
+
+
 class AttributeSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
     type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")

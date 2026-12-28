@@ -35,6 +35,7 @@ from schemas.class_diagram import (
     SystemClassSpec,
     numeric_kind,
     split_length,
+    split_parameters,
 )
 from schemas.requirements import RealizationSpec
 
@@ -318,8 +319,7 @@ def _parse_method(raw: str) -> MethodSpec:
         trailer = trailer.strip()
         if trailer.startswith(":") and return_type == "void":
             return_type = trailer[1:].strip() or "void"
-        # A comma inside brackets belongs to a type: 'm: Dict[str, int]'.
-        for chunk in re.split(r",(?![^\[(]*[\])])", params_raw):
+        for chunk in split_parameters(params_raw):
             chunk = chunk.strip()
             if not chunk:
                 continue

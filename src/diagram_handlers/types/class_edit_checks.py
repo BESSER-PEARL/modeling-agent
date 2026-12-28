@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from schemas.class_diagram import numeric_kind
+from schemas.class_diagram import numeric_kind, split_parameters
 from utilities.model_context import OCL_HEADER_RE, ocl_constraint_blocks, relationship_kind
 
 logger = logging.getLogger(__name__)
@@ -391,12 +391,17 @@ class ClassEditChecks:
         notes: List[WrongEdit],
     ) -> None:
         """Give the parameters and the result of *method* a type BESSER can read: ``any``
-        for one the model does not have. A method the edits do not touch is left alone unless they remove its type."""
+        for one the model does not have. In a method the edits do not touch, only a type they remove is changed."""
         shown = f"**{owner}.{method['name']}**"
         said, stored = method.get("changes"), self._read_signature(method["signature"])
+
+        def gone(type_name: str) -> bool:
+            if method.get("changes") is not None:
+                return self._known_type(type_name, state) is None
+            return not state["removed"].isdisjoint(re.findall(r"\w+", type_name.lower()))
+
         if said is None:
-            words = {w.lower() for w in re.findall(r"\w+", method["signature"].partition("(")[2])}
-            if not words & state["removed"]:
+            if not gone(method["signature"].partition("(")[2]):
                 return
             said = stored
         defaults = {n: d or _split_default(p.get("type"))[1] for p in stored["parameters"] for n, d in [_split_default(p["name"])]}
@@ -407,10 +412,10 @@ class ClassEditChecks:
             (said, "returnType", f"the result of {shown}"),
         ]:
             type_name, default = _split_default(holder.get(key))
-            if type_name and self._known_type(type_name, state) is None:
+            if type_name and gone(type_name):
                 holder[key] = "any"
-                gone = f", and its default **{default}** went with it" if default and not method["fields"] else ""
-                lost.append(f"{what} is of type **any**: the diagram has no type **{type_name}**{gone}.")
+                with_it = f", and its default **{default}** went with it" if default and not method["fields"] else ""
+                lost.append(f"{what} is of type **any**: the diagram has no type **{type_name}**{with_it}.")
             elif key == "type" and method["fields"]:
                 # The editor keeps the default such a parameter has, and takes the whole text for its type.
                 name, untyped = _split_default(holder["name"])
@@ -454,8 +459,9 @@ class ClassEditChecks:
         before and after the colon as written, so that the editor puts the same signature together."""
         inside, _, result = signature.partition("(")[2].rpartition(")")
         parameters = []
-        for part in re.split(r""",(?![^\[(]*[\])])(?=(?:[^"']*["'][^"']*["'])*[^"']*$)""", inside):
-            name, _, type_name = part.partition(":")
+        for part in split_parameters(inside):
+            # A colon after the "=" belongs to the default: t = {"a": 1}.
+            name, _, type_name = part.partition(":") if ":" in part.partition("=")[0] else (part, "", "")
             if name.strip():
                 parameters.append({"name": name.strip(), **({"type": type_name.strip()} if type_name.strip() else {})})
         return {"parameters": parameters, "returnType": result.strip().lstrip(":").strip() or None}
@@ -503,10 +509,10 @@ class ClassEditChecks:
             for key, action in (("attributes", "add_attribute"), ("methods", "add_method"))
             for member in changes.get(key) or [] if isinstance(member, dict) and _text(member.get("name"))
         ]
-        # The one who repeats what an earlier edit added is not told that it is there.
+        # The one who repeats what an earlier edit added is not told that it is there, unless it is spelled otherwise.
         quiet = existing["added"] or bool(first)
-        as_it_will_be = {**existing, "enum": is_enum}
-        return first + [m for m in members if not (quiet and self._has_member(as_it_will_be, m, state))]
+        return first + [m for m in members if not (quiet and (
+            m["changes"]["name"] in existing["values"] if is_enum else self._has_member(existing, m, state)))]
 
     def _keeps_a_class(self, existing: Dict[str, Any], changes: Dict[str, Any], state: Dict[str, Any]) -> str:
         """What the class *existing* has, after all edits, that an enumeration with the values
@@ -575,11 +581,13 @@ class ClassEditChecks:
 
     def _has_member(self, owner: Dict[str, Any], mod: Dict[str, Any], state: Dict[str, Any]) -> bool:
         """Whether *owner* has the attribute, value or method *mod* adds. BESSER keeps the
-        names of attributes and methods apart, so ``total()`` stands beside ``total``."""
+        names of attributes and methods apart, so ``total()`` stands beside ``total``. The editor
+        takes no value that differs from one of an existing enumeration only in case."""
         name = _text(mod["changes"].get("name"))
         name = state["respelled"]["members"].get(name, name)
         if owner["enum"]:
-            return name in owner["values"] or not _is_identifier(name) and self._to_identifier(name, pascal=False) in owner["values"]
+            there = {value.lower() for value in owner["values"]}
+            return name.lower() in there or not _is_identifier(name) and self._to_identifier(name, pascal=False).lower() in there
         return self._clean_member_name(name).lower() in owner["methods" if mod.get("action") == "add_method" else "attributes"]
 
     @staticmethod
@@ -675,6 +683,8 @@ class ClassEditChecks:
                 member = changes["name"] = self._as_identifier(member, state)
             if self._has_member(owner, mod, state):
                 kind = "value" if owner["enum"] else "attribute" if action == "add_attribute" else "method"
+                if owner["enum"]:
+                    member = next((v for v in owner["values"] if v.lower() == member.lower()), member)
                 return f"**{owner['name']}** already has the {kind} **{member}**, so I did not add it again.", False, True
             if action == "add_method":
                 self._remember_method(owner, changes, mod, state)

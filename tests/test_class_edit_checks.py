@@ -1071,9 +1071,36 @@ class TestARepeatedNameInANewClass:
         reply, _ = edit("x", [_change("add_class", className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])])
         assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept and "more than once" not in reply["message"]
 
-    def test_a_value_that_differs_in_case_can_be_added_later(self):
-        reply, _ = edit("x", [_change("add_attribute", {"className": "OrderStatus"}, name=n) for n in ("Pending", "SHIPPED")])
-        assert [o["changes"]["name"] for o in ops(reply)] == ["Pending"]
+    @pytest.mark.parametrize("edits", [
+        [_change("add_attribute", {"className": "OrderStatus"}, name=n) for n in ("Pending", "New")],
+        [_change("add_class", className="OrderStatus", isEnumeration=True, attributes=[{"name": "Pending"}, {"name": "New"}])],
+        [_change("add_enum", {}, className="OrderStatus", isEnumeration=True, attributes=[{"name": "Pending"}, {"name": "New"}])],
+    ])
+    def test_a_value_that_differs_only_in_case_is_there_already(self, edits):
+        """The editor skips it without a word; the reply said "Added value Pending"."""
+        reply, calls = edit("Orders can also be Pending or New", edits)
+        assert ops(reply) == [_change("add_attribute", {"className": "OrderStatus"}, name="New")] and len(calls) == 1
+        assert "**OrderStatus** already has the value **PENDING**" in reply["message"]
+        assert "Pending" not in reply["message"]
+
+    @pytest.mark.parametrize("name", ["In-Progress", "inprogress"])
+    def test_a_value_whose_identifier_differs_only_in_case_is_there_too(self, name):
+        reply, _ = edit("x", [_change("add_attribute", {"className": "OrderStatus"}, name=n) for n in ("inProgress", name)])
+        assert [o["changes"]["name"] for o in ops(reply)] == ["inProgress"] and "already has the value" in reply["message"]
+
+    @pytest.mark.parametrize("edits", [
+        [_change("add_attribute", {"className": "OrderStatus"}, name="Pending"),
+         _change("modify_attribute", {"className": "Order", "attributeName": "status"}, defaultValue="Pending")],
+        [_change("add_class", className="OrderStatus", isEnumeration=True, attributes=[{"name": "Pending"}, {"name": "New"}]),
+         _change("add_attribute", {"className": "Customer"}, name="last", type="OrderStatus", defaultValue="Pending")],
+        [_change("add_class", className="Customer2", attributes=[{"name": "last", "type": "OrderStatus", "defaultValue": "Pending"}]),
+         _change("add_attribute", {"className": "OrderStatus"}, name="Pending")],
+    ])
+    def test_a_default_is_spelled_as_the_diagram_has_the_value(self, edits):
+        """BESSER's generators stop at a default that is no value of the enumeration."""
+        reply, _ = edit("x", edits)
+        holders = [a for o in ops(reply) for a in (o["changes"], *o["changes"].get("attributes", []))]
+        assert [a["defaultValue"] for a in holders if "defaultValue" in a] == ["PENDING"]
 
     def test_a_value_added_to_an_enumeration_of_the_same_answer_is_called_a_value(self):
         reply, _ = edit("x", [_change("add_class", className="Size", isEnumeration=True, attributes=[{"name": "S"}]),
@@ -1101,6 +1128,15 @@ class TestAnEnumerationUnderTheNameOfAClass:
         assert [o["changes"] for o in sent[3:]] == ([{"type": "Level"}] if target else [])
         assert "Created" not in reply["message"] and "Updated **Level**: now an enumeration." in reply["message"]
         assert len(calls) == 1
+
+    def test_its_attributes_stay_values_as_they_are_spelled(self):
+        """The editor skips Low where the class has LOW, so only Top is new and the default is LOW."""
+        edits = [_change("add_class", className="Level", isEnumeration=True, attributes=[{"name": n} for n in ("Low", "Top")]),
+                 _change("add_attribute", {"className": "Order"}, name="level", type="Level", defaultValue="Low")]
+        reply, _ = edit("x", edits, model=_with(self.LEVEL, ("a9", "LOW", "ClassAttribute", "c9")))
+        assert [o["changes"] for o in ops(reply)] == [
+            {"isEnumeration": True}, {"name": "Top"}, {"name": "level", "type": "Level", "defaultValue": "LOW"}]
+        assert "**Level** already has the value **LOW**" in reply["message"] and "Added value **Low**" not in reply["message"]
 
     @pytest.mark.parametrize("turned", [False, True])
     def test_a_class_whose_link_the_batch_removes_is_free(self, turned):
@@ -1182,6 +1218,26 @@ class TestTheDefaultOfAMethodParameter:
         assert _sent(reply, "modify_method")["changes"]["parameters"] == [
             {"name": "rate", "type": "float = 0.1"}, {"name": "s", "type": "any"}, {"name": 'note = "a, b"'}]
         assert "no type **OrderStatus**, and its default **PENDING** went with it" in reply["message"]
+
+    @pytest.mark.parametrize("before, after", [
+        ('a: int, msg: str = "it\'s"', 'n: int = 1'),
+        ('m: dict = {"a": 1, "b": 2}', 't = {"a": 1}'),
+        ("x: Money = it's", "y: str = (, z: List[str]"),
+        ('sep: str = "\\",", n: int', "end: str = '\"'"),
+    ])
+    @pytest.mark.parametrize("name, fields", [("+ f({}, s: OrderStatus, {}): str", False), ("+ f({}, s: OrderStatus, {}): str", True)])
+    def test_deleting_an_enumeration_leaves_the_rest_of_the_signature_as_it_is(self, before, after, name, fields):
+        model = self._model(name=name.format(before, after), signatureInFields=fields)
+        reply, _ = edit("delete OrderStatus", [_change("remove_element", {"className": "OrderStatus"})], model=model)
+        sent = _sent(reply, "modify_method")["changes"]
+        texts = [f"{p['name']}: {p['type']}" if p.get("type") else p["name"] for p in sent["parameters"]]
+        if fields:  # there the editor keeps the defaults itself
+            assert "is still" not in reply["message"] and [p["type"] for p in sent["parameters"] if p["name"] == "s"] == ["any"]
+            assert [t for t in texts if t.split(":")[0] in ("a", "msg", "n", "m", "x", "y")] == [
+                t for t in ("a: int", "msg: str", "m: dict", "x: Money", "n: int", "y: str") if t in f"{before}, {after}"]
+        else:
+            assert ", ".join(texts) == f"{before}, s: any, {after}" and sent["returnType"] == "str"
+        assert reply["message"].count("is of type **any**") == 1
 
     def test_a_method_saved_in_fields_gets_the_type_alone(self):
         """There the editor keeps the default itself and stores the whole text as the type, which BESSER refuses."""
