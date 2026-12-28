@@ -1,56 +1,93 @@
-Version 8.4.0 (unreleased)
-==========================
+Version 8.4.0
+=============
 
-This release goes with the BESSER and web editor changes that add a maximum
-length to ``str`` attributes. Every new field is optional: an editor that does
-not send or read ``maxLength`` gets the behavior of v8.3.2.
+This minor release goes with BESSER v9.1.0 and the web editor v9.1.0.
 
-Features
---------
+Before you upgrade
+------------------
 
-* **Maximum length on str attributes.** A ``str`` attribute can have a maximum
-  number of characters (``name`` at most 50), which BESSER's B-UML ``Property``
-  and the web editor carry as ``max_length`` / ``maxLength``. The agent shows a
-  length in the model it reads (``name: str(50)``) and sets one instead of
-  writing a character limit as an OCL invariant: "a name is at most 50
-  characters" becomes ``changes.maxLength`` on that attribute. Only a ``str``
-  attribute carries one, and it is a whole number of at least 1; a length that
-  does not fit is dropped with a warning, and the reply says so. "A name can be
-  of any length again" removes it (``changes.maxLength`` 0, which needs the web
-  editor of the same release). See
-  :doc:`../diagram_handlers`.
+* **Deploy it last.** Deploy the BESSER backend and its generation worker
+  first, then the editor, then this agent. Editor and BESSER v9.0.3 do not
+  know some of what it sends: a step added to a BPMN pool without lanes is
+  skipped, a maximum length is not stored, and removing one changes nothing
+  although the reply says so. Record pages, card lists and charts per week or
+  month are unknown to them too
+  (`#134 <https://github.com/BESSER-PEARL/modeling-agent/pull/134>`_,
+  `#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_,
+  `#141 <https://github.com/BESSER-PEARL/modeling-agent/pull/141>`_,
+  `#143 <https://github.com/BESSER-PEARL/modeling-agent/pull/143>`_).
+* **No setting, package or port changes.** ``BESSER_AGENT_COMPACT_SPEC`` now
+  also covers edits of a class diagram. ``0`` turns the short answer form off
+  for new diagrams and for edits, in case your model handles it badly
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **Costs.** A Spec-Driven run of a web app with screens makes one more short
+  model call, because BESSER now chooses the generator. Cached input of
+  ``gpt-6.1-sol`` is counted at its lower price, also for the chat caps
+  (`#144 <https://github.com/BESSER-PEARL/modeling-agent/pull/144>`_,
+  `#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
 
-Fixes
------
+Changes
+-------
 
-* **The user's stack is not replaced by BESSER's web generator.** In a project
-  with a class and a GUI diagram, the agent told BESSER to use its web-app
-  generator for every web app, so "a Vue front end on a Go API" was built with
-  React and FastAPI. The agent no longer names a generator
-  (``targetGeneratorOverride`` is gone from ``trigger_smart_generator``): BESSER
-  chooses it from the user's request, at the cost of one short routing call. The
-  confirmation has one wording for every target and no longer says that BESSER
-  cannot compile a non-web app, which is wrong for several languages. The target
-  and the architecture it names are now in the run's instructions too, also for a
-  web app or an API stated earlier in the project, and a new language or
-  framework replaces the earlier one. An update of an app gets only what the
-  message states. The answer to "how do I run
-  it?" names a README, a ``start.py`` and a ``docker-compose.yml`` only for a
-  result that has them, an API target no longer gets the **Create the screens**
-  chip, and scripts, data pipelines and scheduled jobs are named as non-web
-  targets, unless they are a part of the app: "add a scheduled job that cancels
-  unpaid orders" leaves the project's target as it is.
-* **A web app is recognised from what the user describes, not from the word
-  "web".** The classifier added the GUI diagram only when a message said "web
-  app" or "website", or named screens, pages or a UI, so "i want an app to
-  manage my tasks" got a class diagram alone. It now judges the meaning, in any
-  language: software people sign into, browse or work in (managing tasks,
-  booking a table, voting in a book club) gets the class diagram, then the
-  screens, then the confirmation to generate the web app. A request for a
-  diagram or a model, one that only lists data, "only the data model", an API
-  or backend, or a non-web platform stays a class diagram. After a class
-  diagram built without screens, the replies offer a **Create the screens**
-  chip, unless the project already has a GUI diagram or targets a non-web
-  platform. Only a platform the user states is remembered as the project's
-  target.
-  (`#129 <https://github.com/BESSER-PEARL/modeling-agent/issues/129>`_)
+* **Ask for an app in your own words.** "I want an app to manage my tasks"
+  gives the class diagram and the screens, and the assistant asks before it
+  generates. A request for a diagram, a data model or an API stays a class
+  diagram, with a **Create the screens** button unless the project has screens
+  or is for an API or another platform than the web
+  (`#130 <https://github.com/BESSER-PEARL/modeling-agent/pull/130>`_).
+* **Your choice of technology is kept.** "A Vue front end on a Go API" was
+  built with React and FastAPI when the project had screens. The confirmation
+  now names what will be built, and BESSER gets the same words
+  (`#144 <https://github.com/BESSER-PEARL/modeling-agent/pull/144>`_).
+* **Change single parts of the screens by chat.** The assistant knows the open
+  page and the selected element, and changes only what you name: a text, a
+  table, chart, card list, form or map, the theme, the menu or the order of
+  the pages. It can add a page that shows one record. It says what it did and
+  what it could not do
+  (`#143 <https://github.com/BESSER-PEARL/modeling-agent/pull/143>`_,
+  `#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **"Undo that" undoes the last change.** This works in any language, with the
+  editor of this release. With an older one the reply says where the undo
+  button is
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **Class diagram edits are checked before they are sent.** Links to missing
+  classes, duplicates and defaults that do not fit are repaired or left out
+  with a reason, and the reply lists the changes that were sent. Changing an
+  OCL rule by chat replaces it
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **More of a class diagram is kept as you said it.** Two different links
+  between the same classes both stay, multiple inheritance is not turned
+  round, and values of an enumeration such as ``+1`` and ``-1`` stay as
+  written. Accents in names become plain letters (``Élève`` is ``Eleve``)
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **Several diagrams of one type.** "In the warehouse diagram, rename Shelf to
+  Rack" changes that diagram when another tab is open. Screens are changed in
+  the open tab only
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **Large deletions.** The question before a large deletion names what would
+  go
+  (`#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **The right one of several links is changed.** Deleting the transition
+  "approve" also removed "reject" between the same two states. When it is
+  unclear which one you mean, that change is not made and the reply lists the
+  links
+  (`#140 <https://github.com/BESSER-PEARL/modeling-agent/pull/140>`_,
+  `#141 <https://github.com/BESSER-PEARL/modeling-agent/pull/141>`_).
+* **Maximum length by chat.** "A name is at most 50 characters" sets it on a
+  ``str`` attribute, "a name can be of any length again" removes it
+  (`#134 <https://github.com/BESSER-PEARL/modeling-agent/pull/134>`_,
+  `#141 <https://github.com/BESSER-PEARL/modeling-agent/pull/141>`_).
+* **Questions and answers stay together.** "Oui" or "ja" starts a prepared
+  run, and a yes in other words is asked again instead of losing the run.
+  Cancelling a design request also cancels the generation that waited for it.
+  Settings named in that request ("generate PostgreSQL") are kept
+  (`#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_).
+* **Voice and long conversations.** A voice message is answered in the tab
+  that sent it, and one without words asks you to try again. Earlier parts of
+  a long conversation are summarised again instead of forgotten
+  (`#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_).
+* **Object, agent and BPMN diagrams.** Values that the assistant fills in fit
+  the type of their attribute. A new agent keeps all training phrases you
+  give, not only five. An agent edit with several changes makes all of them or
+  says which it left out. A new BPMN step lands in its pool
+  (`#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_).
