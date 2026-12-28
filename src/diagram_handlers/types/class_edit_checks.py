@@ -73,10 +73,10 @@ class ClassEditChecks:
 
     @staticmethod
     def _class_entry(uid: str, name: str, *, enum: bool, abstract: bool = False, added: bool = False) -> Dict[str, Any]:
-        """What the checks know of one class. *uid* stays when it is renamed. ``values`` are the names of
-        its attributes as spelled; ``renamed`` maps the lowercased old name of one to its new name."""
+        """What the checks know of one class. *uid* stays when it is renamed; ``stored``: an enumeration of the diagram.
+        ``values`` are the names of its attributes as spelled, ``renamed`` maps the lowercased old name of one to its new."""
         return {"uid": uid, "name": name, "enum": enum, "abstract": abstract, "added": added, "changed": added,
-                "attributes": {}, "methods": {}, "values": [], "renamed": {}}
+                "stored": enum and not added, "attributes": {}, "methods": {}, "values": [], "renamed": {}}
 
     @staticmethod
     def _attribute_entry(name: str, type_name: Any, default: Any, op: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -202,9 +202,9 @@ class ClassEditChecks:
     def _respell_values(
         self, owner: str, values: List[Dict[str, Any]], state: Dict[str, Any], others: Sequence[str] = (),
     ) -> None:
-        """Give new values of an enumeration names that are identifiers. Where that makes
-        two of them equal (A+ and A-), or equal to one of the *others* it has, those keep their
-        signs, with an underscore for a blank or a hyphen and before a digit, as BESSER wants it."""
+        """Give the values of a new enumeration names that are identifiers. Where that makes two of them
+        (or one of the *others*) equal, as A+ and A-, those keep their signs, with an underscore for a
+        blank or a hyphen and before a digit. An enumeration the diagram has takes values as written."""
         plain = {
             name: self._to_identifier(name, pascal=False) or name
             for name in (_text(value.get("name")) for value in values) if name
@@ -240,9 +240,10 @@ class ClassEditChecks:
         elif type_name.lower() in ("bool", "boolean"):
             fits = value.lower() in ("true", "false")
         elif enumeration is not None and enumeration["enum"]:
-            literal = value.rsplit(".", 1)[-1]
             values, respelled = enumeration["values"], state["respelled"]
-            literal = respelled["values"].get((enumeration["name"].lower(), literal)) or respelled["members"].get(literal, literal)
+            literal = value if value in values else value.rsplit(".", 1)[-1]  # 1.5, or OrderStatus.PAID
+            if literal not in values:
+                literal = respelled["values"].get((enumeration["name"].lower(), literal)) or respelled["members"].get(literal, literal)
             for _ in enumeration["renamed"]:  # a value that got another name takes the default along
                 if literal in values:
                     break
@@ -581,12 +582,11 @@ class ClassEditChecks:
         if is_enum:
             # Before their names change, as the same value twice would keep its signs, and after.
             attributes = once(attributes, str, "value")
-            # What the diagram's enumeration has is left as written, for the reply; the rest stays apart from it.
-            there = state["classes"].get(owner.lower())
-            there = there if there and there["enum"] else None
-            self._respell_values(owner, [
-                a for a in attributes if isinstance(a, dict) and not (there and self._stored_value(there, _text(a.get("name")), state))
-            ], state, there["values"] if there else ())
+            there = state["classes"].get(owner.lower()) or {}
+            has = there["values"] if there.get("enum") else []
+            if not there.get("stored"):
+                self._respell_values(owner, [a for a in attributes if isinstance(a, dict) and not (
+                    has and self._stored_value(there, _text(a.get("name")), state))], state, has)
             changes["attributes"] = once(attributes, str, "value")
         else:
             for member in [*attributes, *methods]:
@@ -716,13 +716,6 @@ class ClassEditChecks:
             if action == "add_method":
                 self._remember_method(owner, changes, mod, state)
                 return None
-            if is_value:
-                asked = [_text(m["changes"].get("name")) for m in state["mods"]  # A+ stays apart from an A that comes later
-                         if m.get("action") == action and isinstance(m.get("changes"), dict) and isinstance(m.get("target"), dict)
-                         and _text(m["target"].get("className")).lower() == owner["name"].lower()]
-                self._respell_values(owner["name"], [changes], state, [
-                    *owner["values"], *(n for n in asked if not self._same_value(member, n))])
-                member = changes["name"]
             if not is_value:
                 problem = self._attribute_problem(owner["name"], changes, state) or self._left_out_default(
                     owner["name"], member, _text(changes.get("type")), changes, mod, state)
@@ -730,6 +723,12 @@ class ClassEditChecks:
                     return problem, True
                 if _text(changes.get("type")):
                     changes["type"] = self._stored_type(_text(changes["type"]), state)
+            elif not owner["stored"]:
+                asked = [_text(new.get("name")) for m in state["mods"] if m.get("action") == action  # an A may come after A+
+                         for at, new in [self._set_parts(m)] if _text(at.get("className")).lower() == owner["name"].lower()]
+                self._respell_values(owner["name"], [changes], state, [
+                    *owner["values"], *(n for n in asked if not self._same_value(member, n))])
+                member = changes["name"]
             name = self._clean_member_name(member)
             owner["attributes"][name.lower()] = self._attribute_entry(name, changes.get("type"), changes.get("defaultValue"), mod)
             owner["values"].append(member)
