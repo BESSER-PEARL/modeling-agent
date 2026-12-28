@@ -399,7 +399,7 @@ class ClassEditChecks:
             if not words & state["removed"]:
                 return
             said = stored
-        defaults = {p["name"]: _split_default(p.get("type"))[1] for p in stored["parameters"]}
+        defaults = {n: d or _split_default(p.get("type"))[1] for p in stored["parameters"] for n, d in [_split_default(p["name"])]}
         lost = []
         parameters = [dict(p) if isinstance(p, dict) else p for p in said.get("parameters") or []]
         for holder, key, what in [
@@ -409,13 +409,15 @@ class ClassEditChecks:
             type_name, default = _split_default(holder.get(key))
             if type_name and self._known_type(type_name, state) is None:
                 holder[key] = "any"
-                gone = f", and its default **{default}** went with it" if default else ""
+                gone = f", and its default **{default}** went with it" if default and not method["fields"] else ""
                 lost.append(f"{what} is of type **any**: the diagram has no type **{type_name}**{gone}.")
-            elif default and method["fields"]:
-                # The editor keeps the default this parameter has, and takes the whole text for its type.
-                holder[key] = type_name
-                if default != defaults.get(holder["name"]):
-                    lost.append(f"{what} has no new default: **{default}** has to be set in the class itself.")
+            elif key == "type" and method["fields"]:
+                # The editor keeps the default such a parameter has, and takes the whole text for its type.
+                name, untyped = _split_default(holder["name"])
+                holder.update(name=name, **({key: type_name} if type_name else {}))
+                if (default or untyped) != defaults.get(name, ""):
+                    lost.append(f"The default of {what} is still {f'**{defaults[name]}**' if defaults.get(name) else 'empty'}: "
+                                "I cannot change it here, set it in the class itself.")
         if parameters == (said.get("parameters") or []) and not lost:
             return
         op = method["op"]

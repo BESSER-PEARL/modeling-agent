@@ -1189,8 +1189,19 @@ class TestTheDefaultOfAMethodParameter:
             {"name": "rate", "type": "float = 0.1"}, {"name": "s", "type": "OrderStatus = PENDING"}, {"name": "n", "type": "int = 1"}])
         reply, _ = edit("x", [change], model=self._model(signatureInFields=True))
         assert [p["type"] for p in ops(reply)[0]["changes"]["parameters"]] == ["float", "OrderStatus", "int"]
-        assert "**n** of **Order.applyDiscount** has no new default: **1**" in reply["message"]
+        assert "The default of the parameter **n** of **Order.applyDiscount** is still empty" in reply["message"]
         assert "**rate** of" not in reply["message"]
+
+    def test_a_method_saved_in_fields_keeps_the_defaults_the_reply_does_not_claim_gone(self):
+        model = self._model(signatureInFields=True)
+        reply, _ = edit("rate has no default", [_change("modify_method", self.METHOD, parameters=[
+            {"name": "rate", "type": "float"}, {"name": "s", "type": "OrderStatus = PENDING"}, {"name": "note", "type": "str"}])],
+            model=self._model(name=self.DISCOUNT.replace("note =", "note: str ="), signatureInFields=True))
+        assert "**rate** of **Order.applyDiscount** is still **0.1**" in reply["message"]
+        reply, _ = edit("delete OrderStatus", [_change("remove_element", {"className": "OrderStatus"})], model=model)
+        assert _sent(reply, "modify_method")["changes"]["parameters"] == [
+            {"name": "rate", "type": "float"}, {"name": "s", "type": "any"}, {"name": "note"}]
+        assert "went with it" not in reply["message"] and "is still" not in reply["message"]
 
 
 class TestANewClassWithAWrongPart:
