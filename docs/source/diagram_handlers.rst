@@ -189,7 +189,9 @@ Features
   rest of the reply describes only the operations that remain.
 - **Edits Are Checked Before They Are Sent:** ``_check_edits``
   (``class_edit_checks.py``) reads the edits of an answer in the order the editor
-  applies them, against the model and the edits before them. It repairs what has
+  applies them, against the model and the edits before them. Types and defaults
+  are judged by the model as it is after all edits, so an attribute may come
+  before the enumeration it is typed by. It repairs what has
   one right reading: a name of a new class, attribute or method becomes an
   identifier (names of existing elements are never touched), a multiplicity is
   read like one of a new diagram (``many`` -> ``0..*``), and an enumeration
@@ -203,8 +205,14 @@ Features
   attribute typed by a class or by a type the diagram does not have, a second
   identical link between two classes, a rename to the name of another class, an
   inheritance that closes a circle, a constraint that is not OCL, a default that
-  does not fit the type of its attribute, an edit that sets nothing, and a class
-  made abstract that already is.
+  does not fit the type of its attribute (the attribute stays, without it), an
+  edit that sets nothing, and a class made abstract that already is. A name
+  given twice inside a new class or enumeration is added once, and an
+  enumeration "added" under the name of a class turns that class into it, or the
+  reply says what stands in the way. At the end ``_settle`` repairs what the
+  edits leave behind on other elements and would make BESSER refuse the diagram:
+  a default whose value or type is gone, an attribute typed by a deleted
+  enumeration, a method type BESSER cannot read.
 - **An Edit Of A Relationship Is Turned To The Stored Direction:** a link is
   found whichever way round the model names its two classes, but the editor
   applies ``sourceMultiplicity``, ``targetMultiplicity`` and ``roleName`` to the

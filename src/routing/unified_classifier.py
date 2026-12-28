@@ -206,7 +206,7 @@ class UnifiedClassification(BaseModel):
     )
     target_tab: Optional[str] = Field(
         default=None,
-        description="The title of the tab the message names, when WORKSPACE CONTEXT lists it and it is not the open one.",
+        description="The title of the tab the message is about, when it is not the open one.",
     )
     also_diagram_types: List[_TARGET_DIAGRAM_TYPES] = Field(
         default_factory=list,

@@ -221,7 +221,9 @@ generation are inherited. Details: `docs/source/diagram_handlers.rst`.
   `bpmn_diagram_handler.py`): prefer fixing the root cause in the prompt; add a repair pass only for invariants the
   LLM statistically violates and where a cheap, evidence-grounded heuristic exists — never a blind guess.
 - **A class-diagram edit is checked like a new diagram, and its reply is written last.** `_check_edits`
-  (`diagram_handlers/types/class_edit_checks.py`) reads the edits in the order the editor applies them: it repairs
+  (`diagram_handlers/types/class_edit_checks.py`) reads the edits in the order the editor applies them, but
+  judges types and defaults by the model after all of them (so their order does not matter; `_settle` then repairs what
+  the edits leave behind on other elements): it repairs
   what has one right reading and takes out what the editor would skip or the B-UML conversion refuse, with the
   reason. Only the parts the model may know better are asked again, once, with the first request plus
   `class_prompts.correction_request` (never a second identical prompt). Where the provider enforces the schema, the model answers in the compact form of
