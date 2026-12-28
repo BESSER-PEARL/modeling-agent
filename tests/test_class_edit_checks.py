@@ -4,6 +4,8 @@ Each test gives the handler the answer a model could write and reads what is
 sent to the editor, the reply, and how often the model was asked.
 """
 
+from itertools import permutations
+
 import pytest
 
 from diagram_handlers.core.base_handler import BaseDiagramHandler, LLMPredictionError, ModelRefusal
@@ -377,8 +379,10 @@ class TestDefaults:
     def test_a_new_attribute_with_its_default_is_checked_against_its_own_type(self):
         new = {"action": "add_attribute", "target": {"className": "Order"},
                "changes": {"name": "paid", "type": "bool", "defaultValue": "no"}}
-        reply, _ = edit("x", [new])
-        assert ops(reply) == []
+        reply, calls = edit("x", [new])
+        assert len(calls) == 2 and "defaultValue" not in ops(reply)[0]["changes"]
+        assert reply["message"].endswith(
+            "**Order.paid** is of type **bool**, so its default cannot be **no**; I left that default out.")
 
 
 class TestAnEditIsTurnedToTheStoredDirection:
@@ -979,3 +983,230 @@ class TestAFormOfAnExistingName:
         reply, calls = edit("remove the age of Supplier", [gone])
         assert ops(reply) == [] and len(calls) == 1
         assert "couldn't find **Supplier**" in reply["message"]
+
+
+def _with(*extra, link=None, default=None):
+    """The shop with more elements ``(id, name, kind, owner)``; *link*: a class Order is linked to; *default*: of Order.status."""
+    model = shop()
+    for eid, name, kind, owner in extra:
+        model["elements"][eid] = {"id": eid, "name": name, "type": kind, "owner": owner}
+    if link:
+        model["relationships"]["r2"] = {"id": "r2", "type": "ClassBidirectional", "name": "",
+                                        "source": {"element": "c2"}, "target": {"element": link}}
+    if default:
+        model["elements"]["c2-a2"]["defaultValue"] = default
+    return model
+
+
+def _sent(reply, action, name=None):
+    """The one edit of that action (and member or class name) that is sent."""
+    found = [o for o in ops(reply) if o["action"] == action and name in (
+        None, o.get("changes", {}).get("name"), o.get("changes", {}).get("className"), o["target"].get("attributeName"))]
+    assert len(found) == 1, ops(reply)
+    return found[0]
+
+
+class TestAClassBecomesAnEnumerationAndIsUsed:
+    LEVEL = ("c9", "Level", "Class", None)
+    EDITS = [
+        _change("modify_class", {"className": "Level"}, isEnumeration=True),
+        _change("add_attribute", {"className": "Level"}, name="LOW"),
+        _change("remove_element", {"sourceClass": "Order", "targetClass": "Level"}),
+        _change("add_attribute", {"className": "Order"}, name="level", type="Level", defaultValue="low"),
+    ]
+
+    @pytest.mark.parametrize("edits", permutations(EDITS))
+    def test_every_edit_is_sent_whatever_their_order(self, edits):
+        """The attribute was refused, "has the class Level as its type", and its link was gone."""
+        reply, calls = edit("make Level an enumeration and use it", list(edits), model=_with(self.LEVEL, link="c9"))
+        assert [o["action"] for o in ops(reply)] == [e["action"] for e in edits] and len(calls) == 1
+        assert _sent(reply, "add_attribute", "level")["changes"] == {"name": "level", "type": "Level", "defaultValue": "LOW"}
+        assert "has the class" not in reply["message"] and "Added value **LOW** to **Level**." in reply["message"]
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_an_attribute_that_exists_and_a_class_that_is_new_can_use_it_too(self, turned):
+        edits = [self.EDITS[0], _change("modify_attribute", {"className": "Order", "attributeName": "number"}, type="Level"),
+                 _change("add_class", className="Task", attributes=[{"name": "level", "type": "Level"}])]
+        reply, calls = edit("x", edits[::-1] if turned else edits, model=_with(self.LEVEL))
+        assert len(ops(reply)) == 3 and len(calls) == 1
+
+    def test_the_type_of_a_class_that_stays_one_is_still_refused(self):
+        reply, calls = edit("x", [self.EDITS[3], self.EDITS[2]], model=_with(self.LEVEL, link="c9"))
+        assert [o["action"] for o in ops(reply)] == ["remove_element"] and len(calls) == 2
+        assert "has the class **Level** as its type" in reply["message"]
+
+
+class TestARepeatedNameInANewClass:
+    @pytest.mark.parametrize("names, kept", [
+        (["plate", "color", "plate"], ["plate", "color"]),
+        (["total price", "total-price"], ["totalPrice"]),
+        (["totalPrice", "total price"], ["totalPrice"]),
+    ])
+    def test_an_attribute_is_added_once_and_the_reply_says_so(self, names, kept):
+        reply, calls = edit("add a car", [_change("add_class", className="Car", attributes=[{"name": n, "type": "str"} for n in names])])
+        assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept and len(calls) == 1
+        assert f"**Car** was to get the attribute **{kept[0]}** more than once, so I added it once." in reply["message"]
+        assert reply["message"].splitlines()[0].count("`") == 2 * len(kept)
+
+    def test_a_method_is_added_once(self):
+        car = _change("add_class", className="Car", methods=[{"name": "start"}, {"name": "start", "returnType": "int"}])
+        reply, _ = edit("add a car", [car])
+        assert len(ops(reply)[0]["changes"]["methods"]) == 1 and "the method **start** more than once" in reply["message"]
+
+    @pytest.mark.parametrize("action", ["add_class", "add_enum"])
+    @pytest.mark.parametrize("names, kept", [
+        (["S", "M", "S"], ["S", "M"]), (["on hold", "on-hold", "ON_HOLD"], ["onHold"]), (["A+", "A-", "A+"], ["A+", "A_"]),
+    ])
+    def test_a_value_is_added_once(self, action, names, kept):
+        size = _change(action, className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])
+        reply, _ = edit("add sizes", [size])
+        assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept
+        assert f"the value **{kept[0]}** more than once" in reply["message"]
+        assert reply["message"].splitlines()[0].endswith(", ".join(f"`{n}`" for n in kept) + ".")
+
+    def test_a_blank_in_a_value_added_later_is_no_part_of_its_name(self):
+        reply, _ = edit("x", [_change("add_attribute", {"className": "OrderStatus"}, name="on hold")])
+        assert ops(reply)[0]["changes"]["name"] == "onHold"
+
+
+class TestAnEnumerationUnderTheNameOfAClass:
+    """The editor skips a class that is there already; the reply said "Created enumeration"."""
+
+    LEVEL = ("c9", "Level", "Class", None)
+    USED = {"className": "Order", "attributeName": "number"}
+
+    @pytest.mark.parametrize("action, target", [("add_enum", USED), ("add_enum", {}), ("add_class", {})])
+    def test_a_free_class_becomes_the_enumeration(self, action, target):
+        level = _change(action, target, className="Level", isEnumeration=True, attributes=[{"name": "LOW"}, {"name": "HIGH"}])
+        reply, calls = edit("x", [level], model=_with(self.LEVEL))
+        sent = ops(reply)
+        assert sent[0] == _change("modify_class", {"className": "Level"}, isEnumeration=True)
+        assert [o["changes"] for o in sent[1:3]] == [{"name": "LOW"}, {"name": "HIGH"}]
+        assert [o["changes"] for o in sent[3:]] == ([{"type": "Level"}] if target else [])
+        assert "Created" not in reply["message"] and "Updated **Level**: now an enumeration." in reply["message"]
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_a_class_whose_link_the_batch_removes_is_free(self, turned):
+        edits = [_change("add_enum", className="Level", attributes=[{"name": "LOW"}]),
+                 _change("remove_element", {"sourceClass": "Order", "targetClass": "Level"})]
+        reply, _ = edit("x", edits[::-1] if turned else edits, model=_with(self.LEVEL, link="c9"))
+        assert sorted(o["action"] for o in ops(reply)) == ["add_attribute", "modify_class", "remove_element"]
+
+    @pytest.mark.parametrize("model, has", [
+        (_with(LEVEL, link="c9"), "a relationship with **Order**"),
+        (_with(LEVEL, ("a9", "+ rank: int", "ClassAttribute", "c9")), "the attribute **rank**"),
+        (_with(LEVEL, ("m9", "+ next(): int", "ClassMethod", "c9")), "the method **next**"),
+    ])
+    def test_a_class_in_use_stays_one_and_the_reply_says_why(self, model, has):
+        reply, calls = edit("x", [_change("add_enum", className="Level", attributes=[{"name": "LOW"}])], model=model)
+        assert ops(reply) == [] and len(calls) == 2
+        assert reply["message"] == (
+            f"**Level** is a class of the diagram with {has}, which an enumeration cannot have, so I did not make it one.")
+
+    def test_a_class_under_the_name_of_an_enumeration_is_not_reported_as_added(self):
+        reply, _ = edit("x", [_change("add_class", className="OrderStatus", attributes=[{"name": "code", "type": "str"}])])
+        assert ops(reply) == [] and "**OrderStatus** is an enumeration of the diagram" in reply["message"]
+
+
+class TestADefaultOfANewEnumeration:
+    USE = _change("add_attribute", {"className": "Order"}, name="priority", type="Priority", defaultValue="URGENT")
+    ENUM = _change("add_class", className="Priority", isEnumeration=True, attributes=[{"name": "LOW"}, {"name": "HIGH"}])
+    REASON = "**Order.priority** is of type **Priority**, so its default cannot be **URGENT**; I left that default out."
+
+    @pytest.mark.parametrize("edits", [[USE, ENUM], [ENUM, USE]])
+    @pytest.mark.parametrize("second", [None, [USE], LLMPredictionError("provider down"),
+                                        [_change("add_attribute", {"className": "Order"}, name="note", type="str")]])
+    def test_a_default_that_does_not_fit_is_left_out_with_the_reason(self, edits, second):
+        reply, calls = edit("orders get a priority", edits, second or edits)
+        assert _sent(reply, "add_attribute", "priority")["changes"] == {"name": "priority", "type": "Priority"}
+        assert self.REASON in reply["message"] and "default URGENT" not in reply["message"] and len(calls) == 2
+
+    @pytest.mark.parametrize("edits", [[USE, ENUM], [ENUM, USE]])
+    @pytest.mark.parametrize("better, value", [
+        (_change("add_attribute", {"className": "Order"}, name="priority", type="Priority", defaultValue="HIGH"), "HIGH"),
+        (_change("modify_attribute", {"className": "Order", "attributeName": "priority"}, defaultValue="HIGH"), "HIGH"),
+        (_change("add_attribute", {"className": "Priority"}, name="URGENT"), "URGENT"),
+    ])
+    def test_the_second_answer_can_give_a_better_one(self, edits, better, value):
+        reply, _ = edit("orders get a priority", edits, [better])
+        assert _sent(reply, "add_attribute", "priority")["changes"]["defaultValue"] == value
+        assert all(o["action"] != "modify_attribute" for o in ops(reply)) and "cannot be" not in reply["message"]
+
+    def test_each_default_of_a_new_class_is_named(self):
+        task = _change("add_class", className="Task", attributes=[
+            {"name": "done", "type": "bool", "defaultValue": "no"}, {"name": "state", "type": "OrderStatus", "defaultValue": "NEW"}])
+        reply, _ = edit("add tasks", [task])
+        assert [a.get("defaultValue") for a in ops(reply)[0]["changes"]["attributes"]] == [None, None]
+        assert "cannot be **no**" in reply["message"] and "cannot be **NEW**" in reply["message"]
+
+
+class TestWhatTheEditsLeaveBehind:
+    """An edit of one element makes another one invalid: BESSER refuses the whole diagram for it."""
+
+    RENAME = _change("modify_attribute", {"className": "OrderStatus", "attributeName": "PENDING"}, name="NEW")
+    STATUS = {"className": "Order", "attributeName": "status"}
+
+    def test_a_default_follows_its_renamed_value(self):
+        reply, _ = edit("rename PENDING to NEW", [self.RENAME], model=_with(default="PENDING"))
+        assert ops(reply) == [self.RENAME, _change("modify_attribute", self.STATUS, defaultValue="NEW")]
+        assert "Updated attribute **status** in **Order**: default NEW." in reply["message"]
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_a_default_set_in_the_same_batch_follows_too(self, turned):
+        edits = [self.RENAME, _change("modify_attribute", self.STATUS, defaultValue="PENDING")]
+        reply, calls = edit("x", edits[::-1] if turned else edits)
+        assert _sent(reply, "modify_attribute", "status")["changes"] == {"defaultValue": "NEW"} and len(calls) == 1
+
+    def test_the_default_of_a_removed_value_goes_with_it(self):
+        gone = _change("remove_element", {"className": "OrderStatus", "attributeName": "PENDING"})
+        reply, _ = edit("remove PENDING", [gone], model=_with(default="PENDING"))
+        assert reply["modifications"][1]["changes"] == {"defaultValue": ""}
+        assert "had the default **PENDING**, which does not fit **OrderStatus** any more" in reply["message"]
+
+    @pytest.mark.parametrize("type_name, default", [("int", ""), ("str", None), ("OrderStatus", None)])
+    def test_a_default_the_new_type_cannot_have_goes(self, type_name, default):
+        change = _change("modify_attribute", self.STATUS, type=type_name, isOptional=True)
+        reply, _ = edit("x", [change], model=_with(default="PENDING"))
+        assert reply["modification"]["changes"].get("defaultValue") == default
+        assert ("had the default" in reply["message"]) is (default == "")
+
+    def test_an_edit_elsewhere_leaves_a_default_alone(self):
+        reply, _ = edit("add phone to Customer", [ADD_PHONE], model=_with(default="CANCELLED"))
+        assert ops(reply) == [ADD_PHONE]
+
+    def test_what_used_a_deleted_enumeration_gets_a_type_that_exists(self):
+        model = _with(("m1", "+ move(to: OrderStatus = PENDING, n: int): OrderStatus", "ClassMethod", "c2"),
+                      ("m2", "+ close(): bool", "ClassMethod", "c2"))
+        gone = _change("remove_element", {"className": "OrderStatus"})
+        reply, _ = edit("delete OrderStatus", [gone], model=model)
+        assert ops(reply) == [
+            gone, _change("modify_attribute", self.STATUS, type="str"),
+            _change("modify_method", {"className": "Order", "methodName": "move"}, returnType="any",
+                    parameters=[{"name": "to", "type": "any"}, {"name": "n", "type": "int"}])]
+        assert "**Order.status** was of type **OrderStatus**, which is gone, so it holds text now." in reply["message"]
+
+    def test_a_deleted_enumeration_that_is_replaced_keeps_its_users(self):
+        reply, _ = edit("x", [_change("remove_element", {"className": "OrderStatus"}),
+                              _change("add_class", className="OrderStatus", isEnumeration=True, attributes=[{"name": "PENDING"}])],
+                        model=_with(default="PENDING"))
+        assert [o["action"] for o in ops(reply)] == ["remove_element", "add_class"]
+
+    @pytest.mark.parametrize("method", [
+        _change("add_method", {"className": "Order"}, name="load", returnType="List[str]",
+                parameters=[{"name": "data", "type": "Dict[str, int]"}, {"name": "of", "type": "customer"}]),
+        _change("add_class", className="Import", methods=[{"name": "load", "returnType": "List[str]", "parameters": [
+            {"name": "data", "type": "Dict[str, int]"}, {"name": "of", "type": "customer"}]}]),
+    ])
+    def test_a_type_no_method_can_have_becomes_any_and_is_told(self, method):
+        reply, calls = edit("x", [method])
+        changes = ops(reply)[0]["changes"]
+        load = changes["methods"][0] if "methods" in changes else changes
+        assert [p["type"] for p in load["parameters"]] == ["any", "Customer"] and load["returnType"] == "any"
+        assert "**data** of" in reply["message"] and "no type **Dict[str, int]**" in reply["message"] and len(calls) == 1
+
+    def test_the_old_name_of_a_renamed_method_is_free(self):
+        model = _with(("m1", "+ total(): float", "ClassMethod", "c2"))
+        reply, _ = edit("x", [_change("modify_method", {"className": "Order", "methodName": "total"}, name="sum"),
+                              _change("add_method", {"className": "Order"}, name="total", returnType="int")], model=model)
+        assert [o["action"] for o in ops(reply)] == ["modify_method", "add_method"]

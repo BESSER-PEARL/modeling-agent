@@ -23,7 +23,7 @@ from ..core.base_handler import (
     SINGLE_CLASS_OPTIONAL,
 )
 from ..core.existing_links import ExistingLinks, element_ids, link_end, link_key, links_between
-from .class_edit_checks import ClassEditChecks, rename_in_rule
+from .class_edit_checks import ClassEditChecks, WrongEdit, rename_in_rule
 from .class_diagram_requirements import (
     REALIZATION_TOKENS_PER_REQUIREMENT,
     class_realizable,
@@ -2983,6 +2983,40 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             details.append(str(visibility))
         return details
 
+    @classmethod
+    def _refactoring_line(
+        cls, mod: Dict[str, Any], lines: List[Tuple[Dict[str, Any], str]], sent: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """The one sentence for all edits a refactoring was expanded into, while they are all sent.
+        Of a new enumeration it is written from the edits, whose values the checks may have changed."""
+        text = next((line for sub, line in lines if sub is mod), None)
+        # By identity: a second answer may write the same refactoring again.
+        group = [sub for sub, line in lines if line is text]
+        if text is None or not all(any(sub is m for m in sent) for sub in group):
+            return None
+        new = group[0].get("changes") or {}
+        if group[0].get("action") == "add_class" and new.get("isEnumeration"):
+            return cls._enumeration_sentence(new, group[1]["target"] if len(group) > 1 else {})
+        return text
+
+    @staticmethod
+    def _enumeration_sentence(changes: Dict[str, Any], used_by: Dict[str, Any]) -> str:
+        """What add_enum did: the new enumeration, its values and the attribute it types."""
+        values = ", ".join(f"`{a['name']}`" for a in changes["attributes"])
+        use = f" (used by **{used_by['className']}**.`{used_by['attributeName']}`)" if used_by else ""
+        return f"Created enumeration **{changes['className']}** with values: {values}{use}."
+
+    @staticmethod
+    def _with_new_enumerations(elements: Optional[Dict[str, Any]], sent: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """*elements* with the classes that the edits *sent* turn into enumerations as such:
+        what is added to one is a value, not an attribute."""
+        made = {str((m.get("target") or {}).get("className") or "").strip() for m in sent
+                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("isEnumeration")}
+        if not made or not isinstance(elements, dict):
+            return elements
+        return {eid: {**el, "type": "Enumeration"} if isinstance(el, dict) and str(el.get("name") or "").strip() in made
+                and el.get("type") in _CLASS_ELEMENT_TYPES else el for eid, el in elements.items()}
+
     def _with_removed_links(self, sentence: str, mod: Dict[str, Any], model: Optional[Dict[str, Any]]) -> str:
         """*sentence* for the removal of a class, naming the relationships that go with it."""
         target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
@@ -4379,10 +4413,10 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         elements = current_model.get("elements") if isinstance(current_model, dict) else None
         links = kwargs.get("links")
 
-        def _attempt(prompt: str, refused: Sequence[Dict[str, Any]] = ()):
+        def _attempt(prompt: str, refused: Optional[Sequence[Dict[str, Any]]] = None):
             """``(spec, notes, parts to ask again about, edits of the answer)`` for one answer.
 
-            With *kept_edits* it is the second answer: the editor applies those before the new
+            With *refused* it is the second answer: the editor applies *kept_edits* before the new
             ones, and the *refused* edits of the first answer that nothing replaces are tried
             again after them (a class one of them needs may be there now). A note is
             ``(reason, edit)``; the edit is None for a part that could not be read."""
@@ -4400,10 +4434,11 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 return spec, [], [], list(not_sent)  # element-not-found short-circuit etc.
             answered = _ops(spec)
             if kept_edits or refused:
+                answered = self._take_better_defaults(refused or (), answered)
                 new = [m for m in answered if not any(self._repeats(m, k) for k in kept_edits)]
-                stand_ins = self._stand_ins(refused, answered + not_sent)
+                stand_ins = self._stand_ins(refused or (), answered + not_sent)
                 spec.pop("modification", None)
-                spec["modifications"] = kept_edits + new + [m for m, by in zip(refused, stand_ins) if by != "same part"]
+                spec["modifications"] = kept_edits + new + [m for m, by in zip(refused or (), stand_ins) if by != "same part"]
             # Deterministic missing-target validation: drop any removal/
             # edit op whose named target doesn't exist in the model, and
             # tell the user what couldn't be found.
@@ -4416,7 +4451,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             # unless it is a form of a name the diagram has.
             ask += [(note, m) for note, m in dropped
                     if not self._named_in(m, request_text) or self._is_form_of_existing(m, current_model)]
-            wrong = self._check_edits(spec, current_model, respelled)
+            wrong = self._check_edits(spec, current_model, respelled, last=refused is not None)
             already.update(w.reason for w in wrong if w.there)
             ask += [(w.reason, w.op) for w in wrong if w.ask]
             return spec, dropped + [(w.reason, w.op) for w in wrong], ask, answered + not_sent
@@ -4450,7 +4485,16 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             stand_ins = self._stand_ins(retried, answered)
             if modification_spec is None or modification_spec.get("action") != Action.MODIFY_MODEL:
                 modification_spec, guard_notes[:], link_notes = first
-                not_found_notes = told + [reason for (reason, _), by in zip(asked, stand_ins) if by is None]
+                # No better answer: an edit that was asked about goes without its wrong default.
+                wrong: List[WrongEdit] = []
+                if retried:
+                    self._replace_ops(modification_spec, kept_edits + retried)
+                    self._drop_phantom_target_ops(modification_spec, current_model)
+                    wrong = self._check_edits(modification_spec, current_model, respelled, last=True)
+                sent = _ops(modification_spec)
+                not_found_notes = told + [
+                    r for (reason, _), op, by in zip(asked, retried, stand_ins) if by is None or any(op is m for m in sent)
+                    for r in [w.reason for w in wrong if w.op is op] or [reason]]
                 unread_parts = 0 if answered else unread_parts
                 if links:
                     links.notes[:] = link_notes
@@ -4462,10 +4506,10 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 # unless the second answer has another edit for it or it asks for what is there by now.
                 left = []
                 for (reason, _), op, by in zip(asked, retried, stand_ins):
-                    again = next((r for r, m in second if m is op), None)
+                    again = [r for r, m in second if m is op]
                     to_ask = any(m is op for _, m in second_ask)
-                    if again is not None and (again != reason and to_ask or again == reason and by is None):
-                        left.append(again)
+                    in_part = any(op is m for m in _ops(modification_spec))  # it is sent without its default
+                    left += [r for r in again if in_part or r != reason and to_ask or r == reason and by is None]
                 new_notes = [r for r, m in second if not any(m is op for op in retried)]
                 not_found_notes = told + left + [n for n in new_notes if n not in told and n not in left]
                 new = [m for m in _ops(modification_spec) if not any(m is k for k in kept_edits)]
@@ -4514,15 +4558,17 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         # above may have dropped, renamed or turned round what the model wrote.
         if sends_edits and modification_spec.get("action") == Action.MODIFY_MODEL:
             lines: List[str] = []
-            for mod in _ops(modification_spec):
-                line = next((text for sub, text in refactor_lines if sub is mod), None) or self._with_removed_links(
-                    self._describe_mod(mod, elements=elements), mod, current_model)
+            sent = _ops(modification_spec)
+            shown = self._with_new_enumerations(elements, sent)
+            for mod in sent:
+                line = self._refactoring_line(mod, refactor_lines, sent) or self._with_removed_links(
+                    self._describe_mod(mod, elements=shown), mod, current_model)
                 if line not in lines:
                     lines.append(line)
             modification_spec["message"] = (
                 lines[0] if len(lines) == 1 else f"Applied {len(lines)} changes:\n" + "\n".join(f"- {p}" for p in lines)
             )
-            self._write_modification_message(modification_spec, elements)
+            self._write_modification_message(modification_spec, shown)
             unlinked = self._unlinked_note(_ops(modification_spec), current_model)
             if unlinked:
                 not_found_notes = not_found_notes + [unlinked]
@@ -4980,8 +5026,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         (a subclass may not redeclare an inherited attribute), nor is a
         surrogate id (:meth:`_strip_surrogate_ids`). A name an earlier
         ``modify_class`` of the batch renames a class to is that class. Left
-        as is for an enumeration, and when the batch removes or renames that
-        class.
+        as is for an enumeration (:meth:`_as_new_members` reads that one), and when
+        the batch removes or renames that class.
         Mutates *spec*, which keeps no op when nothing is left to apply, and
         returns the notes for the reply; *already* collects the one that says
         everything is there."""
@@ -5011,7 +5057,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 renamed_to[changes["name"].strip().lower()] = (old, changes["name"].strip())
             name = str(changes.get("className") or "").strip()
             eid, new_name = renamed_to.get(name.lower()) or (existing.get(name.lower()), None)
-            if mod.get("action") != "add_class" or eid is None or (
+            if mod.get("action") != "add_class" or eid is None or changes.get("isEnumeration") or (
                     name.lower() in replaced and new_name is None):
                 kept.append(mod)
                 continue
@@ -5640,15 +5686,14 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 "methods": [],
             },
         }]
-        msg = f"Created enumeration **{enum_name}** with values: {', '.join(f'`{v}`' for v in values)}"
-        if target.get("className") and target.get("attributeName"):
+        used_by = target if target.get("className") and target.get("attributeName") else {}
+        if used_by:
             primitives.append({
                 "action": "modify_attribute",
                 "target": {"className": target["className"], "attributeName": target["attributeName"]},
                 "changes": {"type": enum_name},
             })
-            msg += f" (used by **{target['className']}**.`{target['attributeName']}`)"
-        return primitives, msg + "."
+        return primitives, self._enumeration_sentence(primitives[0]["changes"], used_by)
 
     # ------------------------------------------------------------------
     # Attribute Resolution Helpers
