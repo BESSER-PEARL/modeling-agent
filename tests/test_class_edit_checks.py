@@ -71,7 +71,7 @@ def edit(request, *answers, model=None, strict=False):
         answer = answers[min(len(calls), len(answers)) - 1]
         if isinstance(answer, Exception):
             raise answer
-        compact = schema is CompactClassModificationResponse and answer and "field" in str(answer[0].get("target"))
+        compact = schema is CompactClassModificationResponse and answer and "field" in str(answer[0])
         try:
             return (schema if compact else ClassModificationResponse)(modifications=answer)
         except ValueError as exc:  # what predict_structured makes of an answer outside the schema
@@ -811,36 +811,13 @@ class TestALinkIsReplaced:
 
 
 class TestNamesThatAreRespelled:
-    def _enumeration(self, *values, default, answers=1):
-        edits = [
-            _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": v} for v in values]),
-            _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue=default),
-        ]
-        reply, calls = edit("add a level to customers", edits)
-        assert len(calls) == 1
-        return [v["name"] for v in ops(reply)[0]["changes"]["attributes"]], ops(reply)[1]["changes"]["defaultValue"]
-
-    def test_a_default_is_respelled_like_its_value(self):
-        assert self._enumeration("Hoch", "Mittelmäßig", default="Mittelmäßig") == (["Hoch", "Mittelmassig"], "Mittelmassig")
-
-    def test_a_default_before_its_enumeration_is_respelled_too(self):
-        value = _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue="Mittelmäßig")
-        level = _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "Mittelmäßig"}])
-        reply, _ = edit("add a level to customers", [value, level])
-        assert ops(reply)[0]["changes"]["defaultValue"] == "Mittelmassig"
-
-    def test_values_that_would_become_equal_stay_apart(self):
-        """BESSER refuses two literals of one name, and a hyphen or a blank in a name."""
-        values, default = self._enumeration("A+", "A-", "B+", "B-", default="A-")
-        assert values == ["A+", "A_", "B+", "B_"] and default == "A_"
-
     def test_values_the_second_answer_repeats_are_not_added_twice(self):
         level = _change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "Très basse"}, {"name": "Hoch"}])
         wrong = _change("add_attribute", {"className": "Customer"}, name="level", type="Foo")
         right = _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue="Très basse")
         reply, _ = edit("add a level to customers", [level, wrong], [level, right])
         assert [o["action"] for o in ops(reply)] == ["add_class", "add_attribute"]
-        assert ops(reply)[1]["changes"]["defaultValue"] == "TresBasse"
+        assert ops(reply)[1]["changes"]["defaultValue"] == "Très basse"
         assert "already" not in reply["message"]
 
     def test_a_rule_follows_the_attribute_it_reads(self):
@@ -1055,7 +1032,7 @@ class TestARepeatedNameInANewClass:
 
     @pytest.mark.parametrize("action", ["add_class", "add_enum"])
     @pytest.mark.parametrize("names, kept", [
-        (["S", "M", "S"], ["S", "M"]), (["on hold", "on-hold", "ON_HOLD"], ["on_hold", "ON_HOLD"]), (["A+", "A-", "A+"], ["A+", "A_"]),
+        (["S", "M", "S"], ["S", "M"]), (["on hold", "ON_HOLD", "on hold"], ["on hold", "ON_HOLD"]), (["A+", "A-", "A+"], ["A+", "A-"]),
     ])
     def test_a_value_is_added_once(self, action, names, kept):
         size = _change(action, className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])
@@ -1063,13 +1040,6 @@ class TestARepeatedNameInANewClass:
         assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept
         assert f"the value **{kept[0]}** more than once" in reply["message"]
         assert reply["message"].splitlines()[0].endswith(", ".join(f"`{n}`" for n in kept) + ".")
-
-    @pytest.mark.parametrize("names, kept", [
-        (["m", "M", "mm", "MM"], ["m", "M", "mm", "MM"]), (["1-5", "15"], ["_1_5", "_15"]),
-    ])
-    def test_values_that_differ_in_case_or_a_hyphen_are_all_added(self, names, kept):
-        reply, _ = edit("x", [_change("add_class", className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])])
-        assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept and "more than once" not in reply["message"]
 
     @pytest.mark.parametrize("edits", [
         [_change("add_attribute", {"className": "OrderStatus"}, name=n) for n in ("Pending", "New")],
@@ -1173,23 +1143,6 @@ class TestAValueWithASign:
                 assert len(ops(reply)) == len(names) + 1 and len(calls) == 1
                 assert [o["changes"]["defaultValue"] for o in ops(reply) if o["action"] == "modify_attribute"] == [name]
 
-    def test_a_new_enumeration_of_the_same_answer_does_not_change_it(self):
-        """A new one gets identifiers (A_ for A-); the value and the default of the other stay A-."""
-        edits = [_change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "A+"}, {"name": "A-"}]), self._add("A-"),
-                 _change("modify_attribute", {"className": "Customer", "attributeName": "grade"}, defaultValue="A-"),
-                 _change("add_attribute", {"className": "Order"}, name="level", type="Level", defaultValue="A-")]
-        reply, _ = edit("x", edits, model=_grades("A", "B"))
-        new, *others = [o["changes"] for o in ops(reply)]
-        assert [v["name"] for v in new["attributes"]] == ["A+", "A_"]
-        assert [c.get("defaultValue") or c["name"] for c in others] == ["A-", "A-", "A_"]
-
-    def test_values_added_to_a_new_enumeration_become_identifiers(self):
-        for first in (_change("add_class", className="Level", isEnumeration=True, attributes=[{"name": "Low"}]),
-                      _change("modify_class", {"className": "Level"}, isEnumeration=True)):
-            model = _with(("c9", "Level", "Class", None)) if first["action"] == "modify_class" else None
-            reply, _ = edit("x", [first, self._add("on hold", "Level"), self._add("A+", "Level"), self._add("A", "Level")], model=model)
-            assert [o["changes"]["name"] for o in ops(reply)[1:]] == ["onHold", "A+", "A"]
-
     @pytest.mark.parametrize("has, name, stored", [
         (["A", "A+"], "A+", "A+"), (["A", "A_"], "A-", "A_"), (["C", "C++"], "c++", "C++"), (["OPEN", "PAID"], "Paid", "PAID"),
         (["OPEN", "IN_PROGRESS"], "In Progress", "IN_PROGRESS"),
@@ -1199,6 +1152,100 @@ class TestAValueWithASign:
         reply, _ = edit("x", [self._add(name), default], model=_grades(*has))
         assert [o["changes"] for o in ops(reply)] == [{"defaultValue": stored}]
         assert f"**Grade** already has the value **{stored}**, so I did not add it again." in reply["message"]
+
+
+class TestTheValuesOfANewEnumeration:
+    """+1 and -1 became one value _1 and C# became C: BESSER took the diagram, and the wrong values went into the code."""
+
+    SETS = [["+1", "-1"], ["16:9", "16:10", "4:3"], ["Java", "Python", "C#", "JavaScript"], ["C++"], ["A+", "A-", "B", "C"],
+            ["0-17", "18-64", "65+"], ["m", "M"], ["1-5", "15"], ["1.5", "Yes!", "- low", "On hold", "Annulé"]]
+    KEPT_APART = [names for names in SETS if names != ["m", "M"]]  # the editor adds no value to an enumeration in another case
+
+    @staticmethod
+    def _enumeration(action, names, strict, name="Level"):
+        if not strict:
+            return _change(action, className=name, isEnumeration=True, attributes=[{"name": n} for n in names])
+        return {"action": action, "target": [], "attributes": names, "changes": [
+            {"field": "className", "value": name}, {"field": "isEnumeration", "value": "true"}]}
+
+    @staticmethod
+    def _edit(action, target, strict, **changes):
+        if not strict:
+            return _change(action, target, **changes)
+        return {"action": action, "target": [{"field": k, "value": v} for k, v in target.items()],
+                "changes": [{"field": k, "value": v} for k, v in changes.items()]}
+
+    def _add(self, names, strict, owner="Level"):
+        return [self._edit("add_attribute", {"className": owner}, strict, name=n) for n in names]
+
+    @staticmethod
+    def _stored(reply, owner="Level"):
+        """The values the editor puts in *owner*, in the order in which the edits give them."""
+        return [n for o in ops(reply) for n in (
+            [a["name"] for a in o["changes"].get("attributes", [])] if o["changes"].get("className") == owner
+            else [o["changes"]["name"]] if o["action"] == "add_attribute" and o["target"].get("className") == owner else [])]
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("action", ["add_class", "add_enum"])
+    @pytest.mark.parametrize("names", SETS)
+    def test_they_are_stored_as_written(self, names, action, strict):
+        reply, calls = edit("x", [self._enumeration(action, names, strict)], strict=strict)
+        assert self._stored(reply) == names and len(calls) == 1
+        assert ", ".join(f"`{n}`" for n in names) in reply["message"] and "once" not in reply["message"]
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("names", SETS)
+    def test_they_can_be_added_in_edits_of_their_own(self, names, strict):
+        first = self._enumeration("add_class", [], strict)
+        reply, calls = edit("x", [first, *self._add(names, strict)], strict=strict)
+        assert self._stored(reply) == names and len(calls) == 1 and "already" not in reply["message"]
+        assert all(f"**{n}**" in reply["message"] or f"`{n}`" in reply["message"] for n in names)
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("names", KEPT_APART)
+    def test_an_enumeration_of_the_diagram_written_again_gets_them(self, names, strict):
+        reply, _ = edit("x", [self._enumeration("add_class", names, strict, "Grade")], model=_grades("OTHER"), strict=strict)
+        assert self._stored(reply, "Grade") == names and "already" not in reply["message"]
+
+    @pytest.mark.parametrize("names", SETS)
+    def test_a_class_turned_into_the_enumeration_gets_them(self, names):
+        model = _with(("c9", "Level", "Class", None))
+        reply, _ = edit("x", [self._enumeration("add_class", names, True)], model=model, strict=True)
+        assert self._stored(reply) == (names if names != ["m", "M"] else ["m"])
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("names", SETS)
+    def test_a_default_is_the_value_as_it_is_stored(self, names, strict):
+        for name in names:
+            new = self._enumeration("add_class", names, strict)
+            use = self._edit("add_attribute", {"className": "Order"}, strict, name="level", type="Level", defaultValue=name)
+            empty = [self._enumeration("add_class", [], strict), *self._add(names, strict), use]
+            for edits in ([new, use], [use, new], empty):
+                reply, calls = edit("x", edits, strict=strict)
+                assert _sent(reply, "add_attribute", "level")["changes"]["defaultValue"] == name and len(calls) == 1
+            later = self._edit("modify_attribute", {"className": "Customer", "attributeName": "grade"}, strict, defaultValue=name)
+            reply, calls = edit("x", [later], model=_grades(*names), strict=strict)
+            assert [o["changes"] for o in ops(reply)] == [{"defaultValue": name}] and len(calls) == 1
+
+    def test_a_default_that_is_another_value_is_still_refused(self):
+        later = _change("modify_attribute", {"className": "Customer", "attributeName": "grade"}, defaultValue="1")
+        reply, _ = edit("x", [later], model=_grades("+1", "-1"))
+        assert ops(reply) == [] and "its default cannot be **1**" in reply["message"]
+
+    @pytest.mark.parametrize("old", ["-1", "16:9", "1.5", "C#"])
+    def test_a_default_follows_the_value_that_gets_the_name_besser_asks_for(self, old):
+        model = _grades(old, "B")
+        model["elements"]["c1-g"]["defaultValue"] = old
+        rename = _change("modify_attribute", {"className": "Grade", "attributeName": old}, name="NEW_NAME")
+        reply, _ = edit("x", [rename], model=model)
+        assert [o["changes"] for o in ops(reply)] == [{"name": "NEW_NAME"}, {"defaultValue": "NEW_NAME"}]
+
+    def test_a_value_of_the_second_answer_that_differs_in_a_sign_is_added(self):
+        wrong = _change("add_attribute", {"className": "Customer"}, name="level", type="Foo")
+        right = _change("add_attribute", {"className": "Customer"}, name="level", type="Level", defaultValue="-1")
+        first = [self._enumeration("add_class", [], False), *self._add(["+1"], False), wrong]
+        reply, _ = edit("x", first, [*self._add(["+1", "-1"], False), right])
+        assert self._stored(reply) == ["+1", "-1"] and "already" not in reply["message"]
 
 
 class TestAnEnumerationUnderTheNameOfAClass:

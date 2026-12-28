@@ -109,3 +109,12 @@ def test_the_class_summary_shows_what_an_attribute_an_end_and_a_method_carry():
     assert "Course | attributes: code: int {id}, title: str | methods: cancel(reason: str): bool" in summary
     assert ('Student -> Course (association) [Student 0..* role students, Course 0..* role courses] '
             '"enrolls" with association class Enrollment') in summary
+
+
+def test_the_values_of_an_enumeration_are_shown_as_stored():
+    """+1 and -1 were both shown as 1, so the model could not name the one the user meant."""
+    names = ["+1", "-1", "16:9", "C#", "LOW", "+ HIGH: str"]
+    elements = {"e": {"type": "Enumeration", "name": "Vote", "owner": None}}
+    elements.update({f"v{i}": {"type": "ClassAttribute", "name": n, "owner": "e"} for i, n in enumerate(names)})
+    summary = detailed_model_summary({"elements": elements, "relationships": {}}, "ClassDiagram")
+    assert "+1, -1, 16:9, C#, LOW, HIGH" in summary

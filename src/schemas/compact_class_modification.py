@@ -16,11 +16,13 @@ in the same edit (add_method carries them).
 
 from __future__ import annotations
 
+import re
 from typing import List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field, ValidationError
 
 from schemas.class_diagram import (
+    AttributeSpec,
     ClassModification,
     ClassModificationChanges,
     ClassModificationResponse,
@@ -120,7 +122,10 @@ def _expand(op: CompactClassModification, target: dict, changes: dict) -> ClassM
         raise ValueError("attributes is not for this action, set name, type and the rest in changes")
     if attributes:
         is_enum = op.action == "add_enum" or changes.get("isEnumeration", "").lower() == "true"
-        given["attributes"] = [_parse_attribute(a, is_enum) for a in attributes]
+        # A value is taken whole: +1, 16:9 and C# have no visibility, type or default. Only the type
+        # a model sometimes writes behind one ("CLOSED: str") goes.
+        given["attributes"] = [
+            AttributeSpec(name=re.sub(r"(?<=\S):\s+str(ing)?$", "", a.strip())[:50]) if is_enum else _parse_attribute(a, False) for a in attributes]
 
     # An edit that sets nothing keeps an empty changes object: the handler reports it.
     no_changes = op.action == "remove_element" and not given

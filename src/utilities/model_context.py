@@ -147,6 +147,14 @@ def _clean_attr_name(raw: str) -> str:
     return name
 
 
+def enum_value_name(raw: Any) -> str:
+    """A value of an enumeration as it is stored: the signs of +1 and 16:9 are part of it. Only
+    the row of an older diagram, ``+ LOW: str``, has a visibility and a type to cut off."""
+    text = raw.strip() if isinstance(raw, str) else ""
+    row = re.match(r"\+\s+([^:]+)", text)
+    return row.group(1).strip() if row else text
+
+
 # Edges in a class diagram that are not associations between classes.
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
 _GENERALIZATION_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
@@ -287,7 +295,7 @@ def _summarize_class_diagram(
         if not isinstance(raw_name, str) or not raw_name.strip():
             continue
         if el_type == "ClassAttribute" and class_data[owner]["kind"] == "Enumeration":
-            class_data[owner]["attrs"].append(_clean_attr_name(raw_name))
+            class_data[owner]["attrs"].append(enum_value_name(raw_name))
         elif el_type == "ClassAttribute":
             attr_type = el.get("attributeType", "")
             clean = _clean_attr_name(raw_name)

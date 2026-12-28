@@ -43,7 +43,9 @@ from schemas.compact_class_diagram import (
     CompactSystemClassSpec,
     expand_compact_spec,
 )
-from utilities.model_context import OCL_HEADER_RE, detailed_model_summary, ocl_constraint_blocks, relationship_kind
+from utilities.model_context import (
+    OCL_HEADER_RE, detailed_model_summary, enum_value_name, ocl_constraint_blocks, relationship_kind,
+)
 from utilities.model_utils import model_has_elements
 from utilities.whole_part import is_reversed_composition, orient_composition_spec, whole_part_kind
 from protocol.actions import Action, assistant_message, inject_complete_system
@@ -4691,7 +4693,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         name = next((v for v in (target.get("attributeName"), target.get("methodName"), target.get("constraintName"),
                                  (changes.get("name") or changes.get("constraint")) if adds else None)
                      if isinstance(v, str)), "")
-        return ("member", self._plain_letters(self._clean_member_name(name)).strip().lower())
+        # A new value may differ from another one only in a sign: +1 and -1.
+        bare = enum_value_name(name) if mod.get("action") == "add_attribute" else self._clean_member_name(name)
+        return ("member", self._plain_letters(bare).strip().lower())
 
     def _repeats(self, mod: Dict[str, Any], kept: Dict[str, Any]) -> bool:
         """Whether *mod* asks for nothing that the edit *kept* does not do. A class added
