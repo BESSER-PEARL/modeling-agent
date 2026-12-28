@@ -1112,6 +1112,97 @@ class TestARepeatedNameInANewClass:
         assert ops(reply)[0]["changes"]["name"] == "onHold"
 
 
+def _grades(*values):
+    """The shop with the enumeration Grade of *values* and Customer.grade of that type."""
+    model = _with(("e2", "Grade", "Enumeration", None), *((f"v{i}", v, "ClassAttribute", "e2") for i, v in enumerate(values)))
+    model["elements"]["c1-g"] = {
+        "id": "c1-g", "type": "ClassAttribute", "owner": "c1", "attributeType": "Grade", "name": "+ grade: Grade"}
+    return model
+
+
+class TestAValueWithASign:
+    """A+ was compared as A: the reply said that Grade has it already, and it was never added."""
+
+    CASES = [
+        (["A", "B", "C"], ["A+", "A-"], ["A+", "A_"]),
+        (["B", "C"], ["A+", "A-"], ["A", "A_"]),
+        (["A", "B", "AB", "O"], ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
+         ["A+", "A_", "B+", "B_", "AB+", "AB_", "O+", "O_"]),
+        (["C", "Java"], ["C++", "C#"], ["C++", "C#"]),
+        (["C", "Java"], ["c++"], ["c++"]),
+        (["NA", "OK"], ["N/A"], ["N/A"]),
+        (["15"], ["1-5"], ["_15"]),
+        (["_15"], ["1-5"], ["_1_5"]),
+        (["B", "C"], ["A+", "A", "A-"], ["A+", "A", "A_"]),
+    ]
+
+    @staticmethod
+    def _add(name, owner="Grade"):
+        return _change("add_attribute", {"className": owner}, name=name)
+
+    @pytest.mark.parametrize("has, names, stored", CASES)
+    def test_it_is_added_beside_the_same_letters(self, has, names, stored):
+        reply, calls = edit("x", [self._add(n) for n in names], model=_grades(*has))
+        assert ops(reply) == [self._add(n) for n in stored] and len(calls) == 1
+        assert "already" not in reply["message"]
+        assert all(f"Added value **{n}** to **Grade**." in reply["message"] for n in stored)
+
+    @pytest.mark.parametrize("has, names, stored", CASES)
+    def test_it_is_added_one_request_after_the_other(self, has, names, stored):
+        has = list(has)
+        for name in names:
+            reply, _ = edit("x", [self._add(name)], model=_grades(*has))
+            new = [o["changes"]["name"] for o in ops(reply)]
+            if name == "A" and "A" in has:  # A+ alone on (B, C) is stored as A
+                continue
+            assert len(new) == 1 and new[0].lower() not in [v.lower() for v in has]
+            assert "already" not in reply["message"] and f"Added value **{new[0]}**" in reply["message"]
+            has += new
+
+    @pytest.mark.parametrize("names, stored", [(["A+"], ["A+"]), (["A+", "A-"], ["A+", "A_"]), (["C", "A+", "D"], ["A+", "D"])])
+    def test_it_is_added_when_the_enumeration_is_written_again(self, names, stored):
+        again = _change("add_class", className="Grade", isEnumeration=True, attributes=[{"name": n} for n in names])
+        reply, _ = edit("x", [again], model=_grades("A", "B", "C"))
+        assert ops(reply) == [self._add(n) for n in stored]
+        assert "already has the value **A" not in reply["message"]
+
+    def test_a_correction_that_repeats_it_adds_it_once(self):
+        wrong = _change("add_attribute", {"className": "Customer"}, name="level", type="Foo")
+        right = _change("add_attribute", {"className": "Customer"}, name="level", type="Grade", defaultValue="A+")
+        for has, stored in ((("A", "B"), "A+"), (("B", "C"), "A")):
+            reply, calls = edit("x", [self._add("A+"), wrong], [self._add("A+"), self._add("A-"), right], model=_grades(*has))
+            assert len(calls) == 2 and [o["changes"]["name"] for o in ops(reply)] == [stored, "A_", "level"]
+            assert ops(reply)[-1]["changes"]["defaultValue"] == stored
+
+    @pytest.mark.parametrize("has, names, stored", CASES)
+    def test_a_default_is_set_to_the_value_as_it_is_stored(self, has, names, stored):
+        for name, value in zip(names, stored):
+            default = _change("modify_attribute", {"className": "Customer", "attributeName": "grade"}, defaultValue=name)
+            added = [self._add(n) for n in names]
+            for edits in ([*added, default], [default, *added]):
+                reply, calls = edit("x", edits, model=_grades(*has))
+                assert len(ops(reply)) == len(names) + 1 and len(calls) == 1
+                assert [o["changes"]["defaultValue"] for o in ops(reply) if o["action"] == "modify_attribute"] == [value]
+
+    def test_two_enumerations_store_it_each_in_their_own_way(self):
+        model = _grades("A", "B")
+        edits = [self._add("A+", "OrderStatus"), self._add("A+"),
+                 _change("modify_attribute", {"className": "Customer", "attributeName": "grade"}, defaultValue="A+"),
+                 _change("modify_attribute", {"className": "Order", "attributeName": "status"}, defaultValue="A+")]
+        reply, _ = edit("x", edits, model=model)
+        assert [o["changes"].get("name") or o["changes"]["defaultValue"] for o in ops(reply)] == ["A", "A+", "A+", "A"]
+
+    @pytest.mark.parametrize("has, name, stored", [
+        (["A", "A+"], "A+", "A+"), (["A", "A_"], "A-", "A_"), (["C", "C++"], "c++", "C++"), (["OPEN", "PAID"], "Paid", "PAID"),
+        (["OPEN", "IN_PROGRESS"], "In Progress", "IN_PROGRESS"),
+    ])
+    def test_the_same_value_is_still_there_already(self, has, name, stored):
+        default = _change("modify_attribute", {"className": "Customer", "attributeName": "grade"}, defaultValue=name)
+        reply, _ = edit("x", [self._add(name), default], model=_grades(*has))
+        assert [o["changes"] for o in ops(reply)] == [{"defaultValue": stored}]
+        assert f"**Grade** already has the value **{stored}**, so I did not add it again." in reply["message"]
+
+
 class TestAnEnumerationUnderTheNameOfAClass:
     """The editor skips a class that is there already; the reply said "Created enumeration"."""
 

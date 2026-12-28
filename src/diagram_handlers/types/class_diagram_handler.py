@@ -3090,6 +3090,10 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             part = f"; **{dest}** is the whole" if whole_part_kind(kind) else ""
             return f"Added {'an' if kind[0] in 'ai' else 'a'} {kind} {ends[0]} → {ends[1]}{named}{part}."
 
+        value = changes.get("name")
+        if owner_is_enum and action == "add_attribute" and isinstance(value, str) and value.strip():
+            return f"Added value **{clean(value)}** to **{clean(owner_name)}**."  # as it is stored, signs included: A+
+
         sentence = super()._describe_modification(action, target, mod, elements)
         if owner_is_enum and action in ("add_attribute", "modify_attribute", "remove_element"):
             sentence = sentence.replace(" an attribute ", " a value ").replace(" attribute ", " value ")

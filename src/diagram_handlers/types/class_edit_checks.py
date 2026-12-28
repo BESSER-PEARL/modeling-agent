@@ -191,8 +191,16 @@ class ClassEditChecks:
         the blanks, hyphens and underscores between words do not count, other signs do (A+, A)."""
         return re.sub(r"(?<=\w)[\s_-]+(?=\w)", "", self._plain_letters(value)).lower()
 
+    def _same_value(self, name: str, value: str) -> bool:
+        """Whether *name* says the *value* of an enumeration: :meth:`_value_key`, and the same numbers (1-5 is not 15)."""
+        return self._value_key(name) == self._value_key(value) and re.findall(r"\d+", name) == re.findall(r"\d+", value)
+
+    @staticmethod
+    def _with_signs(name: str) -> str:
+        return re.sub(r"[\s-]+|^(?=\d)", "_", name)
+
     def _respell_values(
-        self, values: List[Dict[str, Any]], respelled: Dict[str, str], others: Sequence[str] = (),
+        self, owner: str, values: List[Dict[str, Any]], state: Dict[str, Any], others: Sequence[str] = (),
     ) -> None:
         """Give new values of an enumeration names that are identifiers. Where that makes
         two of them equal (A+ and A-), or equal to one of the *others* it has, those keep their
@@ -201,13 +209,15 @@ class ClassEditChecks:
             name: self._to_identifier(name, pascal=False) or name
             for name in (_text(value.get("name")) for value in values) if name
         }
-        times = Counter([*plain.values(), *others])
+        times = Counter(plain.values())
+        taken = {other.lower() for other in others}  # the editor takes no value that differs from one only in case
         for value in values:
             old = _text(value.get("name"))
             if old and not _is_identifier(old):
-                new = plain[old] if times[plain[old]] == 1 else re.sub(r"[\s-]+|^(?=\d)", "_", old)
+                new = plain[old] if times[plain[old]] == 1 and plain[old].lower() not in taken else self._with_signs(old)
+                state["respelled"]["values"][owner.lower(), old] = new
                 if new != old:
-                    value["name"] = respelled[old] = new
+                    value["name"] = state["respelled"]["members"][old] = new
 
     def _default_problem(
         self, owner: str, name: str, type_name: str, changes: Dict[str, Any], state: Dict[str, Any],
@@ -231,13 +241,14 @@ class ClassEditChecks:
             fits = value.lower() in ("true", "false")
         elif enumeration is not None and enumeration["enum"]:
             literal = value.rsplit(".", 1)[-1]
-            literal = state["respelled"]["members"].get(literal, literal)
-            values = enumeration["values"]
+            values, respelled = enumeration["values"], state["respelled"]
+            literal = respelled["values"].get((enumeration["name"].lower(), literal)) or respelled["members"].get(literal, literal)
             for _ in enumeration["renamed"]:  # a value that got another name takes the default along
                 if literal in values:
                     break
                 literal = enumeration["renamed"].get(literal.lower(), literal)
             spelled = [v for v in values if v == literal] or [v for v in values if v.lower() == literal.lower()] or [
+                v for v in values if v.lower() == self._with_signs(literal).lower()] or [
                 v for v in values if self._value_key(v) == self._value_key(literal)]
             fits = bool(spelled)
             if fits and spelled[0] != value.rsplit(".", 1)[-1]:
@@ -291,9 +302,9 @@ class ClassEditChecks:
         the edits leave behind on other elements is repaired last
         (:meth:`_settle`). An empty diagram is checked too. Edits the handler
         expands itself (refactorings) are not judged.
-        *respelled* collects the new names (``classes``, ``members``) that became
-        identifiers: the edits after them, a second answer included, still say
-        the name as written. *last*: the model is not asked again, so an edit goes
+        *respelled* collects the new names (``classes``, ``members``, and ``values`` by
+        their enumeration) that became identifiers: the edits after them, a second
+        answer included, still say the name as written. *last*: the model is not asked again, so an edit goes
         without the part of it that is wrong where it can (a default).
         """
         mods = spec.get("modifications")
@@ -304,6 +315,7 @@ class ClassEditChecks:
         respelled = {} if respelled is None else respelled
         respelled.setdefault("classes", {})
         respelled.setdefault("members", {})
+        respelled.setdefault("values", {})
         written = copy.deepcopy(mods)
         end: Optional[Dict[str, Any]] = None
         for _ in range(self._MAX_READINGS):
@@ -311,7 +323,7 @@ class ClassEditChecks:
                 mod.clear()
                 mod.update(copy.deepcopy(first))
             state = self._edit_state(current_model)
-            state.update(respelled=respelled, end=end, last=last, said=[])
+            state.update(respelled=respelled, end=end, last=last, said=[], mods=mods)
             kept, wrong = self._read_edits(mods, state)
             if end is not None and self._outcome(state) == self._outcome(end):
                 break
@@ -511,8 +523,12 @@ class ClassEditChecks:
         ]
         # The one who repeats what an earlier edit added is not told that it is there, unless it is spelled otherwise.
         quiet = existing["added"] or bool(first)
+
+        def repeated(name: str) -> bool:
+            return state["respelled"]["values"].get((existing["name"].lower(), name), name) in existing["values"]
+
         return first + [m for m in members if not (quiet and (
-            m["changes"]["name"] in existing["values"] if is_enum else self._has_member(existing, m, state)))]
+            repeated(m["changes"]["name"]) if is_enum else self._has_member(existing, m, state)))]
 
     def _keeps_a_class(self, existing: Dict[str, Any], changes: Dict[str, Any], state: Dict[str, Any]) -> str:
         """What the class *existing* has, after all edits, that an enumeration with the values
@@ -565,7 +581,12 @@ class ClassEditChecks:
         if is_enum:
             # Before their names change, as the same value twice would keep its signs, and after.
             attributes = once(attributes, str, "value")
-            self._respell_values([a for a in attributes if isinstance(a, dict)], state["respelled"]["members"])
+            # What the diagram's enumeration has is left as written, for the reply; the rest stays apart from it.
+            there = state["classes"].get(owner.lower())
+            there = there if there and there["enum"] else None
+            self._respell_values(owner, [
+                a for a in attributes if isinstance(a, dict) and not (there and self._stored_value(there, _text(a.get("name")), state))
+            ], state, there["values"] if there else ())
             changes["attributes"] = once(attributes, str, "value")
         else:
             for member in [*attributes, *methods]:
@@ -579,15 +600,21 @@ class ClassEditChecks:
                 for member, noun in repeated):
             state["said"].append(WrongEdit({"action": "add_class", "changes": {"className": owner}}, reason, False))
 
+    def _stored_value(self, owner: Dict[str, Any], name: str, state: Dict[str, Any]) -> Optional[str]:
+        """The value of the enumeration *owner* that a new value *name* is already. The editor takes none
+        that differs from one only in case; a sign makes another value (A+ next to A)."""
+        name = state["respelled"]["values"].get((owner["name"].lower(), name), name)
+        same = {name.lower(), self._with_signs(name).lower()}
+        return next((v for v in owner["values"] if v.lower() in same), None) or (None if _is_identifier(name) else next(
+            (v for v in owner["values"] if self._same_value(name, v)), None))
+
     def _has_member(self, owner: Dict[str, Any], mod: Dict[str, Any], state: Dict[str, Any]) -> bool:
         """Whether *owner* has the attribute, value or method *mod* adds. BESSER keeps the
-        names of attributes and methods apart, so ``total()`` stands beside ``total``. The editor
-        takes no value that differs from one of an existing enumeration only in case."""
+        names of attributes and methods apart, so ``total()`` stands beside ``total``."""
         name = _text(mod["changes"].get("name"))
-        name = state["respelled"]["members"].get(name, name)
         if owner["enum"]:
-            there = {value.lower() for value in owner["values"]}
-            return name.lower() in there or not _is_identifier(name) and self._to_identifier(name, pascal=False).lower() in there
+            return self._stored_value(owner, name, state) is not None
+        name = state["respelled"]["members"].get(name, name)
         return self._clean_member_name(name).lower() in owner["methods" if mod.get("action") == "add_method" else "attributes"]
 
     @staticmethod
@@ -684,13 +711,17 @@ class ClassEditChecks:
             if self._has_member(owner, mod, state):
                 kind = "value" if owner["enum"] else "attribute" if action == "add_attribute" else "method"
                 if owner["enum"]:
-                    member = next((v for v in owner["values"] if v.lower() == member.lower()), member)
+                    member = self._stored_value(owner, member, state)
                 return f"**{owner['name']}** already has the {kind} **{member}**, so I did not add it again.", False, True
             if action == "add_method":
                 self._remember_method(owner, changes, mod, state)
                 return None
             if is_value:
-                self._respell_values([changes], state["respelled"]["members"], owner["values"])
+                asked = [_text(m["changes"].get("name")) for m in state["mods"]  # A+ stays apart from an A that comes later
+                         if m.get("action") == action and isinstance(m.get("changes"), dict) and isinstance(m.get("target"), dict)
+                         and _text(m["target"].get("className")).lower() == owner["name"].lower()]
+                self._respell_values(owner["name"], [changes], state, [
+                    *owner["values"], *(n for n in asked if not self._same_value(member, n))])
                 member = changes["name"]
             if not is_value:
                 problem = self._attribute_problem(owner["name"], changes, state) or self._left_out_default(
