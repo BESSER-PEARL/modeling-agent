@@ -396,6 +396,41 @@ class TestConfirmationNamesTheTarget:
         run = generation._answer_pending_smart_gen(session, "generate anyway with my current model")
         assert ("Target: Vue web app." in run["instructions"].splitlines()) is not updates_app
 
+    def _resumed_after_a_rebuild(self, monkeypatch, verdict, click):
+        """``(session, card)`` of "Update model + generate" on a mismatch card made from *verdict*;
+        *click* is what the classifier reads in the button's own prompt."""
+        import codegen.generation_handler as generation
+        from utilities.original_request import remember_target
+        session = make_session("build a shoe store", active_model=_MODEL, project_snapshot=_SNAPSHOT)
+        monkeypatch.setattr(generation, "_active_project_id", lambda s: "shop-1")
+        monkeypatch.setattr(generation, "_editor_edits_last_result", lambda s: True)
+        monkeypatch.setattr(generation, "repo_holds_app", lambda s: True)
+        monkeypatch.setattr(generation, "linked_repo_name", lambda s: "acme/shop")
+        remember_target(session, "shop-1", kind="web_app", description="Vue web app on a Go API")
+        first = _uc(generation_route="smart", refined_instructions="Build a shoe store.", **verdict)
+        session.set(UNIFIED_CLASSIFICATION, first)
+        generation._build_mismatch_confirmation(
+            session, generation._classification_to_legacy(first), "a shoe store", user_message="build a shoe store")
+        session.set(UNIFIED_CLASSIFICATION, _uc(**click))
+        card = generation._build_smart_gen_confirmation(
+            session, pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS), "anthropic", reason_prefix="Model rebuilt.")
+        return session, card
+
+    def test_the_click_that_resumes_a_run_adds_no_second_target(self, monkeypatch):
+        session, card = self._resumed_after_a_rebuild(
+            monkeypatch, {"start_over": True}, {"target_kind": "web_app", "target_description": "web app"})
+        told = pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS)
+        assert told == "Target: Vue web app on a Go API.\nBuild a shoe store."
+        assert "**Vue web app on a Go API**" in card["message"]
+
+    @pytest.mark.parametrize("disposition", ["replace_existing", "new_from_scratch"])
+    def test_a_run_from_scratch_is_not_an_update_after_the_rebuild(self, monkeypatch, disposition):
+        """The instructions named the remembered target while the card said "update your existing app"."""
+        session, card = self._resumed_after_a_rebuild(monkeypatch, {"model_disposition": disposition}, {})
+        assert "update your existing app" not in card["message"]
+        assert "**Vue web app on a Go API**" in card["message"]
+        assert pending_dialogs.get(session, PENDING_SMART_GEN_INSTRUCTIONS).startswith("Target: Vue web app on a Go API.")
+
     @pytest.mark.parametrize("room, kept", [(200, True), (0, False)])
     def test_a_very_long_request_keeps_the_target_lines_while_they_fit(self, room, kept):
         from codegen.smart_generation_handler import (

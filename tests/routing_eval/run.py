@@ -24,8 +24,8 @@ CASES_DIR = Path(__file__).parent / "cases"
 SCORED_FIELDS = (
     "intent", "generation_route", "generator_type", "target_diagram_type",
     "model_disposition", "pending_flow_action", "pending_flow_answer",
-    "target_kind", "needs_clarification", "start_over", "domain_mismatch",
-    "trace_view", "about_last_run",
+    "target_tab", "target_kind", "needs_clarification", "start_over", "domain_mismatch",
+    "trace_view", "about_last_run", "undo_last_change",
 )
 _MODELING_MODES = {
     "create_complete_system_intent": "complete_system",
@@ -73,6 +73,11 @@ def build_request(row: dict) -> AssistantRequest:
         diagrams["ClassDiagram"] = [{"model": _elements(workspace["classes"], "Class")}]
     for diagram_type, names in (workspace.get("diagrams") or {}).items():
         diagrams[diagram_type] = [{"model": _elements(names, "Element")}]
+    for diagram_type, tabs in (workspace.get("tabs") or {}).items():
+        element_type = "Class" if diagram_type == "ClassDiagram" else "Element"
+        diagrams[diagram_type] = [
+            {"title": title, "model": _elements(names, element_type)} for title, names in tabs.items()
+        ]
     if workspace.get("gui_pages"):
         diagrams["GUINoCodeDiagram"] = [{"model": {"pages": [
             {"name": f"Page {i + 1}", "frames": [{"component": {"components": [{"type": "text"}]}}]}

@@ -253,3 +253,39 @@ def test_add_enum_creates_the_literals_and_retypes_the_attribute():
     assert retype["target"] == {"className": "Order", "attributeName": "status"}
     assert retype["changes"]["type"] == "OrderStatus"
     assert "NewEnum" not in repr(mods)
+
+
+# ---------------------------------------------------------------------------
+# A merge or an extraction keeps what makes a value unique
+# ---------------------------------------------------------------------------
+
+def _identified_model():
+    model = _model()
+    model["elements"]["b1"]["isExternalId"] = True        # Client.name identifies a client
+    model["elements"]["a5"]["isExternalId"] = True        # Customer.phone identifies a customer
+    model["elements"]["b2"]["isId"] = True                 # Client.loyaltyPoints is its primary key
+    model["elements"]["a1"]["isId"] = True                 # Customer.name is its primary key
+    return model
+
+
+def test_a_merge_into_a_new_class_keeps_the_identifier_marks():
+    """They were dropped, so the generated app no longer refused duplicates."""
+    merged = {"modifications": [{"action": "merge_classes", "target": {"className": "Client"},
+                                 "changes": {"name": "Buyer"}}]}
+    added = _of(_run(merged, _identified_model()), "add_class")[0]["changes"]["attributes"]
+    flags = {a["name"]: (a.get("isExternalId", False), a.get("isId", False)) for a in added}
+    assert flags == {"name": (True, False), "loyaltyPoints": (False, True)}
+
+
+def test_a_merge_into_a_class_with_a_primary_key_adds_no_second_one():
+    mods = _run(MERGE, _identified_model())
+    moved = {m["changes"]["name"]: m["changes"] for m in _of(mods, "add_attribute")}
+    assert moved["loyaltyPoints"].get("isExternalId") is True and not moved["loyaltyPoints"].get("isId")
+
+
+def test_an_extracted_attribute_keeps_its_identifier_mark():
+    extract = {"modifications": [{"action": "extract_class",
+                                  "target": {"className": "Customer", "attributeName": "phone"},
+                                  "changes": {"className": "Contact", "attributes": [{"name": "phone", "type": "str"}]}}]}
+    added = _of(_run(extract, _identified_model()), "add_class")[0]["changes"]["attributes"]
+    assert [(a["name"], a.get("isExternalId")) for a in added] == [("phone", True)]

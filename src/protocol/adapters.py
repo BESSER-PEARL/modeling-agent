@@ -540,6 +540,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         last_generation=_parse_last_generation(context_payload),
         change_target=_parse_change_target(context_payload),
         gui_focus=_parse_gui_focus(context_payload),
+        supports_undo=context_payload.get("supportsUndo") is True,
     )
 
     # ── Parse file attachments ──

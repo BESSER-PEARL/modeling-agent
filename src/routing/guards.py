@@ -153,29 +153,15 @@ def is_non_modeling(message: str) -> bool:
     return any(p.search(text) for p in _NON_MODELING_PATTERNS)
 
 
-# A message that only asks to undo ("revert", "undo my last change"): the
-# editor's own undo restores the diagram exactly; a modeled inverse may not.
-# The tail is possessive: adjacent "\s*" were quadratic on a long run of spaces.
-_BARE_UNDO_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:undo|revert)(?:\s+(?:it|that|this|(?:my|the)\s+(?:last\s+)?"
-    r"(?:changes?|edits?|steps?)))?(?:\s+please)?\s*+[.!]*+\s*+$",
-    re.IGNORECASE,
-)
-
-
-def is_bare_undo(message: str) -> bool:
-    """True when the whole message only asks to undo the last change."""
-    return _BARE_UNDO_RE.match(message or "") is not None
-
-
-def modeling_guard(message: str, intent_name: str) -> Optional[str]:
+def modeling_guard(message: str, verdict: Any, intent_name: str) -> Optional[str]:
     """The first guard that stops a create / modify state from modeling the
     message, or None to model it. ``intent_name`` is the reconciled intent.
 
-    Order: ``non_modeling`` (both states), then ``undo`` (modify only)."""
+    Order: ``non_modeling`` (both states), then ``undo`` (modify only): the
+    editor takes its own copy back, where a modeled inverse may lose a part."""
     if is_non_modeling(message):
         return "non_modeling"
-    if intent_name == "modify_model_intent" and is_bare_undo(message):
+    if intent_name == "modify_model_intent" and getattr(verdict, "undo_last_change", False):
         return "undo"
     return None
 

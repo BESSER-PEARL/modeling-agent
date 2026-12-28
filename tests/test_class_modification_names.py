@@ -205,7 +205,10 @@ class TestModificationMessage:
             {"action": "add_class", "target": {"className": None},
              "changes": {"className": "Invoice", "attributes": [{"name": "total", "type": "float"}]}},
         ], _shop_model(), "add an Invoice class")
-        assert result["message"] == "Added the **Invoice** class with attributes: `total`."
+        assert result["message"] == (
+            "Added the **Invoice** class with attributes: `total`.\n\n"
+            "**Invoice** is not linked to another class yet."
+        )
 
     def test_batch_reply_names_every_change(self, handler):
         """Adding Payment and deleting Product replied only 'Added the **Payment**

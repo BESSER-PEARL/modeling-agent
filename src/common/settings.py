@@ -128,7 +128,7 @@ class AgentSettings(BaseSettings):
     # -- Features and diagnostics ----------------------------------------------
     compact_spec: Annotated[bool, BeforeValidator(lambda v: v != "0")] = Field(
         True, validation_alias="BESSER_AGENT_COMPACT_SPEC",
-        description="Compact class-diagram spec schema; off only for exactly '0'. Read at import.")
+        description="Compact class-diagram schemas (new diagram and edits); off only for exactly '0'. Read at import.")
     backend_url: str = Field(
         "http://localhost:3001", validation_alias="BESSER_BACKEND_URL",
         description="BESSER backend base URL for the opt-in study telemetry. Read per event.")

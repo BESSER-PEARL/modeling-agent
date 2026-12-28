@@ -408,17 +408,20 @@ Rules:
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
 5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
 6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
-7. A question about the app, or a request to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
+7. A question about the app, or a message that only says to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
 
 
 def modification_request(history_block: str, outline: str, sources: str, request: str, focus: str = "") -> str:
-    """The user message of a GUI edit: earlier turns, the app outline, the
-    markup of its sections, where the user is in the editor, the request."""
+    """The user message of a GUI edit: the app outline and the markup of its
+    sections first, then what changes with every message (earlier turns, where
+    the user is in the editor, the request). The app is the long part and stays
+    the same from one message to the next up to the section that was edited,
+    so a provider's prompt cache can serve it."""
     focus_block = f"{focus} \"This\", \"here\" and \"it\" mean that.\n\n" if focus else ""
-    return f"""{history_block}CURRENT APP (pages with their sections, in order):
+    return f"""CURRENT APP (pages with their sections, in order):
 {outline}
 
 SECTION SOURCE (page / section, then its markup):
 {sources}
 
-{focus_block}User Request: {request}"""
+{history_block}{focus_block}User Request: {request}"""

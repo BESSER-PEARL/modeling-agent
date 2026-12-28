@@ -117,7 +117,7 @@ _TURN_REPLY_ACTIONS = _TERMINAL_REPLY_ACTIONS | frozenset({
     Action.INJECT_ELEMENT, Action.TRIGGER_SMART_GENERATOR, Action.AGENT_ERROR,
     Action.TRIGGER_EXPORT, Action.TRIGGER_DEPLOY, Action.TRIGGER_GITHUB_SAVE, Action.CREATE_DIAGRAM_TAB,
     Action.STREAM_DONE,
-    Action.SHOW_TRACE,
+    Action.SHOW_TRACE, Action.UNDO_LAST_CHANGE,
 })
 _REPLY_BUFFER_MAX = 200
 _last_reply_buffer: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
@@ -306,6 +306,16 @@ def reply_payload(session: Session, payload: Dict[str, Any]):
     action = payload.get('action')
     if isinstance(action, str) and action != Action.PROGRESS:
         _emit_prompt_telemetry(session, action)
+
+
+def reply_undo_last_change(session: Session) -> None:
+    """Have the editor take back the assistant's last change. The editor alone
+    knows what that was and whether the user has changed it since, so it writes
+    the reply; the conversation memory only learns that it was asked."""
+    reply_payload(session, {"action": Action.UNDO_LAST_CHANGE})
+    _record_assistant_response(
+        session, "I asked the editor to undo my last change. The current model shows what is there now.",
+    )
 
 
 def reply_show_trace(session: Session, view: str, name: str = "", artifact_id: Optional[str] = None) -> None:

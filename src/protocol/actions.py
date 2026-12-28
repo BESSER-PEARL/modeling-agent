@@ -35,6 +35,9 @@ class Action(StrEnum):
     TRIGGER_DEPLOY = "trigger_deploy"
     TRIGGER_GITHUB_SAVE = "trigger_github_save"
     AUTO_GENERATE_GUI = "auto_generate_gui"
+    # The editor takes back the assistant's last change and says what it undid.
+    # Sent only to an editor that says it can (``context.supportsUndo``).
+    UNDO_LAST_CHANGE = "undo_last_change"
     # After a streamed answer to a trace question: a button opening the
     # editor's Traceability page on a view (and an artifact of the digest).
     SHOW_TRACE = "show_trace"

@@ -1123,11 +1123,13 @@ class TestAdapterBoundary:
         assert "Customer" in compact and "Order" in compact
         assert "3 relationship(s)" in compact
         detail = detailed_model_summary(model, "ClassDiagram")
-        assert "Customer | attributes: customerId: int" in detail
+        # A private attribute and a primary key are shown as such.
+        assert "Customer | attributes: - customerId: int {id}" in detail
         # The abstract parent (a stereotyped v4 class) is listed and named.
         assert "Person (abstract)" in detail
         assert "Generalizations (1): Customer extends Person" in detail
-        assert 'Customer -> Order (directed association) [Customer 1, Order 0..*] "places"' in detail
+        assert ('Customer -> Order (directed association) [Customer 1 role customer, Order 0..* role orders] "places"'
+                in detail)
 
     def test_class_modify_path_finds_v4_classes(self):
         model = parse_v2_payload(_v4_payload()).current_model
@@ -1355,7 +1357,7 @@ class TestStructuredMethodRows:
                                       {"id": "p2", "name": "discount", "parameterType": "float"}]})
         method = v3["elements"]["m1"]
         assert method["name"] == "+ calculate_price(self, nights: int, discount: float): float"
-        assert "parameters" not in method and "returnType" not in method
+        assert "parameters" not in method and "returnType" not in method and method["signatureInFields"] is True
 
     def test_the_metadata_sees_an_instance_method_and_its_parameters(self):
         from utilities.class_metadata import extract_class_metadata
@@ -1370,4 +1372,4 @@ class TestStructuredMethodRows:
 
     def test_a_signature_the_row_already_carries_is_kept(self):
         v3 = self._v3({"id": "m1", "name": "+ ping(): str", "visibility": "public"})
-        assert v3["elements"]["m1"]["name"] == "+ ping(): str"
+        assert v3["elements"]["m1"]["name"] == "+ ping(): str" and "signatureInFields" not in v3["elements"]["m1"]

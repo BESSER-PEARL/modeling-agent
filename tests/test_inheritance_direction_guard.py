@@ -136,3 +136,30 @@ def test_a_malformed_relationship_is_survived(handler, rels):
 def test_no_classes_is_survived(handler):
     handler._fix_inverted_inheritance({"classes": [], "relationships": []})
     handler._fix_inverted_inheritance({})
+
+
+def test_a_class_with_two_parents_that_share_an_ancestor_is_left_as_written(handler):
+    """A TeachingAssistant is a Student and an Employee, both a Person: the two
+    used to become children of TeachingAssistant, so every student had its hours."""
+    written = [
+        {"type": "Inheritance", "source": "TeachingAssistant", "target": "Student"},
+        {"type": "Inheritance", "source": "TeachingAssistant", "target": "Employee"},
+        {"type": "Inheritance", "source": "Student", "target": "Person"},
+        {"type": "Inheritance", "source": "Employee", "target": "Person"},
+    ]
+    spec = _spec([PERSON, EMPLOYEE, {"className": "Student"}, {"className": "TeachingAssistant"}], written)
+    handler._fix_inverted_inheritance(spec)
+    assert _pairs(spec) == [(r["source"], r["target"]) for r in written]
+
+
+def test_a_hierarchy_of_two_levels_written_the_wrong_way_round_is_still_corrected(handler):
+    """Vehicle "inherits" from Car and Truck, Car from Sedan and Coupe: no class above the supposed parents."""
+    names = ["Vehicle", "Car", "Truck", "Sedan", "Coupe"]
+    spec = _spec([{"className": n} for n in names], [
+        {"type": "Inheritance", "source": "Vehicle", "target": "Car"},
+        {"type": "Inheritance", "source": "Vehicle", "target": "Truck"},
+        {"type": "Inheritance", "source": "Car", "target": "Sedan"},
+        {"type": "Inheritance", "source": "Car", "target": "Coupe"},
+    ])
+    handler._fix_inverted_inheritance(spec)
+    assert _pairs(spec) == [("Car", "Vehicle"), ("Truck", "Vehicle"), ("Sedan", "Car"), ("Coupe", "Car")]

@@ -7,7 +7,7 @@ GUI-choice prompts, handler dispatch, progress threads, and result enrichment.
 import logging
 import threading
 import uuid
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from baf.core.session import Session
 
@@ -18,6 +18,7 @@ from common.flow_answers import is_bare_flow_answer, normalize_flow_token
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
 from utilities.model_utils import model_has_elements, project_is_empty
+from diagram_handlers.core.base_handler import NOTHING_TO_DO
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
 from prompts import model_operations as operation_prompts
@@ -30,7 +31,7 @@ from utilities.model_resolution import (
     resolve_class_diagram,
 )
 from utilities.workspace_context import build_workspace_context_block
-from utilities.class_metadata import added_class_metadata, extract_class_metadata
+from utilities.class_metadata import apply_class_edits, extract_class_metadata
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
@@ -38,7 +39,9 @@ from utilities.original_request import (
 from conversation.reply_copy import (
     AUTO_FIX_UNFIXED, REFINE_MODEL_PROMPT, REFINE_SCREENS_PROMPT, continue_generating_prompt,
 )
-from conversation.suggestions import get_suggested_actions, get_artifact_label, get_post_spec_suggestions
+from conversation.suggestions import (
+    get_artifact_label, get_change_suggestions, get_post_spec_suggestions, get_suggested_actions,
+)
 from common.session_keys import UNIFIED_CLASSIFICATION
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -57,6 +60,8 @@ from common.pending_dialogs import (
 )
 from protocol.actions import Action, assistant_message
 from schemas.class_diagram import clean_max_length, clean_value_range
+
+from .tabs import TAB_OP_KEY, aim, tab_name
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +189,18 @@ def _paused_generator(session, operation) -> Optional[str]:
         return None
     generator = pending_dialogs.get(session, PENDING_GENERATOR_TYPE)
     return generator if isinstance(generator, str) and generator else None
+
+
+def _paused_generation_closing(session, request, operation) -> Tuple[str, List[dict]]:
+    """The question that ends the reply of an edit whose plan paused a generation, and its buttons; ``("", [])``
+    when there is none (the web app has a question of its own)."""
+    generator = _paused_generator(session, operation)
+    if not generator or generator == "web_app":
+        return "", []
+    label = _non_web_target_label(session, request)
+    artifact = label or get_artifact_label(generator)
+    return (f"\n\nWant to keep refining, or continue with generating your {artifact}?",
+            get_post_spec_suggestions(generator, label=label))
 
 
 def original_request_to_stash(request, operation_mode, target_diagram_type):
@@ -351,8 +368,13 @@ def _relationships_from_spec(spec: Any, elements: Dict[str, Any]) -> Dict[str, A
             "id": rel_id,
             "type": _SPEC_RELATIONSHIP_TYPES.get(kind, "ClassBidirectional"),
             "name": str(rel.get("name") or ""),
-            "source": {"element": source},
-            "target": {"element": target},
+            # Role and multiplicity of both ends, as the editor's converter stores
+            # them (the target end's role is the relationship's name): a step of
+            # the same message reads the links by these, like one message later.
+            "source": {"element": source, "multiplicity": str(rel.get("sourceMultiplicity") or ""),
+                       "role": str(rel.get("sourceRole") or "")},
+            "target": {"element": target, "multiplicity": str(rel.get("targetMultiplicity") or ""),
+                       "role": str(rel.get("name") or "")},
         }
     return relationships
 
@@ -449,35 +471,34 @@ def _record_created_model_in_snapshot(
     return True
 
 
-# Classes a class-diagram edit of this turn added, kept in the request's
+# The edits a class-diagram step of this turn sent, kept in the request's
 # snapshot: the snapshot's class diagram is the one the turn began with.
-_ADDED_CLASSES_KEY = "addedClassesThisTurn"
+_CLASS_EDITS_KEY = "classEditsThisTurn"
 
 
 def _record_added_classes_in_snapshot(context: Any, result_payload: Dict[str, Any]) -> None:
-    """Make the classes a class-diagram edit adds visible to a later screen
-    step of the same plan ("add a class Supplier ... and a Suppliers screen")."""
+    """Make what a class-diagram edit changes visible to a later screen step of
+    the same plan ("add a phone to Team and show it in the Teams table")."""
     mods = result_payload.get("modifications") or [result_payload.get("modification")]
-    added = added_class_metadata(mods)
+    mods = [mod for mod in mods if isinstance(mod, dict)]
     snapshot = getattr(context, "project_snapshot", None)
-    if not added or context is None:
+    if not mods or context is None:
         return
     if not isinstance(snapshot, dict):
         snapshot = {}
         context.project_snapshot = snapshot
-    snapshot.setdefault(_ADDED_CLASSES_KEY, []).extend(added)
+    snapshot.setdefault(_CLASS_EDITS_KEY, []).extend(mods)
 
 
 def _with_added_classes(
     class_metadata: Optional[List[Dict[str, Any]]], request: AssistantRequest,
 ) -> Optional[List[Dict[str, Any]]]:
-    """*class_metadata* plus the classes this turn added that it lacks."""
+    """*class_metadata* with the class edits of this turn applied."""
     snapshot = getattr(request.context, "project_snapshot", None)
-    added = snapshot.get(_ADDED_CLASSES_KEY) if isinstance(snapshot, dict) else None
-    if not added:
+    edits = snapshot.get(_CLASS_EDITS_KEY) if isinstance(snapshot, dict) else None
+    if not edits:
         return class_metadata
-    known = {c["name"] for c in class_metadata or []}
-    return list(class_metadata or []) + [c for c in added if c["name"] not in known]
+    return apply_class_edits(class_metadata, edits)
 
 
 # ------------------------------------------------------------------
@@ -569,7 +590,7 @@ def _build_existing_model_confirmation(
 # (see diagram_handlers/core/base_handler.py::_execute_modification) returns
 # either a single "modification" dict or a batch "modifications" list of
 # {action, target, changes} entries; when that batch's *net effect* is to
-# remove most/all of the existing top-level elements, we must ask before
+# remove many of the existing top-level elements, we must ask before
 # applying it instead of trusting the LLM's plan blindly.
 # ------------------------------------------------------------------
 
@@ -611,6 +632,8 @@ _CHILD_ELEMENT_TYPES = {
 _DESTRUCTIVE_MIN_REMOVED = 3
 _DESTRUCTIVE_MIN_REMOVED_FOR_FRACTION = 2
 _DESTRUCTIVE_FRACTION = 0.5
+# How many of the removed elements the question names.
+_MAX_REMOVED_NAMES = 10
 
 
 def _is_top_level_removal(target: Any) -> bool:
@@ -626,30 +649,33 @@ def _is_top_level_removal(target: Any) -> bool:
     )
 
 
-def _count_removed_top_level_elements(result: Dict[str, Any]) -> int:
-    """Count how many TOP-LEVEL elements a modify_model result would delete.
+def _removed_top_level_elements(result: Dict[str, Any], elements: Any = None) -> List[str]:
+    """The names of the TOP-LEVEL elements a modify_model result would delete.
 
     Handles both the single-``modification`` and batch-``modifications``
     shapes emitted by every diagram handler's ``generate_modification``.
-    Returns 0 (never crashes) when the result doesn't have either shape --
+    Returns [] (never crashes) when the result doesn't have either shape --
     e.g. GUINoCodeDiagram's modify path returns an already-applied ``model``
     instead, and only ever performs one edit at a time, so it's out of
-    scope for this batch-plan guard.
+    scope for this batch-plan guard. A target that names its element only by
+    id is looked up in *elements*, the current model's element map.
     """
     if not isinstance(result, dict):
-        return 0
+        return []
     mods = result.get("modifications")
     if not isinstance(mods, list):
         single = result.get("modification")
         mods = [single] if isinstance(single, dict) else []
 
-    return sum(
-        1
-        for mod in mods
-        if isinstance(mod, dict)
-        and mod.get("action") == "remove_element"
-        and _is_top_level_removal(mod.get("target"))
-    )
+    names = []
+    for mod in mods:
+        if not (isinstance(mod, dict) and mod.get("action") == "remove_element"
+                and _is_top_level_removal(mod.get("target"))):
+            continue
+        given = next(v.strip() for v in mod["target"].values() if isinstance(v, str) and v.strip())
+        known = elements.get(given) if isinstance(elements, dict) else None
+        names.append((known.get("name") if isinstance(known, dict) else None) or given)
+    return names
 
 
 def _count_existing_top_level_elements(model: Optional[Dict[str, Any]]) -> int:
@@ -692,37 +718,34 @@ def _is_mass_deletion(removed: int, existing: int) -> bool:
 def _build_destructive_modify_confirmation(
     session: Session,
     target_diagram_type: str,
-    removed_count: int,
+    removed: List[str],
     existing_count: int,
     result: Dict[str, Any],
+    tab: Optional[str] = None,
 ) -> None:
-    """Ask the user to confirm a modify_model plan that would wipe out most
-    or all of the existing model, instead of silently applying it.
+    """Ask the user to confirm a modify_model plan that deletes many elements
+    (see ``_is_mass_deletion``), instead of silently applying it.
 
     Stores the ALREADY-COMPUTED ``result`` payload (not an operation to
     re-run): re-invoking the LLM on confirm could produce a different plan
     than the one the user just approved, so ``handle_pending_system_
     confirmation`` in confirmation.py sends this exact payload back on a
-    "confirm" answer, or discards it entirely otherwise.
+    "confirm" answer, or discards it entirely otherwise. *tab*: the title of the
+    tab it is for, when the project has several.
     """
-    pending_data = {
+    shown = ", ".join(f"**{name}**" for name in removed[:_MAX_REMOVED_NAMES])
+    if len(removed) > _MAX_REMOVED_NAMES:
+        shown += f" (+{len(removed) - _MAX_REMOVED_NAMES} more)"
+    of_existing = f" of the {existing_count}" if existing_count > 0 else ""
+    in_tab = f" in the {tab} tab" if tab else ""
+    what = f"would remove {len(removed)}{of_existing} element(s) of your {target_diagram_type}{in_tab}: {shown}."
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
         "destructive_modify": True,
         "diagram_type": target_diagram_type,
         "precomputed_payload": result,
-    }
-    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
-
-    if existing_count > 0:
-        detail = f"remove {removed_count} of your {existing_count} existing element(s)"
-    else:
-        detail = f"remove {removed_count} element(s)"
-
-    message = (
-        f"That change would {detail} — most or all of your current "
-        f"{target_diagram_type}. Since the instruction was short, I want to "
-        "confirm before applying such a large change. **Confirm** to go "
-        "ahead, or **cancel** to keep your model as is."
-    )
+        "change": what,
+    })
+    message = f"That change {what} **Confirm** to go ahead, or **cancel** to keep your model as is."
     reply_payload(session, assistant_message(message, suggestedActions=destructive_confirm_actions()))
 
 
@@ -799,6 +822,13 @@ def execute_model_operation(
     if not isinstance(operation_request, str) or not operation_request.strip():
         operation_request = request.message
     operation_request = operation_request.strip()
+
+    # A step that waited for an answer: another tab may be open by now.
+    if operation.get(TAB_OP_KEY):
+        unaimed = aim(request, target_diagram_type, tab_id=operation[TAB_OP_KEY])
+        if unaimed:
+            reply_message(session, unaimed)
+            return FAILED
 
     # A bare answer ("replace") is no description: building from it invents a
     # model from the project name (prod, 2026-11-20).
@@ -982,8 +1012,8 @@ def execute_model_operation(
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
                     "How would you like me to create your screens?\n\n"
-                    "1️⃣ **Basic CRUD pages** — one page per class to list, "
-                    "create, edit and delete its records.\n"
+                    "1️⃣ **Basic CRUD pages** — pages to list, create, edit and "
+                    "delete the records of your classes.\n"
                     "2️⃣ **Experimental AI design** — custom-designed screens "
                     "with navigation, styling and realistic content."
                 ),
@@ -1332,6 +1362,14 @@ def execute_model_operation(
             reply_message(session, AUTO_FIX_UNFIXED)
         elif result.get("suggestedActions"):
             reply_payload(session, result)
+        elif result.pop(NOTHING_TO_DO, None):
+            # The diagram already has what the step asks for: the steps after it still run.
+            closing, actions = _paused_generation_closing(session, request, operation)
+            if closing:
+                reply_payload(session, assistant_message(result["message"] + closing, suggestedActions=actions))
+            else:
+                reply_message(session, result["message"])
+            return target_diagram_type
         else:
             reply_message(session, result.get("message", "Something went wrong. Please try again."))
         return FAILED
@@ -1370,6 +1408,9 @@ def execute_model_operation(
     )
     # What the handler offers (a class its screens need) comes first
     offered = result.get("suggestedActions") or []
+    if operation_mode == "modify_model" and target_diagram_type == "ClassDiagram":
+        # then what this change leaves open
+        offered = offered + get_change_suggestions(result, available_diagrams)
     if suggestions:
         result["suggestedActions"] = (offered + suggestions)[:4]
 
@@ -1388,17 +1429,12 @@ def execute_model_operation(
         _detected_gen = _paused_gen or ("web_app" if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE) else None)
         if _detected_gen != "web_app":
             if _paused_gen:
-                _artifact = _non_web_target_label(session, request) or get_artifact_label(_detected_gen)
+                _closing, _actions = _paused_generation_closing(session, request, operation)
                 if operation_mode == "complete_system":
-                    result["message"] += "\n\n" + continue_generating_prompt(_artifact)
-                else:
-                    result["message"] += (
-                        f"\n\nWant to keep refining, or continue with generating your "
-                        f"{_artifact}?"
-                    )
-                result["suggestedActions"] = offered + get_post_spec_suggestions(
-                    _detected_gen, label=_non_web_target_label(session, request),
-                )
+                    _closing = "\n\n" + continue_generating_prompt(
+                        _non_web_target_label(session, request) or get_artifact_label(_detected_gen))
+                result["message"] += _closing
+                result["suggestedActions"] = offered + _actions
             elif operation_mode == "complete_system":
                 if target_diagram_type != "GUINoCodeDiagram":
                     result["message"] += "\n\n" + REFINE_MODEL_PROMPT
@@ -1407,25 +1443,27 @@ def execute_model_operation(
                     result["message"] += "\n\n" + REFINE_SCREENS_PROMPT
 
     # ── Destructive modify-model guard ───────────────────────────────────
-    # Block a modify_model plan whose net effect would delete most/all of
+    # Block a modify_model plan whose net effect would delete many of
     # the existing top-level elements (see the guard section above); ask
     # for confirmation instead of applying it silently.
     if operation_mode == "modify_model":
-        _removed_count = _count_removed_top_level_elements(result)
-        if _removed_count > 0:
+        _removed = _removed_top_level_elements(
+            result, target_model.get("elements") if isinstance(target_model, dict) else None)
+        if _removed:
             _existing_count = _count_existing_top_level_elements(target_model)
-            if _is_mass_deletion(_removed_count, _existing_count):
+            if _is_mass_deletion(len(_removed), _existing_count):
                 logger.warning(
                     f"[ModelOp] Blocking destructive modify_model on {target_diagram_type}: "
-                    f"would remove {_removed_count} top-level element(s) "
+                    f"would remove {len(_removed)} top-level element(s) "
                     f"(existing={_existing_count}) — asking for confirmation "
                     "instead of applying silently."
                 )
                 confirmation = {
                     "target_diagram_type": target_diagram_type,
-                    "removed_count": _removed_count,
+                    "removed": _removed,
                     "existing_count": _existing_count,
                     "result": result,
+                    "tab": tab_name(request, target_diagram_type),
                 }
                 if not pending_dialogs.may_open(PENDING_COMPLETE_SYSTEM):
                     return Deferred({**operation, _QUEUED_DESTRUCTIVE: confirmation})

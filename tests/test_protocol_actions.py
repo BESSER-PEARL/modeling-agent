@@ -39,7 +39,7 @@ def test_action_covers_the_documented_wire_protocol():
         "user_message", "user_voice", "user_set_variable", "frontend_event", "replay_last_response",
         "inject_element", "inject_complete_system", "modify_model", "assistant_message", "agent_error",
         "create_diagram_tab", "trigger_generator", "trigger_smart_generator", "trigger_github_import",
-        "trigger_export", "trigger_deploy", "trigger_github_save", "auto_generate_gui", "show_trace",
+        "trigger_export", "trigger_deploy", "trigger_github_save", "auto_generate_gui", "undo_last_change", "show_trace",
         "progress", "stream_start", "stream_chunk", "stream_done",
         "agent_reply_str",
     }
@@ -90,7 +90,8 @@ def test_error_envelope_uses_the_wire_action():
 
 # "modify_model" is also a state, intent and operation-mode name, so it is only
 # a wire literal where it sits next to an "action" key, field or keyword.
-_DUAL_USE = {"modify_model"}
+# "undo_last_change" is also a field of the classifier's verdict.
+_DUAL_USE = {"modify_model", "undo_last_change"}
 # common is below protocol in the import layers and cannot import Action.
 _ALLOWED = {"common/errors.py"}
 

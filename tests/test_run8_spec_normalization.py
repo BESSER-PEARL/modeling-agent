@@ -83,7 +83,6 @@ def normalized(run8_spec):
     h._rewrite_enum_relationships(run8_spec)
     h._rewrite_class_typed_attributes(run8_spec)
     h._merge_redundant_parallel_associations(run8_spec)
-    h._dedupe_relationship_names(run8_spec)
     h._ensure_unique_association_ends(run8_spec)
     h._strip_shadowed_attributes(run8_spec)
     h._sanitize_member_types(run8_spec)
@@ -192,7 +191,6 @@ def test_pipeline_is_idempotent(normalized):
     h = ClassDiagramHandler.__new__(ClassDiagramHandler)
     before = [dict(r) for r in normalized["relationships"]]
     h._merge_redundant_parallel_associations(normalized)
-    h._dedupe_relationship_names(normalized)
     h._ensure_unique_association_ends(normalized)
     assert [dict(r) for r in normalized["relationships"]] == before
 

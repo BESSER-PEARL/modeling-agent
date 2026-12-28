@@ -365,7 +365,10 @@ class TestExistingClassReferences:
             {"action": "modify_class", "target": {"className": "Author"}, "changes": {"name": "Writer"}},
         ], _library_with_abstract_publication())
 
-        assert [m["action"] for m in result["modifications"]] == ["add_class", "modify_class"]
+        # The new class is kept as one (not turned into members of Author); the rename that
+        # would give two classes one name is not sent, and the reply says so.
+        assert result["modification"]["action"] == "add_class"
+        assert "already has a class **Writer**" in result["message"]
 
     def test_a_class_named_by_its_element_id_is_resolved(self, handler):
         result = _modify(handler, [
@@ -417,13 +420,13 @@ class TestIdentifierStaysRequired:
     def test_other_changes_to_the_identifier_and_the_batch_still_apply(self, handler):
         result = _modify(handler, [
             {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "email"},
-             "changes": {"isOptional": True, "type": "text"}},
+             "changes": {"isOptional": True, "type": "any"}},
             {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "nickname"},
              "changes": {"isOptional": True}},
         ], _shop_with_identifiers())
 
         email, nickname = result["modifications"]
-        assert "isOptional" not in email["changes"] and email["changes"]["type"] == "text"
+        assert "isOptional" not in email["changes"] and email["changes"]["type"] == "any"
         assert nickname["changes"]["isOptional"] is True
         assert "I kept **email** in **Customer** required" in result["message"]
 

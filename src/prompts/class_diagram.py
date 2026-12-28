@@ -9,6 +9,7 @@ from .fragments import (
     MULTI_MOD_ARRAY_RULE,
     NAMING_PASCAL_RULE,
     OCL_CONSTRAINT_BLOCK,
+    OCL_ENUM_VALUE_RULE,
     OCL_EXAMPLES_BLOCK,
     POSITION_DISCLAIMER,
     REMOVE_ELEMENT_RULE,
@@ -21,10 +22,10 @@ from .fragments import (
 CLASS_ACTIONS_BLOCK = """COMMON ACTIONS:
 - add_class — create a NEW class with attributes and methods. Put className, attributes, and methods in "changes".
 - modify_class — rename a class or change its properties
-- add_attribute / modify_attribute — add or change an attribute on a class. Its flags go in "changes": isId (the primary key, at most one per class), isExternalId (an identifier the user names, such as a room number or ISBN), isOptional, isDerived. true sets a flag, false removes it, null leaves it as it is. The inclusive value range of an int or float attribute goes in "changes" too: minValue and/or maxValue (null leaves a bound as it is). The maximum number of characters of a str attribute goes in "changes" too: maxLength (null leaves it as it is).
+- add_attribute / modify_attribute — add or change an attribute on a class. Its flags go in "changes": isId (the primary key, at most one per class), isExternalId (an identifier the user names, such as a room number or ISBN), isOptional, isDerived. true sets a flag, false removes it, null leaves it as it is. The inclusive value range of an int or float attribute goes in "changes" too: minValue and/or maxValue (null leaves a bound as it is). The maximum number of characters of a str attribute goes in "changes" too: maxLength (null leaves it as it is). So do its default value, defaultValue (a text; "" removes the default), and its visibility.
 - add_method / modify_method — add or change a method on a class
 - add_relationship — create a NEW connection between two classes
-- modify_relationship — change an EXISTING relationship (multiplicity, type, name)
+- modify_relationship — change an EXISTING relationship (multiplicity, type, name; roleName names its end at the target class)
 - remove_element — delete a class, attribute, method, relationship, or OCL constraint
 
 ADVANCED ACTIONS (for structural refactoring):
@@ -59,6 +60,22 @@ MAX_LENGTH_RULE = (
 )
 
 
+# The same split as in a new diagram (SYSTEM_GENERATION_PROMPT, rule 13): one identifier, further unique values as OCL.
+UNIQUE_RULE = (
+    "UNIQUE VALUES: the attributes of a class marked as identifier ('!' in the current model) TOGETHER form its key. "
+    "When the user says an attribute identifies the objects or must be unique and the class has no identifier yet, "
+    "set changes.isExternalId=true on it. When the class already has one and the user means a further attribute that "
+    "is unique ON ITS OWN, do not flag it (two flags are unique only as a pair): add_ocl_constraint with exactly this "
+    "form, \"context Customer inv uniqueUsername: Customer.allInstances()->isUnique(username)\"."
+)
+
+
+CHANGE_CONSTRAINT_RULE = (
+    "CHANGE AN EXISTING OCL CONSTRAINT: there is no edit of its text. Give ONE add_ocl_constraint with the full new "
+    "block under the SAME name as listed under \"OCL constraints\"; the old block of that name is replaced for you."
+)
+
+
 CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 1. {EXACT_NAMES_RULE}
 2. {CHANGES_FIELD_RULE}
@@ -71,7 +88,9 @@ CLASS_KEY_RULES_BLOCK = f"""KEY RULES:
 9. When adding new classes, add relationships connecting them to existing classes. Include multiplicities. This is critical — isolated classes with no relationships are useless.
 10. {WHOLE_PART_DIRECTION_RULE}
 11. {VALUE_RANGE_RULE}
-12. {MAX_LENGTH_RULE}"""
+12. {MAX_LENGTH_RULE}
+13. {UNIQUE_RULE}
+14. {CHANGE_CONSTRAINT_RULE}"""
 
 
 CLASS_EXAMPLES_BLOCK = """Examples:
@@ -86,9 +105,10 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "a Person's name is at most 50 characters" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=50 — a maximum length of the attribute, NOT add_ocl_constraint
 - "a Person's name can be of any length again" → modify_attribute target.className="Person", target.attributeName="name", changes.maxLength=0
 - "add a str attribute code to Item, up to 10 characters" → add_attribute target.className="Item", changes.name="code", changes.type="str", changes.maxLength=10
+- "new orders start as PENDING" → modify_attribute target.className="Order", target.attributeName="status", changes.defaultValue="PENDING"; "status has no default any more" → changes.defaultValue=""
 - "add name, age, email to Person" → modifications array with 3 add_attribute entries
-- "connect Order to Customer" → add_relationship (Association)
-- "change multiplicity to many" → modify_relationship
+- "connect Order to Customer" → add_relationship target.sourceClass="Order", target.targetClass="Customer", changes.relationshipType="Association", changes.sourceMultiplicity="0..*", changes.targetMultiplicity="1" (many orders for one customer, one customer for an order: always give both multiplicities, each at the end it counts)
+- "a customer can have several addresses" → modify_relationship with the multiplicity of the Address end set to "0..*" (written 0..*, 1..*, 1 or 0..1, never as a word)
 - "delete the Address class" → ONE remove_element with target.className="Address" (its relationships go with it)
 - "remove the book_has_title constraint" → remove_element with target.constraintName="book_has_title", target.className="Book" (the name as listed under "OCL constraints"). It removes the constraint only, never the class.
 - "remove all OCL constraints" → modifications array: one remove_element with target.constraintName per constraint listed under "OCL constraints" (only those of a class when the user names one).
@@ -97,8 +117,21 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "add status attribute of type OrderStatus to Order" → add_attribute with target.className="Order", changes.name="status", changes.type="OrderStatus"
 - "create a Priority enum with Low, Medium, High" → add_class isEnumeration=true, className="Priority", attributes=[{name:"Low"},{name:"Medium"},{name:"High"}]
 - "add Critical to the Priority enum" → add_attribute target.className="Priority", changes.name="Critical" (NO type)
+- "add applyDiscount(rate: float = 0.1) to Order" → add_method target.className="Order", changes.name="applyDiscount", changes.parameters=[{name:"rate",type:"float = 0.1"}] (a default stays behind the type; repeat it when you edit the method)
 - "add priority attribute to Task" → add_attribute target.className="Task", changes.name="priority", changes.type="Priority"
 - "I also want to store users and books" → multiple add_class entries + add_relationship entries to connect them to existing classes"""
+
+
+# How the summary of the model is written (utilities.model_context), so that an
+# edit can read what an attribute or an end already carries.
+CLASS_MODEL_NOTATION = (
+    "READING THE CURRENT MODEL: an attribute is written 'name: type', with marks only for what it carries: "
+    "'/' before a derived one; '- ', '# ' or '~ ' before a private, protected or package one; after the type "
+    "'(n)' the maximum length of a str and '[min..max]' the value range; then '?' optional, '!' identifier "
+    "(isExternalId), '{id}' primary key (isId), '= value' default. A relationship lists each end as "
+    "'Class multiplicity role <name>'; the text in quotes is the relationship's name; 'with association class X' "
+    "names the class that holds the values of the link."
+)
 
 
 # Built once at import time so the system message is byte-stable across calls
@@ -109,12 +142,52 @@ MODIFY_SYSTEM_PROMPT_CLASS = "\n\n".join([
     CLASS_ACTIONS_BLOCK,
     OCL_CONSTRAINT_BLOCK,
     MODIFY_CRITICAL_BLOCK,
+    CLASS_MODEL_NOTATION,
     NAMING_PASCAL_RULE,
     CLASS_KEY_RULES_BLOCK,
     ENUM_RULES_BLOCK,
     CLASS_EXAMPLES_BLOCK,
     OCL_EXAMPLES_BLOCK,
 ])
+
+
+# How an edit is written when the compact schema is on (schemas/compact_class_modification.py).
+COMPACT_EDIT_ENCODING_RULES = """
+
+COMPACT OUTPUT ENCODING: every rule above still applies, only the encoding differs.
+- target and changes are lists of {field, value} pairs. Write ONLY the fields you set; a field left out stays as it is.
+- Every value is text: "true", "18", "Order". defaultValue "" clears the default, maxLength "0" removes the length.
+- The attributes and methods of a new class are the modification's own "attributes" and "methods" lists (wherever a rule above says changes.attributes or changes.methods), written as strings.
+- attribute strings: "email: str", "age: int [18..]", "name: str(50)", "/total: float" (derived), "code: str!" (identifier), "note: str?" (optional), "- pin: str" (private), "status: Status = OPEN"; bare names for enumeration literals.
+- method strings: "total(rate: float) -> float". For add_method / modify_method give ONE such string in "methods"; its parameters replace the current ones.
+Examples (the first in full, then field=value for a pair):
+- add an age of at least 18: {"action":"add_attribute","target":[{"field":"className","value":"User"}],"changes":[{"field":"name","value":"age"},{"field":"type","value":"int"},{"field":"minValue","value":"18"}],"attributes":[],"methods":[]}
+- rename mail: modify_attribute, target className=User attributeName=mail, changes name=email
+- new Order of a User: add_class, changes className=Order, attributes ["number: str!", "date: date", "total: float"]; then add_relationship, target sourceClass=Order targetClass=User, changes relationshipType=Association sourceMultiplicity=0..* targetMultiplicity=1
+- unlink them: remove_element, target sourceClass=Order targetClass=User"""
+
+
+MODIFY_SYSTEM_PROMPT_CLASS_COMPACT = MODIFY_SYSTEM_PROMPT_CLASS + COMPACT_EDIT_ENCODING_RULES
+
+
+def correction_request(applied: list, wrong: list) -> str:
+    """Appended to the edit request when parts of the answer cannot be applied.
+
+    ``applied`` are the edits that are kept, ``wrong`` the reasons of those
+    that are not, one line each. The request before it is unchanged, so the
+    second call shares its beginning with the first.
+    """
+    kept = "\n".join(f"- {line}" for line in applied) or "- (none)"
+    reasons = "\n".join(f"- {line}" for line in wrong)
+    return (
+        "\n\nYOUR FIRST ANSWER, CHECKED AGAINST THE CURRENT MODEL\n"
+        f"These modifications are kept as they are. Do NOT repeat them:\n{kept}\n"
+        f"These parts cannot be applied:\n{reasons}\n"
+        "Answer again with ONLY the modifications that replace the parts that cannot be applied, "
+        "so that the user's request is met: use the exact names of the current model, add a class "
+        "before anything is put on it or linked to it, and link two classes with add_relationship "
+        "instead of an attribute typed by a class. When a part cannot be done at all, leave it out."
+    )
 
 
 SYSTEM_PROMPT = f"""You are a UML modeling expert. Create a focused class specification based on the user's request.
@@ -180,7 +253,7 @@ RULES:
 16. STATUS VOCABULARIES ARE THE USER'S WORDS, AND N DIMENSIONS MEANS N ENUMERATIONS. When the user lists the values a status can take, the enumeration's literals are EXACTLY those values, each spelled in UPPER_SNAKE_CASE (awaiting payment => AWAITING_PAYMENT) — never add a member the user did not name, never swap one for another word, never "improve" the set. An enumeration the workspace already holds keeps its literals exactly as they are written there: diagrams, screens and stored data name them. And when the user describes TWO OR MORE INDEPENDENT things that vary separately, emit ONE ENUMERATION PER DIMENSION, each with its own attribute on the class — never merge them into a single status. Worked example: "a booking has a commercial status: awaiting payment, confirmed or cancelled. Separately it has a physical status: not arrived, checked in or checked out" => TWO enumerations, BookingCommercialStatus (AWAITING_PAYMENT, CONFIRMED, CANCELLED) and BookingPhysicalStatus (NOT_ARRIVED, CHECKED_IN, CHECKED_OUT), and Booking gets BOTH attributes. Merging them into one BookingStatus is wrong twice over: it makes states that legitimately co-occur (a CONFIRMED booking whose guest has NOT_ARRIVED) unrepresentable, and it forces you to invent members like NO_SHOW or BOOKED that the user never mentioned. Tell-tale wording for a second dimension: "separately", "independently", "as well as", "at the same time", or simply two different sentences each introducing its own list of values.
 17. VALUES THAT BELONG TO A PAIRING USE A NATIVE ASSOCIATION CLASS. A value that depends on BOTH endpoints belongs to the link, not to either endpoint. Declare a concrete class for the link itself in classes with ALL those per-link attributes, then put its name in associationClass on ONE direct Association between the two endpoint classes (compact encoding: ac). Example: Student--Course with associationClass="Enrollment", and Enrollment.grade — the grade is neither the student's nor the course's, it exists only for that pairing. Putting a per-link value on endpoint A overwrites it for every other B it is paired with; putting it on B cannot tell two different A's apart. Tell-tale wording: "for that <A> in that <B>", "may differ from the standard", "per <A> per <B>", "the agreed/actual <value>, which may differ from the standard one". Keep the user's cardinalities on that direct association. Do NOT replace it with two ordinary links through the association class, and do not add those redundant links. Use an ordinary entity with separate associations instead only when the spec needs independent identity/lifecycle or multiple distinct records for the same pair. When the spec names SEVERAL per-link values, put them ALL on that one link class; never keep some and move the rest onto either endpoint.
 15. PARALLEL ASSOCIATIONS NEED DISTINCT NAMES. When the same two classes are connected by MORE THAN ONE relationship (e.g. a Doctor "works in" a Department AND "heads" a Department), give EACH of those relationships a distinct, meaningful name ("worksIn", "heads") — never leave two relationships between the same pair of classes unnamed or identically named. The relationship name becomes the association end's role name; missing or duplicate names collide into the same role and fail validation. NAME BOTH ENDS OF EVERY RELATIONSHIP, ALWAYS: "name" is the TARGET end's role and "sourceRole" is the SOURCE end's (compact encoding: l and ls). An end you leave blank is not neutral - it defaults to the lowercased class name, and those defaults collide silently ACROSS AN INHERITANCE HIERARCHY. Observed live 2026-09-17, and it aborted the whole generation before a single file was written: Booking(unnamed)->Person[contact] gave Person an end called 'booking', Booking(unnamed)->Employee[handledBy] gave Employee an end called 'booking', Employee inherits Person, and the run died with "The class 'Employee' cannot have two association ends with the same name: 'booking'". Guest had the identical clash. So: whenever a PARENT class and its SUBCLASSES are all associated with the same other class - a Person/Employee/Guest hierarchy that all relate to Booking is the textbook case - every one of those ends needs its own distinct name. Correct: Booking->Person with sourceRole='bookingsAsContact' and name='contact'; Booking->Employee with sourceRole='bookingsHandled' and name='handledBy'; Booking->Guest with sourceRole='bookingsStayedOn' and name='guests'. Check every class, INCLUDING the names it inherits, before you finish.
-13. CONSTRAINTS (OCL) — ONLY FOR RULES NO FIELD FLAG, VALUE RANGE OR MULTIPLICITY CAN EXPRESS. A PLAIN BOUND ON ONE NUMBER IS A VALUE RANGE, NOT AN OCL RULE: {VALUE_RANGE_RULE_GENERATION} {MAX_LENGTH_RULE_GENERATION} THE IDENTIFIER IS NOT ONE OF THEM: set isExternalId=true (compact encoding: the '!' suffix, 'roomNumber: str!') on an attribute ONLY when the user states or clearly implies that it identifies objects of that class — they say it identifies them, is unique or is used to look one up, or they name it as the thing's own code, number or reference ("every room is identified by its room number", "emails must be unique", "customers are looked up by their customer number", "each order has an order number") — and write NO constraint for it. That flag is what makes the generated database reject a second room "101". When the user says nothing of the kind about a class, flag NOTHING on it, even an email: a flag the user did not ask for makes the app refuse real data (two customers sharing one email). The flagged attributes of a class TOGETHER form its key, so flag ONE attribute per class, and two or more only when the user means the combination (a course code within a year): two flags make the values unique only as a pair. A further attribute the user says must be unique ON ITS OWN is not flagged: write it as an invariant of exactly this form, context Customer inv uniqueUsername: Customer.allInstances()->isUnique(username) — the generators turn exactly that form into a unique column. If the user EXPLICITLY states a business rule that multiplicities, attribute types and that flag cannot express — a limit beyond cardinality ("a speaker presents at most one session per time slot"), a bound that is not a plain minimum or maximum of one int or float attribute (a comparison of two attributes, a strict bound on a float) or a value shape ("must be a valid email") — capture it in the "constraints" list as an OCL invariant in B-OCL syntax: context <ClassName> inv <name>: <expression>. The context MUST be one of the classes you created. Examples: "context Order inv paidWithinTotal: self.paid <= self.total"; "context Speaker inv oneSessionPerSlot: self.sessions->forAll(s1, s2 | s1 <> s2 implies s1.timeSlot <> s2.timeSlot)". CRITICAL: capture ONLY rules the user actually stated. If the user stated no such rule, leave "constraints" EMPTY — NEVER invent constraints. BUT "EXPLICITLY STATED" MEANS STATED IN ORDINARY PROSE — a rule does NOT have to be labelled "constraint", "invariant" or "rule", and does NOT have to be written in OCL. Every one of these phrasings is an explicit statement you must capture: "must not exceed", "cannot be more than", "may not overlap", "cannot be double-booked", "must be a valid <X>", "at least", "at most", "must not be before/after", "only if". Worked examples from a hotel request: "the total number of guests must not exceed the combined capacity of the rooms booked" => context Booking inv guestsWithinCapacity: self.guestCount <= self.rooms->collect(capacity)->sum(); "a room cannot be double-booked for overlapping dates" => context Room inv noOverlappingBookings: self.bookings->forAll(b1, b2 | b1 <> b2 implies b1.departureDate <= b2.arrivalDate or b2.departureDate <= b1.arrivalDate); "the arrival date must not be after the departure date" => context Booking inv arrivalBeforeDeparture: self.arrivalDate <= self.departureDate; "email and phone must be valid" => context Guest inv validEmail: self.email.matches('^[^\\s@]+@[^\\s@]+\\.[A-Za-z]{{2,}}$') and context Guest inv validPhone: self.phone.matches('^\\+?[0-9]{{7,15}}$'). A SHAPE CONSTRAINT IS ANCHORED WITH ^ AND $ AND NEVER ACCEPTS WHITESPACE unless the user said so — an unanchored pattern let "spaces in@email.com" through in a live run. Before you finish, re-read the request for these phrasings — four stated rules producing an empty constraints list is a failure, not caution (a rule you captured as an attribute's value range counts as captured).
+13. CONSTRAINTS (OCL) — ONLY FOR RULES NO FIELD FLAG, VALUE RANGE OR MULTIPLICITY CAN EXPRESS. A PLAIN BOUND ON ONE NUMBER IS A VALUE RANGE, NOT AN OCL RULE: {VALUE_RANGE_RULE_GENERATION} {MAX_LENGTH_RULE_GENERATION} THE IDENTIFIER IS NOT ONE OF THEM: set isExternalId=true (compact encoding: the '!' suffix, 'roomNumber: str!') on an attribute ONLY when the user states or clearly implies that it identifies objects of that class — they say it identifies them, is unique or is used to look one up, or they name it as the thing's own code, number or reference ("every room is identified by its room number", "emails must be unique", "customers are looked up by their customer number", "each order has an order number") — and write NO constraint for it. That flag is what makes the generated database reject a second room "101". When the user says nothing of the kind about a class, flag NOTHING on it, even an email: a flag the user did not ask for makes the app refuse real data (two customers sharing one email). The flagged attributes of a class TOGETHER form its key, so flag ONE attribute per class, and two or more only when the user means the combination (a course code within a year): two flags make the values unique only as a pair. A further attribute the user says must be unique ON ITS OWN is not flagged: write it as an invariant of exactly this form, context Customer inv uniqueUsername: Customer.allInstances()->isUnique(username) — the generators turn exactly that form into a unique column. If the user EXPLICITLY states a business rule that multiplicities, attribute types and that flag cannot express — a limit beyond cardinality ("a speaker presents at most one session per time slot"), a bound that is not a plain minimum or maximum of one int or float attribute (a comparison of two attributes, a strict bound on a float) or a value shape ("must be a valid email") — capture it in the "constraints" list as an OCL invariant in B-OCL syntax: context <ClassName> inv <name>: <expression>. {OCL_ENUM_VALUE_RULE} The context MUST be one of the classes you created. Examples: "context Order inv paidWithinTotal: self.paid <= self.total"; "context Speaker inv oneSessionPerSlot: self.sessions->forAll(s1, s2 | s1 <> s2 implies s1.timeSlot <> s2.timeSlot)". CRITICAL: capture ONLY rules the user actually stated. If the user stated no such rule, leave "constraints" EMPTY — NEVER invent constraints. BUT "EXPLICITLY STATED" MEANS STATED IN ORDINARY PROSE — a rule does NOT have to be labelled "constraint", "invariant" or "rule", and does NOT have to be written in OCL. Every one of these phrasings is an explicit statement you must capture: "must not exceed", "cannot be more than", "may not overlap", "cannot be double-booked", "must be a valid <X>", "at least", "at most", "must not be before/after", "only if". Worked examples from a hotel request: "the total number of guests must not exceed the combined capacity of the rooms booked" => context Booking inv guestsWithinCapacity: self.guestCount <= self.rooms->collect(capacity)->sum(); "a room cannot be double-booked for overlapping dates" => context Room inv noOverlappingBookings: self.bookings->forAll(b1, b2 | b1 <> b2 implies b1.departureDate <= b2.arrivalDate or b2.departureDate <= b1.arrivalDate); "the arrival date must not be after the departure date" => context Booking inv arrivalBeforeDeparture: self.arrivalDate <= self.departureDate; "email and phone must be valid" => context Guest inv validEmail: self.email.matches('^[^\\s@]+@[^\\s@]+\\.[A-Za-z]{{2,}}$') and context Guest inv validPhone: self.phone.matches('^\\+?[0-9]{{7,15}}$'). A SHAPE CONSTRAINT IS ANCHORED WITH ^ AND $ AND NEVER ACCEPTS WHITESPACE unless the user said so — an unanchored pattern let "spaces in@email.com" through in a live run. Before you finish, re-read the request for these phrasings — four stated rules producing an empty constraints list is a failure, not caution (a rule you captured as an attribute's value range counts as captured).
 
 18. A VALUE THE USER SAYS IS NOT ENTERED IS DERIVED. When the request says a value is "followed automatically", "never set by hand", "neither is set by hand", "not typed in", "worked out from", "computed from" or "calculated", mark that attribute DERIVED (compact encoding: the '/' prefix, '/totalPrice: float'). That flag is what keeps the value out of the generated create form and makes the backend compute it; an unmarked one ships as an ordinary stored field that the user is asked to type in, which is exactly what the request said must not happen. Worked examples: "The status of a task is followed automatically, and it is never set by hand" => /status: TaskStatus. "The total amount of the order is likewise not typed in. It is worked out from the quantities and agreed unit prices" => /totalAmount: float. "Two states are followed for every booking, and neither is set by hand" => BOTH state attributes are derived. Mark ONLY values the request describes this way - never guess that an ordinary field is computed.
 19. PAGES AND SCREENS ARE NOT CLASSES. The class diagram holds the data the application stores. A home page, dashboard, screen, view or report the user asks for only SHOWS that data: create no class for it, and none for the figures on it — totals, percentages and trends are computed from the stored records. Model one only when the user describes it as records to keep ("a bug report has a title and a severity").

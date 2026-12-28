@@ -261,8 +261,8 @@ use.
        provider.
    * - ``BESSER_AGENT_COMPACT_SPEC``
      - ``1`` (on)
-     - Use the compact class-diagram spec schema for generation (at
-       import); only ``0`` turns it off.
+     - Use the compact class-diagram schemas, for a new diagram and for
+       edits (at import); only ``0`` turns it off.
    * - ``BESSER_AGENT_COST_LOG_INTERVAL``
      - ``600``
      - Seconds between the INFO log lines with the token and cost totals

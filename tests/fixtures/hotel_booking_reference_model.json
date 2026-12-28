@@ -937,7 +937,7 @@
                   "height": 180
                 },
                 "description": "",
-                "constraint": "context Booking\ninv NumberOfGuestsDoesNotExceedRoomCapacity:\n    self.guests->size() <= self.rooms->collect(r | r.max_people)->sum()\n\n\ncontext Booking\ninv NoRoomDoubleBooking:\n    self.rooms.booking->select(b |\n        b.id <> self.id and\n        self.booking_status <> canceled and\n        b.booking_status <> canceled and\n        self.check_in < b.check_out and\n        b.check_in < self.check_out\n    )->isEmpty()\n\ncontext Booking\n\ninv CheckInBeforeCheckOut:\n    self.check_in <= self.check_out"
+                "constraint": "context Booking\ninv NumberOfGuestsDoesNotExceedRoomCapacity:\n    self.guests->size() <= self.rooms->collect(r | r.max_people)->sum()\n\n\ncontext Booking\ninv NoRoomDoubleBooking:\n    self.rooms.booking->select(b |\n        b.id <> self.id and\n        self.booking_status <> BookingStatus::canceled and\n        b.booking_status <> BookingStatus::canceled and\n        self.check_in < b.check_out and\n        b.check_in < self.check_out\n    )->isEmpty()\n\ncontext Booking\n\ninv CheckInBeforeCheckOut:\n    self.check_in <= self.check_out"
               },
               "654ccb3b-d310-4803-979f-a8ab50ecad2e": {
                 "id": "654ccb3b-d310-4803-979f-a8ab50ecad2e",

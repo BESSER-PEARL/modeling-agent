@@ -267,10 +267,10 @@ class GUIWidgetUpdate(GUIWidgetOptions):
     """What to change on an existing widget ('update_widget'); the rest stays."""
     columns: Optional[List[str]] = Field(
         default=None,
-        description="table: ALL columns to show, in order — only to reorder or replace them.",
+        description="table or record details: ALL columns to show, in order — only to reorder or replace them.",
     )
-    addColumns: Optional[List[str]] = Field(default=None, description="table: columns to add at the end.")
-    removeColumns: Optional[List[str]] = Field(default=None, description="table: columns to take away.")
+    addColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to add at the end.")
+    removeColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to take away.")
     color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")
     stripedRows: Optional[bool] = Field(default=None, description="table: shade every second row.")
     fitToData: Optional[bool] = Field(
