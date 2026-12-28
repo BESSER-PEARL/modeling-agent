@@ -116,6 +116,7 @@ CLASS_EXAMPLES_BLOCK = """Examples:
 - "add status attribute of type OrderStatus to Order" → add_attribute with target.className="Order", changes.name="status", changes.type="OrderStatus"
 - "create a Priority enum with Low, Medium, High" → add_class isEnumeration=true, className="Priority", attributes=[{name:"Low"},{name:"Medium"},{name:"High"}]
 - "add Critical to the Priority enum" → add_attribute target.className="Priority", changes.name="Critical" (NO type)
+- "add applyDiscount(rate: float = 0.1) to Order" → add_method target.className="Order", changes.name="applyDiscount", changes.parameters=[{name:"rate",type:"float = 0.1"}] (a default stays behind the type; repeat it when you edit the method)
 - "add priority attribute to Task" → add_attribute target.className="Task", changes.name="priority", changes.type="Priority"
 - "I also want to store users and books" → multiple add_class entries + add_relationship entries to connect them to existing classes"""
 

@@ -1055,7 +1055,7 @@ class TestARepeatedNameInANewClass:
 
     @pytest.mark.parametrize("action", ["add_class", "add_enum"])
     @pytest.mark.parametrize("names, kept", [
-        (["S", "M", "S"], ["S", "M"]), (["on hold", "on-hold", "ON_HOLD"], ["onHold"]), (["A+", "A-", "A+"], ["A+", "A_"]),
+        (["S", "M", "S"], ["S", "M"]), (["on hold", "on-hold", "ON_HOLD"], ["on_hold", "ON_HOLD"]), (["A+", "A-", "A+"], ["A+", "A_"]),
     ])
     def test_a_value_is_added_once(self, action, names, kept):
         size = _change(action, className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])
@@ -1063,6 +1063,22 @@ class TestARepeatedNameInANewClass:
         assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept
         assert f"the value **{kept[0]}** more than once" in reply["message"]
         assert reply["message"].splitlines()[0].endswith(", ".join(f"`{n}`" for n in kept) + ".")
+
+    @pytest.mark.parametrize("names, kept", [
+        (["m", "M", "mm", "MM"], ["m", "M", "mm", "MM"]), (["1-5", "15"], ["_1_5", "_15"]),
+    ])
+    def test_values_that_differ_in_case_or_a_hyphen_are_all_added(self, names, kept):
+        reply, _ = edit("x", [_change("add_class", className="Size", isEnumeration=True, attributes=[{"name": n} for n in names])])
+        assert [a["name"] for a in ops(reply)[0]["changes"]["attributes"]] == kept and "more than once" not in reply["message"]
+
+    def test_a_value_that_differs_in_case_can_be_added_later(self):
+        reply, _ = edit("x", [_change("add_attribute", {"className": "OrderStatus"}, name=n) for n in ("Pending", "SHIPPED")])
+        assert [o["changes"]["name"] for o in ops(reply)] == ["Pending"]
+
+    def test_a_value_added_to_an_enumeration_of_the_same_answer_is_called_a_value(self):
+        reply, _ = edit("x", [_change("add_class", className="Size", isEnumeration=True, attributes=[{"name": "S"}]),
+                              _change("add_attribute", {"className": "Size"}, name="M")])
+        assert "Added value **M** to **Size**." in reply["message"]
 
     def test_a_blank_in_a_value_added_later_is_no_part_of_its_name(self):
         reply, _ = edit("x", [_change("add_attribute", {"className": "OrderStatus"}, name="on hold")])
@@ -1107,6 +1123,103 @@ class TestAnEnumerationUnderTheNameOfAClass:
     def test_a_class_under_the_name_of_an_enumeration_is_not_reported_as_added(self):
         reply, _ = edit("x", [_change("add_class", className="OrderStatus", attributes=[{"name": "code", "type": "str"}])])
         assert ops(reply) == [] and "**OrderStatus** is an enumeration of the diagram" in reply["message"]
+
+
+class TestTheDefaultOfAMethodParameter:
+    """A default travels behind the type, ``float = 0.1``; the check took the whole text for a type and wrote ``any``."""
+
+    DISCOUNT = "+ applyDiscount(rate: float = 0.1, s: OrderStatus = PENDING, note = \"a, b\"): float"
+    METHOD = {"className": "Order", "methodName": "applyDiscount"}
+
+    @staticmethod
+    def _compact(action, *methods, **pairs):
+        fields = [{"field": k, "value": v} for k, v in pairs.items()]
+        on_class = action == "add_class"
+        return {"action": action, "target": fields, "changes": fields if on_class else [], "methods": list(methods)}
+
+    def _model(self, **row):
+        model = _with(("m1", self.DISCOUNT, "ClassMethod", "c2"))
+        model["elements"]["m1"].update(row)
+        return model
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("action", ["add_method", "add_class"])
+    def test_a_new_method_keeps_it(self, action, strict):
+        if strict:
+            change = self._compact(action, "applyDiscount(rate: float = 0.1, qty: BigInteger = 1) -> float",
+                                   className="Order" if action == "add_method" else "Cart")
+        else:
+            method = {"name": "applyDiscount", "returnType": "float", "parameters": [
+                {"name": "rate", "type": "float = 0.1"}, {"name": "qty", "type": "BigInteger = 1"}]}
+            change = (_change(action, {"className": "Order"}, **method) if action == "add_method"
+                      else _change(action, className="Cart", methods=[method]))
+        reply, calls = edit("x", [change], strict=strict)
+        changes = ops(reply)[0]["changes"]
+        assert [p["type"] for p in changes.get("methods", [changes])[0]["parameters"]] == ["float = 0.1", "int = 1"]
+        assert "no type" not in reply["message"] and len(calls) == 1
+
+    @pytest.mark.parametrize("strict, rate, status", [
+        (True, "float = 0.1", "OrderStatus = PENDING"), (False, "float = 0.1", "OrderStatus = PENDING"), (False, "float", "OrderStatus")])
+    def test_adding_a_parameter_keeps_those_of_the_others(self, strict, rate, status):
+        if strict:
+            change = self._compact("modify_method", f"applyDiscount(rate: {rate}, s: {status}, code: str) -> float", **self.METHOD)
+        else:
+            change = _change("modify_method", self.METHOD, parameters=[
+                {"name": "rate", "type": rate}, {"name": "s", "type": status}, {"name": "code", "type": "str"}])
+        reply, _ = edit("applyDiscount also takes a code", [change], model=self._model(), strict=strict)
+        assert [p["type"] for p in ops(reply)[0]["changes"]["parameters"]] == ["float = 0.1", "OrderStatus = PENDING", "str"]
+        assert "(rate: float = 0.1, s: OrderStatus = PENDING, code: str)" in reply["message"]
+
+    def test_a_default_can_be_taken_away(self):
+        without = [{"name": "rate", "type": "float"}, {"name": "s", "type": "OrderStatus"}]
+        model = _with(("m1", "+ applyDiscount(rate: float = 0.1, s: OrderStatus): float", "ClassMethod", "c2"))
+        reply, _ = edit("rate has no default", [_change("modify_method", self.METHOD, parameters=without)], model=model)
+        assert ops(reply)[0]["changes"]["parameters"] == without
+
+    def test_deleting_an_enumeration_changes_only_the_parameter_of_that_type(self):
+        gone = _change("remove_element", {"className": "OrderStatus"})
+        reply, _ = edit("delete OrderStatus", [gone], model=self._model())
+        assert _sent(reply, "modify_method")["changes"]["parameters"] == [
+            {"name": "rate", "type": "float = 0.1"}, {"name": "s", "type": "any"}, {"name": 'note = "a, b"'}]
+        assert "no type **OrderStatus**, and its default **PENDING** went with it" in reply["message"]
+
+    def test_a_method_saved_in_fields_gets_the_type_alone(self):
+        """There the editor keeps the default itself and stores the whole text as the type, which BESSER refuses."""
+        change = _change("modify_method", self.METHOD, parameters=[
+            {"name": "rate", "type": "float = 0.1"}, {"name": "s", "type": "OrderStatus = PENDING"}, {"name": "n", "type": "int = 1"}])
+        reply, _ = edit("x", [change], model=self._model(signatureInFields=True))
+        assert [p["type"] for p in ops(reply)[0]["changes"]["parameters"]] == ["float", "OrderStatus", "int"]
+        assert "**n** of **Order.applyDiscount** has no new default: **1**" in reply["message"]
+        assert "**rate** of" not in reply["message"]
+
+
+class TestANewClassWithAWrongPart:
+    LINK = _change("add_relationship", {"sourceClass": "Task", "targetClass": "Product"}, relationshipType="Association",
+                   sourceMultiplicity="0..*", targetMultiplicity="1")
+    TO_CUSTOMER = _change("add_relationship", {"sourceClass": "Task", "targetClass": "Customer"}, relationshipType="Association",
+                          sourceMultiplicity="0..*", targetMultiplicity="1")
+
+    @staticmethod
+    def _task(**attribute):
+        return _change("add_class", className="Task", attributes=[{"name": "title", "type": "str"}, attribute])
+
+    @pytest.mark.parametrize("second", [LLMPredictionError("provider down"), []])
+    def test_a_link_that_is_sent_after_all_is_not_refused_in_the_reply(self, second):
+        reply, _ = edit("add tasks", [self._task(name="prio", type="int", defaultValue="high"), self.LINK], second)
+        assert [o["action"] for o in ops(reply)] == ["add_class", "add_relationship"]
+        assert "I left that default out" in reply["message"] and "There is no class" not in reply["message"]
+
+    @pytest.mark.parametrize("second", [[TO_CUSTOMER], None, LLMPredictionError("provider down")])
+    def test_a_class_goes_in_without_the_attribute_typed_by_a_class(self, second):
+        first = [self._task(name="owner", type="Customer"), self.LINK]
+        reply, calls = edit("add tasks with an owner", first, second or first)
+        sent = ops(reply)
+        assert [a["name"] for a in _sent(reply, "add_class", "Task")["changes"]["attributes"]] == ["title"]
+        assert sent[0]["action"] == "add_class"
+        links = [o for o in sent if o["action"] == "add_relationship"]
+        assert self.LINK in links and (self.TO_CUSTOMER in links) is (second == [self.TO_CUSTOMER]) and len(calls) == 2
+        assert "**Task.owner** has the class **Customer** as its type" in reply["message"]
+        assert "I left that attribute out" in reply["message"] and "There is no class" not in reply["message"]
 
 
 class TestADefaultOfANewEnumeration:

@@ -3008,14 +3008,11 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     @staticmethod
     def _with_new_enumerations(elements: Optional[Dict[str, Any]], sent: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """*elements* with the classes that the edits *sent* turn into enumerations as such:
+        """*elements* with the enumerations that the edits *sent* add or make of a class:
         what is added to one is a value, not an attribute."""
-        made = {str((m.get("target") or {}).get("className") or "").strip() for m in sent
-                if m.get("action") == "modify_class" and (m.get("changes") or {}).get("isEnumeration")}
-        if not made or not isinstance(elements, dict):
-            return elements
-        return {eid: {**el, "type": "Enumeration"} if isinstance(el, dict) and str(el.get("name") or "").strip() in made
-                and el.get("type") in _CLASS_ELEMENT_TYPES else el for eid, el in elements.items()}
+        made = [(m.get("target") if m.get("action") == "modify_class" else m["changes"]).get("className") for m in sent
+                if m.get("action") in ("modify_class", "add_class") and (m.get("changes") or {}).get("isEnumeration")]
+        return {**(elements or {}), **{f"new {name}": {"name": name, "type": "Enumeration"} for name in made}}
 
     def _with_removed_links(self, sentence: str, mod: Dict[str, Any], model: Optional[Dict[str, Any]]) -> str:
         """*sentence* for the removal of a class, naming the relationships that go with it."""
@@ -3117,7 +3114,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 details.append(f"end named {clean(changes['roleName'])}")
         elif action in ("add_method", "modify_method"):
             if isinstance(changes.get("parameters"), list):
-                params = ", ".join(f"{p.get('name')}: {p.get('type')}" for p in changes["parameters"] if isinstance(p, dict))
+                params = ", ".join(": ".join(p[k] for k in ("name", "type") if p.get(k)) for p in changes["parameters"] if isinstance(p, dict))
                 details.append(f"parameters ({params})" if params else "no parameters")
             if changes.get("returnType") and changes["returnType"] != "void":
                 details.append(f"returns {changes['returnType']}")
@@ -4437,8 +4434,13 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 answered = self._take_better_defaults(refused or (), answered)
                 new = [m for m in answered if not any(self._repeats(m, k) for k in kept_edits)]
                 stand_ins = self._stand_ins(refused or (), answered + not_sent)
+                again = [m for m, by in zip(refused or (), stand_ins) if by != "same part"]
+                # What the new edits put on or link to a class that is tried again comes after it.
+                added = {n for m in again if m.get("action") == "add_class" for n in self._classes_of(m)} - set(
+                    self._edit_state(current_model)["classes"])
+                later = [m for m in new if self._classes_of(m) & added]
                 spec.pop("modification", None)
-                spec["modifications"] = kept_edits + new + [m for m, by in zip(refused or (), stand_ins) if by != "same part"]
+                spec["modifications"] = kept_edits + [m for m in new if m not in later] + again + later
             # Deterministic missing-target validation: drop any removal/
             # edit op whose named target doesn't exist in the model, and
             # tell the user what couldn't be found.
@@ -4492,9 +4494,11 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                     self._drop_phantom_target_ops(modification_spec, current_model)
                     wrong = self._check_edits(modification_spec, current_model, respelled, last=True)
                 sent = _ops(modification_spec)
-                not_found_notes = told + [
-                    r for (reason, _), op, by in zip(asked, retried, stand_ins) if by is None or any(op is m for m in sent)
-                    for r in [w.reason for w in wrong if w.op is op] or [reason]]
+                not_found_notes = told[:]
+                for (reason, _), op, by in zip(asked, retried, stand_ins):
+                    done = any(op is m for m in sent)  # what is said of an edit that is sent: a part left out
+                    if done or by is None:
+                        not_found_notes += [w.reason for w in wrong if w.op is op] or ([] if done else [reason])
                 unread_parts = 0 if answered else unread_parts
                 if links:
                     links.notes[:] = link_notes

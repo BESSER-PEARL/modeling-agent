@@ -47,6 +47,12 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _split_default(type_text: Any) -> Tuple[str, str]:
+    """The type and the default of a method parameter, which travel as one text: ``float = 0.1``."""
+    type_name, _, default = _text(type_text).partition("=")
+    return type_name.strip(), default.strip()
+
+
 def rename_in_rule(rule: str, renamed: Dict[str, str], rest: Callable[[str], str] = str) -> str:
     """*rule* with the names of *renamed* replaced; its quoted texts are values and stay.
     *rest* is applied to everything outside the quotes afterwards."""
@@ -99,7 +105,8 @@ class ClassEditChecks:
                     member, el.get("attributeType"), el.get("defaultValue"))
                 owner["values"].append(member)
             elif el.get("type") == "ClassMethod":
-                owner["methods"][member.lower()] = {"name": member, "signature": _text(el.get("name")), "op": None}
+                owner["methods"][member.lower()] = {
+                    "name": member, "signature": _text(el.get("name")), "op": None, "fields": bool(el.get("signatureInFields"))}
         parents: Dict[str, set] = {}
         links: List[Dict[str, Any]] = []
         relationships = model.get("relationships") if isinstance(model, dict) else None
@@ -180,8 +187,8 @@ class ClassEditChecks:
         return [n for n in (link["name"], *link["roles"]) if n]
 
     def _value_key(self, value: str) -> str:
-        """What makes two spellings one value of an enumeration: case, accents and the
-        blanks, hyphens and underscores between words do not count, other signs do (A+, A)."""
+        """What makes a text mean a value of an enumeration that is spelled otherwise: case, accents and
+        the blanks, hyphens and underscores between words do not count, other signs do (A+, A)."""
         return re.sub(r"(?<=\w)[\s_-]+(?=\w)", "", self._plain_letters(value)).lower()
 
     def _respell_values(
@@ -189,16 +196,16 @@ class ClassEditChecks:
     ) -> None:
         """Give new values of an enumeration names that are identifiers. Where that makes
         two of them equal (A+ and A-), or equal to one of the *others* it has, those keep their
-        signs, with an underscore for a blank or a hyphen, which BESSER refuses in a name."""
+        signs, with an underscore for a blank or a hyphen and before a digit, as BESSER wants it."""
         plain = {
             name: self._to_identifier(name, pascal=False) or name
             for name in (_text(value.get("name")) for value in values) if name
         }
-        times = Counter(name.lower() for name in [*plain.values(), *others])
+        times = Counter([*plain.values(), *others])
         for value in values:
             old = _text(value.get("name"))
             if old and not _is_identifier(old):
-                new = plain[old] if times[plain[old].lower()] == 1 else re.sub(r"[\s-]+", "_", old)
+                new = plain[old] if times[plain[old]] == 1 else re.sub(r"[\s-]+|^(?=\d)", "_", old)
                 if new != old:
                     value["name"] = respelled[old] = new
 
@@ -386,23 +393,30 @@ class ClassEditChecks:
         """Give the parameters and the result of *method* a type BESSER can read: ``any``
         for one the model does not have. A method the edits do not touch is left alone unless they remove its type."""
         shown = f"**{owner}.{method['name']}**"
-        said = method.get("changes")
+        said, stored = method.get("changes"), self._read_signature(method["signature"])
         if said is None:
             words = {w.lower() for w in re.findall(r"\w+", method["signature"].partition("(")[2])}
             if not words & state["removed"]:
                 return
-            said = self._read_signature(method["signature"])
+            said = stored
+        defaults = {p["name"]: _split_default(p.get("type"))[1] for p in stored["parameters"]}
         lost = []
         parameters = [dict(p) if isinstance(p, dict) else p for p in said.get("parameters") or []]
         for holder, key, what in [
             *((p, "type", f"the parameter **{p.get('name')}** of {shown}") for p in parameters if isinstance(p, dict)),
             (said, "returnType", f"the result of {shown}"),
         ]:
-            type_name = _text(holder.get(key))
+            type_name, default = _split_default(holder.get(key))
             if type_name and self._known_type(type_name, state) is None:
                 holder[key] = "any"
-                lost.append(f"{what} is of type **any**: the diagram has no type **{type_name}**.")
-        if not lost:
+                gone = f", and its default **{default}** went with it" if default else ""
+                lost.append(f"{what} is of type **any**: the diagram has no type **{type_name}**{gone}.")
+            elif default and method["fields"]:
+                # The editor keeps the default this parameter has, and takes the whole text for its type.
+                holder[key] = type_name
+                if default != defaults.get(holder["name"]):
+                    lost.append(f"{what} has no new default: **{default}** has to be set in the class itself.")
+        if parameters == (said.get("parameters") or []) and not lost:
             return
         op = method["op"]
         if method.get("changes") is None:
@@ -412,24 +426,36 @@ class ClassEditChecks:
         notes += [WrongEdit(op, reason[0].upper() + reason[1:], False) for reason in lost]
 
     def _remember_method(
-        self, owner: Dict[str, Any], changes: Dict[str, Any], op: Dict[str, Any], state: Dict[str, Any], name: str = "",
+        self, owner: Dict[str, Any], changes: Dict[str, Any], op: Dict[str, Any], state: Dict[str, Any],
+        before: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Put the method *changes* describes on *owner*, for :meth:`_settle`; *op* is the edit that holds it."""
-        name = self._clean_member_name(name or _text(changes.get("name")))
+        """Put the method *changes* describes on *owner*, for :meth:`_settle`; *op* is the edit that
+        holds it, *before* the method it edits."""
+        before = before or {"name": "", "signature": "", "fields": False}
+        name = self._clean_member_name(_text(changes.get("name")) or before["name"])
         for holder, key in [*((p, "type") for p in changes.get("parameters") or [] if isinstance(p, dict)), (changes, "returnType")]:
             if _text(holder.get(key)) and _text(holder[key]).lower() != "void":
-                holder[key] = self._stored_type(_text(holder[key]), state)
-        owner["methods"][name.lower()] = {"name": name, "signature": "", "changes": changes, "op": op}
+                type_name, default = _split_default(holder[key])
+                holder[key] = self._stored_type(type_name, state) + (f" = {default}" if default else "")
+        given = {p.get("name"): p for p in changes.get("parameters") or [] if isinstance(p, dict)}
+        had = {p["name"]: _split_default(p.get("type")) for p in self._read_signature(before["signature"])["parameters"]}
+        if {n: _split_default(p.get("type"))[0] for n, p in given.items()} != {n: t for n, (t, _) in had.items()}:
+            # The edit is about another parameter: a default it does not repeat stays.
+            for n in given.keys() & had.keys():
+                if had[n][1] and _text(given[n].get("type")) == had[n][0]:
+                    given[n]["type"] = " = ".join(had[n])
+        owner["methods"][name.lower()] = {**before, "name": name, "changes": changes, "op": op}
 
     @staticmethod
     def _read_signature(signature: str) -> Dict[str, Any]:
-        """``parameters`` and ``returnType`` of a stored method, ``"+ f(a: int = 1): bool"``."""
+        """``parameters`` and ``returnType`` of a stored method, ``"+ f(a: int = 1): bool"``: the texts
+        before and after the colon as written, so that the editor puts the same signature together."""
         inside, _, result = signature.partition("(")[2].rpartition(")")
         parameters = []
-        for part in re.split(r",(?![^\[(]*[\])])", inside):
-            name, _, type_name = part.partition("=")[0].partition(":")
+        for part in re.split(r""",(?![^\[(]*[\])])(?=(?:[^"']*["'][^"']*["'])*[^"']*$)""", inside):
+            name, _, type_name = part.partition(":")
             if name.strip():
-                parameters.append({"name": name.strip(), "type": type_name.strip() or "any"})
+                parameters.append({"name": name.strip(), **({"type": type_name.strip()} if type_name.strip() else {})})
         return {"parameters": parameters, "returnType": result.strip().lstrip(":").strip() or None}
 
     @staticmethod
@@ -529,10 +555,10 @@ class ClassEditChecks:
 
         attributes, methods = changes.get("attributes") or [], changes.get("methods") or []
         if is_enum:
-            # Before their names change, as two spellings of one value would keep apart, and after.
-            attributes = once(attributes, self._value_key, "value")
+            # Before their names change, as the same value twice would keep its signs, and after.
+            attributes = once(attributes, str, "value")
             self._respell_values([a for a in attributes if isinstance(a, dict)], state["respelled"]["members"])
-            changes["attributes"] = once(attributes, self._value_key, "value")
+            changes["attributes"] = once(attributes, str, "value")
         else:
             for member in [*attributes, *methods]:
                 if isinstance(member, dict) and _text(member.get("name")):
@@ -551,7 +577,7 @@ class ClassEditChecks:
         name = _text(mod["changes"].get("name"))
         name = state["respelled"]["members"].get(name, name)
         if owner["enum"]:
-            return self._value_key(name) in {self._value_key(v) for v in owner["values"]}
+            return name in owner["values"] or not _is_identifier(name) and self._to_identifier(name, pascal=False) in owner["values"]
         return self._clean_member_name(name).lower() in owner["methods" if mod.get("action") == "add_method" else "attributes"]
 
     @staticmethod
@@ -605,6 +631,12 @@ class ClassEditChecks:
                         "so I did not make it one."), True
             self._tidy_members(name, changes, state)
             attributes = [a for a in changes.get("attributes") or [] if isinstance(a, dict)]
+            if state["last"] and not is_enum:  # the class goes without the attribute that cannot be stored
+                problems = [self._attribute_problem(name, a, state) for a in attributes]
+                state["said"] += [WrongEdit(mod, f"{p[:-1]}; I left that attribute out.", False) for p in problems if p]
+                attributes = [a for a, p in zip(attributes, problems) if not p]
+                if any(problems):
+                    changes["attributes"] = attributes
             entry = self._class_entry(f"new {state['number']}", name, enum=is_enum, abstract=bool(changes.get("isAbstract")), added=True)
             for attribute in attributes:
                 member = self._clean_member_name(attribute.get("name"))
@@ -705,8 +737,7 @@ class ClassEditChecks:
             owner = cls(target.get("className"))
             old = self._clean_member_name(_text(target.get("methodName")) or _text(changes.get("name")))
             if owner is not None and old.lower() in owner["methods"]:
-                owner["methods"].pop(old.lower())
-                self._remember_method(owner, changes, mod, state, name=_text(changes.get("name")) or old)
+                self._remember_method(owner, changes, mod, state, before=owner["methods"].pop(old.lower()))
             return None
 
         if action == "modify_class":

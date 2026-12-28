@@ -1357,7 +1357,7 @@ class TestStructuredMethodRows:
                                       {"id": "p2", "name": "discount", "parameterType": "float"}]})
         method = v3["elements"]["m1"]
         assert method["name"] == "+ calculate_price(self, nights: int, discount: float): float"
-        assert "parameters" not in method and "returnType" not in method
+        assert "parameters" not in method and "returnType" not in method and method["signatureInFields"] is True
 
     def test_the_metadata_sees_an_instance_method_and_its_parameters(self):
         from utilities.class_metadata import extract_class_metadata
@@ -1372,4 +1372,4 @@ class TestStructuredMethodRows:
 
     def test_a_signature_the_row_already_carries_is_kept(self):
         v3 = self._v3({"id": "m1", "name": "+ ping(): str", "visibility": "public"})
-        assert v3["elements"]["m1"]["name"] == "+ ping(): str"
+        assert v3["elements"]["m1"]["name"] == "+ ping(): str" and "signatureInFields" not in v3["elements"]["m1"]
