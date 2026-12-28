@@ -64,7 +64,7 @@ _UNPUBLISHED: Dict[str, Dict[str, float]] = {
     # BESSER's default model catalog rates (besser/llm/data/model_catalog.json).
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5},
     "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
-    "gpt-6.1-sol": {"input": 2.0, "output": 10.0},
+    "gpt-6.1-sol": {"input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5},
 }
 
 # Anthropic bills a 5-minute cache write at 1.25x the input rate.

@@ -18,7 +18,8 @@ Two calibration targets:
 2. The human-modelled reference for the same prose
    (BESSER-PEARL/Agentic-Low-Code-Benchmark,
    ``hotel-booking/2-validation-and-business-rules/low-code-model/model.json``,
-   stored under ``tests/fixtures/``) must validate with zero warnings. It pins
+   stored under ``tests/fixtures/`` with the status in its double-booking rule
+   written ``BookingStatus::canceled``) must validate with zero warnings. It pins
    the checks themselves against a known-good model — ``ReservedRoom``
    included, as a native association class.
 
