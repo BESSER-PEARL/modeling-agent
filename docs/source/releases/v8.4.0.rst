@@ -89,5 +89,6 @@ Changes
 * **Object, agent and BPMN diagrams.** Values that the assistant fills in fit
   the type of their attribute. A new agent keeps all training phrases you
   give, not only five. An agent edit with several changes makes all of them or
-  says which it left out. A new BPMN step lands in its pool
+  says which it left out. A new BPMN step lands in its pool, also when the
+  pool has no lanes
   (`#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_).
