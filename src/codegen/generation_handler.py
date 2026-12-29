@@ -867,6 +867,23 @@ _DIALECT_ALIASES: Dict[str, str] = {
 }
 
 
+# "design a <few words> and generate <name>", and nothing else. In any longer description the
+# users of the app may be the ones who generate ("where users sketch tables and generate a
+# PostgreSQL schema"), so a message that does not fit is asked for its database.
+_THING_WORD = (
+    r"(?!(?:to|that|which|who|whose|where|when|while|how|so|if|with|for|of|in|on|by|via|as|and|or"
+    r"|can|could|should|must|may|will)\b)[\w'’-]+"
+)
+_DESIGN_THEN_GENERATE = re.compile(
+    rf"(?:please\s+)?(?:design|create|build|model|draw)\s+(?:me\s+)?an?(?:[ \t]+{_THING_WORD}){{1,3}}"
+    rf"(?:[ \t]+(?:of|for)[ \t]+(?:an?|my|our|the)(?:[ \t]+{_THING_WORD}){{1,2}})?"
+    r"(?:\s*[.,;!\n]\s*|\s+(?=(?:and|then)\b))(?:(?:and|then|please)\s+)*"
+    r"generate\s+(?:me\s+)?(?:(?:an?|the)\s+)?(?:new\s+)?"
+    rf"({'|'.join(map(re.escape, [*DIALECT_VALUES, *_DIALECT_ALIASES]))})"
+    r"(?:\s+(?:database|db|schema|script|ddl|code|tables))?(?:\s+for\s+it)?(?:,?\s+please)?\s*[.!]*"
+)
+
+
 def _names(word: str, lower_message: str) -> bool:
     """Whether *lower_message* contains *word* as a whole word."""
     return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
@@ -878,8 +895,8 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
     A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
     is the one asked for. Any other name counts only when it is the only one, and
     not in a message that describes the app ("imports from our oracle database"):
-    there it also counts as what the last "generate" asks for ("design a shop and
-    generate a PostgreSQL database").
+    there it also counts when the whole message is "design a shop and generate a
+    PostgreSQL database" (see ``_DESIGN_THEN_GENERATE``).
     "maria" alone is also a first name, so it counts only in an answer to the
     dialect question.
     """
@@ -898,15 +915,8 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
         )
     }
     if describes_app and not asked_for:
-        any_name = "|".join(map(re.escape, names))
-        generated = re.search(
-            # "teams generate a PostgreSQL database" is the app, "generate PostgreSQL and MySQL" names no single one.
-            rf"(?:^|[.,;:!?]|\b(?:and|then|also|please))\s*generate\s+(?:me\s+)?(?:(?:an?|the)\s+)?({any_name})"
-            r"(?:\s+(?:database|db|schema|script|ddl|code|tables))?\s*(?=$|[.,;!?]|(?:and|then|for|from|please)\b)"
-            rf"(?!\W*(?:(?:and|or)\s+)?(?:{any_name})\b)(?!.*\bgenerat)",
-            lower_message,
-        )
-        asked_for = {names[generated.group(1)]} if generated else set()
+        order = _DESIGN_THEN_GENERATE.fullmatch(lower_message.strip())
+        asked_for = {names[order.group(1)]} if order else set()
     candidates = asked_for or (set() if describes_app else set(named.values()))
     return candidates.pop() if len(candidates) == 1 else None
 
