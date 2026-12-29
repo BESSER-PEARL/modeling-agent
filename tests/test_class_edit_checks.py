@@ -307,6 +307,34 @@ class TestWrongPartsAreAskedAgain:
         assert ops(reply) == [] and len(calls) == 2
         assert "sets nothing" in reply["message"] and "Updated" not in reply["message"]
 
+    @staticmethod
+    def _with_reset(signature):
+        model = shop()
+        model["elements"]["c2-m0"] = {"id": "c2-m0", "type": "ClassMethod", "owner": "c2", "name": signature}
+        return model
+
+    @pytest.mark.parametrize("strict, answer", [
+        (True, {"action": "modify_method", "changes": [], "attributes": [], "methods": ["reset()"], "target": [
+            {"field": "className", "value": "Order"}, {"field": "methodName", "value": "reset"}]}),
+        (False, {"action": "modify_method", "target": {"className": "Order", "methodName": "reset"},
+                 "changes": {"parameters": []}}),
+    ])
+    def test_the_parameters_of_a_method_can_be_removed(self, strict, answer):
+        """"reset takes no parameters" was refused as an edit that sets nothing."""
+        reply, calls = edit("reset takes no parameters", [answer], model=self._with_reset("+ reset(force: bool)"), strict=strict)
+        assert reply["modification"]["changes"]["parameters"] == [] and len(calls) == 1
+        assert "no parameters" in reply["message"]
+
+        # The method has none already: this edit sets nothing.
+        reply, calls = edit("reset takes no parameters", [answer], model=self._with_reset("+ reset()"), strict=strict)
+        assert ops(reply) == [] and "sets nothing" in reply["message"]
+
+    @pytest.mark.parametrize("changes", [{}, {"parameters": None}])
+    def test_an_edit_of_a_method_that_sets_nothing_keeps_its_parameters(self, changes):
+        empty = {"action": "modify_method", "target": {"className": "Order", "methodName": "reset"}, "changes": changes}
+        reply, _ = edit("change reset", [empty], model=self._with_reset("+ reset(force: bool)"))
+        assert ops(reply) == [] and "sets nothing" in reply["message"]
+
     def test_a_class_renamed_to_its_own_name_is_not_reported_as_done(self):
         """Seen with a stand-in model for "rename OrderLine to Order", where Order exists."""
         same = {"action": "modify_class", "target": {"className": "Product"}, "changes": {"name": "Product"}}

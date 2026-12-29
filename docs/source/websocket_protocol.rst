@@ -1240,6 +1240,11 @@ appropriate generator with the provided config.
      "message": "Starting **django** code generation — this may take a moment."
    }
 
+``config`` holds what the user named and what the generator needs, and is empty
+when that is nothing. The editor then adds the options the project keeps from
+its Generate dialog (``settings.generatorOptions`` in the project snapshot). For
+``django`` and ``backend``, a config that is not empty already carries them.
+
 trigger_export
 ~~~~~~~~~~~~~~
 

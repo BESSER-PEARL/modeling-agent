@@ -447,6 +447,11 @@ class ClassEditChecks:
                     given[n]["type"] = " = ".join(had[n])
         owner["methods"][name.lower()] = {**before, "name": name, "changes": changes, "op": op}
 
+    def _clears_parameters(self, owner: Optional[Dict[str, Any]], target: Dict[str, Any], changes: Dict[str, Any]) -> bool:
+        """Whether an empty list of parameters changes the method: only when it has some (None leaves them)."""
+        method = owner["methods"].get(self._clean_member_name(_text(target.get("methodName"))).lower()) if owner else None
+        return changes.get("parameters") == [] and bool(method and self._read_signature(method["signature"])["parameters"])
+
     @staticmethod
     def _read_signature(signature: str) -> Dict[str, Any]:
         """``parameters`` and ``returnType`` of a stored method, ``"+ f(a: int = 1): bool"``: the texts
@@ -632,7 +637,8 @@ class ClassEditChecks:
         # (A class "renamed" to the name it has is such an edit.)
         same_name = action == "modify_class" and _text(changes.get("name")) == _text(target.get("className"))
         if action in ("modify_class", "modify_relationship", "modify_method") and not any(
-                value not in (None, "", []) for key, value in changes.items() if not (same_name and key == "name")):
+                value not in (None, "", []) for key, value in changes.items() if not (same_name and key == "name")
+        ) and not (action == "modify_method" and self._clears_parameters(cls(target.get("className")), target, changes)):
             named = _text(target.get("methodName")) or _text(target.get("className")) or " and ".join(
                 n for n in (_text(target.get("sourceClass")), _text(target.get("targetClass"))) if n)
             return f"I could not tell what to change on **{named or 'the diagram'}**: the edit sets nothing.", True

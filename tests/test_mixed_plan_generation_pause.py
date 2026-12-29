@@ -243,6 +243,14 @@ class TestSettingsOfThePlanMessage:
 
     @pytest.mark.parametrize("message, generator, setting", [
         ("design a shop and generate postgres sql", "sql", {"dialect": "postgresql"}),
+        # Asked for the dialect again.
+        ("Design a shop and generate PostgreSQL", "sql", {"dialect": "postgresql"}),
+        ("Design a shop and generate a PostgreSQL database", "sql", {"dialect": "postgresql"}),
+        ("Design a shop, then generate the postgres schema for it.", "sql", {"dialect": "postgresql"}),
+        ("design an inventory of our mysql servers and generate PostgreSQL", "sql", {"dialect": "postgresql"}),
+        ("Design a shop\ngenerate PostgreSQL", "sql", {"dialect": "postgresql"}),
+        ("Design a shop. Then generate a new Oracle database, please.", "sql", {"dialect": "oracle"}),
+        ("Design a hospital management system for our clinic and generate MySQL", "sqlalchemy", {"dbms": "mysql"}),
         ("design a shop and generate sqlalchemy for mysql", "sqlalchemy", {"dbms": "mysql"}),
         # Ran with mysql, the database the app is about.
         ("design an inventory of our mysql servers and generate postgres sql", "sql", {"dialect": "postgresql"}),
@@ -267,6 +275,33 @@ class TestSettingsOfThePlanMessage:
         ("design an app for Maria's bakery and generate sql", "sql"),
         ("design an app that imports orders from our oracle database and generate sql", "sql"),
         ("design an inventory of our mysql servers and generate sqlalchemy", "sqlalchemy"),
+        ("design an inventory of our PostgreSQL servers and generate sql", "sql"),
+        ("design an app where teams generate a PostgreSQL database, and generate sql", "sql"),
+        ("design a tool to plan and generate PostgreSQL backups, and generate sql", "sql"),
+        ("design a tool: users sign in and generate a PostgreSQL database, then generate sql", "sql"),
+        ("design a shop and generate PostgreSQL and MySQL", "sql"),
+        ("design a shop and generate PostgreSQL or a MySQL database", "sql"),
+        # The users of the app generate it, and the order itself names no database.
+        *[(sentence.format(database), generator)
+          for database in ("PostgreSQL", "MySQL", "Oracle")
+          for sentence, generator in [
+              ("Design an app where users sketch tables and generate a {} schema, and give me the SQL", "sql"),
+              ("Design a tool where admins sign in and generate a {} database. Then create the SQL", "sql"),
+              ("Design a tool where admins sign in and generate a {} database, then export as SQL", "sql"),
+              ("Design an app where users sketch tables and generate a {} schema. Write the SQLAlchemy models",
+               "sqlalchemy"),
+          ]],
+        ("Design a tool where admins sign in and generate a PostgreSQL database", "sql"),
+        ("Design a tool to plan and generate PostgreSQL", "sql"),
+        ("Design an app that lets teams draw and generate PostgreSQL", "sql"),
+        ("Design a tool that can print and generate PostgreSQL", "sql"),
+        ("Design an app letting users sketch tables and generate a PostgreSQL schema", "sql"),
+        ("Design an app admins sign in and generate a PostgreSQL database", "sql"),
+        ("Design an app, users sketch tables and generate a MySQL schema", "sql"),
+        ("Design a tool. Users sign in and generate a PostgreSQL database", "sql"),
+        ("Design a wizard.\nSketch the tables.\nGenerate PostgreSQL", "sql"),
+        ("Design a tool with these functions:\ngenerate PostgreSQL", "sql"),
+        ("Design a menu with sign in and generate PostgreSQL", "sql"),
         ("design a port app: no container leaves without a ship, and generate django", "django"),
         ("design this project: hotels and rooms, and generate django", "django"),
     ])

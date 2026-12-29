@@ -867,6 +867,23 @@ _DIALECT_ALIASES: Dict[str, str] = {
 }
 
 
+# "design a <few words> and generate <name>", and nothing else. In any longer description the
+# users of the app may be the ones who generate ("where users sketch tables and generate a
+# PostgreSQL schema"), so a message that does not fit is asked for its database.
+_THING_WORD = (
+    r"(?!(?:to|that|which|who|whose|where|when|while|how|so|if|with|for|of|in|on|by|via|as|and|or"
+    r"|can|could|should|must|may|will)\b)[\w'’-]+"
+)
+_DESIGN_THEN_GENERATE = re.compile(
+    rf"(?:please\s+)?(?:design|create|build|model|draw)\s+(?:me\s+)?an?(?:[ \t]+{_THING_WORD}){{1,3}}"
+    rf"(?:[ \t]+(?:of|for)[ \t]+(?:an?|my|our|the)(?:[ \t]+{_THING_WORD}){{1,2}})?"
+    r"(?:\s*[.,;!\n]\s*|\s+(?=(?:and|then)\b))(?:(?:and|then|please)\s+)*"
+    r"generate\s+(?:me\s+)?(?:(?:an?|the)\s+)?(?:new\s+)?"
+    rf"({'|'.join(map(re.escape, [*DIALECT_VALUES, *_DIALECT_ALIASES]))})"
+    r"(?:\s+(?:database|db|schema|script|ddl|code|tables))?(?:\s+for\s+it)?(?:,?\s+please)?\s*[.!]*"
+)
+
+
 def _names(word: str, lower_message: str) -> bool:
     """Whether *lower_message* contains *word* as a whole word."""
     return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
@@ -877,7 +894,9 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
 
     A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
     is the one asked for. Any other name counts only when it is the only one, and
-    not in a message that describes the app ("imports from our oracle database").
+    not in a message that describes the app ("imports from our oracle database"):
+    there it also counts when the whole message is "design a shop and generate a
+    PostgreSQL database" (see ``_DESIGN_THEN_GENERATE``).
     "maria" alone is also a first name, so it counts only in an answer to the
     dialect question.
     """
@@ -895,6 +914,9 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
             lower_message,
         )
     }
+    if describes_app and not asked_for:
+        order = _DESIGN_THEN_GENERATE.fullmatch(lower_message.strip())
+        asked_for = {names[order.group(1)]} if order else set()
     candidates = asked_for or (set() if describes_app else set(named.values()))
     return candidates.pop() if len(candidates) == 1 else None
 
@@ -1383,24 +1405,39 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     )
 
 
+def _kept_options(generator_type: str, request: AssistantRequest) -> Dict[str, Any]:
+    """What the user chose for the generator in the editor's Generate dialog, which the project keeps."""
+    snapshot = request.context.project_snapshot
+    for key in ("settings", "generatorOptions", generator_type):
+        snapshot = snapshot.get(key) if isinstance(snapshot, dict) else None
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
+
+
 def _normalize_defaults(generator_type: str, request: AssistantRequest, config: Dict[str, Any]) -> Dict[str, Any]:
+    """*config* completed with what the generator needs.
+
+    The editor adds the options the project keeps only to an empty config, so a
+    config that is not empty carries them too; what the message states wins.
+    """
     if generator_type == "django":
-        config.setdefault("project_name", _extract_project_name_from_context(request))
-        app_name = _extract_app_name_from_context(request)
-        if config.get("project_name") == app_name:
+        kept = _kept_options(generator_type, request)
+        # Without it the project has no Docker files; a user who made choices in the dialog decided on it there.
+        if not kept:
+            config.setdefault("containerization", True)
+        # BESSER's own names are "myproject" and "myapp".
+        app_name = kept.pop("app_name", None) or _extract_app_name_from_context(request)
+        config = {"project_name": _extract_project_name_from_context(request), **kept, **config}
+        if config["project_name"] == app_name:
             app_name = f"{app_name}_app"
         config.setdefault("app_name", app_name)
-        config.setdefault("containerization", True)
     elif generator_type == "sql":
         config.setdefault("dialect", "sqlite")
     elif generator_type == "sqlalchemy":
         config.setdefault("dbms", "sqlite")
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
-    elif generator_type == "backend":
-        config.setdefault("framework", "django")
-    elif generator_type == "smartdata":
-        config.setdefault("output_format", "json")
+    elif generator_type == "backend" and config:
+        config = {**_kept_options(generator_type, request), **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
         config.setdefault("shots", 1024)

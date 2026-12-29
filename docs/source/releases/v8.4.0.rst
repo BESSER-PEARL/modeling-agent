@@ -77,11 +77,24 @@ Changes
   ``str`` attribute, "a name can be of any length again" removes it
   (`#134 <https://github.com/BESSER-PEARL/modeling-agent/pull/134>`_,
   `#141 <https://github.com/BESSER-PEARL/modeling-agent/pull/141>`_).
+* **Remove the parameters of a method by chat.** "reset takes no parameters"
+  removes them. It could be refused as an edit that sets nothing
+  (`#148 <https://github.com/BESSER-PEARL/modeling-agent/pull/148>`_).
 * **Questions and answers stay together.** "Oui" or "ja" starts a prepared
   run, and a yes in other words is asked again instead of losing the run.
   Cancelling a design request also cancels the generation that waited for it.
-  Settings named in that request ("generate PostgreSQL") are kept
+  Settings named in that request ("generate Django without Docker") are kept
   (`#138 <https://github.com/BESSER-PEARL/modeling-agent/pull/138>`_).
+* **The database you name is used.** After "Design a shop and generate
+  PostgreSQL", a yes generates the SQL for PostgreSQL without asking for the
+  dialect. In a longer description the database may be part of your app, so
+  the assistant can still ask
+  (`#148 <https://github.com/BESSER-PEARL/modeling-agent/pull/148>`_).
+* **Choices of the Generate dialog are kept for the backend and Django.**
+  "Generate the backend" by chat keeps the sign-in you chose there, and
+  "generate Django" keeps the Docker choice and the names. What you say in the
+  chat wins
+  (`#148 <https://github.com/BESSER-PEARL/modeling-agent/pull/148>`_).
 * **Voice and long conversations.** A voice message is answered in the tab
   that sent it, and one without words asks you to try again. Earlier parts of
   a long conversation are summarised again instead of forgotten
