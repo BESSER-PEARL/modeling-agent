@@ -34,6 +34,7 @@ from schemas.class_diagram import (
     SingleClassSpec,
     SystemClassSpec,
     numeric_kind,
+    split_digits,
     split_length,
     split_parameters,
 )
@@ -134,7 +135,7 @@ COMPACT_ENCODING_RULES = (
     "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
     "int; no range on any other type), '(n)' after 'str' for the maximum "
     "number of characters of a str attribute ('name: str(50)'; no length on any "
-    "other type, none when the user states none), '?' suffix for optional, '!' suffix for "
+    "other type, none when the user states none), '(precision,scale)' after 'float' for stated digits, '?' suffix for optional, '!' suffix for "
     "the identifier the user states or clearly implies (isExternalId — "
     "'roomNumber: str!' when every room is identified by its room number; "
     "none when the user names none; usually one per class, as rule 13 says). Enumeration "
@@ -203,7 +204,7 @@ def _split_range(s: str):
     m = _RANGE_SUFFIX_RE.search(head) if equals else None
     if m:
         default = f" {equals}{default}"
-    elif equals and numeric_kind(re.sub(r"^[\s?!]+|[\s?!]+$", "", head.rpartition(":")[2])) is None:
+    elif equals and numeric_kind(split_digits(re.sub(r"^[\s?!]+|[\s?!]+$", "", head.rpartition(":")[2]))[0]) is None:
         # Brackets that end the default of a type without a range are part of the default.
         return s, None, None
     else:
@@ -216,7 +217,7 @@ def _split_range(s: str):
 
 
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type[(n)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+    """'[vis][/]name: type[(n)|(precision,scale)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
 
     The range is also read when it comes before the default ('age: int [0..130] = 18'); the
     length of a str attribute is the '(n)' after its type ('name: str(50)'); '{id}' before the

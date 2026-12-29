@@ -270,7 +270,8 @@ Features
 - **What The Edit Call Reads:** the summary of the diagram
   (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
   only for what it carries, in the notation of the compact schema: ``/`` derived,
-  ``- `` private, ``(n)`` maximum length, ``[min..max]`` value range, ``?``
+  ``- `` private, ``(n)`` maximum length, ``(precision,scale)`` digits,
+  ``[min..max]`` value range, ``?``
   optional, ``!`` identifier, ``{id}`` primary key, ``= value`` default. A
   relationship lists each end as ``Class multiplicity role <name>`` and names its
   association class. ``CLASS_MODEL_NOTATION`` in the edit prompt explains it.
@@ -342,6 +343,15 @@ Features
   is removed from the op, an op left with no change is dropped, and the reply
   says why. ``null`` leaves a bound as it is; removing a range is not an
   assistant action.
+- **Precision And Scale:** a ``float`` attribute can carry ``precision`` (digits
+  in all, at least 1) and ``scale`` (how many of them come after the point, 0 to
+  ``precision``; without it none do). Both are left out of the spec when nobody
+  stated them. The schemas read them from the fields or from the type
+  (``price: float(10,2)``, as the model description writes it) and keep them as
+  written; the handler judges them (``_keep_digits_valid``, and
+  ``_keep_new_digits_valid`` for new classes) with the type and the other number
+  the attribute has. A pair that does not fit is taken out and the reply says
+  why. ``precision: 0`` in a ``modify_attribute`` removes both.
 - **Maximum Length:** a ``str`` attribute can carry a maximum number of
   characters, ``maxLength`` (optional; a whole number of at least 1). The
   prompts tell the model that a stated character limit on one such attribute

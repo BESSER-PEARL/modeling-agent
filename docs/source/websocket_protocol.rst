@@ -419,6 +419,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   ``modify_attribute``, ``0`` removes the length. An editor that does not know
   this ignores the 0 and keeps the length, so the reply confirms a change it did
   not make.
+  A ``float`` attribute may carry ``precision`` (digits in all) and ``scale``
+  (digits after the point), in ``changes`` and in a class attribute. Both keys are
+  left out when unset. In ``modify_attribute`` a number replaces the stored one and
+  ``precision: 0`` removes both; the model the agent receives shows them in the
+  type (``price: float(10,2)``). An editor that does not know them ignores them.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

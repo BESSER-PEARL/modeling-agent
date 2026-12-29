@@ -59,7 +59,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_TIMESTAMP,
 )
 from protocol.actions import Action, assistant_message
-from schemas.class_diagram import clean_max_length, clean_value_range
+from schemas.class_diagram import clean_max_length, clean_value_range, digits_problem
 
 from .tabs import TAB_OP_KEY, aim, tab_name
 
@@ -309,6 +309,9 @@ def _elements_from_result(
                         length = clean_max_length(attr.get("type"), attr.get("maxLength"))
                         if length is not None:
                             element["maxLength"] = length
+                        digits = {k: attr[k] for k in ("precision", "scale") if attr.get(k) is not None}
+                        if digits and digits_problem(attr.get("type"), attr.get("precision"), attr.get("scale")) is None:
+                            element.update(digits)
                         elements[attr_id] = element
                 for j, method in enumerate(cls.get("methods") or []):
                     if isinstance(method, dict) and method.get("name"):

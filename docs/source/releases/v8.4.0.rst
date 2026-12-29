@@ -77,6 +77,9 @@ Changes
   ``str`` attribute, "a name can be of any length again" removes it
   (`#134 <https://github.com/BESSER-PEARL/modeling-agent/pull/134>`_,
   `#141 <https://github.com/BESSER-PEARL/modeling-agent/pull/141>`_).
+* **Digits of a decimal number by chat.** "The price has at most 10 digits, 2 of
+  them after the point" sets them on a ``float`` attribute, "remove the limit"
+  takes them away.
 * **Remove the parameters of a method by chat.** "reset takes no parameters"
   removes them. It could be refused as an edit that sets nothing
   (`#148 <https://github.com/BESSER-PEARL/modeling-agent/pull/148>`_).
