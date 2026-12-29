@@ -1,0 +1,148 @@
+"""A chat request on a quantum circuit keeps the circuit, or asks before it is replaced.
+
+A circuit holds gates and no ``elements``, so it counted as empty: an edit
+built a new circuit over it, and a create replaced it without a question.
+"""
+import copy
+
+import pytest
+
+import execution.model_operations as mo
+from app import confirmation
+from common import pending_dialogs
+from common.pending_dialogs import PENDING_COMPLETE_SYSTEM
+from common.session_keys import UNIFIED_CLASSIFICATION
+from diagram_handlers.registry.factory import DiagramHandlerFactory
+from diagram_handlers.types.quantum_circuit_diagram_handler import QuantumCircuitDiagramHandler
+from protocol.adapters import parse_assistant_request
+from routing.unified_classifier import UnifiedClassification, _pending_flow_context
+from tests.conftest import FakeLLM, make_session
+from utilities.model_utils import keeps_circuit, model_has_elements
+
+QUANTUM = "QuantumCircuitDiagram"
+BELL = {"qubitCount": 2, "operations": [
+    {"gate": "H", "row": 0, "column": 0}, {"gate": "CNOT", "controlRow": 0, "targetRow": 1, "column": 1}]}
+EMPTY = {"cols": [], "gates": [], "gateMetadata": {}, "classicalBitCount": 0, "version": "1.0.0", "qubitCount": 5}
+CIRCUIT = {
+    "cols": [["H", 1, 1], ["__FUNC__Oracle", 1, 1], [1, "•", "X"]], "gates": [],
+    "gateMetadata": {"1_0": {"label": "Oracle", "type": "FUNCTION", "isFunctionGate": True, "height": 2,
+                             "nestedCircuit": {"cols": [["X", "Z"]], "qubitCount": 2}}},
+    "classicalBitCount": 0, "version": "1.0.0", "qubitCount": 3, "initialStates": ["|0⟩", "|1⟩", "|+⟩"],
+}
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """``chat(model)`` is a session on a project with that circuit; ``chat.say`` runs one operation on it."""
+    sent = []
+    monkeypatch.setattr(mo.ctx, "diagram_factory", DiagramHandlerFactory(FakeLLM()))
+    monkeypatch.setattr(mo, "reply_progress", lambda *a, **k: None)
+    for module in (mo, confirmation):
+        monkeypatch.setattr(module, "reply_payload", lambda _s, payload: sent.append(payload))
+        monkeypatch.setattr(module, "reply_message", lambda _s, text: sent.append(
+            {"action": "assistant_message", "message": text}))
+
+    class Chat:
+        def open(self, model, message="x"):
+            return make_session(message, QUANTUM, project_snapshot={
+                "id": "p1", "currentDiagramIndices": {QUANTUM: 0},
+                "diagrams": {QUANTUM: [{"id": "d1", "title": "T", "model": copy.deepcopy(model)}]}})
+
+        def say(self, model, message, mode, answer):
+            monkeypatch.setattr(QuantumCircuitDiagramHandler, "predict_structured",
+                                lambda _self, _prompt, schema, **_k: schema.model_validate(answer))
+            session = self.open(model, message)
+            mo.execute_model_operation(session, parse_assistant_request(session), {
+                "diagramType": QUANTUM, "mode": mode, "request": message}, mode)
+            return session, sent[-1]
+
+        def answer(self, session, model, word):
+            """The user's answer to the open question."""
+            follow_up = self.open(model, word)
+            follow_up.set(pending_dialogs.PENDING_DIALOGS, session.get(pending_dialogs.PENDING_DIALOGS))
+            follow_up.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+                intent="modify_model_intent", reason="r", pending_flow_action="answer", pending_flow_answer=word))
+            before = len(sent)
+            assert confirmation.resume_pending(follow_up)
+            assert not pending_dialogs.get(follow_up, PENDING_COMPLETE_SYSTEM)
+            return sent[before:]
+    return Chat()
+
+
+def test_an_edit_keeps_everything_that_is_there(chat):
+    _, reply = chat.say(CIRCUIT, "add an H on qubit 1", "modify_model",
+                        {"mode": "append", "operations": [{"gate": "H", "row": 1}]})
+    model = reply["model"]
+    assert model["cols"] == CIRCUIT["cols"] + [[1, "H", 1]]
+    assert model["gateMetadata"] == CIRCUIT["gateMetadata"]
+    assert model["initialStates"] == CIRCUIT["initialStates"]
+
+
+def test_an_edit_that_needs_another_qubit_adds_it_in_the_zero_state(chat):
+    _, reply = chat.say(CIRCUIT, "add an X on qubit 3", "modify_model",
+                        {"mode": "append", "operations": [{"gate": "X", "row": 3}]})
+    assert reply["model"]["qubitCount"] == 4
+    assert reply["model"]["initialStates"] == CIRCUIT["initialStates"] + ["|0⟩"]
+
+
+def test_a_circuit_wider_than_the_assistant_builds_is_not_cut(chat):
+    wide = {**EMPTY, "cols": [[1] * 14 + ["H"]], "qubitCount": 15}
+    _, reply = chat.say(wide, "add an X on qubit 0", "modify_model",
+                        {"mode": "append", "operations": [{"gate": "X", "row": 0}]})
+    assert reply["model"]["qubitCount"] == 15
+    assert reply["model"]["cols"][0] == wide["cols"][0]
+
+
+def test_an_edit_that_would_rebuild_the_circuit_asks_first(chat):
+    session, reply = chat.say(CIRCUIT, "make it a Bell state", "modify_model",
+                              {"mode": "replace", "operations": BELL["operations"], "qubitCount": 2})
+    assert "model" not in reply
+    assert reply["message"] == ("That change would build a new circuit in place of yours. "
+                                "**Confirm** to go ahead, or **cancel** to keep your model as is.")
+    assert all("model" not in r for r in chat.answer(session, CIRCUIT, "cancel"))
+    session, _ = chat.say(CIRCUIT, "make it a Bell state", "modify_model",
+                          {"mode": "replace", "operations": BELL["operations"], "qubitCount": 2})
+    applied = chat.answer(session, CIRCUIT, "confirm")
+    assert keeps_circuit({"cols": [["H"], ["•", "X"]]}, next(r["model"] for r in applied if "model" in r))
+
+
+def test_a_new_circuit_over_one_asks_without_offering_to_add_alongside(chat):
+    """The editor shows one circuit per tab: it cannot put a second beside the first."""
+    session, reply = chat.say(CIRCUIT, "create a Bell state", "complete_system", BELL)
+    assert "model" not in reply
+    assert "**replace** it" in reply["message"] and "alongside" not in reply["message"]
+    assert [a["prompt"] for a in reply["suggestedActions"]] == ["replace", "cancel", "new tab"]
+    assert _pending_flow_context(session)["valid_answers"] == ["replace", "new_tab", "cancel"]
+
+
+def test_replace_builds_the_new_circuit(chat):
+    session, _ = chat.say(CIRCUIT, "create a Bell state", "complete_system", BELL)
+    replies = chat.answer(session, CIRCUIT, "replace")
+    assert keeps_circuit({"cols": [["H"], ["•", "X"]]}, next(r["model"] for r in replies if "model" in r))
+
+
+def test_cancel_leaves_the_circuit(chat):
+    session, _ = chat.say(CIRCUIT, "create a Bell state", "complete_system", BELL)
+    assert all("model" not in r for r in chat.answer(session, CIRCUIT, "cancel"))
+
+
+def test_keep_typed_without_the_classifier_leaves_the_circuit(chat):
+    session, _ = chat.say(CIRCUIT, "create a Bell state", "complete_system", BELL)
+    session._store.pop(UNIFIED_CLASSIFICATION, None)
+    follow_up = chat.open(CIRCUIT, "keep")
+    follow_up.set(pending_dialogs.PENDING_DIALOGS, session.get(pending_dialogs.PENDING_DIALOGS))
+    assert confirmation.resume_pending(follow_up)
+    assert not pending_dialogs.get(follow_up, PENDING_COMPLETE_SYSTEM)
+
+
+def test_an_empty_circuit_is_built_without_a_question(chat):
+    _, reply = chat.say(EMPTY, "create a Bell state", "complete_system", BELL)
+    assert keeps_circuit({"cols": [["H"], ["•", "X"]]}, reply["model"])
+
+
+def test_what_counts_as_the_same_circuit():
+    assert not model_has_elements(EMPTY) and not model_has_elements({**EMPTY, "cols": [[1, 1]]})
+    assert model_has_elements(CIRCUIT)
+    assert keeps_circuit(CIRCUIT, {"cols": [col[:2] if col[2] == 1 else col for col in CIRCUIT["cols"]]})
+    assert not keeps_circuit(CIRCUIT, {"cols": [[1, 1, 1]] + CIRCUIT["cols"]})
+    assert not keeps_circuit(CIRCUIT, {"cols": CIRCUIT["cols"][:2]})

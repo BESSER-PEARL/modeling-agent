@@ -49,6 +49,7 @@ from codegen.generation_handler import (
     handle_pending_smart_gen_confirmation,
 )
 from protocol.actions import Action, assistant_message
+from routing.guards import auto_fix_verdict
 from utilities.original_request import remember_original_request
 
 logger = logging.getLogger(__name__)
@@ -449,10 +450,11 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         or _flow_answer not in ("replace", "keep", "cancel") + (("new_tab",) if _can_add_tab else ())
     ):
         reply_payload(session, assistant_message(
-            "A model already exists here. Should I **replace** it, **keep** it and add alongside"
+            "A model already exists here. Should I **replace** it"
+            + (", **keep** it and add alongside" if pending.get('can_keep', True) else "")
             + (", create it in a **new diagram tab**" if _can_add_tab else "")
             + ", or **cancel**?",
-            suggestedActions=existing_model_actions(_can_add_tab),
+            suggestedActions=existing_model_actions(_can_add_tab, pending.get('can_keep', True)),
         ))
         return True
 
@@ -486,6 +488,11 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         if wants_replace and (wants_keep or _NEGATION_RE.search(user_msg)):
             wants_replace = False
             wants_keep = True
+
+    if wants_keep and not wants_replace and not wants_new_tab and not pending.get('can_keep', True):
+        _abandon_plan(session, pending)
+        reply_message(session, "Your existing circuit is unchanged.")
+        return True
 
     if not wants_replace and not wants_keep and not wants_new_tab:
         # The user's message doesn't look like a confirmation answer.
@@ -847,9 +854,11 @@ def resume_pending(session: Session) -> bool:
     """Hand the message to the open dialogs in precedence order.
 
     Returns ``True`` when one consumed it (the caller should ``return``).
-    A frontend_event callback answers no dialog and leaves them all open.
+    A frontend_event callback and the editor's own ``[auto-fix]`` request answer
+    no dialog and leave them all open.
     """
-    if parse_assistant_request(session).action == Action.FRONTEND_EVENT:
+    request = parse_assistant_request(session)
+    if request.action == Action.FRONTEND_EVENT or auto_fix_verdict(request.message or "") is not None:
         return False
     for kind in pending_dialogs.PRECEDENCE:
         if pending_dialogs.is_open(session, kind) and RESUME_HANDLERS[kind](session):

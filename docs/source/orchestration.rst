@@ -284,7 +284,8 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
      - Basic CRUD pages or experimental AI design?
      - ``handle_pending_gui_choice``
    * - ``SYSTEM_CONFIRMATION``
-     - Replace, keep or new tab; or confirm a destructive modify
+     - Replace, keep or new tab (no keep for a quantum circuit: the editor shows
+       one per tab); or confirm a destructive modify
      - ``handle_pending_system_confirmation``
    * - ``SMART_GEN``
      - Run the Spec-Driven Agent? (exact phrases confirm; the classifier may
@@ -299,6 +300,11 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
        menu or settings question too (a question or an off-topic aside leaves
        those two open)
      - ``handle_pending_plan_generation_confirmation``
+
+The editor's own ``[auto-fix]`` message is nobody's answer: no handler sees it,
+and ``pending_dialogs.set_aside`` hides every open dialog while the repair runs
+and restores it afterwards. A repair that would need a question of its own then
+changes nothing.
 
 A handler returns ``True`` when it consumed the message and ``False`` when the
 message is not its answer, after either leaving its dialog open or abandoning

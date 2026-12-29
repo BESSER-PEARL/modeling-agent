@@ -11,6 +11,7 @@ have been created.
 import functools
 import json
 import logging
+from contextlib import nullcontext
 from typing import Any, Optional
 
 from baf.core.session import Session
@@ -539,11 +540,15 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
         return
 
     try:
-        execute_planned_operations(
-            session=session,
-            request=request,
-            default_mode=default_mode,
-        )
+        repair = guards.auto_fix_verdict(request.message) is not None
+        with pending_dialogs.set_aside(session) if repair else nullcontext():
+            execute_planned_operations(
+                session=session,
+                request=request,
+                default_mode=default_mode,
+            )
+        if repair:
+            return
         # The message answered the screen question it opened: apply it now.
         if (pending_dialogs.get(session, pending_dialogs.PENDING_GUI_CHOICE) or {}).get(GUI_CHOICE_IN_REQUEST):
             handle_pending_gui_choice(session)

@@ -1108,6 +1108,9 @@ Features
   Bell state, teleportation) and generates optimized circuits.
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
+- **The circuit that is there is kept.** An edit adds to it, with its own gates,
+  start states and width. When the answer no longer holds every gate where it
+  was, the user is asked first (``utilities.model_utils.keeps_circuit``).
 
 Positions
 ---------

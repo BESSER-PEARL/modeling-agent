@@ -17,7 +17,7 @@ from common.errors import ErrorCode
 from common.flow_answers import is_bare_flow_answer, normalize_flow_token
 from protocol.types import AssistantRequest
 from conversation.session_helpers import reply_message, reply_payload, reply_progress, user_key_reply
-from utilities.model_utils import model_has_elements, project_is_empty
+from utilities.model_utils import keeps_circuit, model_has_elements, project_is_empty
 from diagram_handlers.core.base_handler import NOTHING_TO_DO
 from diagram_handlers.registry.metadata import get_diagram_type_info
 from orchestrator import default_diagram_type, resolve_diagram_id, workspace_diagram_types
@@ -530,11 +530,13 @@ def _classifier_asked_for_new_tab(
     return (len(tabs) if tabs else 1) < MAX_TABS
 
 
-def existing_model_actions(can_add_tab: bool) -> list:
-    """The buttons of the replace / keep question."""
+def existing_model_actions(can_add_tab: bool, can_keep: bool = True) -> list:
+    """The buttons of the replace / keep question. The editor cannot put a second circuit beside
+    the first (*can_keep* False), so there the other choice is to leave it as it is."""
     actions = [
         {"label": "Replace existing", "prompt": "replace"},
-        {"label": "Keep and add alongside", "prompt": "keep"},
+        {"label": "Keep and add alongside", "prompt": "keep"} if can_keep
+        else {"label": "Cancel — keep my circuit", "prompt": "cancel"},
     ]
     if can_add_tab:
         # "new diagram tab" disambiguates from a browser tab. The prompt stays
@@ -562,10 +564,12 @@ def _build_existing_model_confirmation(
     max_tabs = MAX_TABS
     can_add_tab = tab_count < max_tabs
 
-    confirmation_actions = existing_model_actions(can_add_tab)
+    can_keep = target_diagram_type != "QuantumCircuitDiagram"
+    confirmation_actions = existing_model_actions(can_add_tab, can_keep)
 
     # Store pending state
     pending_data['can_add_tab'] = can_add_tab
+    pending_data['can_keep'] = can_keep
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, pending_data)
 
     # Build message
@@ -577,7 +581,8 @@ def _build_existing_model_confirmation(
     # source_description differentiates file-upload vs model-operation path
     confirmation_msg = (
         f"{source_description}, but you already have a model ({existing_summary}). "
-        f"Would you like me to **replace** it, **keep** it and add alongside"
+        f"Would you like me to **replace** it"
+        + (", **keep** it and add alongside" if can_keep else "")
         + (f", or create it in a **new diagram tab**? {tab_info}" if can_add_tab else f"? {tab_info}")
     )
 
@@ -742,6 +747,8 @@ def _build_destructive_modify_confirmation(
     of_existing = f" of the {existing_count}" if existing_count > 0 else ""
     in_tab = f" in the {tab} tab" if tab else ""
     what = f"would remove {len(removed)}{of_existing} element(s) of your {target_diagram_type}{in_tab}: {shown}."
+    if target_diagram_type == "QuantumCircuitDiagram":
+        what = f"would build a new circuit{in_tab} in place of yours."
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
         "destructive_modify": True,
         "diagram_type": target_diagram_type,
@@ -1452,9 +1459,16 @@ def execute_model_operation(
     if operation_mode == "modify_model":
         _removed = _removed_top_level_elements(
             result, target_model.get("elements") if isinstance(target_model, dict) else None)
-        if _removed:
+        # A circuit comes back whole: gates that are not where they were would be lost.
+        _new_circuit = target_diagram_type == "QuantumCircuitDiagram" and not keeps_circuit(
+            target_model, result.get("model"))
+        if _removed or _new_circuit:
             _existing_count = _count_existing_top_level_elements(target_model)
-            if _is_mass_deletion(len(_removed), _existing_count):
+            if _new_circuit or _is_mass_deletion(len(_removed), _existing_count):
+                if auto_fix and pending_dialogs.set_aside_now():
+                    # The user is still asked something else, and did not write this request.
+                    reply_message(session, AUTO_FIX_UNFIXED)
+                    return FAILED
                 logger.warning(
                     f"[ModelOp] Blocking destructive modify_model on {target_diagram_type}: "
                     f"would remove {len(_removed)} top-level element(s) "

@@ -198,7 +198,9 @@ def _normalize_quantum_model(candidate: Optional[Dict[str, Any]]) -> Dict[str, A
     for col in cols:
         if isinstance(col, list):
             inferred_qubits = max(inferred_qubits, len(col))
-    model["qubitCount"] = _normalize_qubit_count(model.get("qubitCount"), fallback=max(inferred_qubits, DEFAULT_QUBITS))
+    # MAX_QUBITS limits what the assistant builds, never a circuit that is there.
+    stated_qubits = _to_int(model.get("qubitCount"), 0)
+    model["qubitCount"] = max(stated_qubits, inferred_qubits) if stated_qubits > 0 else max(inferred_qubits, DEFAULT_QUBITS)
 
     for index, col in enumerate(cols):
         if not isinstance(col, list):
@@ -410,6 +412,9 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
 
         normalized["cols"] = cols
         normalized["qubitCount"] = qubit_count
+        states = normalized.get("initialStates")
+        if append and isinstance(states, list) and len(states) < qubit_count:
+            normalized["initialStates"] = states + ["|0⟩"] * (qubit_count - len(states))
         # Allocate one classical bit per measured qubit so measurement results
         # have somewhere to go.
         existing_cbits = _to_int(normalized.get("classicalBitCount"), 0)

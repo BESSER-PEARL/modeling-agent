@@ -2,15 +2,38 @@
 
 Extracted to break the circular import dependency between execution.py and confirmation.py.
 """
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 def model_has_elements(model: Optional[Dict[str, Any]]) -> bool:
-    """Return True when *model* contains at least one user-visible element."""
+    """Return True when *model* contains at least one user-visible element, or a gate when it is a circuit."""
     if not isinstance(model, dict):
         return False
     elements = model.get('elements')
-    return isinstance(elements, dict) and len(elements) > 0
+    return (isinstance(elements, dict) and len(elements) > 0) or bool(_gate_columns(model))
+
+
+def _gate_columns(model: Any) -> List[List[Any]]:
+    """The columns of a quantum circuit up to its last gate, without the empty wires at the end of each."""
+    cols = model.get('cols') if isinstance(model, dict) else None
+    trimmed = []
+    for col in cols if isinstance(cols, list) else []:
+        col = list(col) if isinstance(col, list) else []
+        while col and col[-1] in (1, None):
+            col.pop()
+        trimmed.append(col)
+    while trimmed and not trimmed[-1]:
+        trimmed.pop()
+    return trimmed
+
+
+def keeps_circuit(before: Any, after: Any) -> bool:
+    """Whether the circuit *after* still has every gate of *before* where it was."""
+    old, new = _gate_columns(before), _gate_columns(after)
+    return len(new) >= len(old) and all(
+        cell in (1, None) or (row < len(new[at]) and new[at][row] == cell)
+        for at, col in enumerate(old) for row, cell in enumerate(col)
+    )
 
 
 def _model_has_content(model: Any) -> bool:
