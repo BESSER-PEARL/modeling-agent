@@ -878,8 +878,14 @@ model in place, and only the part they name:
   matches are a question in the reply, never a guess; the outline numbers
   sections of one name (``Reviews (2)``).
 - ``update_widget`` changes settings of an existing table, chart, card list,
-  metric card, form or map (``fitToData``) and keeps the rest. A table that ``edit_section``
+  metric card, form, map (``fitToData``) or login and keeps the rest. A table that ``edit_section``
   rebuilds keeps its id and every setting the edit does not state.
+- Signing in is a widget of its own, ``bind`` kind ``login`` (``gui_sign_in.py``): a
+  component of type ``login`` with ``data-providers`` (a comma list out of ``google``
+  and ``microsoft``), ``data-password`` and an optional ``data-title``. An app has one:
+  asked for another, the assistant changes the one that is there (``addProviders``,
+  ``removeProviders``, ``password``). A provider that is not offered is named in the
+  reply with those that are, and the last way to sign in is never taken away.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.

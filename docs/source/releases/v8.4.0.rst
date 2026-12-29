@@ -46,6 +46,10 @@ Changes
   what it could not do
   (`#143 <https://github.com/BESSER-PEARL/modeling-agent/pull/143>`_,
   `#145 <https://github.com/BESSER-PEARL/modeling-agent/pull/145>`_).
+* **A login page by chat.** "Add a login page with Google" adds a page where
+  people sign in with Google or a password. "Also Microsoft" and "without
+  password" change it. Asked for another provider, the assistant says which there
+  are.
 * **"Undo that" undoes the last change.** This works in any language, with the
   editor of this release. With an older one the reply says where the undo
   button is

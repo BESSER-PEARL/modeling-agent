@@ -588,7 +588,7 @@ def components_to_html(
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
     if _is_kept(node):
         kept.append(node)
-        title = attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("data-button-label") or ""
+        title = attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("data-button-label") or attrs.get("data-title") or ""
         label = f"{node.get('type')} \"{title}\"" if title else str(node.get("type"))
         state = describe(node) if describe else ""
         label = f"{label} ({state})" if state else label
