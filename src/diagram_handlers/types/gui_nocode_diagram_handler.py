@@ -37,7 +37,9 @@ from .gui_design_system import (
     pick_domain,
     _hex_to_rgba,
 )
-from .gui_sign_in import LOGIN_TYPE, change_login, login_component, login_problems, ways_in_words
+from .gui_sign_in import (
+    LOGIN_TYPE, change_login, login_component, login_problems, restate_login, ways_in_words,
+)
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
 from llm.model_config import (
     MODEL_GENERATION_GUI,
@@ -5155,19 +5157,51 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     return "; ".join(parts)
 
 
+def _keep_login(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any]) -> Optional[List[str]]:
+    """The login of a section an edit rebuilt is the old one with what the edit states changed. What of it could
+    not be done, or None when the section had no login or has none now."""
+    logins = [[n for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE] for comp in (old, new)]
+    if [len(found) for found in logins] != [1, 1] or bind.get("kind") != LOGIN_TYPE:
+        return None
+    login, title = logins[1][0], logins[1][0]["attributes"].get("data-title")
+    kept = copy.deepcopy(logins[0][0])
+    login.clear()
+    login.update(kept)
+    if title:
+        _set_widget_attribute(login, "data-title", title)
+    return restate_login(login, bind.get("providers"), bind.get("password"))
+
+
+def _unlinked_login(model: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, str]]]:
+    """What to say, and the link to offer, when no other page opens the page people sign in on."""
+    table = _route_table(model)
+    routes = _pages_by_route(table)
+    start = _start_page(_pages_named(model, ""))
+    nodes = [(page, list(_walk_nodes(_ensure_page_wrapper(page)))) for page, _route in table]
+    login, route = next((
+        (page, route) for (page, found), (_page, route) in zip(nodes, table)
+        if any(_widget_kind(n) == LOGIN_TYPE for n in found)
+    ), (None, ""))
+    if login is None or login is start or any(
+        page is not login and any(
+            (_is_link(n) and _link_route(n, routes) == route)
+            or any(_clean_text(_read_setting(n, key)).removeprefix("page:") == login.get("id")
+                   for key in ("data-target-screen", "target-screen"))
+            for n in found)
+        for page, found in nodes
+    ):
+        return None
+    name, first = _clean_text(login.get("name")), _clean_text(start.get("name"))
+    ask = f"Add a button on the {first} page that opens the {name} page"
+    return (f"No page links to **{name}** yet: ask me to \"{ask[0].lower() + ask[1:]}\".",
+            {"label": f"Add a button to {name}", "prompt": ask})
+
+
 def _keep_widget_settings(
     old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
 ) -> None:
     """A widget an edit rebuilt is the old one with what the edit states changed:
     it keeps its id, and every setting the user made, that the edit does not name."""
-    logins = [[n for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE] for comp in (old, new)]
-    if [len(found) for found in logins] == [1, 1] and bind.get("kind") == LOGIN_TYPE:
-        given = {k: v for k, v in logins[1][0]["attributes"].items() if k != "data-title" or v}
-        rebuilt = copy.deepcopy(logins[0][0])
-        logins[1][0].clear()
-        logins[1][0].update(rebuilt)
-        for name, value in given.items():
-            _set_widget_attribute(logins[1][0], name, value)
     if not classes:
         return
     def key(node: Dict[str, Any]) -> Tuple[str, str]:
@@ -6043,6 +6077,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead_before = _dead_labels(model)
         typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
+        login_before = any(
+            _widget_kind(n) == LOGIN_TYPE for page in _pages_named(model, "") for n in _walk_nodes(_ensure_page_wrapper(page)))
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -6071,6 +6107,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
+        unlinked = None if login_before else _unlinked_login(model)
+        if unlinked:
+            notes.append(unlinked[0])
+            offers.append(unlinked[1])
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead, _clean_text(kwargs.get("raw_request")) or user_request)])
         if extra:
@@ -6528,10 +6568,16 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 if marked != here:
                     new = _band_copy(new, routes, marked, here)
             _keep_widget_settings(comp, new, bind, classes, model)
+            problems = _keep_login(comp, new, bind)
+            if problems is None:
+                problems = _bind_problems(bind, class_metadata)
+            before = _snapshot(model) if problems else None
             parent[idx] = new
+            if problems and _snapshot(model) == before:
+                return False, _joined(problems)
             if len(shared) > 1:
                 self._copy_section(model, page_name, query, shared[1:])
-            return True, _joined([f"Updated {_section_words(query)}{where}."] + _bind_problems(bind, class_metadata))
+            return True, _joined([f"Updated {_section_words(query)}{where}."] + problems)
 
         if operation == "remove_section":
             if query.lower() in ("nav", "footer") and not asked_page:
@@ -6682,7 +6728,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             found = [w for w in widgets if any(w[1] is comp for comp in sections)]
         elif not query:
             found = widgets
-        if not found and {"addProviders", "removeProviders", "password"} & set(settings):
+        if {"addProviders", "removeProviders", "password"} & set(settings) and not any(
+            _widget_kind(n) == LOGIN_TYPE for n, _comp in found
+        ):
             # An app has one login, whatever the page or the section is called
             found = [
                 (n, comp) for page in _pages_named(model, "") for _name, _parent, comp in _named_sections(page)

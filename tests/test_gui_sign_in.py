@@ -97,6 +97,39 @@ class TestANewLoginPage:
         assert _ways(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]) == ("microsoft", "true")
 
 
+def _app(*pages):
+    return {"pages": [{"id": f"p-{name.lower()}", "name": name, "frames": [{"component": {
+        "type": "wrapper", "components": copy.deepcopy(parts)}}]} for name, parts in pages]}
+
+
+OWN = [{"tagName": "section", "components": [
+    {"tagName": "h2", "components": [{"type": "textnode", "content": "Hello"}]}]}]
+BUTTON = {"operation": "append_section", "pageName": "Home", "section": {
+    "html": "<section class='ds-section'><h2>Hi</h2><button data-page='Login'>Sign in</button></section>"}}
+
+
+class TestAnAppWithoutAMenu:
+    @pytest.mark.parametrize("app", [{}, _app(("Home", [])), _app(("Home", OWN)), _app(("Home", OWN), ("About", OWN))])
+    def test_the_reply_says_that_nothing_links_to_the_page_and_how_to_get_a_link(self, app):
+        reply = _edit(app, _add_page(providers=["google"]))
+        assert _ways(reply["model"]) == ("google", "true")
+        assert ('No page links to **Login** yet: ask me to "add a button on the Home page that opens the Login page".'
+                in reply["message"])
+        assert reply["suggestedActions"][0]["prompt"] == "Add a button on the Home page that opens the Login page"
+        linked = _edit(reply["model"], BUTTON)
+        assert any(n.get("target-screen") == f"page:{_page(linked['model'], 'Login')['id']}"
+                   for n in _walk_nodes(_page(linked["model"], "Home")["frames"][0]["component"]))
+        assert "No page links" not in linked["message"]
+
+    @pytest.mark.parametrize("app, operations", [
+        (_generate(), [_add_page(providers=["google"])]),
+        (_app(("Home", [])), [_add_page(providers=["google"]), BUTTON]),
+        (_app(("Home", [])), [{"operation": "append_section", "pageName": "Home", "section": {"bind": {"kind": "login"}}}]),
+    ])
+    def test_nothing_is_said_when_the_page_can_be_reached(self, app, operations):
+        assert "No page links" not in _edit(app, *operations)["message"]
+
+
 class TestTheLoginThatIsThere:
     def test_also_microsoft(self, with_login):
         reply = _edit(with_login, _update(addProviders=["microsoft"]))
@@ -139,6 +172,44 @@ class TestTheLoginThatIsThere:
             assert changed["style"] == {"max-width": "600px"}
             assert changed["attributes"] == {"id": "i5", "data-title": "Staff",
                                              "data-providers": "google,microsoft", "data-password": "true"}
+
+    @pytest.mark.parametrize("stated, ways", [
+        ({"title": "Welcome"}, ("google,microsoft", "false")),
+        ({"providers": ["google"]}, ("google", "false")),
+        ({"password": True}, ("google,microsoft", "true")),
+        ({"providers": []}, ("", "true")),
+        ({"providers": ["microsoft"], "password": True}, ("microsoft", "true")),
+    ])
+    def test_a_section_written_again_changes_only_what_it_states(self, with_login, stated, ways):
+        both = _edit(with_login, _update(addProviders=["microsoft"], password=False))["model"]
+        reply = _edit(both, {"operation": "edit_section", "pageName": "Login", "sectionTitle": "Login",
+                             "section": {"bind": {"kind": "login", **stated}}})
+        assert _ways(reply["model"]) == ways
+        assert _logins(reply["model"])[0]["attributes"].get("data-title") == stated.get("title")
+
+    def test_a_section_written_again_for_a_provider_that_is_not_offered(self, with_login):
+        reply = _edit(with_login, {"operation": "edit_section", "pageName": "Login", "sectionTitle": "Login",
+                                   "section": {"bind": {"kind": "login", "providers": ["GitHub"]}}})
+        assert "**GitHub** is not offered" in reply["message"] and reply["action"] == "assistant_message"
+
+    def test_without_password_keeps_the_provider_and_says_nothing_else(self, with_login):
+        reply = _edit(with_login, {"operation": "edit_section", "pageName": "Login", "sectionTitle": "Login",
+                                   "section": {"bind": {"kind": "login", "password": False}}})
+        assert _ways(reply["model"]) == ("google", "false")
+        assert reply["message"] == "Updated the **Login** section."
+
+    def test_the_open_page_is_not_the_one_with_the_login(self, with_login):
+        for page in ("Tasks", "Projects"):
+            assert _ways(_edit(with_login, _update(None, page, addProviders=["microsoft"]))["model"]) == ("google,microsoft", "true")
+
+    def test_a_password_named_among_the_providers(self, with_login):
+        without = _edit(with_login, _update(removeProviders=["password"]))["model"]
+        assert _ways(without) == ("google", "false")
+        assert _ways(_edit(without, _update(addProviders=["password"]))["model"]) == ("google", "true")
+
+    def test_a_space_in_the_list_of_providers(self, with_login):
+        _logins(with_login)[0]["attributes"]["data-providers"] = "google, microsoft"
+        assert _ways(_edit(with_login, _update(password=False))["model"]) == ("google,microsoft", "false")
 
     def test_another_edit_keeps_it(self, with_login):
         reply = _edit(with_login, {"operation": "rename_page", "pageName": "Login", "newPageName": "Entrance"})

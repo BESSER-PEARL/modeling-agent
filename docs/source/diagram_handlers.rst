@@ -886,6 +886,7 @@ model in place, and only the part they name:
   asked for another, the assistant changes the one that is there (``addProviders``,
   ``removeProviders``, ``password``). A provider that is not offered is named in the
   reply with those that are, and the last way to sign in is never taken away.
+  When no page links to a new login page, the reply says so and offers a button.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
@@ -1109,8 +1110,9 @@ Features
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
 - **The circuit that is there is kept.** An edit adds to it, with its own gates,
-  start states and width. When the answer no longer holds every gate where it
-  was, the user is asked first (``utilities.model_utils.keeps_circuit``).
+  start states and width. A gate that an answer writes again where it was keeps its
+  ``gateMetadata`` (the circuit inside a function gate). When the answer no longer
+  holds every gate where it was, with all of it, the user is asked first (``utilities.model_utils.keeps_circuit``).
 
 Positions
 ---------

@@ -34,6 +34,10 @@ def _read(names: Optional[Iterable[Any]]) -> Tuple[List[str], List[str]]:
     return known, unknown
 
 
+def _names_password(names: Optional[Iterable[Any]]) -> bool:
+    return any(str(name or "").strip().lower() in _PASSWORD_WORDS for name in names or [])
+
+
 def _not_offered(names: List[str]) -> List[str]:
     if not names:
         return []
@@ -50,7 +54,8 @@ def _attributes(providers: Iterable[str], password: bool) -> Dict[str, str]:
 
 def _ways(node: Dict[str, Any]) -> Tuple[List[str], bool]:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    providers = [p for p in PROVIDERS if p in str(attrs.get("data-providers") or "").lower().split(",")]
+    written = [name.strip() for name in str(attrs.get("data-providers") or "").lower().split(",")]
+    providers = [p for p in PROVIDERS if p in written]
     return providers, str(attrs.get("data-password", "true")).lower() != "false" or not providers
 
 
@@ -84,6 +89,8 @@ def change_login(
     problems = _not_offered(unknown)
     gone = set(_read(remove)[0])
     providers = [p for p in PROVIDERS if (p in now and p not in gone) or p in known]
+    if password is None and (_names_password(add) or _names_password(remove)):
+        password = _names_password(add)
     wanted = has_password if password is None else password
     if not providers and not wanted:
         wanted = True
@@ -96,3 +103,12 @@ def change_login(
         if name in node:  # the editor can save a setting as a property of the component too
             node[name] = value
     return [f"people sign in with {ways_in_words(node)}"], problems
+
+
+def restate_login(node: Dict[str, Any], providers: Optional[Iterable[Any]], password: Optional[bool]) -> List[str]:
+    """Give *node* the ways to sign in an edit states, in place; what it leaves out stays. What could not be done."""
+    known, unknown = _read(providers)
+    # A list of names that are all not offered says nothing about the ones that are there
+    keep_all = providers is None or (unknown and not known)
+    gone = [] if keep_all else [p for p in PROVIDERS if p not in known]
+    return [p for p in change_login(node, providers, gone, password)[1] if "already" not in p]
