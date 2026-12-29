@@ -5397,7 +5397,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         for cls in classes if isinstance(classes, list) else []:
             for attribute in (cls.get("attributes") or [] if isinstance(cls, dict) else []):
                 precision, scale = attribute.get("precision"), attribute.get("scale")
-                if precision is None and scale is None:
+                if not precision and not scale:  # 0 of both is how some models write that none is stated
+                    attribute.pop("precision", None)
+                    attribute.pop("scale", None)
                     continue
                 if not cls.get("isEnumeration") and (not attribute.get("type") or is_decimal_type(attribute["type"])):
                     attribute["type"] = "float"
@@ -5447,6 +5449,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             owner_name = str(target.get("className") or "").strip()
             attr_name = self._clean_member_name(changes.get("name") if adds else target.get("attributeName"))
             now = {} if adds else known.get((owner_name.lower(), attr_name.lower()), {})
+            if not adds and not owner_name:  # the one attribute of that name, when the edit names no class
+                same = [found for (_owner, name), found in known.items() if name == attr_name.lower()]
+                now = same[0] if len(same) == 1 else {}
             precision, scale = changes.get("precision"), changes.get("scale")
             asked = precision is not None or scale is not None
             type_name = changes.get("type") or ("float" if adds and asked else now.get("type"))

@@ -7,9 +7,10 @@ keys are left out, never null. ``precision: 0`` in an edit removes both.
 
 import pytest
 
+from diagram_handlers.types import class_diagram_handler
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
 from execution.model_operations import _elements_from_result
-from schemas import AttributeSpec, ClassModificationChanges, ClassModificationResponse
+from schemas import AttributeSpec, ClassModificationChanges, ClassModificationResponse, SystemClassSpec
 from schemas.class_diagram import digits_problem, split_digits
 from schemas.compact_class_diagram import CompactClassSpec, CompactSystemClassSpec, _parse_attribute
 from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
@@ -113,6 +114,16 @@ class TestNewDiagram:
         assert not {"precision", "scale"} & set(attributes["price"])
         assert "**price** in **Product**" in result["message"] and told in result["message"]
 
+    def test_zero_of_both_in_the_long_form_is_none(self, handler, monkeypatch):
+        monkeypatch.setattr(class_diagram_handler, "COMPACT_SPEC_ENABLED", False)
+        spec = SystemClassSpec.model_validate({"classes": [{"className": "Product", "attributes": [
+            {"name": "name", "type": "str", "precision": 0, "scale": 0},
+            {"name": "price", "type": "float", "precision": 0, "scale": 0}]}]})
+        handler.predict_two_pass_structured = lambda *a, **k: spec
+        result = handler.generate_complete_system("a product with a name and a price")
+        assert "digits" not in result["message"]
+        assert all(not {"precision", "scale"} & set(a) for a in result["systemSpec"]["classes"][0]["attributes"])
+
     def test_with_a_range_and_a_default(self):
         for written in ("price: float(10,2) [0..] = 5", "price: float(10,2) = 5 [0..]", "price: float(10,2)! [0..]"):
             read = _parse_attribute(written, False)
@@ -186,6 +197,14 @@ class TestEdit:
         assert _ops(refused) == [] and told in refused["message"]
         partly = _modify(handler, [_op("modify_attribute", attribute, isOptional=True, **changes)], _model())
         assert _changes(partly) == [{"isOptional": True}] and told in partly["message"]
+
+    @pytest.mark.parametrize("attribute, sent", [("name", []), ("price", [{"precision": 10, "scale": 2}])])
+    def test_an_edit_that_names_no_class_is_judged_by_the_attribute(self, handler, attribute, sent):
+        operation = _op("modify_attribute", attribute, precision=10, scale=2)
+        del operation["target"]["className"]
+        result = _modify(handler, [operation], _model())
+        assert _changes(result) == sent
+        assert sent or "is `str`: only float attributes" in result["message"]
 
     def test_the_digits_come_with_the_type_they_need(self, handler):
         together = _modify(handler, [_op("modify_attribute", "stock", type="Decimal", precision=10, scale=2)], _model())
