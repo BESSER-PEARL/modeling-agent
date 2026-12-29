@@ -393,6 +393,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         next_free_column = max([len(cols)] + [c + offset + 1 for c in explicit])
         gate_metadata: Dict[str, Any] = normalized.get("gateMetadata", {}) if append else {}
 
+        stated_heights: Dict[str, int] = {}
         measured_rows: set[int] = set()
         for op in operations:
             column, placements, metadata = _operation_to_placements(op)
@@ -407,8 +408,24 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
             if metadata is not None and placements:
                 first_row = placements[0][0]
                 gate_metadata[f"{target_column}_{first_row}"] = metadata
+                if op.get("height") is not None:
+                    stated_heights[f"{target_column}_{first_row}"] = metadata["height"]
             if column is None or column < 0:
                 next_free_column += 1
+
+        if not append:
+            # An answer cannot tell what is inside a gate: one that is still where it was keeps it.
+            for index, (old_col, col) in enumerate(zip(normalized["cols"], cols)):
+                for row, (old_symbol, symbol) in enumerate(zip(old_col, col)):
+                    key = f"{index}_{row}"
+                    stored = normalized["gateMetadata"].get(key)
+                    if symbol in (1, None) or symbol != old_symbol or not isinstance(stored, dict):
+                        continue
+                    if symbol == "Swap" and "Swap" in col[row + 1:]:
+                        continue  # written as a pair of cells, which says how far it reaches
+                    gate_metadata[key] = {**gate_metadata.get(key, {}), **stored}
+                    if key in stated_heights:
+                        gate_metadata[key]["height"] = stated_heights[key]
 
         normalized["cols"] = cols
         normalized["qubitCount"] = qubit_count

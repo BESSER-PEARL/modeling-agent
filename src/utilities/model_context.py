@@ -1150,6 +1150,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         lines.append(f"Controlled gates: {', '.join(controlled_pairs[:10])}")
 
     # Column-by-column detail
+    metadata = model.get("gateMetadata") if isinstance(model.get("gateMetadata"), dict) else {}
     for col_idx, col in enumerate(cols[:max_cols]):
         if not isinstance(col, list):
             continue
@@ -1164,7 +1165,10 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
                 readable = f"INTERLEAVE(h={symbol[2:]})"
             else:
                 readable = _QUIRK_SYMBOL_MAP.get(symbol, symbol)
-            gate_entries.append(f"q{row_idx}: {readable}")
+            data = metadata.get(f"{col_idx}_{row_idx}")
+            height = data.get("height") if isinstance(data, dict) else None
+            spans = f" on {height} qubits" if isinstance(height, int) and height > 1 else ""
+            gate_entries.append(f"q{row_idx}: {readable}{spans}")
         if gate_entries:
             lines.append(f"Col {col_idx}: {', '.join(gate_entries)}")
 

@@ -17,6 +17,7 @@ from diagram_handlers.types.quantum_circuit_diagram_handler import QuantumCircui
 from protocol.adapters import parse_assistant_request
 from routing.unified_classifier import UnifiedClassification, _pending_flow_context
 from tests.conftest import FakeLLM, make_session
+from utilities.model_context import detailed_model_summary
 from utilities.model_utils import keeps_circuit, model_has_elements
 
 QUANTUM = "QuantumCircuitDiagram"
@@ -93,6 +94,53 @@ def test_a_circuit_wider_than_the_assistant_builds_is_not_cut(chat):
     assert reply["model"]["cols"][0] == wide["cols"][0]
 
 
+STAYS = [{"gate": "H", "row": 0, "column": 0}, {"gate": "FUNCTION", "label": "Oracle", "row": 0, "column": 1},
+         {"gate": "CNOT", "controlRow": 1, "targetRow": 2, "column": 2}]
+
+
+def _rewritten(*operations, **gate):
+    """The circuit written again from the start: an answer has no way to say what is inside the function gate."""
+    stays = [{**op, **(gate if op["gate"] == "FUNCTION" else {})} for op in STAYS]
+    return {"mode": "replace", "operations": stays + list(operations)}
+
+
+@pytest.mark.parametrize("gate", [{}, {"height": 2}, {"gate": "ORACLE"}])
+def test_a_gate_put_into_a_column_keeps_what_is_inside_the_others(chat, gate):
+    _, reply = chat.say(CIRCUIT, "put an X on qubit 1 in the first column", "modify_model",
+                        _rewritten({"gate": "X", "row": 1, "column": 0}, **gate))
+    assert reply["model"]["cols"] == [["H", "X", 1]] + CIRCUIT["cols"][1:]
+    assert reply["model"]["gateMetadata"] == CIRCUIT["gateMetadata"]
+
+
+def test_a_gate_that_stays_beside_a_removed_one_keeps_its_inside(chat):
+    answer = {"mode": "replace", "qubitCount": 3, "operations": STAYS[:2]}
+    session, reply = chat.say(CIRCUIT, "remove the CNOT", "modify_model", answer)
+    assert "model" not in reply
+    applied = next(r["model"] for r in chat.answer(session, CIRCUIT, "confirm") if "model" in r)
+    assert applied["gateMetadata"] == CIRCUIT["gateMetadata"]
+
+
+def test_another_height_of_a_gate_is_applied_after_a_question(chat):
+    session, reply = chat.say(CIRCUIT, "the oracle spans three qubits", "modify_model", _rewritten(height=3))
+    assert "model" not in reply and "**Confirm**" in reply["message"]
+    applied = next(r["model"] for r in chat.answer(session, CIRCUIT, "confirm") if "model" in r)
+    assert applied["gateMetadata"]["1_0"] == {**CIRCUIT["gateMetadata"]["1_0"], "height": 3}
+
+
+@pytest.mark.parametrize("target, asks", [(2, False), (1, True)])
+def test_a_swap_keeps_the_qubits_it_reaches(chat, target, asks):
+    """The editor saves a swap as one cell with a height, the assistant writes it as two cells."""
+    swap = {**EMPTY, "qubitCount": 3, "cols": [["Swap", 1, 1]], "gateMetadata": {"0_0": {"type": "SWAP", "height": 3}}}
+    _, reply = chat.say(swap, "add an X", "modify_model", {"mode": "replace", "operations": [
+        {"gate": "SWAP", "row": 0, "targetRow": target, "column": 0}, {"gate": "X", "row": 0, "column": 1}]})
+    assert ("model" not in reply) == asks
+    assert asks or reply["model"]["cols"][0] == ["Swap", 1, "Swap"] and not reply["model"]["gateMetadata"]
+
+
+def test_the_model_the_assistant_reads_shows_how_many_qubits_a_gate_spans():
+    assert "- Col 1: q0: FUNC(Oracle) on 2 qubits\n" in detailed_model_summary(CIRCUIT, QUANTUM)
+
+
 def test_an_edit_that_would_rebuild_the_circuit_asks_first(chat):
     session, reply = chat.say(CIRCUIT, "make it a Bell state", "modify_model",
                               {"mode": "replace", "operations": BELL["operations"], "qubitCount": 2})
@@ -143,6 +191,7 @@ def test_an_empty_circuit_is_built_without_a_question(chat):
 def test_what_counts_as_the_same_circuit():
     assert not model_has_elements(EMPTY) and not model_has_elements({**EMPTY, "cols": [[1, 1]]})
     assert model_has_elements(CIRCUIT)
-    assert keeps_circuit(CIRCUIT, {"cols": [col[:2] if col[2] == 1 else col for col in CIRCUIT["cols"]]})
+    assert keeps_circuit(CIRCUIT, {**CIRCUIT, "cols": [col[:2] if col[2] == 1 else col for col in CIRCUIT["cols"]]})
+    assert not keeps_circuit(CIRCUIT, {**CIRCUIT, "gateMetadata": {}})
     assert not keeps_circuit(CIRCUIT, {"cols": [[1, 1, 1]] + CIRCUIT["cols"]})
     assert not keeps_circuit(CIRCUIT, {"cols": CIRCUIT["cols"][:2]})
