@@ -877,7 +877,9 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
 
     A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
     is the one asked for. Any other name counts only when it is the only one, and
-    not in a message that describes the app ("imports from our oracle database").
+    not in a message that describes the app ("imports from our oracle database"):
+    there it also counts as what the last "generate" asks for ("design a shop and
+    generate a PostgreSQL database").
     "maria" alone is also a first name, so it counts only in an answer to the
     dialect question.
     """
@@ -895,6 +897,16 @@ def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -
             lower_message,
         )
     }
+    if describes_app and not asked_for:
+        any_name = "|".join(map(re.escape, names))
+        generated = re.search(
+            # "teams generate a PostgreSQL database" is the app, "generate PostgreSQL and MySQL" names no single one.
+            rf"(?:^|[.,;:!?]|\b(?:and|then|also|please))\s*generate\s+(?:me\s+)?(?:(?:an?|the)\s+)?({any_name})"
+            r"(?:\s+(?:database|db|schema|script|ddl|code|tables))?\s*(?=$|[.,;!?]|(?:and|then|for|from|please)\b)"
+            rf"(?!\W*(?:(?:and|or)\s+)?(?:{any_name})\b)(?!.*\bgenerat)",
+            lower_message,
+        )
+        asked_for = {names[generated.group(1)]} if generated else set()
     candidates = asked_for or (set() if describes_app else set(named.values()))
     return candidates.pop() if len(candidates) == 1 else None
 
@@ -1383,24 +1395,39 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     )
 
 
+def _kept_options(generator_type: str, request: AssistantRequest) -> Dict[str, Any]:
+    """What the user chose for the generator in the editor's Generate dialog, which the project keeps."""
+    snapshot = request.context.project_snapshot
+    for key in ("settings", "generatorOptions", generator_type):
+        snapshot = snapshot.get(key) if isinstance(snapshot, dict) else None
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
+
+
 def _normalize_defaults(generator_type: str, request: AssistantRequest, config: Dict[str, Any]) -> Dict[str, Any]:
+    """*config* completed with what the generator needs.
+
+    The editor adds the options the project keeps only to an empty config, so a
+    config that is not empty carries them too; what the message states wins.
+    """
     if generator_type == "django":
-        config.setdefault("project_name", _extract_project_name_from_context(request))
-        app_name = _extract_app_name_from_context(request)
-        if config.get("project_name") == app_name:
+        kept = _kept_options(generator_type, request)
+        # Without it the project has no Docker files; a user who made choices in the dialog decided on it there.
+        if not kept:
+            config.setdefault("containerization", True)
+        # BESSER's own names are "myproject" and "myapp".
+        app_name = kept.pop("app_name", None) or _extract_app_name_from_context(request)
+        config = {"project_name": _extract_project_name_from_context(request), **kept, **config}
+        if config["project_name"] == app_name:
             app_name = f"{app_name}_app"
         config.setdefault("app_name", app_name)
-        config.setdefault("containerization", True)
     elif generator_type == "sql":
         config.setdefault("dialect", "sqlite")
     elif generator_type == "sqlalchemy":
         config.setdefault("dbms", "sqlite")
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
-    elif generator_type == "backend":
-        config.setdefault("framework", "django")
-    elif generator_type == "smartdata":
-        config.setdefault("output_format", "json")
+    elif generator_type == "backend" and config:
+        config = {**_kept_options(generator_type, request), **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
         config.setdefault("shots", 1024)

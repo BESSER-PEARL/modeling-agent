@@ -250,15 +250,37 @@ class TestNormalizeDefaults:
         assert config["backend"] == "aer_simulator"
         assert config["shots"] == 1024
 
-    def test_backend_defaults(self):
-        request = _make_request("")
-        config = _normalize_defaults("backend", request, {})
-        assert config["framework"] == "django"
+    @pytest.mark.parametrize("generator", ["backend", "smartdata"])
+    def test_a_generator_that_needs_nothing_gets_nothing(self, generator):
+        """The editor adds what the project keeps for the generator only to an empty config: a "framework"
+        nobody named replaced the sign-in chosen in the Generate dialog."""
+        assert _normalize_defaults(generator, _make_request(""), {}) == {}
 
-    def test_smartdata_defaults(self):
+    @pytest.mark.parametrize("generator, message, kept, expected", [
+        ("backend", "generate the backend", {"accounts": True}, {}),  # the editor adds what is kept
+        ("backend", "generate the fastapi backend", {"accounts": True}, {"accounts": True, "framework": "fastapi"}),
+        ("django", "generate django", {"containerization": False},
+         {"project_name": "testproject", "app_name": "core_app", "containerization": False}),
+        ("django", "generate django", {"project_name": "corner"}, {"project_name": "corner", "app_name": "core_app"}),
+        ("django", "generate django with docker", {"app_name": "store", "containerization": False},
+         {"project_name": "testproject", "app_name": "store", "containerization": True}),
+        # The two names must differ.
+        ("django", "generate django, project_name=store", {"app_name": "store"},
+         {"project_name": "store", "app_name": "store_app"}),
+    ])
+    def test_the_choices_of_the_generate_dialog_are_kept(self, generator, message, kept, expected):
+        request = _make_request(message)
+        request.context.project_snapshot["settings"] = {"generatorOptions": {generator: kept}}
+        stated = parse_inline_generator_config(generator, message, request)
+        assert _normalize_defaults(generator, request, stated) == expected
+        assert request.context.project_snapshot["settings"]["generatorOptions"] == {generator: kept}
+
+    @pytest.mark.parametrize("settings", [None, [], {"generatorOptions": None}, {"generatorOptions": {"django": []}}])
+    def test_a_project_that_keeps_nothing_gets_the_defaults(self, settings):
         request = _make_request("")
-        config = _normalize_defaults("smartdata", request, {})
-        assert config["output_format"] == "json"
+        request.context.project_snapshot["settings"] = settings
+        assert _normalize_defaults("django", request, {}) == {
+            "project_name": "testproject", "app_name": "core_app", "containerization": True}
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +408,7 @@ class TestHandleGenerationRequest:
         result = handle_generation_request(session, request)
         assert result["action"] == "trigger_generator"
         assert result["generatorType"] == "backend"
-        assert result["config"]["framework"] == "django"
+        assert result["config"] == {}
 
     def test_smartdata_generator_trigger(self, monkeypatch):
         _patch_classifier(monkeypatch, GenerationClassification(
@@ -398,7 +420,7 @@ class TestHandleGenerationRequest:
         result = handle_generation_request(session, request)
         assert result["action"] == "trigger_generator"
         assert result["generatorType"] == "smartdata"
-        assert result["config"]["output_format"] == "json"
+        assert result["config"] == {}
 
     @staticmethod
     def _cache_classification(session, *, route="deterministic",

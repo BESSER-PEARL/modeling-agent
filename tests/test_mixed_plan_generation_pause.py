@@ -243,6 +243,11 @@ class TestSettingsOfThePlanMessage:
 
     @pytest.mark.parametrize("message, generator, setting", [
         ("design a shop and generate postgres sql", "sql", {"dialect": "postgresql"}),
+        # Asked for the dialect again.
+        ("Design a shop and generate PostgreSQL", "sql", {"dialect": "postgresql"}),
+        ("Design a shop and generate a PostgreSQL database", "sql", {"dialect": "postgresql"}),
+        ("Design a shop, then generate the postgres schema for it.", "sql", {"dialect": "postgresql"}),
+        ("design an inventory of our mysql servers and generate PostgreSQL", "sql", {"dialect": "postgresql"}),
         ("design a shop and generate sqlalchemy for mysql", "sqlalchemy", {"dbms": "mysql"}),
         # Ran with mysql, the database the app is about.
         ("design an inventory of our mysql servers and generate postgres sql", "sql", {"dialect": "postgresql"}),
@@ -267,6 +272,12 @@ class TestSettingsOfThePlanMessage:
         ("design an app for Maria's bakery and generate sql", "sql"),
         ("design an app that imports orders from our oracle database and generate sql", "sql"),
         ("design an inventory of our mysql servers and generate sqlalchemy", "sqlalchemy"),
+        ("design an inventory of our PostgreSQL servers and generate sql", "sql"),
+        ("design an app where teams generate a PostgreSQL database, and generate sql", "sql"),
+        ("design a tool to plan and generate PostgreSQL backups, and generate sql", "sql"),
+        ("design a tool: users sign in and generate a PostgreSQL database, then generate sql", "sql"),
+        ("design a shop and generate PostgreSQL and MySQL", "sql"),
+        ("design a shop and generate PostgreSQL or a MySQL database", "sql"),
         ("design a port app: no container leaves without a ship, and generate django", "django"),
         ("design this project: hotels and rooms, and generate django", "django"),
     ])
