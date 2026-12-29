@@ -10,7 +10,7 @@ share the same logic.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from schemas.class_diagram import clean_value_range, is_text_type
+from schemas.class_diagram import clean_decimal, clean_value_range, is_float_type, is_text_type
 
 from .whole_part import whole_part_kind
 
@@ -197,7 +197,8 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
 
 
 def attribute_type_text(attribute: Dict[str, Any], attr_type: str) -> str:
-    """``str(50)`` for a str attribute with a maximum length, else the type as it is.
+    """``str(50)`` for a str attribute with a maximum length, ``float(10,2)`` for a float one with a
+    precision and scale (``float(10)`` with a precision alone), else the type as it is.
 
     The same notation the compact class schema reads, so the model the LLM reads
     and the spec it answers with agree.
@@ -206,6 +207,10 @@ def attribute_type_text(attribute: Dict[str, Any], attr_type: str) -> str:
     if (is_text_type(attr_type) and isinstance(length, int) and not isinstance(length, bool)
             and length >= 1):
         return f"{attr_type}({length})"
+    if is_float_type(attr_type):
+        precision, scale = clean_decimal(attr_type, attribute.get("precision"), attribute.get("scale"))
+        if precision is not None:
+            return f"{attr_type}({precision})" if scale is None else f"{attr_type}({precision},{scale})"
     return attr_type
 
 

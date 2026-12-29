@@ -29,7 +29,14 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
+from schemas.class_diagram import (
+    RecoveredEnumerationsSpec,
+    clean_decimal,
+    clean_max_length,
+    clean_value_range,
+    is_float_type,
+    is_text_type,
+)
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
     CompactSystemClassSpec,
@@ -507,6 +514,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         "minValue": None,
                         "maxValue": None,
                         "maxLength": None,
+                        "precision": None,
+                        "scale": None,
                     })
                 rewritten += 1
                 logger.info(
@@ -1801,7 +1810,8 @@ class ClassDiagramHandler(BaseDiagramHandler):
                     {"name": literal, "type": None, "visibility": "public",
                      "isDerived": False, "defaultValue": None,
                      "isOptional": False, "isExternalId": False, "isId": False,
-                     "minValue": None, "maxValue": None, "maxLength": None}
+                     "minValue": None, "maxValue": None, "maxLength": None,
+                     "precision": None, "scale": None}
                     for literal in literals
                 ],
                 "methods": [],
@@ -3097,6 +3107,9 @@ class ClassDiagramHandler(BaseDiagramHandler):
         "maxValue": ("maxValue", None),
         # 0 removes the length, so it is what an attribute without one already has.
         "maxLength": ("maxLength", 0),
+        # 0 as the precision removes the pair, so it is what an attribute without one already has.
+        "precision": ("precision", 0),
+        "scale": ("scale", None),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -3325,6 +3338,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
                 kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
                 kept.update(self._stored_value_range(attribute, attribute.get("attributeType")))
                 kept.update(self._stored_max_length(attribute, attribute.get("attributeType")))
+                kept.update(self._stored_decimal(attribute, attribute.get("attributeType")))
                 ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
                 ops += [{"action": "add_attribute", "target": {"className": _name(c)},
                          "changes": {"name": member, **kept}}
@@ -4035,6 +4049,7 @@ class ClassDiagramHandler(BaseDiagramHandler):
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
             guard_notes.extend(handler._keep_max_lengths_valid(spec, current_model))
+            guard_notes.extend(handler._keep_decimals_valid(spec, current_model))
             if guard_notes and not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
             # A new class gets no surrogate id, as in a generated diagram.
@@ -4649,6 +4664,99 @@ class ClassDiagramHandler(BaseDiagramHandler):
             spec.pop("modifications", None)
         return notes
 
+    def _keep_decimals_valid(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        """Keep the precision and scale rules in the ``add_attribute`` / ``modify_attribute`` ops of *spec*.
+
+        Only a float attribute has the pair, the precision is a whole number of at
+        least 1, the scale a whole number from 0 to the precision, and a scale
+        needs a precision (the attribute's stored one counts). A value that
+        breaks a rule is removed from the op (an op left with no change is
+        dropped) and the reply says so: the editor's backend would otherwise
+        refuse the whole model. A precision of 0 stays in a ``modify_attribute``
+        op, where it removes the pair. Returns one note per repair or removal;
+        mutates *spec*.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        elements = elements if isinstance(elements, dict) else {}
+        classes = self._existing_classes(current_model) if elements else {}
+        class_ids = {c["name"].lower(): eid for eid, c in classes.items()}
+        attributes = {
+            (el.get("owner"), self._clean_member_name(el.get("name")).lower()): el
+            for el in elements.values()
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute"
+        }
+        mods = spec.get("modifications")
+        mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")])
+                if isinstance(m, dict)]
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        changed = False
+        for mod in mods:
+            changes = mod.get("changes")
+            if (mod.get("action") not in ("add_attribute", "modify_attribute") or not isinstance(changes, dict)
+                    or (changes.get("precision") is None and changes.get("scale") is None)):
+                kept.append(mod)
+                continue
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            owner_name = str(target.get("className") or "").strip()
+            attr_name = self._clean_member_name(
+                changes.get("name") if mod["action"] == "add_attribute" else target.get("attributeName"))
+            stored = (attributes.get((class_ids.get(owner_name.lower()), attr_name.lower()))
+                      if mod["action"] == "modify_attribute" else None) or {}
+            # An added attribute without a type is a str; an edited one the model does not hold is not judged.
+            type_name = changes.get("type") or (
+                "str" if mod["action"] == "add_attribute" else stored.get("attributeType"))
+            where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            stored_as = (self._EDITOR_TYPE_ALIASES.get(type_name.strip(), type_name.strip())
+                         if isinstance(type_name, str) else type_name)
+            precision, scale = changes.get("precision"), changes.get("scale")
+            if precision == 0 and scale is None:
+                if mod["action"] == "add_attribute":
+                    changes.pop("precision")
+                elif stored.get("precision") is not None:
+                    notes.append(f"The precision and scale of {where} were removed.")
+                kept.append(mod)
+                continue
+            reason = None
+            if type_name is not None and not is_float_type(stored_as):
+                reason = (f"{where} is `{type_name}`: only float attributes have a precision and scale, "
+                          "so I did not set them.")
+            else:
+                # The precision the attribute would have: the one asked for, else the stored one.
+                effective = precision if precision is not None else stored.get("precision")
+                if precision == 0:
+                    reason = (f"The scale of {where} was not set: a precision of 0 removes the pair, "
+                              "and a scale needs a precision.")
+                elif precision is not None and clean_decimal("float", precision, None)[0] is None:
+                    reason = (f"The precision of {where} was not set: it must be a whole number "
+                              "of at least 1.")
+                elif effective is None and scale is not None:
+                    reason = f"The scale of {where} was not set: it needs a precision."
+                elif scale is not None and clean_decimal("float", effective, scale)[1] is None:
+                    reason = (f"The scale of {where} was not set: it must be a whole number from 0 "
+                              "to the precision.")
+                elif precision is not None and scale is None and stored.get("scale") is not None \
+                        and stored["scale"] > precision:
+                    reason = (f"The precision of {where} was not set: the scale it already has "
+                              f"({stored['scale']}) would be above it.")
+            if reason is None:
+                kept.append(mod)
+                continue
+            changes.pop("precision", None)
+            changes.pop("scale", None)
+            changed = True
+            notes.append(reason)
+            if mod["action"] == "add_attribute" or any(v not in (None, "", []) for v in changes.values()):
+                kept.append(mod)
+        if changed and kept:
+            self._replace_ops(spec, kept)
+        elif changed:
+            spec.pop("modification", None)
+            spec.pop("modifications", None)
+        return notes
+
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -5000,6 +5108,12 @@ class ClassDiagramHandler(BaseDiagramHandler):
         length = clean_max_length(type_name, attribute.get("maxLength"))
         return {} if length is None else {"maxLength": length}
 
+    @staticmethod
+    def _stored_decimal(attribute: Dict[str, Any], type_name: Optional[str]) -> Dict[str, Any]:
+        """The ``precision`` / ``scale`` a stored attribute keeps when it moves to another class."""
+        precision, scale = clean_decimal(type_name, attribute.get("precision"), attribute.get("scale"))
+        return {key: part for key, part in (("precision", precision), ("scale", scale)) if part is not None}
+
     def _class_members(
         self, class_name: str, current_model: Optional[Dict[str, Any]],
     ) -> tuple:
@@ -5066,5 +5180,6 @@ class ClassDiagramHandler(BaseDiagramHandler):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))
                 spec.update(self._stored_max_length(el, spec["type"]))
+                spec.update(self._stored_decimal(el, spec["type"]))
                 attrs.append(spec)
         return attrs, methods, class_id

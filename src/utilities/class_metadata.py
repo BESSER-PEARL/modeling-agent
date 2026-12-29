@@ -9,7 +9,7 @@ attribute IDs.
 import re
 from typing import Any, Dict, List, Optional
 
-from schemas.class_diagram import clean_max_length, clean_value_range
+from schemas.class_diagram import clean_decimal, clean_max_length, clean_value_range
 
 from .model_context import _clean_attr_name as _clean_attribute_name
 
@@ -31,6 +31,12 @@ def _max_length_of(source: Dict[str, Any], attr_type: str) -> Dict[str, Any]:
     """``maxLength`` of a str attribute, only when it is set and fits its type."""
     length = clean_max_length(attr_type, source.get("maxLength"))
     return {} if length is None else {"maxLength": length}
+
+
+def _decimal_of(source: Dict[str, Any], attr_type: str) -> Dict[str, Any]:
+    """``precision`` / ``scale`` of a float attribute, only the ones that are set and fit its type."""
+    precision, scale = clean_decimal(attr_type, source.get("precision"), source.get("scale"))
+    return {key: part for key, part in (("precision", precision), ("scale", scale)) if part is not None}
 
 
 def _parse_attribute_type(element: Dict[str, Any]) -> str:
@@ -194,6 +200,7 @@ def extract_class_metadata(model: Optional[Dict[str, Any]]) -> List[Dict[str, An
             "hasDefault": element.get("defaultValue") not in (None, ""),
             **_value_range_of(element, attr_type),
             **_max_length_of(element, attr_type),
+            **_decimal_of(element, attr_type),
         })
         if enum_literals.get(attr_type):
             classes[owner]["attributes"][-1]["enumLiterals"] = enum_literals[attr_type]
@@ -321,6 +328,7 @@ def added_class_metadata(modifications: Any) -> List[Dict[str, Any]]:
                 "hasDefault": attr.get("defaultValue") not in (None, ""),
                 **_value_range_of(attr, attr_type),
                 **_max_length_of(attr, attr_type),
+                **_decimal_of(attr, attr_type),
             })
         added.append({
             "id": name,

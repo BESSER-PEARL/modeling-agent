@@ -112,6 +112,60 @@ def split_length(type_):
     return m.group("base"), int(m.group("length"))
 
 
+def _as_scale(value) -> Optional[int]:
+    """A whole number of at least 0 stays an int (2.0 -> 2); anything else -> None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        value = int(value)
+    return value if value >= 0 else None
+
+
+def is_float_type(type_name: Optional[str]) -> bool:
+    """Whether an attribute type is the editor's ``float`` (the only type that carries a precision and scale)."""
+    return numeric_kind(type_name) == "float"
+
+
+def clean_decimal(type_name: Optional[str], precision, scale):
+    """The (precision, scale) the metamodel accepts for an attribute of ``type_name``.
+
+    Only a float attribute carries the pair; the precision is a whole number of
+    at least 1, the scale a whole number from 0 to the precision, and a scale
+    needs a precision (a precision alone means scale 0). A value that does not
+    fit is dropped (None) rather than sent on, because the editor's backend
+    refuses the whole model for it. A dropped value is logged.
+    """
+    kept_precision = _as_length(precision) if is_float_type(type_name) else None
+    kept_scale = _as_scale(scale) if kept_precision is not None else None
+    if kept_scale is not None and kept_scale > kept_precision:
+        kept_scale = None
+    if (precision is not None and kept_precision is None) or (scale is not None and kept_scale is None):
+        logger.warning(
+            "[Decimal] dropped a precision or scale that does not fit: type %r, precision %r, scale %r",
+            type_name, precision, scale,
+        )
+    return kept_precision, kept_scale
+
+
+_DECIMAL_TYPE_RE = re.compile(
+    r"^(?P<base>[A-Za-z_]\w*)\s*\(\s*(?P<precision>\d+)\s*(?:,\s*(?P<scale>\d+)\s*)?\)$"
+)
+
+
+def split_decimal(type_):
+    """Cut a '(p,s)' or '(p)' pair off a float type: 'float(10,2)' -> ('float', 10, 2).
+
+    Any other type is kept as it is.
+    """
+    m = _DECIMAL_TYPE_RE.match(type_ or "")
+    if not m or not is_float_type(m.group("base")):
+        return type_, None, None
+    scale = m.group("scale")
+    return m.group("base"), int(m.group("precision")), None if scale is None else int(scale)
+
+
 class AttributeSpec(BaseModel):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
     type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
@@ -126,13 +180,23 @@ class AttributeSpec(BaseModel):
 
     maxLength: Optional[int] = Field(default=None, description="Maximum number of characters of a str attribute (name is at most 50 characters => 50). Null when the user states none, and always null for any other type. A whole number of at least 1.")
 
+    precision: Optional[int] = Field(default=None, description="Total number of digits of a float attribute (a price with 2 decimals and up to 10 digits => 10). Null when the user states none, and always null for any other type. A whole number of at least 1.")
+    scale: Optional[int] = Field(default=None, description="Number of digits after the decimal point of a float attribute (a price with 2 decimals => 2). Needs a precision, and is at most the precision. Null when the user states none, and always null for any other type.")
+
     @model_validator(mode='after')
     def _keep_valid_value_range(self) -> 'AttributeSpec':
-        """Drop a range or a length the attribute's type cannot carry (see ``clean_value_range``, ``clean_max_length``)."""
+        """Drop a range, a length or a precision the attribute's type cannot carry.
+
+        See ``clean_value_range``, ``clean_max_length`` and ``clean_decimal``.
+        """
         self.type, length = split_length(self.type)
         self.maxLength = length if self.maxLength is None else self.maxLength
+        self.type, precision, scale = split_decimal(self.type)
+        self.precision = precision if self.precision is None else self.precision
+        self.scale = scale if self.scale is None else self.scale
         self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
         self.maxLength = clean_max_length(self.type, self.maxLength)
+        self.precision, self.scale = clean_decimal(self.type, self.precision, self.scale)
         return self
 
 
@@ -413,6 +477,8 @@ class ClassModificationChanges(BaseModel):
     minValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Whole number on an int attribute. Null leaves it as it is.")
     maxValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Whole number on an int attribute. Null leaves it as it is.")
     maxLength: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the maximum number of characters of a str attribute (name is at most 50 characters => 50). A whole number of at least 1; 0 removes the maximum length the attribute has. Null leaves it as it is.")
+    precision: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the total number of digits of a float attribute (a price with 2 decimals and up to 10 digits => 10). A whole number of at least 1; 0 removes the precision and the scale the attribute has. Null leaves it as it is.")
+    scale: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the number of digits after the decimal point of a float attribute (a price with 2 decimals => 2). A whole number from 0 to the precision, which the attribute needs. Null leaves it as it is.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")
@@ -445,8 +511,12 @@ class ClassModificationChanges(BaseModel):
         self.name = _clean_name(self.name)
         self.className = _clean_name(self.className)
         removes_length = self.maxLength == 0
+        removes_decimal = self.precision == 0
         self.type, length = split_length(self.type)
         self.maxLength = length if self.maxLength is None else self.maxLength
+        self.type, precision, scale = split_decimal(self.type)
+        self.precision = precision if self.precision is None else self.precision
+        self.scale = scale if self.scale is None else self.scale
         # A range is checked against a type only when the change names one; for
         # a change that keeps the attribute's type, the handler checks the
         # bounds against the attribute in the model.
@@ -462,6 +532,15 @@ class ClassModificationChanges(BaseModel):
             self.maxLength = clean_max_length(self.type, self.maxLength)
         else:
             self.maxLength = _as_length(self.maxLength)
+        # Same for the pair: checked against the type only when the change names one. A precision of 0
+        # removes the pair; otherwise a precision must be a whole number of at least 1 and a scale a
+        # whole number of at least 0 (the handler checks the scale against the stored precision).
+        if removes_decimal and (self.type is None or is_float_type(self.type)):
+            self.precision, self.scale = 0, None
+        elif self.type is not None:
+            self.precision, self.scale = clean_decimal(self.type, self.precision, self.scale)
+        else:
+            self.precision, self.scale = _as_length(self.precision), _as_scale(self.scale)
         if self.attributes:
             self.attributes = [a for a in self.attributes if not _is_placeholder(a.name)]
         if self.methods:

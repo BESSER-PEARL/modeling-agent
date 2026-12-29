@@ -34,6 +34,7 @@ from schemas.class_diagram import (
     SingleClassSpec,
     SystemClassSpec,
     numeric_kind,
+    split_decimal,
     split_length,
 )
 from schemas.requirements import RealizationSpec
@@ -133,7 +134,10 @@ COMPACT_ENCODING_RULES = (
     "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
     "int; no range on any other type), '(n)' after 'str' for the maximum "
     "number of characters of a str attribute ('name: str(50)'; no length on any "
-    "other type, none when the user states none), '?' suffix for optional, '!' suffix for "
+    "other type, none when the user states none), '(p,s)' after 'float' for the "
+    "total digits and the digits after the decimal point of a float attribute "
+    "('price: float(10,2)', '(p)' alone means scale 0; none on any other type, "
+    "none when the user states none), '?' suffix for optional, '!' suffix for "
     "the identifier the user states or clearly implies (isExternalId — "
     "'roomNumber: str!' when every room is identified by its room number; "
     "none when the user names none; usually one per class, as rule 13 says). Enumeration "
@@ -218,7 +222,8 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     """'[vis][/]name: type[(n)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
 
     The range is also read when it comes before the default ('age: int [0..130] = 18'); the
-    length of a str attribute is the '(n)' after its type ('name: str(50)').
+    length of a str attribute is the '(n)' after its type ('name: str(50)'), and the precision
+    and scale of a float attribute are the '(p,s)' after its type ('price: float(10,2)').
     """
     s = (raw or "").strip()
     visibility = "public"
@@ -262,6 +267,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         name, type_ = s, None
 
     type_, max_length = split_length(type_)
+    type_, precision, scale = split_decimal(type_)
 
     if not name:
         name = "attribute"
@@ -272,7 +278,7 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
         isExternalId=external_id, minValue=min_value, maxValue=max_value,
-        maxLength=max_length,
+        maxLength=max_length, precision=precision, scale=scale,
     )
 
 
