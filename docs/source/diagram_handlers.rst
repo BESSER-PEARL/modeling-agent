@@ -234,6 +234,24 @@ Features
   breaks a rule is removed from the op, an op left with no change is dropped,
   and the reply says why. In ``modify_attribute``, ``0`` removes the length and
   the reply says so; ``null`` leaves it as it is.
+- **Precision and Scale:** a ``float`` attribute can carry a precision (its
+  total number of digits, a whole number of at least 1) and a scale (the digits
+  after the decimal point, from 0 to the precision), ``precision`` and
+  ``scale``, both optional. A scale needs a precision, and a precision alone
+  means scale 0. The prompts tell the model that a stated number of digits of
+  one such attribute (\"a price has up to 10 digits, 2 after the point\") is the
+  pair of that attribute, not an OCL invariant. ``AttributeSpec`` and
+  ``ClassModificationChanges`` drop a pair the attribute's type cannot carry
+  (anything but ``float``) or that breaks a rule, and log a warning for it
+  (``clean_decimal``); the compact encoding writes it after the type
+  (``price: float(10,2)``, ``float(10)`` for a precision alone), and the model
+  description the LLM reads shows it the same way. Refactorings that move an
+  attribute carry its pair. For ``add_attribute`` / ``modify_attribute`` the
+  handler also checks the pair against the attribute in the model (its stored
+  type, precision and scale): a value that breaks a rule is removed from the
+  op, an op left with no change is dropped, and the reply says why. In
+  ``modify_attribute``, ``precision`` ``0`` removes the pair and the reply says
+  so; ``null`` leaves it as it is.
 - **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
   values the attribute already has, is dropped and the reply says nothing
   changed, instead of confirming it.

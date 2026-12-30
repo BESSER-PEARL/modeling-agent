@@ -415,6 +415,15 @@ editors already handle. What changed in the specs, and how each editor reads it:
   ``modify_attribute``, ``0`` removes the length. An editor that does not know
   this ignores the 0 and keeps the length, so the reply confirms a change it did
   not make.
+  They also carry ``changes.precision`` and ``changes.scale``, the optional
+  total number of digits and number of digits after the decimal point of a
+  ``float`` attribute (``null``: not given), and a class attribute may carry
+  ``precision`` / ``scale``. The editor stores them as the ``precision`` /
+  ``scale`` of the attribute row and ignores them on any other type; the model
+  the agent receives shows them in the type (``price: float(10,2)``). In
+  ``modify_attribute``, a ``precision`` of ``0`` removes the pair. An editor that
+  does not know this ignores the 0 and keeps the pair, so the reply confirms a
+  change it did not make.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as

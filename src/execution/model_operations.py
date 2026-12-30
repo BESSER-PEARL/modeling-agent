@@ -56,7 +56,7 @@ from common.pending_dialogs import (
     PENDING_SMART_GEN_TIMESTAMP,
 )
 from protocol.actions import Action, assistant_message
-from schemas.class_diagram import clean_max_length, clean_value_range
+from schemas.class_diagram import clean_decimal, clean_max_length, clean_value_range
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +292,11 @@ def _elements_from_result(
                         length = clean_max_length(attr.get("type"), attr.get("maxLength"))
                         if length is not None:
                             element["maxLength"] = length
+                        precision, scale = clean_decimal(attr.get("type"), attr.get("precision"), attr.get("scale"))
+                        if precision is not None:
+                            element["precision"] = precision
+                        if scale is not None:
+                            element["scale"] = scale
                         elements[attr_id] = element
                 for j, method in enumerate(cls.get("methods") or []):
                     if isinstance(method, dict) and method.get("name"):
