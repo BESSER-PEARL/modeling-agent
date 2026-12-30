@@ -127,6 +127,64 @@ def test_another_height_of_a_gate_is_applied_after_a_question(chat):
     assert applied["gateMetadata"]["1_0"] == {**CIRCUIT["gateMetadata"]["1_0"], "height": 3}
 
 
+def _applied(chat, model, *operations, **answer):
+    """The circuit after the edit, once the question about it is confirmed."""
+    session, reply = chat.say(model, "change it", "modify_model", {"mode": "replace", "operations": list(operations), **answer})
+    replies = [reply] if "model" in reply else chat.answer(session, model, "confirm")
+    return next(r for r in replies if "model" in r)
+
+
+@pytest.mark.parametrize("qubits", [4, 15])
+def test_a_rewritten_circuit_keeps_its_qubits(chat, qubits):
+    empty = [1] * (qubits - 1)
+    model = {**EMPTY, "cols": [["H"] + empty, ["X"] + empty], "qubitCount": qubits}
+    gates = [{"gate": "H", "row": 0, "column": 0}, {"gate": "Z", "row": 0, "column": 1}]
+    assert _applied(chat, model, *gates)["model"]["qubitCount"] == qubits
+    assert _applied(chat, model, *gates, qubitCount=2)["model"]["qubitCount"] == 2
+
+
+def test_another_height_of_a_named_gate_is_applied(chat):
+    """The reply said the circuit was replaced and the QFT still spanned two qubits."""
+    model = {**EMPTY, "cols": [["QFT", 1, 1]], "gateMetadata": {"0_0": {"type": "QFT", "height": 2}}, "qubitCount": 3}
+    qft = {"gate": "QFT", "row": 0, "column": 0}
+    assert _applied(chat, model, {**qft, "height": 3})["model"]["gateMetadata"] == {"0_0": {"type": "QFT", "height": 3}}
+    assert _applied(chat, model, qft)["model"]["gateMetadata"] == model["gateMetadata"]
+    assert _applied(chat, model, {**qft, "height": 4})["model"]["qubitCount"] == 4
+
+
+def test_a_new_gate_has_the_height_that_was_asked_for(chat):
+    _, reply = chat.say(CIRCUIT, "add a QFT on all three", "modify_model",
+                        {"mode": "append", "operations": [{"gate": "QFT", "row": 0, "height": 3}, {"gate": "H", "row": 0, "height": 1}]})
+    assert reply["model"]["gateMetadata"] == {**CIRCUIT["gateMetadata"], "3_0": {"type": "QFT", "height": 3}}
+
+
+ORACLE = CIRCUIT["gateMetadata"]["1_0"]
+OTHER = {**ORACLE, "nestedCircuit": {"cols": [["Y"]], "qubitCount": 1}}
+
+
+def _oracles(*places):
+    return [{"gate": "FUNCTION", "label": "Oracle", "row": row, "column": column, "height": 2} for column, row in places]
+
+
+def test_a_moved_gate_takes_its_inside_along(chat):
+    reply = _applied(chat, CIRCUIT, *_oracles((0, 0)), {"gate": "H", "row": 0, "column": 1}, STAYS[2])
+    assert reply["model"]["gateMetadata"] == {"0_0": ORACLE}
+    assert "check what is inside" not in reply["message"]
+
+
+@pytest.mark.parametrize("places, expected, says", [
+    ([(1, 0), (2, 0)], {"1_0": ORACLE, "2_0": OTHER}, True),  # a column put in front of both
+    ([(0, 0), (1, 1)], {"0_0": ORACLE, "1_1": OTHER}, True),
+    ([(1, 0)], {"1_0": OTHER}, False),  # the first one removed
+], ids=["both a column later", "the second a qubit lower", "one left where it was"])
+def test_gates_of_one_name_keep_their_own_inside(chat, places, expected, says):
+    model = {**CIRCUIT, "cols": [["__FUNC__Oracle", 1, 1], ["__FUNC__Oracle", 1, 1]],
+             "gateMetadata": {"0_0": ORACLE, "1_0": OTHER}}
+    reply = _applied(chat, model, {"gate": "X", "row": 2, "column": 0}, *_oracles(*places))
+    assert reply["model"]["gateMetadata"] == expected
+    assert ("Several gates are called **Oracle**" in reply["message"]) == says
+
+
 @pytest.mark.parametrize("target, asks", [(2, False), (1, True)])
 def test_a_swap_keeps_the_qubits_it_reaches(chat, target, asks):
     """The editor saves a swap as one cell with a height, the assistant writes it as two cells."""
