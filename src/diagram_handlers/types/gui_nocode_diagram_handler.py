@@ -7340,8 +7340,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     ) -> Tuple[bool, str]:
         """Change settings of one table, chart, list, metric or form, in place."""
         settings = _stated(settings)
-        if settings.get("formMode") == "search":
-            return False, "A search form has to be added as a new form."
         if not settings:
             return False, "Tell me what to change on it."
         pages = _pages_named(model, page_name)
@@ -7381,6 +7379,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             names = ", ".join(f"**{_widget_label(n, comp, classes)}** ({_widget_word(n)})" for n, comp in found)
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
+        if _widget_kind(node) == "form" and settings.get("formMode") == "search":
+            return False, "A search form has to be added as a new form."
         name = _widget_label(node, comp, classes)
         done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):
