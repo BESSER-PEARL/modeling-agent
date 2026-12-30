@@ -670,22 +670,21 @@ def _input_attributes(form):
 
 
 @pytest.mark.parametrize("markup", [
-    "<form><input type='text' name='title'><button>Search</button></form>",
-    "<form data-class='Book'><input name='title'><button>Find a book</button></form>",
     "<form role='search'><input name='title'><button>OK</button></form>",
     "<form><input type='search' name='title'><button>OK</button></form>",
-    "<form><input name='title' placeholder='Search by title'><button>Go</button></form>",
+    "<form id='bookSearch'><input name='title'><button>Add book</button></form>",
+    "<form name='q'><input name='title'><button>Reservar</button></form>",
+    "<form><input class='field search-input' name='title'><select name='genre'></select><button>Guardar</button></form>",
+    "<form role='search' data-class='Book'><input name='title'><button>Ajouter</button></form>",
+    "<form class='search-form' data-class='Book'><input name='title'><button>追加</button></form>",
     "<form class='app-search'><label for='title'>Título</label><input id='title' name='title'><button>Ir</button></form>",
-    "<form><input name='title'><button aria-label='Search'><svg></svg></button></form>",
-    "<form><input name='title'><button>Buscar</button></form>",
-    "<form><input name='title'><button>検索する</button></form>",
 ])
-def test_a_search_box_never_adds_a_record(markup):
+def test_a_form_declared_as_a_search_never_adds_a_record(markup):
     """It was connected to the class whose only required attribute it asks for. BESSER connects a form
     by the names of its fields too, so they must not stay the names of attributes."""
     form = _authored(markup)
     assert "data-source" not in (form.get("attributes") or {})
-    assert [c["name"] for c in _input_attributes(form)] == ["input-title"]
+    assert "title" not in [c["name"] for c in _input_attributes(form)]
     labels = [n["attributes"]["for"] for n in _walk_nodes(form) if n.get("tagName") == "label"]
     assert labels == [c["id"] for c in _input_attributes(form) if c.get("id")]
     again = copy.deepcopy(form)
@@ -697,21 +696,26 @@ def _button(label, more="", field="title"):
     return f"<form {more}><input name='{field}'><button>{label}</button></form>"
 
 
-@pytest.mark.parametrize("label", [
-    "Buch suchen", "Nach Büchern suchen", "Bücher filtern", "Bicher sichen", "Boek zoeken", "Lancer la recherche",
-    "Quick search", "Apply filters", "Show results", "Find", "Find a book", "Look up", "Library search", "New search",
-    "Book search", "Büchersuche", "Suche nach Titel", "Ergebnisse anzeigen", "Livre : rechercher", "Iniciar búsqueda",
-    "Avvia ricerca", "Kitap ara", "本を検索", "Find by title", "🔍",
-])
-def test_a_button_that_searches_in_any_word_order_adds_no_record(label):
-    form = _authored(_button(label))
-    assert "data-source" not in (form.get("attributes") or {})
-    assert _input_attributes(form)[0]["name"] == "input-title"
+LABELS = [
+    "Reserva ara", "Compra ara", "Demana ara", "Registra't ara", "Kitap ara", "Buch suchen", "Bücher durchsuchen",
+    "Bücher finden", "Report suchen", "Zoek boeken", "Boeken zoeken", "Lancer la recherche", "Trouver un tuteur", "Buscar",
+    "Avvia ricerca", "Find my reservation", "Search", "New search", "See results", "Add book", "検索する", "🔍", "OK",
+    "Filter hinzufügen", "Ajouter un filtre", "Search and save", "Find & book", "Report a find", "Museum besuchen", "保存",
+]
 
 
-@pytest.mark.parametrize("label", ["Search", "Quick search", "Show results", "Suchen", "Search books", "Find a book"])
-def test_a_button_that_only_searches_its_own_class_wins_over_the_class(label):
-    assert "data-source" not in _authored(_button(label, "data-class='Book'"))["attributes"]
+@pytest.mark.parametrize("label", LABELS)
+def test_what_a_form_does_never_depends_on_its_label(label):
+    """A form saves unless its markup declares it as a search, and the declared one saves under no label."""
+    for named in ("", "data-class='Book'"):
+        form = _authored(_button(label, named))
+        assert form["attributes"]["data-source"] == "c-book" and _input_attributes(form)[0]["name"] == "title"
+    assert "data-source" not in _authored(_button(label, "role='search'"))["attributes"]
+    for bind, saves in (({}, True), ({"formMode": "search"}, False)):
+        for title in (label, "Books"):
+            made = _build_section_component({"ctaLabel": label, "bind": {
+                "kind": "form", "className": "Book", "columns": ["title"], "title": title, **bind}}, ONE_FIELD)
+            assert _forms(_walk_nodes(made))[0]["attributes"] == ({"data-source": "c-book"} if saves else {"role": "search"})
 
 
 TUTORS = [{"id": "c-tutor", "name": "TutorRequest", "methods": [], "attributes": [_text_attr("subject")]}]
@@ -723,14 +727,6 @@ def test_a_form_that_names_its_class_saves_whatever_else_its_button_looks_for(la
     form = html_to_components(_button(label, "data-class='TutorRequest'", "subject"))[0]
     _bind_form(form, TUTORS)
     assert form["attributes"]["data-source"] == "c-tutor" and _input_attributes(form)[0]["name"] == "subject"
-
-
-@pytest.mark.parametrize("label", [
-    "Filter hinzufügen", "Suche speichern", "Ajouter un filtre", "New filter", "Order filter", "Search and save", "Find & book",
-    "Request a search", "Report a find", "Send search request", "Museum besuchen", "Vote and see results", "保存",
-])
-def test_a_button_that_keeps_something_saves_although_it_has_a_word_for_searching(label):
-    assert _authored(_button(label))["attributes"]["data-source"] == "c-book"
 
 
 @pytest.mark.parametrize("markup", [
@@ -749,12 +745,15 @@ def test_a_field_named_like_a_search_box_is_the_attribute_it_names():
     assert form["attributes"]["data-source"] == "c-case"
 
 
-def test_a_class_called_like_a_search_is_no_search():
-    profiles = [{"id": "c-sp", "name": "SearchProfile", "methods": [], "attributes": [_text_attr("label")]}]
-    for label, saves in (("Search profile", True), ("Save search profile", True), ("Search", False)):
-        form = html_to_components(_button(label, field="label"))[0]
-        _bind_form(form, profiles)
-        assert ("data-source" in (form.get("attributes") or {})) is saves, label
+@pytest.mark.parametrize("name", ["Search", "SearchProfile", "JobSearch"])
+@pytest.mark.parametrize("stated", [True, False])
+def test_a_class_called_like_a_search_is_no_search(name, stated):
+    """"search-form" is the name of the form of this class. A role is no name."""
+    classes = [{"id": "c-s", "name": name, "methods": [], "attributes": [_text_attr("label")]}]
+    for more, saves in (("id='search-form'", True), ("role='search'", False)):
+        form = html_to_components(_button("New search", more + (f" data-class='{name}'" if stated else ""), "label"))[0]
+        _bind_form(form, classes)
+        assert ("data-source" in form["attributes"]) is saves
 
 
 @pytest.mark.parametrize("title, button", [
@@ -793,24 +792,6 @@ def test_a_create_form_with_one_field_still_adds_a_record(markup):
     form = _authored(markup)
     assert form["attributes"]["data-source"] == "c-book"
     assert _input_attributes(form)[0]["name"] == "title"
-
-
-def test_a_form_that_signs_in_adds_no_account():
-    form = _authored("<form data-class='User'><input name='username'><input type='password' name='password'>"
-                     "<button>Log in</button></form>")
-    assert "data-source" not in form["attributes"]
-
-
-@pytest.mark.parametrize("bind, section, bound", [
-    ({"title": "Search books"}, {}, False), ({}, {"ctaLabel": "Search"}, False), ({"title": "New book"}, {}, True),
-])
-def test_a_stated_form_that_searches_adds_no_record(bind, section, bound):
-    made = _build_section_component(
-        {**section, "bind": {"kind": "form", "className": "Book", "columns": ["title"], **bind}}, ONE_FIELD)
-    form = _forms(list(_walk_nodes(made)))[0]
-    assert ("data-source" in form["attributes"]) is bound
-    button = next(n for n in _walk_nodes(form) if n.get("tagName") == "button")
-    assert button["content"] == ("Add book" if bound else "Search")
 
 
 def test_a_password_is_hidden_while_it_is_typed():

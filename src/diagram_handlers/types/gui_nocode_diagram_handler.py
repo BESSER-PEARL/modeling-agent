@@ -37,7 +37,6 @@ from .gui_design_system import (
     pick_domain,
     _hex_to_rgba,
 )
-from .gui_form_wording import is_search_name, label_words, says_nothing, search_wording, signs_in
 from .gui_sign_in import (
     LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, moves_login, names_login, restate_login,
     ways_in_words, ways_of,
@@ -927,32 +926,6 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
     }
 
 
-def _search_kind(label: Any, own: Optional[Dict[str, Any]], classes: List[Dict[str, Any]]) -> str:
-    """What *label* says about looking something up: ``"search"`` when it means nothing else, or records of the class
-    *own* (without one: of any class); ``"other"`` when it searches something else, ``"unsure"`` when it may also ask
-    somebody to find it; empty when it does not search."""
-    named = [own] if own else classes
-    said = search_wording(label, [c["name"] for c in named])
-    if said is None:
-        return ""
-    phrases = [label_words(c["name"]) for c in named]
-    if said.by:
-        phrases += [label_words(a["name"]) for c in named for a in _all_attributes(c, classes)]
-    left = list(said.wants)
-    for phrase in phrases:
-        for i in range(len(left) - len(phrase) + 1):
-            if phrase and all(map(_names_match, left[i:i + len(phrase)], phrase)):
-                left[i:i + len(phrase)] = []
-                break
-    return "search" if not left else "other" if said.sure else "unsure"
-
-
-def _is_search_form(title: str, button: str, cls: Optional[Dict[str, Any]], classes: List[Dict[str, Any]]) -> bool:
-    """Whether a stated form is a search box. Its button says so; its title only when it states no button."""
-    kind = _search_kind(button or title, cls, classes)
-    return kind == "search" or bool(kind == "other" and button and not cls)
-
-
 def _form_component(
     title: str,
     fields: List[str],
@@ -960,20 +933,17 @@ def _form_component(
     cls: Optional[Dict[str, Any]] = None,
     classes: Optional[List[Dict[str, Any]]] = None,
     heading: bool = True,
-    default_cta: str = "Submit",
+    searches: bool = False,
 ) -> Dict[str, Any]:
     """A styled form; with *cls*, a create form bound to that class. Without
-    *heading* the section around it shows the title. A form without a *cta_label*
-    gets *default_cta*, or "Search" when its title says that it searches.
+    *heading* the section around it shows the title.
 
     A bound form carries ``data-source`` = the class id and one labelled
     input per attribute, named after it: *fields* that name attributes, then
     every other attribute a new record needs. BESSER generates it as a form
-    that POSTs the record. A form that searches is never bound: it would add a
-    record on every search.
+    that POSTs the record. A form that *searches* asks for the same and is never
+    bound: it would add a record on every search.
     """
-    searches = _is_search_form(title, cta_label, cls, classes or [])
-    cta_label = cta_label or ("Search" if searches else default_cta)
     if searches and cls:
         fields, cls = fields or [a["name"] for a in _create_form_attributes(cls, [], classes or [cls])], None
     input_style = {
@@ -2766,8 +2736,7 @@ def _legacy_section_component(section_spec: Dict[str, Any], class_metadata: Opti
             if _clean_text(section_spec.get("className")) else None
         )
         return _form_component(
-            title, [str(field) for field in fields], _clean_text(section_spec.get("ctaLabel")), form_cls, class_metadata,
-            default_cta=cta_label,
+            title, [str(field) for field in fields], cta_label, form_cls, class_metadata,
         )
     if section_type in {"footer"}:
         return _footer_component(title, body, [str(i) for i in items])
@@ -3096,15 +3065,16 @@ def _build_bind_widget(
         form_cls = (
             _resolve_class_binding({"className": class_name}, class_metadata) if class_name else None
         )
-        stated = _clean_text(section_spec.get("ctaLabel"))
-        if form_cls and bind.get("formMode") == "edit":
-            stated = stated or "Save changes"
-        section = _form_component(
-            title or "Form", columns, stated, form_cls, class_metadata, heading=False,
-            default_cta=f"Add {form_cls['name'].lower()}" if form_cls else "Submit")
-        form = section["components"][-1]
-        if (form.get("attributes") or {}).get("data-source"):
-            _set_form_options(form["attributes"], bind)
+        searches = bind.get("formMode") == "search"
+        if searches:
+            cta = _clean_text(section_spec.get("ctaLabel"), fallback="Search")
+        elif form_cls and not _clean_text(section_spec.get("ctaLabel")):
+            cta = f"Add {form_cls['name'].lower()}"
+            if bind.get("formMode") == "edit":
+                cta = "Save changes"
+        section = _form_component(title or "Form", columns, cta, form_cls, class_metadata, heading=False, searches=searches)
+        if form_cls and not searches:
+            _set_form_options(section["components"][-1]["attributes"], bind)
         return section
     if kind in ("card_list", "record_details"):
         cls = _resolve_class_binding({"className": class_name}, class_metadata)
@@ -3687,53 +3657,48 @@ def _form_class(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> Optional
     return None
 
 
-def _send_buttons(form: Dict[str, Any]) -> List[str]:
-    """The labels of the buttons that send *form*, or of all its buttons when none does."""
-    found = [
-        (str(attrs.get("type") or "submit").lower(),
-         _node_text(node) or _clean_text(attrs.get("aria-label") or attrs.get("title") or attrs.get("value")))
-        for node in _walk_nodes(form) for attrs in [node.get("attributes") if isinstance(node.get("attributes"), dict) else {}]
-        if node.get("tagName") == "button" or attrs.get("type") in ("submit", "image")
+# A class, id or name in the markup that is the one of a search box ("app-search", "searchBar", "q")
+_SEARCH_NAME = re.compile(
+    r"(?:^|[^a-z])(?:search|filter|lookup|query|q)(?:[^a-z]*(?:form|bar|box|field|input|text|term))?$")
+_SEARCH_WORD = re.compile(r"(?:^|[^a-z])(?:search|filter|lookup|query|q)(?![a-z])")
+# Inputs to type a word into; the others beside a search box narrow what it finds
+_TYPED_INPUTS = {"", "text", "email", "tel", "url", "password", "search"}
+
+
+def _markup_name(name: Any) -> str:
+    return re.sub(r"([a-z])([A-Z])", r"\1-\2", str(name or "")).lower()
+
+
+def _declares_search(
+    form: Dict[str, Any], classes: List[Dict[str, Any]], saves: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Whether the markup of a ``<form>`` declares it as a search, so that sending it must not add a record:
+    ``role="search"``, the class, id or name of a search box, or a search box as its only input to type into.
+
+    What its labels say is never read: no list of words holds in every language, and a form taken for a search
+    loses what people enter. A name that may be the one of its class (*saves*: the class it saves already) or
+    of an attribute declares nothing ("search-form" for ``Search``)."""
+    def attributes(node: Dict[str, Any]) -> Dict[str, Any]:
+        return node["attributes"] if isinstance(node.get("attributes"), dict) else {}
+
+    if str(attributes(form).get("role") or "").strip().lower() == "search":
+        return True
+    cls = saves or _form_class(form, classes)
+    own = [cls["name"]] + [a["name"] for a in _all_attributes(cls, classes)] if cls else []
+    names_count = not any(_SEARCH_WORD.search(_markup_name(name)) for name in own)
+
+    def is_named(node: Dict[str, Any]) -> bool:
+        attrs = attributes(node)
+        names = str(attrs.get("class") or "").split() + [attrs.get("id"), attrs.get("name")]
+        return names_count and any(_SEARCH_NAME.search(_markup_name(name)) for name in names)
+
+    typed = [
+        node for node in _walk_nodes(form)
+        if node.get("tagName") == "textarea"
+        or node.get("tagName") == "input" and str(attributes(node).get("type") or "").lower() in _TYPED_INPUTS
     ]
-    return [text for kind, text in found if kind not in ("button", "reset")] or [text for _kind, text in found]
-
-
-def _looks_up(form: Dict[str, Any], classes: List[Dict[str, Any]], saves: Optional[Dict[str, Any]] = None) -> bool:
-    """Whether an authored ``<form>`` finds records or signs somebody in, so that sending it must not add a record.
-
-    What the form states counts first: ``role="search"``, or its ``data-class`` (*saves*: the class it saves
-    already). Then its button: a form with a class searches only when the button means nothing else or names that
-    class. A button without a word for it leaves it to the markup: a search input, a placeholder, a class name."""
-    attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
-    if attrs.get("role") == "search":
-        return True
-    held = [n.get("attributes") if isinstance(n.get("attributes"), dict) else {} for n in _walk_nodes(form)]
-    controls = _form_controls(form)
-    has_search_input = any(a.get("type") == "search" for a in held)
-    if has_search_input and not controls:
-        return True
-    buttons = _send_buttons(form)
-    button = buttons[0] if buttons else ""
-    has_password = any(a.get("type") == "password" or is_password_field(a.get("name"), "str") for a in held)
-    if has_password and signs_in(button):
-        return True
-    stated = saves or bool(_clean_text(attrs.get("data-class")))
-    own = saves or _form_class(form, classes)
-    kind = _search_kind(button, own, classes)
-    if kind == "search" or kind == "other" and not stated:
-        # Beside a search there may be a button that saves
-        return not any(set(label_words(b)) & _SAVE_WORDS for b in buttons[1:])
-    if stated or has_password or not says_nothing(button):
-        return False
-    first = (controls[0][0].get("attributes") or {}) if controls else {}
-    return has_search_input or _search_kind(
-        first.get("placeholder") or first.get("aria-label"), own, classes) in ("search", "other") or any(
-        is_search_name(name) and not any(_names_match(a["name"], name) for c in classes for a in c.get("attributes") or [])
-        for name in str(attrs.get("class") or "").split() + [attrs.get("id"), attrs.get("name")]
-        + [first.get(k) for k in ("class", "id", "name")])
-
-
-_SAVE_WORDS = {"add", "new", "create", "save", "register"}
+    return is_named(form) or bool(typed) and all(
+        str(attributes(node).get("type") or "").lower() == "search" or is_named(node) for node in typed)
 
 
 def _hide_passwords(form: Dict[str, Any]) -> None:
@@ -3758,10 +3723,24 @@ def _keep_unbound(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
             value = _clean_text(attrs.get(key))
             if value and any(_names_match(a["name"], value) for a in attributes):
                 attrs[key] = renamed[value] = f"{_UNBOUND}{value}"
+        for held, key in ((attrs, "data-field-name"), (node, "field-name")) if _is_editor_input(node) else ():
+            value = _clean_text(held.get(key))
+            if value and any(_names_match(a["name"], value) for a in attributes):
+                held[key] = f"{_UNBOUND}{value}"
     for node in _walk_nodes(form):
         attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
         if node.get("tagName") == "label" and attrs.get("for") in renamed:
             attrs["for"] = renamed[attrs["for"]]
+
+
+def _make_search(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
+    """Have a form that saves records only search, in place."""
+    attrs = form.setdefault("attributes", {})
+    for name in ("data-source", "data-class", "data-mode", "data-success-message", "data-success-screen", _SUCCESS_PAGE):
+        attrs.pop(name, None)
+        form.pop(name, None)
+    attrs["role"] = "search"
+    _keep_unbound(form, classes)
 
 
 def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
@@ -3769,8 +3748,8 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
 
     The class is the form's ``data-class``, else the one class whose own (then
     also inherited) attributes name every field. It is bound only when its
-    fields cover every attribute a new record needs, so a search, login or
-    lookup form stays a plain form. Binding sets ``data-source`` = the class
+    fields cover every attribute a new record needs, and never when its markup
+    declares it as a search. Binding sets ``data-source`` = the class
     id and renames each field after its attribute. A form that cannot be bound
     yet keeps its ``data-class``: it is bound once the class diagram has it.
     """
@@ -3778,8 +3757,7 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     if attrs.get("data-source"):
         return  # already bound
     _hide_passwords(form)
-    if _looks_up(form, classes):
-        attrs.pop("data-class", None)
+    if _declares_search(form, classes):
         _keep_unbound(form, classes)
         return
     controls = _form_controls(form)
@@ -4128,6 +4106,10 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
     return dead
 
 
+# The button of a form without a class for which the reply does not offer to add one
+_LOOKUP_LABEL = re.compile(r"(search|find|filter|look ?up|log ?in|sign ?in)\b", re.IGNORECASE)
+
+
 def _form_button(form: Dict[str, Any]) -> str:
     return next((
         text for node in _walk_nodes(form) if node.get("tagName") == "button" or "button" in str(node.get("type"))
@@ -4135,31 +4117,32 @@ def _form_button(form: Dict[str, Any]) -> str:
     ), "The form")
 
 
-def _unclear_form(form: Dict[str, Any], button: str, classes: List[Dict[str, Any]]) -> str:
-    """What to say about a form whose *button* speaks of finding something that is not what the form keeps."""
-    attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
-    cls = next((c for c in classes if attrs.get("data-source") == c["id"]), None)
-    if cls and attrs.get("data-mode") != "edit" and _search_kind(button, cls, classes) in ("other", "unsure"):
-        return (f"adds a record of **{cls['name']}** each time it is sent. "
-                "If it should only search, ask me to make it a search form.")
-    if attrs.get("data-source") or attrs.get("role") == "search" or not _looks_up(form, classes):
+def _saving_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], str, str, Any]]:
+    """``(form, its button and page in words, class name, page id)`` of every form that adds a record when it is sent."""
+    names = {c["id"]: c["name"] for c in classes}
+    return [
+        (form, f"**{_form_button(form)}** on **{_clean_text(page.get('name'))}**", names[_read_setting(form, "data-source")],
+         page.get("id"))
+        for page in _pages_named(model, "") for form in _walk_nodes(_ensure_page_wrapper(page))
+        if _is_form(form) and _read_setting(form, "data-source") in names and _read_setting(form, "data-mode") != "edit"
+    ]
+
+
+def _saving_note(saving: List[Tuple[Dict[str, Any], str, str, Any]]) -> str:
+    """One sentence for all of these forms: what sending them does, and how to make one a search."""
+    said = list(dict.fromkeys((where, name) for _form, where, name, _page in saving))
+    if not said:
         return ""
-    # The fields of a form that only looks something up were renamed
-    was = copy.deepcopy(form)
-    for node in _walk_nodes(was):
-        held = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-        for key in ("name", "id"):
-            if str(held.get(key) or "").startswith(_UNBOUND):
-                held[key] = held[key][len(_UNBOUND):]
-    cls = _form_class(was, classes)
-    if cls and _search_kind(button, cls, classes) == "other":
-        return f"only searches, so it saves nothing. If it should add a record of **{cls['name']}**, ask me to connect it."
-    return ""
+    if len(said) == 1:
+        [(where, name)] = said
+        return (f"{where} adds a record of **{name}** each time it is sent: "
+                "if it should only search, ask me to make it a search form.")
+    return ("These forms add a record each time they are sent: " + ", ".join(f"{where} ({name})" for where, name in said)
+            + ". If one should only search, ask me to make it a search form.")
 
 
 def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, str]]]]:
-    """The forms of the app that save nothing, and those whose button leaves it open whether they save:
-    ``(page id, button)`` -> what to say, and the class to offer."""
+    """The forms of the app that save nothing: ``(page id, button)`` -> what to say, and the class to offer."""
     found = {}
     for page in _pages_named(model, ""):
         where = _clean_text(page.get("name"))
@@ -4168,14 +4151,15 @@ def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tu
             controls = _form_controls(form)
             fields = {str((n.get("attributes") or {}).get(k)).lower() for n in _walk_nodes(form) for k in ("type", "name")}
             button = _form_button(form)
-            unclear = _unclear_form(form, button, classes)
-            if unclear:
-                found[(page.get("id"), button)] = (f"**{button}** on **{where}** {unclear}", None)
+            stated = _clean_text(attrs.get("data-class"))
+            if stated and not attrs.get("data-source") and _declares_search(form, classes):
+                found[(page.get("id"), button)] = (
+                    f"**{button}** on **{where}** only searches, so it saves nothing: "
+                    f"if it should add a record of **{stated}**, ask me to connect it.", None)
                 continue
             if (
-                attrs.get("data-source") or not controls or signs_in(button) or _looks_up(form, classes)
-                or not attrs.get("data-class") and _search_kind(button, None, classes)
-                or fields & {"q", "query", "search", "password"}
+                attrs.get("data-source") or not controls or not stated and _LOOKUP_LABEL.match(button)
+                or _declares_search(form, classes) or fields & {"q", "query", "search", "password"}
             ):
                 continue
             name = _clean_text(attrs.get("data-class"))
@@ -4200,8 +4184,9 @@ def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tu
 
 def _connect_open_forms(
     model: Dict[str, Any], classes: List[Dict[str, Any]], waiting: Dict[Tuple[str, str], Any],
+    connected: List[Dict[str, Any]],
 ) -> List[str]:
-    """Bind the *waiting* forms whose class is there by now; what to say about each."""
+    """Bind the *waiting* forms whose class is there by now, and add them to *connected*; what to say about each."""
     said = []
     for page in _pages_named(model, "") if classes else []:
         for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
@@ -4211,6 +4196,7 @@ def _connect_open_forms(
             _bind_form(form, classes)
             cls = next((c for c in classes if c["id"] == (form.get("attributes") or {}).get("data-source")), None)
             if cls:
+                connected.append(form)
                 said.append(f"**{button}** on **{_clean_text(page.get('name'))}** now saves records of **{cls['name']}**.")
     return said
 
@@ -5368,7 +5354,8 @@ def _keep_form(
     attrs = form.setdefault("attributes", {})
     if cls is None:
         return []
-    if not attrs.get("data-source") and _looks_up(form, classes, saves=cls):
+    if not attrs.get("data-source") and _declares_search(form, classes, saves=cls):
+        attrs.pop("data-class", None)
         return [f"The form only searches now: it no longer saves records of **{cls['name']}**."]
     if attrs.get("data-source"):
         # Built from its settings, not written: the form that is there, with those settings
@@ -5625,11 +5612,15 @@ def _update_widget(
     if settings.get("successPage") and not _pages_named(model, _clean_text(settings["successPage"])):
         problems.append(f"There is no page named **{settings['successPage']}** to open.")
         settings = {k: v for k, v in settings.items() if k != "successPage"}
-    if kind == "form" and {"formMode", "successPage", "successMessage"} & set(settings):
+    searches = kind == "form" and settings.get("formMode") == "search"
+    if kind == "form" and not searches and {"formMode", "successPage", "successMessage"} & set(settings):
         _set_form_options(attrs, settings)
         done.append("what the form does when it is saved")
     if {"fields", "addFields", "removeFields"} & set(settings) or (settings.get("formMode") == "create" and cls):
         take(_update_form_fields(node, settings, cls, classes, model))
+    if searches:
+        _make_search(node, classes)
+        done.append("it only searches now and saves nothing")
     return done, problems
 
 
@@ -6579,6 +6570,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             label for page, route in zip(pages, _page_routes(all_page_names)) for label in _dead_controls(page, route)
         ]
         open_forms = _open_forms({"pages": pages}, class_metadata or [])
+        notes[:0] = [_saving_note(_saving_forms({"pages": pages}, class_metadata or []))]
         notes += [note for note, _offer in open_forms.values()] + [_dead_control_note(dead)]
         offers = [
             offer for page, entry in zip(pages_spec, page_index)
@@ -6676,6 +6668,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead_before = _dead_labels(model)
         typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
+        saving = _saving_forms(model, class_metadata or [])
+        saved_before = [form for form, *_words in saving]
+        contents_before = [(page_id, copy.deepcopy(form)) for form, _where, _name, page_id in saving]
         login_before = _login_of(model)
         if login_before:
             operations = self._login_leaves_first(model, operations, login_before[1])
@@ -6703,7 +6698,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         no_login = self._keep_the_login(
             model, operations[:5], login_before, pages_before, _clean_text(kwargs.get("raw_request")) or user_request,
         ) if login_before else ""
-        connected = _connect_open_forms(model, class_metadata or [], forms_before)
+        connected = _connect_open_forms(model, class_metadata or [], forms_before, saved_before)
         offers = [
             offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
         ]
@@ -6720,6 +6715,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         notes = connected + ([no_login] if no_login else [])
         self._wire_model_safely(model, class_metadata, notes, typed, idle)
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
+        # A form that was there, or was only copied, is not spoken of again
+        notes[:0] = filter(None, [_saving_note([
+            found for found in _saving_forms(model, class_metadata or [])
+            if not any(found[0] is form for form in saved_before) and (found[3], found[0]) not in contents_before])])
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
         stays = login_before and (_login_of(model) or (None,))[0] is login_before[0]

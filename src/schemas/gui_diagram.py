@@ -200,9 +200,12 @@ class GUIWidgetOptions(BaseModel):
     subtitleField: Optional[str] = Field(default=None, description="card_list: attribute shown under the title.")
     badgeField: Optional[str] = Field(default=None, description="card_list: attribute shown as a badge, e.g. a status.")
     imageField: Optional[str] = Field(default=None, description="card_list: attribute holding a picture URL.")
-    formMode: Optional[Literal["create", "edit"]] = Field(
+    formMode: Optional[Literal["create", "edit", "search"]] = Field(
         default=None,
-        description="form only: 'edit' changes the open record of a record page; default 'create' adds one.",
+        description=(
+            "form only: 'edit' changes the open record of a record page; 'search' only looks something up and "
+            "saves nothing; default 'create' adds a record each time the form is sent."
+        ),
     )
     successPage: Optional[str] = Field(
         default=None, description="form only: name of the page that opens after saving.",

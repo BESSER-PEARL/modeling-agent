@@ -833,13 +833,12 @@ converter and web-app generator read. With a ClassDiagram:
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
-  record. What a form states decides whether it searches: ``role="search"``, or its
-  ``data-class``. Then its button does (``gui_form_wording.py`` reads the verb, first or last in
-  the label); a title never does while there is a button. A form with a class is a search only when
-  its button says nothing else ("Search") or names that class ("Find a book" for ``Book``); "Find
-  a tutor" on a ``TutorRequest`` saves, and the reply says so. The fields of a search are renamed
+  record. A form is a search only when its markup declares it: ``role="search"``, the
+  class, id or name of a search box, or a search box as its only input to type into; a form
+  widget says ``formMode: "search"``. Its labels are never read. Every other form saves, and
+  the reply names it once, with how to make it a search. The fields of a search are renamed
   (``input-title``), as BESSER binds a form by the names of its fields too. Password fields hide
-  what is typed on every form. Any other form but a search or login form saves nothing: the reply says
+  what is typed on every form. A form that cannot be bound, but for a search or login form, saves nothing: the reply says
   why and offers the class it needs. It keeps its ``data-class``, and the first edit
   after the class is there binds it. An edit form (``data-mode="edit"``) may leave
   out what a new record needs. ``update_widget`` adds, removes and orders the fields
