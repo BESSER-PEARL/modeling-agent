@@ -42,7 +42,7 @@ def _requested_diagram_type(session: Session, request: AssistantRequest) -> Opti
     Reads the classifier verdict for this message (cached per event, so no
     extra call); an attachment sent without text has none.
     """
-    if not (request.message or "").strip():
+    if not request.typed_message:
         return None
     try:
         from llm.provider import get_provider
@@ -130,7 +130,7 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
                 llm_predict=lambda prompt: _predict_json(prompt, model=MODEL_GENERATION_SMALL),
                 llm_vision_predict=vision_predict,
                 target_diagram_type=requested_type,
-                user_message=request.message or "",
+                user_message=request.typed_message,
             )
         except Exception:
             logger.exception("[FileConversion] Converting %s failed", attachment.filename)
@@ -196,7 +196,7 @@ def handle_file_attachments(session: Session, request: AssistantRequest) -> bool
                 operation={
                     "diagramType": _GUI,
                     "mode": "complete_system",
-                    "request": (request.message or "").strip() or _MOCKUP_REQUEST,
+                    "request": request.typed_message or _MOCKUP_REQUEST,
                     "images": mockups,
                 },
                 default_mode="complete_system",

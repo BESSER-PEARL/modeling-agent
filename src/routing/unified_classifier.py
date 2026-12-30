@@ -711,6 +711,16 @@ def _build_user_block(
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
 
+    attachments = getattr(request, "attachments", None)
+    if attachments:
+        # The converter reads the type off the file, unless the user asks for one.
+        lines.append("")
+        lines.append(
+            f"ATTACHED FILES: {len(attachments)}. They decide which diagram they hold: set target_diagram_type "
+            "only when the message itself names a diagram, and leave it null otherwise, also for "
+            "create_complete_system_intent."
+        )
+
     if remembered_target:
         # See REMEMBERED TARGET in the system prompt.
         parts = []

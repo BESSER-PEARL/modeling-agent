@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from common import pending_dialogs
-from protocol.types import AssistantRequest, WorkspaceContext
+from protocol.types import AssistantRequest, FileAttachment, WorkspaceContext
 from routing import unified_classifier as uc
 
 CASES_DIR = Path(__file__).parent / "cases"
@@ -88,6 +88,7 @@ def build_request(row: dict) -> AssistantRequest:
         raise SystemExit(f"{row['id']}: change_target must be 'app' or 'model', not {change_target!r}")
     return AssistantRequest(
         message=row["message"],
+        attachments=[FileAttachment(filename=name, content_b64="") for name in row.get("files") or []],
         recent_history=list(row.get("history") or []),
         context=WorkspaceContext(
             active_diagram_type=workspace.get("active", "ClassDiagram"),

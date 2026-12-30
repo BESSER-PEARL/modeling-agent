@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from baf.core.session import Session
@@ -573,9 +574,32 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         context=context,
         raw_payload=raw_payload,
         attachments=attachments,
+        only_files=bool(attachments) and _sent_only_files(raw_payload, cleaned_message),
         pilot_participant=pilot_participant,
         turn_id=_parse_turn_id(raw_payload),
         recent_history=_parse_recent_history(raw_payload),
+    )
+
+
+# What the editor sends for the user who attached files and typed nothing (its
+# ``assistant.convertFileToDiagram``, in each of its languages).
+_FILES_ONLY_SENTENCES = frozenset({
+    "convert this file to a diagram",
+    "converteix aquest fitxer en un diagrama",
+    "diese datei in ein diagramm umwandeln",
+    "convertir este archivo en un diagrama",
+    "convertir ce fichier en diagramme",
+    "dës datei an en diagramm ëmwandelen",
+})
+
+
+def _sent_only_files(raw_payload: Dict[str, Any], message: str) -> bool:
+    """Whether the message that came with files is the editor's, not the user's:
+    the payload says so (``onlyFiles``), or it is the sentence the editor fills in."""
+    return (
+        raw_payload.get("onlyFiles") is True
+        or not message
+        or unicodedata.normalize("NFC", message).casefold().rstrip(". ") in _FILES_ONLY_SENTENCES
     )
 
 

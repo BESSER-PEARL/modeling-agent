@@ -292,6 +292,11 @@ Field Reference
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
+   * - ``onlyFiles``
+     - No
+     - ``true`` when the user sent files and typed nothing, so ``message`` is
+       the client's own sentence. The diagram type is then read from the file.
+       The sentences the BESSER editor fills in are recognized without it.
    * - ``recentHistory``
      - No
      - The latest turns of the conversation as the client shows them, oldest

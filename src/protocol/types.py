@@ -160,6 +160,14 @@ class AssistantRequest:
     # message after a (re)connect; seeds a conversation memory the server lost.
     recent_history: List[Dict[str, str]] = field(default_factory=list)
 
+    # The user sent files and typed nothing: the message is the editor's own sentence.
+    only_files: bool = False
+
+    @property
+    def typed_message(self) -> str:
+        """What the user typed with the files, "" when that is nothing."""
+        return "" if self.only_files else (self.message or "").strip()
+
     @property
     def has_attachments(self) -> bool:
         return len(self.attachments) > 0
