@@ -315,3 +315,31 @@ class TestMovingItToAPageOfItsOwn:
     def test_a_login_that_goes_with_something_else_is_said(self, at_home, operations):
         reply = _edit(at_home, *operations)
         assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
+
+    @pytest.mark.parametrize("first", [True, False])
+    @pytest.mark.parametrize("words, page", [
+        ("Remove the sign-in from the overview and add an empty Contact page", "Contact"),
+        ("Move the table to the top, remove the sign-in and add an empty Contact page", "Contact"),
+        ("Remove the sign-in I put on the overview, and put an empty Contact page in the menu", "Contact"),
+        ("Entferne die Anmeldung und füge eine leere Seite Kontakt hinzu", "Kontakt"),
+        ("Supprime la connexion et ajoute une page vide Horaires", "Horaires"),
+    ])
+    def test_a_removed_login_does_not_land_on_another_new_page(self, at_home, words, page, first):
+        add = {"operation": "add_page", "newPageName": page}
+        reply = _edit(at_home, *([add, self.REMOVE] if first else [self.REMOVE, add]), request=words)
+        assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
+        assert _page(reply["model"], page)
+
+    @pytest.mark.parametrize("first", [True, False])
+    @pytest.mark.parametrize("words, page", [
+        ("move the sign-in to its own page", "Welcome"), ("Take the login off the overview and put it on a Members page", "Members"),
+        ("Add a Members page for the login and take it off the overview", "Members"),
+        ("Verschiebe die Anmeldung auf eine eigene Seite", "Willkommen"), ("Déplace la connexion sur une page Bienvenue", "Bienvenue"),
+        ("no word about it", "Staff login"), ("no word about it", "Anmeldung"), ("no word about it", "Staff"),
+    ])
+    def test_a_moved_login_is_on_the_new_page_whatever_it_is_called(self, at_home, words, page, first):
+        add = {"operation": "add_page", "newPageName": page}
+        reply = _edit(at_home, *([add, self.REMOVE] if first else [self.REMOVE, add]), request=words)
+        [login] = _logins(reply["model"])
+        assert any(n is login for n in _walk_nodes(_page(reply["model"], page)["frames"][0]["component"]))
+        assert f"The login is on **{page}** now" in reply["message"]

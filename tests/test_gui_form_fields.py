@@ -241,3 +241,33 @@ def test_another_form_takes_nothing_from_the_one_it_replaces():
     form = _form(_rewrite(model, html=(
         "<section class='ds-section'><h2>The book</h2><form role='search'><input name='title'><button>Find</button></form></section>"))["model"])
     assert _settings(form) == {}
+
+
+def _section(form):
+    return {"html": f"<section class='ds-section'><h2>The book</h2>{form}</section>"}
+
+
+@pytest.mark.parametrize("stated", ["", "data-class='Book'"])
+def test_a_form_that_saves_goes_on_saving_with_a_button_that_finds_something(stated):
+    """"Find a room" on a booking form; the reply says what sending the form does."""
+    reply = _edit(_app("create", columns=("title", "isbn")), {
+        "operation": "edit_section", "pageName": "Book", "sectionTitle": "The book", "section": _section(
+            f"<form {stated}><input name='title'><input name='isbn'><button>Find a room</button></form>")}, classes=CLASSES)
+    assert _form(reply["model"])["attributes"]["data-source"] == "c-book"
+    assert "**Find a room** on **Book** adds a record of **Book** each time it is sent" in reply["message"]
+
+
+def test_a_form_that_becomes_a_search_says_that_it_no_longer_saves():
+    reply = _edit(_app("create", columns=("title", "isbn")), {
+        "operation": "edit_section", "pageName": "Book", "sectionTitle": "The book", "section": _section(
+            "<form role='search'><input name='title'><button>Search</button></form>")}, classes=CLASSES)
+    assert "data-source" not in _form(reply["model"])["attributes"]
+    assert "no longer saves records of **Book**" in reply["message"]
+
+
+def test_a_search_for_something_with_another_name_is_said_once():
+    form = _section("<form><input name='title'><input name='isbn'><button>Buch suchen</button></form>")
+    first = _edit(_app(), {"operation": "append_section", "pageName": "Books", "section": form}, classes=CLASSES)
+    assert "**Buch suchen** on **Books** only searches, so it saves nothing." in first["message"]
+    later = _edit(first["model"], {"operation": "add_page", "newPageName": "About"}, classes=CLASSES)
+    assert "Buch suchen" not in later["message"]

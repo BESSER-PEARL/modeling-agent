@@ -7,6 +7,7 @@ secret: those are asked for when the app is generated and run.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 LOGIN_TYPE = "login"
@@ -15,6 +16,21 @@ SIGN_IN_TITLE = "Sign in"
 #: What can be chosen, in the order the editor writes it, and how a reply names it.
 PROVIDERS = {"google": "Google", "microsoft": "Microsoft"}
 _PASSWORD_WORDS = {"password", "email", "e-mail", "username"}
+
+_LOGIN = (
+    r"(?:log[ -]?ins?|sign[ -]?ins?|anmeldung|anmelden|einloggen|umeldung|umellen|connexion|se connecter|identification|"
+    r"iniciar sesi[oó]n|inicio de sesi[oó]n|accesso|accedi|inloggen|aanmelden|aanmelding|entrar|logowanie|вход)")
+_NAMES_LOGIN = re.compile(rf"\b{_LOGIN}\b", re.IGNORECASE)
+_MOVES = re.compile(
+    r"\b(?:mov(?:e|es|ed|ing)|put|place|relocate|transfer|shift|own page|separate page|verschieb\w*|verleg\w*|"
+    r"eigene[nr]? seite|leg|setz\w*|pack\w*|verréck\w*|eege\w* säit|déplac\w*|mets|mettre|propre page|muev\w*|mover|"
+    r"p[oó]n|propia página|spost\w*|metti|verplaats\w*|zet|eigen pagina|mova)\b", re.IGNORECASE)
+_REMOVES = re.compile(
+    r"\b(?:remov\w*|delet\w*|drop|get rid|entfern\w*|lösch\w*|supprim\w*|enl[eè]v\w*|elimin\w*|quita\w*|verwijder\w*|läsch\w*)\b",
+    re.IGNORECASE)
+# "put it on Members", "add a Members page for the login"
+_IT = re.compile(r"\b(?:it|this|that|es|sie|ihn|diese|le|la|lo|het|deze)\b", re.IGNORECASE)
+_FOR_LOGIN = re.compile(rf"\b(?:for|für|fir|pour|para|per|voor)\b.*\b{_LOGIN}\b", re.IGNORECASE)
 
 NO_WAY_LEFT = "People need at least one way to sign in, so the password stays."
 
@@ -115,3 +131,17 @@ def restate_login(node: Dict[str, Any], providers: Optional[Iterable[Any]], pass
     keep_all = providers is None or (unknown and not known)
     gone = [] if keep_all else [p for p in PROVIDERS if p not in known]
     return [p for p in change_login(node, providers, gone, password)[1] if "already" not in p]
+
+
+def names_login(page: str) -> bool:
+    """Whether a page is called like the place to sign in ("Staff login", "Anmeldung")."""
+    return bool(_NAMES_LOGIN.search(page))
+
+
+def moves_login(request: str, page: str) -> bool:
+    """Whether *request* moves the login, to the new *page*: a part of it speaks of moving and of one of the two.
+    A login that is only taken away leaves a page that is added beside it empty."""
+    parts = re.split(r"[.,;:\n]|\b(?:and|und|an|et|y|e|en|then)\b", request, flags=re.IGNORECASE)
+    return any(
+        _MOVES.search(part) and (names_login(part) or named and _IT.search(part)) or named and _FOR_LOGIN.search(part)
+        for part in parts if not _REMOVES.search(part) for named in [page.casefold() in part.casefold()])

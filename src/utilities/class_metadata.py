@@ -7,6 +7,7 @@ attribute IDs.
 """
 
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 from schemas.class_diagram import clean_max_length, clean_value_range
@@ -23,19 +24,30 @@ _ABSTRACT_TYPES = {"AbstractClass"}
 
 # As BESSER's generators/structural_utils.py: the words of a name, the last one that makes it a
 # password, and the one word that may follow it. The generated API never returns such a field.
-_NAME_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
-_PASSWORD_WORD = re.compile(r"(?:hashed|encrypted)?(?:password|passwd|pwd|passphrase|passcode)(?:hash|digest)?")
-_PASSWORD_TRAILING_WORDS = {"confirm", "confirmation", "digest", "hash", "hashed", "new", "old"}
+# Beyond BESSER's English words, those of the other languages people name a password in, without accents.
+_NAME_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^\W\d_a-zA-Z]+")
+_PASSWORD_WORD = re.compile(
+    r"(?:hashed|encrypted)?(?:password|passwd|pwd|passphrase|passcode|passwort|kennwort|passwuert|motdepasse|contrasena|"
+    r"wachtwoord|senha|palavrapasse|paroladordine|losenord|passord|adgangskode|salasana|haslo|heslo|jelszo|пароль|密码|密碼|"
+    r"パスワード|비밀번호)(?:hash|digest)?")
+_PASSWORD_TRAILING_WORDS = {
+    "confirm", "confirmation", "digest", "hash", "hashed", "new", "old", "bestatigen", "bestatigung", "wiederholen",
+    "wiederholung", "neu", "alt", "confirmer", "nouveau", "ancien", "confirmar", "confirmacion", "repetir", "nueva", "actual",
+    "bevestigen", "herhalen", "nieuw", "confirmacao", "nova", "atual",
+}
 
 
 def is_password_field(name: Any, type_name: Any) -> bool:
-    """Whether an attribute holds a password or its hash, as BESSER's ``is_password_field`` says."""
+    """Whether an attribute holds a password or its hash: BESSER's ``is_password_field``, in more languages."""
     if not isinstance(name, str) or type_name in ("bool", "int", "float"):
         return False
-    words = [word.lower() for word in _NAME_WORDS.findall(name)]
+    plain = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFD", name.replace("ł", "l")))
+    words = [word.lower() for word in _NAME_WORDS.findall(unicodedata.normalize("NFC", plain))]
     if len(words) > 1 and words[-1] in _PASSWORD_TRAILING_WORDS:
         words = words[:-1]
-    return bool(words) and words[0] not in ("is", "has") and _PASSWORD_WORD.fullmatch(words[-1]) is not None
+    # A password can be several words: "mot de passe"
+    ends = ["".join(words[-n:]) for n in (1, 2, 3)]
+    return bool(words) and words[0] not in ("is", "has") and any(map(_PASSWORD_WORD.fullmatch, ends))
 
 
 def _value_range_of(source: Dict[str, Any], attr_type: str) -> Dict[str, Any]:

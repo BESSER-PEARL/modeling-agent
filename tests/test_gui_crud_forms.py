@@ -693,6 +693,95 @@ def test_a_search_box_never_adds_a_record(markup):
     assert again == form
 
 
+def _button(label, more="", field="title"):
+    return f"<form {more}><input name='{field}'><button>{label}</button></form>"
+
+
+@pytest.mark.parametrize("label", [
+    "Buch suchen", "Nach Büchern suchen", "Bücher filtern", "Bicher sichen", "Boek zoeken", "Lancer la recherche",
+    "Quick search", "Apply filters", "Show results", "Find", "Find a book", "Look up", "Library search", "New search",
+    "Book search", "Büchersuche", "Suche nach Titel", "Ergebnisse anzeigen", "Livre : rechercher", "Iniciar búsqueda",
+    "Avvia ricerca", "Kitap ara", "本を検索", "Find by title", "🔍",
+])
+def test_a_button_that_searches_in_any_word_order_adds_no_record(label):
+    form = _authored(_button(label))
+    assert "data-source" not in (form.get("attributes") or {})
+    assert _input_attributes(form)[0]["name"] == "input-title"
+
+
+@pytest.mark.parametrize("label", ["Search", "Quick search", "Show results", "Suchen", "Search books", "Find a book"])
+def test_a_button_that_only_searches_its_own_class_wins_over_the_class(label):
+    assert "data-source" not in _authored(_button(label, "data-class='Book'"))["attributes"]
+
+
+TUTORS = [{"id": "c-tutor", "name": "TutorRequest", "methods": [], "attributes": [_text_attr("subject")]}]
+
+
+@pytest.mark.parametrize("label", [
+    "Find me a tutor", "Tutor finden", "Tutor suchen", "Trouver un tuteur", "Search help", "Filter hinzufügen", "Send"])
+def test_a_form_that_names_its_class_saves_whatever_else_its_button_looks_for(label):
+    form = html_to_components(_button(label, "data-class='TutorRequest'", "subject"))[0]
+    _bind_form(form, TUTORS)
+    assert form["attributes"]["data-source"] == "c-tutor" and _input_attributes(form)[0]["name"] == "subject"
+
+
+@pytest.mark.parametrize("label", [
+    "Filter hinzufügen", "Suche speichern", "Ajouter un filtre", "New filter", "Order filter", "Search and save", "Find & book",
+    "Request a search", "Report a find", "Send search request", "Museum besuchen", "Vote and see results", "保存",
+])
+def test_a_button_that_keeps_something_saves_although_it_has_a_word_for_searching(label):
+    assert _authored(_button(label))["attributes"]["data-source"] == "c-book"
+
+
+@pytest.mark.parametrize("markup", [
+    "<form><input name='title'><input type='search' name='q'><button>Add book</button></form>",
+    "<form class='search-request'><input name='title'><button>Submit</button></form>",
+    "<form><input name='title'><button type='button'>Find address</button><button>Send</button></form>",
+    "<form><input name='title' placeholder='Search for a title'><button>Send</button></form>",
+])
+def test_a_search_word_beside_the_button_does_not_stop_a_form_from_saving(markup):
+    assert _authored(markup)["attributes"]["data-source"] == "c-book"
+
+
+def test_a_field_named_like_a_search_box_is_the_attribute_it_names():
+    form = html_to_components(_button("OK", field="query"))[0]
+    _bind_form(form, [{"id": "c-case", "name": "SupportCase", "methods": [], "attributes": [_text_attr("query")]}])
+    assert form["attributes"]["data-source"] == "c-case"
+
+
+def test_a_class_called_like_a_search_is_no_search():
+    profiles = [{"id": "c-sp", "name": "SearchProfile", "methods": [], "attributes": [_text_attr("label")]}]
+    for label, saves in (("Search profile", True), ("Save search profile", True), ("Search", False)):
+        form = html_to_components(_button(label, field="label"))[0]
+        _bind_form(form, profiles)
+        assert ("data-source" in (form.get("attributes") or {})) is saves, label
+
+
+@pytest.mark.parametrize("title, button", [
+    ("Find a tutor", "Send request"), ("Find us", "Send"), ("Search and rescue report", "Send report"), ("Help", "Filter hinzufügen"),
+    ("Tutor", "Find me a tutor"), ("Suche Nachhilfe", "Absenden"), ("Search", "Send"), ("Find a tutor", None),
+])
+@pytest.mark.parametrize("legacy", [True, False])
+def test_a_stated_form_saves_whatever_its_title_looks_for(title, button, legacy):
+    section = {"type": "form", "title": title, "className": "TutorRequest", "fields": ["subject"]} if legacy else {
+        "bind": {"kind": "form", "title": title, "className": "TutorRequest", "columns": ["subject"]}}
+    made = _build_section_component({**section, **({"ctaLabel": button} if button else {})}, TUTORS)
+    [form] = _forms(_walk_nodes(made))
+    assert form["attributes"] == {"data-source": "c-tutor"}
+    assert _input_attributes(form)[0]["name"] == "subject"
+
+
+@pytest.mark.parametrize("name, hidden", [
+    ("password", True), ("passwort", True), ("motDePasse", True), ("mot_de_passe", True), ("contraseña", True),
+    ("wachtwoord", True), ("passwortBestätigung", True), ("neuesPasswort", True), ("пароль", True), ("パスワード", True),
+    ("passage", False), ("passport", False), ("passeport", False), ("reisepass", False), ("passwortlos", False),
+])
+@pytest.mark.parametrize("label", ["Log in", "Sign in", "Anmelden", "Send"])
+def test_what_is_typed_into_a_password_field_is_hidden_on_every_form(name, hidden, label):
+    [field] = _input_attributes(_authored(_button(label, field=name)))
+    assert (field.get("type") == "password") is hidden
+
+
 @pytest.mark.parametrize("markup", [
     "<form><input name='title'><button>Add book</button></form>",
     "<form><input name='title'><button>Save</button></form>",

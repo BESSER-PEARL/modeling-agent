@@ -833,7 +833,13 @@ converter and web-app generator read. With a ClassDiagram:
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
-  record. Any other form but a search or login form saves nothing: the reply says
+  record. What a form states decides whether it searches: ``role="search"``, or its
+  ``data-class``. Then its button does (``gui_form_wording.py`` reads the verb, first or last in
+  the label); a title never does while there is a button. A form with a class is a search only when
+  its button says nothing else ("Search") or names that class ("Find a book" for ``Book``); "Find
+  a tutor" on a ``TutorRequest`` saves, and the reply says so. The fields of a search are renamed
+  (``input-title``), as BESSER binds a form by the names of its fields too. Password fields hide
+  what is typed on every form. Any other form but a search or login form saves nothing: the reply says
   why and offers the class it needs. It keeps its ``data-class``, and the first edit
   after the class is there binds it. An edit form (``data-mode="edit"``) may leave
   out what a new record needs. ``update_widget`` adds, removes and orders the fields
@@ -893,6 +899,9 @@ model in place, and only the part they name:
   ``removeProviders``, ``password``). A provider that is not offered is named in the
   reply with those that are, and the last way to sign in is never taken away.
   When no page links to a new login page, the reply says so and offers a button.
+  A login that an edit takes away goes to a new page only when that page has a login in it, is
+  called like one, or is empty while the request moves the login; otherwise it is gone and the
+  reply says that the app has none.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
