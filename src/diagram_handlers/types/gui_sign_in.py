@@ -7,7 +7,6 @@ secret: those are asked for when the app is generated and run.
 
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 LOGIN_TYPE = "login"
@@ -16,23 +15,6 @@ SIGN_IN_TITLE = "Sign in"
 #: What can be chosen, in the order the editor writes it, and how a reply names it.
 PROVIDERS = {"google": "Google", "microsoft": "Microsoft"}
 _PASSWORD_WORDS = {"password", "email", "e-mail", "username"}
-
-_LOGIN = (
-    r"(?:log[ -]?ins?|sign[ -]?ins?|anmeldung|anmelden|einloggen|umeldung|umellen|connexion|se connecter|identification|"
-    r"iniciar sesi[oó]n|inicio de sesi[oó]n|accesso|accedi|inloggen|aanmelden|aanmelding|entrar|logowanie|вход)")
-_NAMES_LOGIN = re.compile(rf"\b{_LOGIN}\b", re.IGNORECASE)
-_REMOVES = re.compile(
-    r"\b(?:remov\w*|delet\w*|drop|get rid|entfern\w*|lösch\w*|supprim\w*|enl[eè]v\w*|elimin\w*|quita\w*|verwijder\w*|läsch\w*)\b",
-    re.IGNORECASE)
-# "don't remove the login", "without removing it"
-_NOT = re.compile(r"n['’]t\b|\b(?:not|never|without|nicht|ohne|net|ouni|pas|jamais|sans|no|nunca|sin|non|mai|senza|niet|zonder)\b", re.IGNORECASE)
-_NEW = "\0"  # stands for the name of the new page, which may hold any word
-# A word that stands for the login on its way to the page: "put it on Members", "mets-la sur Portal", "ponlo en Portal"
-_IT_THERE = re.compile(
-    rf"\b(?:it|es|sie|ihn|hem|\w+-l[ae]|\w{{2,}}l[oa])\b.*{_NEW}|{_NEW}.*\b(?:for it|für (?:es|sie|ihn)|pour (?:elle|lui))\b", re.IGNORECASE)
-_IT = re.compile(r"\b(?:it|es|sie|ihn|hem|\w+-l[ae]|\w{2,}l[oa])\b", re.IGNORECASE)
-_PAGE = re.compile(r"\b(?:page|seite|säit|p[aá]gina)", re.IGNORECASE)
-_PARTS = re.compile(r"[.,;:!?\n]|\b(?:and|und|an|et|y|e|en|then|but|aber|mais|pero|ma|maar)\b", re.IGNORECASE)
 
 NO_WAY_LEFT = "People need at least one way to sign in, so the password stays."
 
@@ -133,41 +115,3 @@ def restate_login(node: Dict[str, Any], providers: Optional[Iterable[Any]], pass
     keep_all = providers is None or (unknown and not known)
     gone = [] if keep_all else [p for p in PROVIDERS if p not in known]
     return [p for p in change_login(node, providers, gone, password)[1] if "already" not in p]
-
-
-def names_login(page: str) -> bool:
-    """Whether a page is called like the place to sign in ("Staff login", "Anmeldung")."""
-    return bool(_NAMES_LOGIN.search(page))
-
-
-def _parts_of(request: str, page: str, title: str) -> List[Tuple[str, bool, bool]]:
-    """``(part, whether it asks to remove something, whether it names the login)`` of *request*. The login may be
-    called by its *title*; the name of the new *page* is taken out, and may be the one of the login itself."""
-    if page:
-        request = re.sub(rf"(?<!\w){re.escape(page)}(?!\w)", _NEW, request, flags=re.IGNORECASE)
-    is_login = names_login(page) or page.casefold() == title.casefold()
-    return [
-        (part, bool(_REMOVES.search(part)),
-         names_login(part) or is_login and _NEW in part or bool(title) and title.casefold() in part.casefold())
-        for part in _PARTS.split(request)]
-
-
-def gives_login_a_page(request: str, page: str, title: str = "") -> bool:
-    """Whether a part of *request* that removes nothing puts the login, called *title*, on the new *page*."""
-    return any(
-        not removes and (named and _NEW in part or bool(_IT_THERE.search(part)))
-        for part, removes, named in _parts_of(request, page, title))
-
-
-def removes_login(request: str, page: str, title: str = "") -> bool:
-    """Whether *request* clearly asks to take the login away, while the new *page* is added.
-
-    Anything less keeps it, in whatever words or language it is said: a login too many is easy to delete. A
-    request that also gives the login a page ("remove it from Home and put it on Portal") moves it."""
-    parts = _parts_of(request, page, title)
-    asked = [(part, named) for part, removes, named in parts if removes and not _NOT.search(part)]
-    is_spoken_of = any(named for _part, _removes, named in parts)
-    if not any(named or is_spoken_of and _IT.search(part) for part, named in asked):
-        return False
-    return not gives_login_a_page(request, page, title) and not any(
-        named and _PAGE.search(part) for part, removes, named in parts if not removes)

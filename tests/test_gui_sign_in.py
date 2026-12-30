@@ -282,7 +282,6 @@ class TestMovingItToAPageOfItsOwn:
     @pytest.mark.parametrize("operations", [
         [_add_page("Sign in"), REMOVE],
         [REMOVE, _add_page("Sign in")],
-        [{"operation": "add_page", "newPageName": "Sign in"}, REMOVE],
         [{"operation": "add_page", "newPageName": "Sign in"},
          {"operation": "reorder_section", "pageName": HOME, "sectionTitle": "Staff", "targetPages": ["Sign in"]}],
         [_add_page("Sign in"), {"operation": "set_start_page", "pageName": "Sign in"}, REMOVE],
@@ -336,35 +335,27 @@ class TestMovingItToAPageOfItsOwn:
         assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
         assert _page(reply["model"], page)
 
-    def test_the_page_the_request_names_gets_the_login(self, at_home):
-        words = "Add the pages About and Portal, with the login on Portal"
-        reply = _edit(at_home, *({"operation": "add_page", "newPageName": n} for n in ("About", "Portal")), self.REMOVE, request=words)
-        assert "The login is on **Portal** now" in reply["message"]
-
-    @pytest.mark.parametrize("first", [True, False])
-    @pytest.mark.parametrize("words, page", [
-        ("move the sign-in to its own page", "Welcome"), ("Take the login off the overview and put it on a Members page", "Members"),
-        ("Add a Members page for the login and take it off the overview", "Members"),
-        ("Verschiebe die Anmeldung auf eine eigene Seite", "Willkommen"), ("Déplace la connexion sur une page Bienvenue", "Bienvenue"),
-        ("I want the sign-in on a separate Portal page instead of Home", "Portal"),
-        ("The login should be on a new page, Portal", "Portal"),
-        ("Quiero el inicio de sesión en su propia página", "Portal"),
-        ("Je veux la connexion sur une page à part", "Portal"),
-        ("Remove the login from Home and put it on Portal", "Portal"),
-        ("The login should be on a new page, Portal, remove it from Home", "Portal"),
-        ("Entferne den Login von der Startseite und bring ihn auf Portal", "Portal"),
-        ("Supprime la connexion de l'accueil et mets-la sur Portal", "Portal"),
-        ("Remove the login from Home and put it on Food and Drinks", "Food and Drinks"),
-        ("Remove the login from Home, add a page Portal for it", "Portal"),
-        ("Remove the sign-in from Home and add a Sign in page", "Sign in"),
-        ("Don't remove the login, only give it a page Portal", "Portal"),
-        ("Remove the table and add a page Portal for the login", "Portal"),
-        ("ログインを別のページに", "Portal"), ("no word about it", "Portal"),
-        ("no word about it", "Staff login"), ("no word about it", "Anmeldung"), ("no word about it", "Staff"),
+    @pytest.mark.parametrize("words", [
+        "Remove the login without deleting Home and add a page Portal",
+        "Elimina el inicio de sesión que ya no necesito y añade una página Portal",
     ])
-    def test_a_moved_login_is_on_the_new_page_whatever_it_is_called(self, at_home, words, page, first):
-        add = {"operation": "add_page", "newPageName": page}
-        reply = _edit(at_home, *([add, self.REMOVE] if first else [self.REMOVE, add]), request=words)
-        [login] = _logins(reply["model"])
-        assert any(n is login for n in _walk_nodes(_page(reply["model"], page)["frames"][0]["component"]))
-        assert f"The login is on **{page}** now" in reply["message"]
+    def test_removing_the_login_and_adding_portal_leaves_no_login(self, words):
+        model = _edit(_app(("Home", [])), {"operation": "append_section", "pageName": "Home", "section": {
+            "bind": {"kind": "login", "title": "Staff", "providers": ["google"]}}})["model"]
+        reply = _edit(model, {"operation": "add_page", "newPageName": "Portal"},
+                      {"operation": "remove_section", "pageName": "Home", "sectionTitle": "Staff"}, request=words)
+        assert _logins(reply["model"]) == []
+        assert _page(reply["model"], "Portal") and _page(reply["model"], "Home")
+        assert "no login any more" in reply["message"]
+
+    @pytest.mark.parametrize("page", ["Portal", "Sign in", "Staff login", "Anmeldung", "Staff"])
+    def test_an_empty_page_never_gets_a_login_taken_away_by_edits(self, at_home, page):
+        reply = _edit(at_home, {"operation": "add_page", "newPageName": page}, self.REMOVE,
+                      request=f"Move the login to {page}")
+        assert _logins(reply["model"]) == []
+        assert "no login any more" in reply["message"]
+
+    def test_naming_a_destination_does_not_restore_the_removed_login(self, at_home):
+        reply = _edit(at_home, *({"operation": "add_page", "newPageName": n} for n in ("About", "Portal")),
+                      self.REMOVE, request="Add the pages About and Portal, with the login on Portal")
+        assert _logins(reply["model"]) == []

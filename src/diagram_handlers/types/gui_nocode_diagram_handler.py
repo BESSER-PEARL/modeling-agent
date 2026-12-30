@@ -38,7 +38,7 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, SIGN_IN_TITLE, change_login, gives_login_a_page, login_component, login_problems, names_login, removes_login,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems,
     restate_login, ways_in_words, ways_of,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
@@ -6695,9 +6695,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 page_names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
                 model, messages[at] = self._apply_modification_spec(model, asked, page_names, class_metadata)
                 waiting = None
-        no_login = self._keep_the_login(
-            model, operations[:5], login_before, pages_before, _clean_text(kwargs.get("raw_request")) or user_request,
-        ) if login_before else ""
+        no_login = (
+            "The app has no login any more: ask me to add one if people should sign in."
+            if login_before and not _login_of(model) else ""
+        )
         connected = _connect_open_forms(model, class_metadata or [], forms_before, saved_before)
         offers = [
             offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
@@ -7333,36 +7334,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                     leaves.append(op)
         rest = [op for op in operations if not any(op is leaving for leaving in leaves)]
         return rest[:at] + leaves + rest[at:]
-
-    def _keep_the_login(
-        self, model: Dict[str, Any], operations: List[Dict[str, Any]], before: Tuple[Dict[str, Any], Dict[str, Any]],
-        pages_before: Dict[int, Any], request: str = "",
-    ) -> str:
-        """What to say when the edits took the login away. Unless *request* clearly asks for that, a page they
-        added gets it: one called like it, one the request gives it, or one without content."""
-        if _login_of(model) or [op.get("operation") for op in operations] == ["remove_section"]:
-            return ""
-        login = before[1]
-        title = _widget_title(login)
-        empty = {
-            _clean_text(op.get("newPageName") or op.get("pageName")).casefold() for op in operations
-            if op.get("operation") == "add_page" and not op.get("section")}
-        added = [
-            (page, name) for page in _pages_named(model, "") if id(page) not in pages_before
-            for name in [_clean_text(page.get("name"))] if not removes_login(request, name, title)]
-        fits = (
-            lambda name: name.casefold() == title.casefold() or names_login(name),
-            lambda name: gives_login_a_page(request, name, title),
-            lambda name: name.casefold() in empty,
-        )
-        page = next((page for fit in fits for page, name in added if fit(name)), None)
-        if page is None:
-            return "The app has no login any more: ask me to add one if people should sign in."
-        bind: Dict[str, Any] = {"kind": LOGIN_TYPE}
-        _state_login(bind, login)
-        name = _clean_text(page.get("name"))
-        self._append_section(model, name, _build_section_component({"bind": bind}))
-        return f"The login is on **{name}** now: people sign in there with {ways_in_words(login)}."
 
     @staticmethod
     def _change_the_login(model: Dict[str, Any], bind: Dict[str, Any]) -> Optional[Tuple[bool, str]]:
