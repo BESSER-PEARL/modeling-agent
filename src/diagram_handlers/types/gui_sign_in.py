@@ -54,7 +54,8 @@ def _attributes(providers: Iterable[str], password: bool) -> Dict[str, str]:
             "data-password": "true" if password or not chosen else "false"}
 
 
-def _ways(node: Dict[str, Any]) -> Tuple[List[str], bool]:
+def ways_of(node: Dict[str, Any]) -> Tuple[List[str], bool]:
+    """``(providers, whether there is a user name and password)`` of the component *node*."""
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
     written = [name.strip() for name in str(attrs.get("data-providers") or "").lower().split(",")]
     providers = [p for p in PROVIDERS if p in written]
@@ -63,7 +64,7 @@ def _ways(node: Dict[str, Any]) -> Tuple[List[str], bool]:
 
 def ways_in_words(node: Dict[str, Any]) -> str:
     """``Google, Microsoft or a password``: how people sign in on the component *node*."""
-    providers, password = _ways(node)
+    providers, password = ways_of(node)
     return _listed([PROVIDERS[p] for p in providers] + (["a password"] if password else []), "or")
 
 
@@ -86,7 +87,7 @@ def change_login(
     password: Optional[bool] = None,
 ) -> Tuple[List[str], List[str]]:
     """Change how people sign in on *node*, in place: ``(what changed, what could not)``."""
-    now, has_password = _ways(node)
+    now, has_password = ways_of(node)
     known, unknown = _read(add)
     problems = _not_offered(unknown)
     gone = set(_read(remove)[0])

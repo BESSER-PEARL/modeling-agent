@@ -38,7 +38,7 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, restate_login, ways_in_words,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, restate_login, ways_in_words, ways_of,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
@@ -664,8 +664,15 @@ _WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-det
 
 def _widget_title(node: Dict[str, Any]) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title")
-                       or (attrs.get("data-title") if node.get("type") == LOGIN_TYPE else ""))
+    if node.get("type") == LOGIN_TYPE:
+        return _clean_text(attrs.get("data-title"))
+    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title"))
+
+
+def _title_setting(node: Dict[str, Any]) -> str:
+    """The setting that holds the title a widget shows."""
+    return {"metric-card": "metric-title", "map": "map-title", LOGIN_TYPE: "data-title"}.get(
+        _widget_kind(node), "chart-title")
 
 
 def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -739,10 +746,12 @@ def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
     if heading is not None:
         _set_text(heading, new_title)
         return True
-    widget = next((n for n in _walk_nodes(comp) if _widget_title(n)), None)
+    # A login without a title shows one of its own
+    widget = next((n for n in _walk_nodes(comp) if _widget_title(n)), None) or next(
+        (n for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE), None)
     if widget is None:
         return False
-    _set_widget_attribute(widget, "metric-title" if widget.get("type") == "metric-card" else "chart-title", new_title)
+    _set_widget_attribute(widget, _title_setting(widget), new_title)
     return True
 
 
@@ -5101,8 +5110,7 @@ def _update_widget(
 
     if "title" in settings:
         if _widget_title(node) or kind == LOGIN_TYPE:
-            name = {"metric-card": "metric-title", "map": "map-title", LOGIN_TYPE: "data-title"}.get(kind, "chart-title")
-            _set_widget_attribute(node, name, _clean_text(settings["title"]))
+            _set_widget_attribute(node, _title_setting(node), _clean_text(settings["title"]))
             done.append(f"title **{_clean_text(settings['title'])}**")
     if {"addProviders", "removeProviders", "password"} & set(settings):
         take(change_login(node, settings.get("addProviders"), settings.get("removeProviders"), settings.get("password")))
@@ -5255,6 +5263,29 @@ def _keep_login(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any]) 
     elif attrs.get("data-title") == "" and not _section_has_heading(new):
         _set_widget_attribute(login, "data-title", None)  # the heading that stood for it is gone
     return restate_login(login, bind.get("providers"), bind.get("password"))
+
+
+def _login_of(model: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``(page, component)`` of the login of the app."""
+    return next((
+        (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        if _widget_kind(node) == LOGIN_TYPE
+    ), None)
+
+
+def _adds_login(op: Dict[str, Any]) -> bool:
+    section = op.get("section") if isinstance(op.get("section"), dict) else {}
+    return op.get("operation") in ("add_page", "append_section") and _clean_text(
+        (section.get("bind") or {}).get("kind")).lower() == LOGIN_TYPE
+
+
+def _state_login(bind: Dict[str, Any], login: Dict[str, Any]) -> None:
+    """Have the login *bind* asks for keep what the one it replaces offers and is called."""
+    kept = copy.deepcopy(login)
+    change_login(kept, bind.get("providers"), None, bind.get("password"))
+    names, password = ways_of(kept)
+    unknown = [p for p in bind.get("providers") or [] if p not in names]
+    bind.update(providers=names + unknown, password=password, title=bind.get("title") or _widget_title(login) or None)
 
 
 def _title_logins_once(components: List[Dict[str, Any]], page_name: str) -> None:
@@ -6220,10 +6251,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead_before = _dead_labels(model)
         typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
-        login_before = any(
-            _widget_kind(n) == LOGIN_TYPE for page in _pages_named(model, "") for n in _walk_nodes(_ensure_page_wrapper(page)))
+        login_before = _login_of(model)
+        if login_before:
+            operations = self._login_leaves_first(model, operations, login_before[1])
+        waiting: Optional[Tuple[int, Dict[str, Any]]] = None  # a place for the login, asked for while it was elsewhere
         messages: List[str] = []
         for op in operations[:5]:
+            if login_before and _adds_login(op):
+                if _login_of(model):
+                    waiting = (len(messages), op)
+                else:
+                    _state_login(op["section"]["bind"], login_before[1])
             # Recompute page names between ops — an earlier add/rename
             # must be visible to the next op in the same batch.
             page_names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
@@ -6231,6 +6269,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 model, op, page_names, class_metadata,
             )
             messages.append(message)
+            if waiting and not _login_of(model):
+                at, asked = waiting
+                _state_login(asked["section"]["bind"], login_before[1])
+                page_names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
+                model, messages[at] = self._apply_modification_spec(model, asked, page_names, class_metadata)
+                waiting = None
+        no_login = self._keep_the_login(model, operations[:5], login_before, pages_before) if login_before else ""
         connected = _connect_open_forms(model, class_metadata or [], forms_before)
         offers = [
             offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
@@ -6245,12 +6290,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if not combined.endswith(_UNCHANGED):
                 combined += "\n" + _UNCHANGED.strip()
             return _with_offers(assistant_message("\n\n".join(filter(None, [combined, answer]))), offers)
-        notes = connected
+        notes = connected + ([no_login] if no_login else [])
         self._wire_model_safely(model, class_metadata, notes, typed, idle)
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
-        unlinked = None if login_before else _unlinked_login(model)
+        stays = login_before and (_login_of(model) or (None,))[0] is login_before[0]
+        unlinked = None if stays else _unlinked_login(model)
         if unlinked:
             notes.append(unlinked[0])
             offers.append(unlinked[1])
@@ -6842,13 +6888,52 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         start = _clean_text((_start_page(_pages_named(model, "")) or {}).get("name"))
         return True, f"Moved **{page_name}** {where} in the page order. The app opens with **{start}**."
 
+    def _login_leaves_first(
+        self, model: Dict[str, Any], operations: List[Dict[str, Any]], login: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """*operations* with an edit that takes the login off its section before the one that puts it elsewhere:
+        an app has one login, so the new place is refused while the old one is there."""
+        at = next((i for i, op in enumerate(operations) if _adds_login(op)), None)
+        if at is None:
+            return operations
+        names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
+        leaves = []
+        for op in operations[at + 1:]:
+            if op.get("operation") in ("remove_section", "edit_section"):
+                page = _known_page(names, op.get("pageName")) or _clean_text(op.get("pageName"))
+                found, _problem = self._locate(model, page, _clean_text(op.get("sectionTitle")), "move")
+                if found and any(n is login for n in _walk_nodes(found[1])):
+                    leaves.append(op)
+        rest = [op for op in operations if not any(op is leaving for leaving in leaves)]
+        return rest[:at] + leaves + rest[at:]
+
+    def _keep_the_login(
+        self, model: Dict[str, Any], operations: List[Dict[str, Any]], before: Tuple[Dict[str, Any], Dict[str, Any]],
+        pages_before: Dict[int, Any],
+    ) -> str:
+        """What to say when the edits took the login away. A page they added for it gets it: one without
+        content, or one called like it."""
+        if _login_of(model) or [op.get("operation") for op in operations] == ["remove_section"]:
+            return ""
+        login = before[1]
+        called = {_widget_title(login).casefold(), "login", "log in", "sign in", "sign-in", "signin"} - {""}
+        added = [page for page in _pages_named(model, "") if id(page) not in pages_before]
+        empty = {
+            _clean_text(op.get("newPageName") or op.get("pageName")).casefold() for op in operations
+            if op.get("operation") == "add_page" and not op.get("section")}
+        page = next((p for p in added if _clean_text(p.get("name")).casefold() in called | empty), None)
+        if page is None:
+            return "The app has no login any more: ask me to add one if people should sign in."
+        bind: Dict[str, Any] = {"kind": LOGIN_TYPE}
+        _state_login(bind, login)
+        name = _clean_text(page.get("name"))
+        self._append_section(model, name, _build_section_component({"bind": bind}))
+        return f"The login is on **{name}** now: people sign in there with {ways_in_words(login)}."
+
     @staticmethod
     def _change_the_login(model: Dict[str, Any], bind: Dict[str, Any]) -> Optional[Tuple[bool, str]]:
         """What a request for a login does when the app has one: that one is changed, no second is added."""
-        found = next((
-            (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
-            if _widget_kind(node) == LOGIN_TYPE
-        ), None)
+        found = _login_of(model)
         if not found:
             return None
         page, node = found

@@ -253,3 +253,65 @@ class TestTheLoginThatIsThere:
         outline = handler._page_outline(with_login).splitlines()
         assert [line.endswith("| Login") for line in outline if line.startswith("- Login: ")] == [True]
         assert "login (sign in with Google or a password)-->" in handler._section_sources(with_login, TASK_METADATA)
+
+
+def _rename(section, title, page="Login"):
+    return {"operation": "rename_section", "pageName": page, "sectionTitle": section, "newSectionTitle": title}
+
+
+@pytest.mark.parametrize("bind, called", [({"title": "Staff sign in"}, "Staff sign in"), ({}, "Login")])
+def test_renaming_its_section_changes_the_title_people_see(bind, called):
+    """The new title went into a setting of charts, which neither the editor nor the app reads here."""
+    model = _edit(_generate(), _add_page(**bind))["model"]
+    reply = _edit(model, _rename(called, "Welcome back"))
+    [login] = _logins(reply["model"])
+    assert login["attributes"]["data-title"] == "Welcome back"
+    assert "chart-title" not in login["attributes"]
+    assert reply["message"] == f"Renamed the **{called}** section to **Welcome back**."
+
+
+class TestMovingItToAPageOfItsOwn:
+    HOME = "Overview"
+    REMOVE = {"operation": "remove_section", "pageName": HOME, "sectionTitle": "Staff"}
+
+    @pytest.fixture
+    def at_home(self):
+        return _edit(_generate(), {"operation": "append_section", "pageName": self.HOME, "section": {
+            "bind": {"kind": "login", "title": "Staff", "providers": ["google"]}}})["model"]
+
+    @pytest.mark.parametrize("operations", [
+        [_add_page("Sign in"), REMOVE],
+        [REMOVE, _add_page("Sign in")],
+        [{"operation": "add_page", "newPageName": "Sign in"}, REMOVE],
+        [{"operation": "add_page", "newPageName": "Sign in"},
+         {"operation": "reorder_section", "pageName": HOME, "sectionTitle": "Staff", "targetPages": ["Sign in"]}],
+        [_add_page("Sign in"), {"operation": "set_start_page", "pageName": "Sign in"}, REMOVE],
+        [_add_page("Sign in"), {"operation": "remove_page", "pageName": HOME}],
+        [_add_page("Sign in"), {"operation": "edit_section", "pageName": HOME, "sectionTitle": "Staff",
+                                "section": {"html": "<section class='ds-section'><h2>Hello</h2></section>"}}],
+    ])
+    def test_the_app_keeps_its_login(self, at_home, operations):
+        """The new page was refused because people already sign in elsewhere, and the login there was removed."""
+        reply = _edit(at_home, *operations, request="move the sign-in to its own page")
+        model = reply["model"]
+        [login] = _logins(model)
+        assert any(n is login for n in _walk_nodes(_page(model, "Sign in")["frames"][0]["component"]))
+        assert login["attributes"] == {"data-providers": "google", "data-password": "true", "data-title": "Staff"}
+        assert "already sign in" not in reply["message"]
+
+    def test_a_new_way_to_sign_in_is_added_to_the_ones_it_had(self, at_home):
+        model = _edit(at_home, _add_page("Sign in", providers=["microsoft"]), self.REMOVE)["model"]
+        assert _ways(model) == ("google,microsoft", "true")
+
+    def test_without_a_removal_the_login_stays_where_it_is(self, at_home):
+        reply = _edit(at_home, _add_page("Sign in"))
+        assert "model" not in reply and "People already sign in on **Overview**" in reply["message"]
+
+    @pytest.mark.parametrize("operations", [
+        [{"operation": "remove_page", "pageName": HOME}],
+        [{"operation": "add_page", "newPageName": "Contact", "section": {
+            "html": "<section class='ds-section'><h2>Contact</h2></section>"}}, REMOVE],
+    ])
+    def test_a_login_that_goes_with_something_else_is_said(self, at_home, operations):
+        reply = _edit(at_home, *operations)
+        assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
