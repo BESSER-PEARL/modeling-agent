@@ -38,7 +38,7 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, change_login, login_component, login_problems, restate_login, ways_in_words,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, restate_login, ways_in_words,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
 from llm.model_config import (
@@ -5167,9 +5167,22 @@ def _keep_login(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any]) 
     kept = copy.deepcopy(logins[0][0])
     login.clear()
     login.update(kept)
-    if title:
+    attrs = login.setdefault("attributes", {})
+    if title is not None:
         _set_widget_attribute(login, "data-title", title)
+    elif attrs.get("data-title") == "" and not _section_has_heading(new):
+        _set_widget_attribute(login, "data-title", None)  # the heading that stood for it is gone
     return restate_login(login, bind.get("providers"), bind.get("password"))
+
+
+def _title_logins_once(components: List[Dict[str, Any]], page_name: str) -> None:
+    """Take the title off a login when a heading of its page already says it, or names the page."""
+    nodes = [n for comp in components for n in _walk_nodes(comp)]
+    headings = {_node_text(n).casefold() for n in nodes if n.get("tagName") in ("h1", "h2", "h3")}
+    for login in (n for n in nodes if _widget_kind(n) == LOGIN_TYPE):
+        shown = login["attributes"].get("data-title", SIGN_IN_TITLE)
+        if headings & {shown.casefold(), page_name.casefold()}:
+            login["attributes"]["data-title"] = ""
 
 
 def _unlinked_login(model: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, str]]]:
@@ -5681,6 +5694,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             (section, _build_section_component(section, class_metadata))
             for section in sections
         ]))
+        _title_logins_once(page_components, page_name)
         _wire_page_actions(
             page_components, page_entry, page_index, class_pages or {}, class_metadata, notes
         )

@@ -96,6 +96,16 @@ class TestANewLoginPage:
         handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Tracker", pages=pages)
         assert _ways(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]) == ("microsoft", "true")
 
+    @pytest.mark.parametrize("heading, title", [("Sign in", ""), ("LOGIN", ""), ("Welcome to Tracker", None)])
+    def test_a_new_design_shows_the_title_once(self, heading, title):
+        """A band above the login said "Sign in", and the login said it again."""
+        handler = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
+        pages = PAGES + [{"name": "Login", "sections": [
+            {"html": f"<section class='ds-section'><h1>{heading}</h1><p>Hello</p></section>"}, {"bind": {"kind": "login"}}]}]
+        handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Tracker", pages=pages)
+        [login] = _logins(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"])
+        assert login["attributes"].get("data-title") == title
+
 
 def _app(*pages):
     return {"pages": [{"id": f"p-{name.lower()}", "name": name, "frames": [{"component": {
@@ -186,6 +196,15 @@ class TestTheLoginThatIsThere:
                              "section": {"bind": {"kind": "login", **stated}}})
         assert _ways(reply["model"]) == ways
         assert _logins(reply["model"])[0]["attributes"].get("data-title") == stated.get("title")
+
+    def test_a_heading_written_around_it_is_the_only_title(self, with_login):
+        def write(model, name, html):
+            return _edit(model, {"operation": "edit_section", "pageName": "Login", "sectionTitle": name,
+                                 "section": {"bind": {"kind": "login"}, "html": html}})["model"]
+        around = write(with_login, "Login", "<section class='ds-section'><h2>Welcome back</h2><!--WIDGET:login--></section>")
+        assert _logins(around)[0]["attributes"]["data-title"] == ""
+        again = write(around, "Welcome back", "<section class='ds-section'><p>Hello</p><!--WIDGET:login--></section>")
+        assert "data-title" not in _logins(again)[0]["attributes"]
 
     def test_a_section_written_again_for_a_provider_that_is_not_offered(self, with_login):
         reply = _edit(with_login, {"operation": "edit_section", "pageName": "Login", "sectionTitle": "Login",
