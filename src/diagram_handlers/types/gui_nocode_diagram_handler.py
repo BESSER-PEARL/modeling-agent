@@ -40,7 +40,7 @@ from .gui_design_system import (
 from .gui_sign_in import (
     LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, restate_login, ways_in_words,
 )
-from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
+from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
     MODEL_GENERATION_GUI,
     MODEL_GENERATION_SMALL,
@@ -5286,6 +5286,7 @@ def _color_ground(node: Dict[str, Any], model: Dict[str, Any], color: str) -> No
 
 
 def _color_text(node: Dict[str, Any], model: Dict[str, Any], ground: str, ink: str) -> None:
+    """Give the text on *node* the colour *ink*, but for what reads on *ground* as it is (without *ground*, all of it)."""
     for child in node.get("components") or []:
         if not isinstance(child, dict) or child.get("type") == "textnode":
             continue
@@ -5301,9 +5302,55 @@ def _color_text(node: Dict[str, Any], model: Dict[str, Any], ground: str, ink: s
         )
         chosen = next((s["color"] for s in own if s.get("color")), "")
         # A colour the user gave this text stays while it can be read
-        if has_text and not reads_on(chosen, ground):
+        if has_text and not (ground and reads_on(chosen, ground)):
             _set_style(child, model, {"color": ink})
         _color_text(child, model, ground, ink)
+
+
+def _own_look(node: Dict[str, Any], model: Dict[str, Any], props: Tuple[str, ...], within: Iterable[str] = ()) -> bool:
+    """Whether *node* has one of *props* of its own, from its style or a class rule of the design, so that the rules of the
+    design system do not reach it. *within*: the classes of the section it is in."""
+    if any(s.get(p) not in (None, "") for s in _own_styles(node, model) for p in props):
+        return True
+    classes = set(_classes_of(node))
+    for rule in model.get("styles") or []:
+        style = rule.get("style") if isinstance(rule, dict) else None
+        if not isinstance(style, dict) or not any(p in style for p in props) or rule_key(rule)[1]:
+            continue
+        for selector in rule_key(rule)[0].split(","):
+            *_around, last = re.split(r"[\s>+~]+", selector.strip())
+            names = re.findall(r"\.([\w-]+)", last)
+            if ":" in last or not set(names) <= classes:
+                continue
+            if any(not n.startswith("ds-") for n in names) or (
+                not names and last == node.get("tagName") and set(within) & set(re.findall(r"\.([\w-]+)", selector))
+            ):
+                return True
+    return False
+
+
+def _color_heroes(model: Dict[str, Any], theme: Dict[str, str]) -> bool:
+    """Give the hero colours of *theme* to the heroes that have colours of their own, over which the
+    stylesheet has no say. False when the app has no hero."""
+    ground, text = theme.get("heroBackground", ""), theme.get("heroText", "")
+    heroes = [
+        node for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        if {"ds-hero", "assistant-hero"} & set(_classes_of(node))
+    ]
+    for hero in heroes:
+        if ground and _own_look(hero, model, _BACKGROUNDS):
+            solid = "gradient" not in ground
+            _set_style(hero, model, {"background-color": ground, "background-image": "none"} if solid else {
+                "background": ground}, _BACKGROUNDS)
+        ink = text or readable_text(ground)
+        own_text = _own_look(hero, model, ("color",)) or any(
+            _own_look(n, model, ("color",), _classes_of(hero)) for n in _walk_nodes(hero)
+            if n is not hero and not (_OWN_GROUND & set(_classes_of(n)))
+        )
+        if ink and own_text:
+            _set_style(hero, model, {"color": ink})
+            _color_text(hero, model, "" if text else ground, ink)
+    return bool(heroes)
 
 
 def _page_ground(wrapper: Dict[str, Any]) -> Dict[str, Any]:
@@ -6537,14 +6584,20 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "set_theme":
             asked = spec.get("theme") or {}
             theme, unread = resolve_theme(asked, model)
-            changed = change_theme(model, theme)
             if not theme:
                 return False, "I couldn't read a new color or corner radius from that."
-            words = ", ".join(_THEME_WORDS.get(k, k) for k in changed)
+            no_banner = {"heroBackground", "heroText"} & set(theme) and not _color_heroes(model, theme)
+            if no_banner:
+                theme = {k: v for k, v in theme.items() if k not in ("heroBackground", "heroText")}
+                no_banner = "No page has a banner of the theme: name the section whose color you want to change."
+                if not theme:
+                    return False, no_banner
+            changed = change_theme(model, theme)
+            words = ", ".join(_THEME_WORDS.get(k, k) for k in changed or theme)
             left = ", ".join(f"**{asked[k]}** for the {_THEME_WORDS.get(k, k)}" for k in unread)
             return True, (
                 f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
-                + (f" I couldn't use {left}." if left else "")
+                + (f" I couldn't use {left}." if left else "") + (f" {no_banner}" if no_banner else "")
             )
 
         if operation == "set_texts":
