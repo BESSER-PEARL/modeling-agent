@@ -1261,7 +1261,9 @@ appropriate generator with the provided config.
 ``config`` holds what the user named and what the generator needs, and is empty
 when that is nothing. The editor then adds the options the project keeps from
 its Generate dialog (``settings.generatorOptions`` in the project snapshot). For
-``django`` and ``backend``, a config that is not empty already carries them.
+``django``, ``backend`` and ``web_app``, a config that is not empty already carries them.
+Sign-in is ``accounts: true`` (``web_app``, ``backend``); Docker files are
+``docker_image: true`` (``backend``) or ``containerization: true`` (``django``).
 
 trigger_export
 ~~~~~~~~~~~~~~
@@ -1310,7 +1312,7 @@ trigger_smart_generator
 
 Hand off to the LLM-authored **Spec-Driven Agent**. Emitted when the request names a
 stack BESSER has no deterministic generator for, or a BESSER stack plus
-extras the template cannot produce (auth, JWT, Docker, migrations, tests, …).
+extras its generator has no option for (JWT, roles, migrations, tests, …).
 Built by ``build_trigger_smart_generator_payload()`` in
 ``src/codegen/smart_generation_handler.py``.
 

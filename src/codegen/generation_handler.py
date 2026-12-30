@@ -1076,6 +1076,21 @@ def parse_inline_generator_config(
     return config
 
 
+# The generators' own names for the options of the verdict. A web app always has its Docker files.
+_GENERATOR_OPTIONS: Dict[Tuple[str, str], str] = {
+    ("web_app", "sign_in"): "accounts",
+    ("backend", "sign_in"): "accounts",
+    ("backend", "docker"): "docker_image",
+    ("django", "docker"): "containerization",
+}
+
+
+def with_asked_options(generator_type: str, config: Dict[str, Any], verdict: Any) -> Dict[str, Any]:
+    """*config* with the options *verdict* read in the message turned on; a value the message states stays."""
+    asked = [_GENERATOR_OPTIONS.get((generator_type, option)) for option in getattr(verdict, "generator_options", None) or []]
+    return {**{name: True for name in asked if name}, **config}
+
+
 def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
     required_fields = GENERATOR_REQUIRED_FIELDS.get(generator_type, [])
     return [field for field in required_fields if field not in config or config[field] in (None, "", [])]
@@ -1446,7 +1461,7 @@ def _normalize_defaults(generator_type: str, request: AssistantRequest, config: 
         config.setdefault("dbms", "sqlite")
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
-    elif generator_type == "backend" and config:
+    elif generator_type in ("backend", "web_app") and config:
         config = {**_kept_options(generator_type, request), **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
@@ -2119,6 +2134,9 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             "AgentDiagram": "create an agent that answers customer questions",
             "QuantumCircuitDiagram": "create a quantum circuit for Grover's search",
         }
+        if "sign_in" in (getattr(session.get(UNIFIED_CLASSIFICATION), "generator_options", None) or []):
+            # An app whose screens have a page to sign in on has accounts.
+            examples["GUINoCodeDiagram"] = "create the screens for my app, with a sign-in page"
         example = examples.get(
             missing_prerequisites[0], "create a library management system",
         )
@@ -2159,6 +2177,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         answering=_use_pending and not _plan_confirm_pending and getattr(
             session.get(UNIFIED_CLASSIFICATION), "pending_flow_action", None) != "new_request",
     )
+    config = with_asked_options(generator_type, config, session.get(UNIFIED_CLASSIFICATION))
 
     # Validate config enum values early
     config_errors = _validate_config(generator_type, config)
@@ -2235,5 +2254,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         "action": Action.TRIGGER_GENERATOR,
         "generatorType": generator_type,
         "config": config,
-        "message": f"Starting **{generator_type}** code generation — this may take a moment.",
+        "message": f"Starting **{generator_type}** code generation — this may take a moment." + (
+            " People sign in to use it: open it first yourself, because the first account becomes the administrator."
+            if config.get("accounts") is True else ""),
     }

@@ -221,13 +221,14 @@ def execute_planned_operations(
                     "stashing the first (%s); the user drives the rest explicitly",
                     len(gen_ops), _paused_op.get("generatorType"),
                 )
-            from codegen.generation_handler import parse_inline_generator_config
+            from codegen.generation_handler import parse_inline_generator_config, with_asked_options
 
             # The answer to the pause does not repeat the settings, so read them here.
             _paused_config = parse_inline_generator_config(
                 _paused_op["generatorType"], request.message, request,
                 existing_config=_paused_op.get("config"), describes_app=True,
             )
+            _paused_config = with_asked_options(_paused_op["generatorType"], _paused_config, _uc)
             pending_dialogs.put(session, PENDING_GENERATOR_TYPE, _paused_op["generatorType"])
             pending_dialogs.put(session,
                 PENDING_GENERATOR_CONFIG, {**_paused_config, PLAN_GENERATION_CONFIRM_FLAG: True},

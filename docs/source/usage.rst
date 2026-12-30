@@ -242,8 +242,8 @@ codebase rather than a template. Two kinds of request take this route:
 
 - A language or framework outside the assistant's direct generator routes
   (Rails, Rust, Kotlin, Next.js, Go, Laravel, .NET, …).
-- A BESSER stack **plus** extras the template cannot produce — auth, JWT,
-  OAuth, Docker, migrations, tests, rate limiting, custom middleware.
+- A BESSER stack **plus** extras its generator has no option for: JWT, sign-in
+  with Google, roles, migrations, tests, rate limiting, custom middleware.
 
 .. code-block:: text
 

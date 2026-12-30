@@ -277,6 +277,10 @@ LLM call:
        modify verdict that reaches it (``guards.generation_route()``)
    * - ``generator_type``
      - Which BESSER built-in to run when ``generation_route="deterministic"``
+   * - ``generator_options``
+     - The options of that built-in the message asks for: ``sign_in`` (``web_app``,
+       ``backend``), ``docker`` (``web_app``, ``backend``, ``django``). They become
+       the generator's config (``generation_handler.with_asked_options``)
    * - ``refined_instructions``
      - The polished prompt handed to the Spec-Driven Agent when
        ``generation_route="smart"``

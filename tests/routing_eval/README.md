@@ -59,7 +59,7 @@ One JSON object per line in `cases/*.jsonl`:
 Scorable `expect` keys: `intent`, `generation_route`, `generator_type`,
 `target_diagram_type`, `target_tab`, `model_disposition`,
 `pending_flow_action`, `pending_flow_answer`, `target_kind`, `needs_clarification`, `start_over`,
-`domain_mismatch`, `trace_view`, `about_last_run`, `undo_last_change`, `plan`.
+`domain_mismatch`, `trace_view`, `about_last_run`, `undo_last_change`, `generator_options` (each accepted value is a list), `plan`.
 
 ## Labelling rules
 
