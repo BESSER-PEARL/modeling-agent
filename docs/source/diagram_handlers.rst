@@ -270,7 +270,8 @@ Features
 - **What The Edit Call Reads:** the summary of the diagram
   (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
   only for what it carries, in the notation of the compact schema: ``/`` derived,
-  ``- `` private, ``(n)`` maximum length, ``[min..max]`` value range, ``?``
+  ``- `` private, ``(n)`` maximum length, ``(precision,scale)`` digits,
+  ``[min..max]`` value range, ``?``
   optional, ``!`` identifier, ``{id}`` primary key, ``= value`` default. A
   relationship lists each end as ``Class multiplicity role <name>`` and names its
   association class. ``CLASS_MODEL_NOTATION`` in the edit prompt explains it.
@@ -342,6 +343,15 @@ Features
   is removed from the op, an op left with no change is dropped, and the reply
   says why. ``null`` leaves a bound as it is; removing a range is not an
   assistant action.
+- **Precision And Scale:** a ``float`` attribute can carry ``precision`` (digits
+  in all, at least 1) and ``scale`` (how many of them come after the point, 0 to
+  ``precision``; without it none do). Both are left out of the spec when nobody
+  stated them. The schemas read them from the fields or from the type
+  (``price: float(10,2)``, as the model description writes it) and keep them as
+  written; the handler judges them (``_keep_digits_valid``, and
+  ``_keep_new_digits_valid`` for new classes) with the type and the other number
+  the attribute has. A pair that does not fit is taken out and the reply says
+  why. ``precision: 0`` in a ``modify_attribute`` removes both.
 - **Maximum Length:** a ``str`` attribute can carry a maximum number of
   characters, ``maxLength`` (optional; a whole number of at least 1). The
   prompts tell the model that a stated character limit on one such attribute
@@ -868,8 +878,15 @@ model in place, and only the part they name:
   matches are a question in the reply, never a guess; the outline numbers
   sections of one name (``Reviews (2)``).
 - ``update_widget`` changes settings of an existing table, chart, card list,
-  metric card, form or map (``fitToData``) and keeps the rest. A table that ``edit_section``
+  metric card, form, map (``fitToData``) or login and keeps the rest. A table that ``edit_section``
   rebuilds keeps its id and every setting the edit does not state.
+- Signing in is a widget of its own, ``bind`` kind ``login`` (``gui_sign_in.py``): a
+  component of type ``login`` with ``data-providers`` (a comma list out of ``google``
+  and ``microsoft``), ``data-password`` and an optional ``data-title``. An app has one:
+  asked for another, the assistant changes the one that is there (``addProviders``,
+  ``removeProviders``, ``password``). A provider that is not offered is named in the
+  reply with those that are, and the last way to sign in is never taken away.
+  When no page links to a new login page, the reply says so and offers a button.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
@@ -1092,6 +1109,10 @@ Features
   Bell state, teleportation) and generates optimized circuits.
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
+- **The circuit that is there is kept.** An edit adds to it, with its own gates,
+  start states and width. A gate that an answer writes again where it was keeps its
+  ``gateMetadata`` (the circuit inside a function gate). When the answer no longer
+  holds every gate where it was, with all of it, the user is asked first (``utilities.model_utils.keeps_circuit``).
 
 Positions
 ---------

@@ -210,6 +210,9 @@ class GUIWidgetOptions(BaseModel):
     successMessage: Optional[str] = Field(
         default=None, description="form only: short message shown after saving.",
     )
+    password: Optional[bool] = Field(
+        default=None, description="login only: false when nobody signs in with a user name and password.",
+    )
 
     @field_validator("filter", mode="before")
     @classmethod
@@ -237,7 +240,7 @@ class GUIBindSpec(GUIWidgetOptions):
     """
     kind: Literal[
         "table", "bar_chart", "pie_chart", "line_chart", "radar_chart",
-        "metric_card", "form", "dashboard", "card_list", "record_details",
+        "metric_card", "form", "dashboard", "card_list", "record_details", "login",
     ] = Field(
         description="Which typed data widget to bind (e.g. table, bar_chart, form).",
     )
@@ -261,6 +264,9 @@ class GUIBindSpec(GUIWidgetOptions):
             "table renders with real data instead of an empty grid."
         ),
     )
+    providers: Optional[List[str]] = Field(
+        default=None, description="login only: whom the user names to sign in with, e.g. 'google', 'microsoft'.",
+    )
 
 
 class GUIWidgetUpdate(GUIWidgetOptions):
@@ -271,6 +277,8 @@ class GUIWidgetUpdate(GUIWidgetOptions):
     )
     addColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to add at the end.")
     removeColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to take away.")
+    addProviders: Optional[List[str]] = Field(default=None, description="login: whom to sign in with besides the current ones.")
+    removeProviders: Optional[List[str]] = Field(default=None, description="login: whom to take away.")
     color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")
     stripedRows: Optional[bool] = Field(default=None, description="table: shade every second row.")
     fitToData: Optional[bool] = Field(

@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator, NamedTuple, Optional
 
+from common import session_keys
 from common.session_keys import PENDING_DIALOGS
 
 # ── Slots ─────────────────────────────────────────────────────────────
@@ -188,6 +189,38 @@ def current(session: Any) -> Optional[PendingDialog]:
         if payload:
             return PendingDialog(kind, payload)
     return None
+
+
+# ── A turn that is not the user's ─────────────────────────────────────
+
+_set_aside: ContextVar[bool] = ContextVar("dialogs_set_aside", default=False)
+
+
+@contextmanager
+def set_aside(session: Any) -> Iterator[None]:
+    """Within this block no dialog is open, and afterwards the ones that were are open again as they were,
+    with the clicks of their buttons. For a message the user did not write: it answers no question."""
+    with _lock:
+        slots = dict(session.get(PENDING_DIALOGS) or {})
+        held = {key: value for key, value in slots.items() if key != _CONVERSATION}
+        if held:
+            session.set(PENDING_DIALOGS, {key: value for key, value in slots.items() if key == _CONVERSATION})
+    prompts = list(session.get(session_keys.LAST_SUGGESTED_PROMPTS) or ())
+    token = _set_aside.set(bool(held))
+    try:
+        yield
+    finally:
+        _set_aside.reset(token)
+        if held:
+            with _lock:
+                session.set(PENDING_DIALOGS, {**(session.get(PENDING_DIALOGS) or {}), **held})
+            session.set(session_keys.LAST_SUGGESTED_PROMPTS, prompts + [
+                p for p in session.get(session_keys.LAST_SUGGESTED_PROMPTS) or () if p not in prompts])
+
+
+def set_aside_now() -> bool:
+    """Whether open dialogs are set aside for this turn: it may not ask a question of its own."""
+    return _set_aside.get()
 
 
 # ── One question per parallel plan ────────────────────────────────────

@@ -43,7 +43,7 @@ class CompactChangeField(BaseModel):
         "name", "type", "visibility", "returnType", "relationshipType",
         "sourceMultiplicity", "targetMultiplicity", "roleName", "sourceRole", "className",
         "isDerived", "defaultValue", "isOptional", "isId", "isExternalId",
-        "minValue", "maxValue", "maxLength", "isAbstract", "implementationType",
+        "minValue", "maxValue", "maxLength", "precision", "scale", "isAbstract", "implementationType",
         "code", "isEnumeration", "constraint", "text",
     ]
     value: str

@@ -36,7 +36,9 @@ from common.settings import AgentSettings
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MODEL_REASONING
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
-from schemas.class_diagram import RecoveredEnumerationsSpec, clean_max_length, clean_value_range, is_text_type
+from schemas.class_diagram import (
+    RecoveredEnumerationsSpec, clean_max_length, clean_value_range, digits_problem, is_decimal_type, is_text_type,
+)
 from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
 from schemas.compact_class_diagram import (
     COMPACT_ENCODING_RULES,
@@ -386,8 +388,9 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         for cls in system_spec.get("classes", []):
             cls.pop("position", None)
 
-        message = self._build_system_message(
-            system_spec, relaxations, renamed=renamed_ends, mismatched=mismatched)
+        digit_notes = self._keep_new_digits_valid(system_spec.get("classes", []))
+        message = " ".join([self._build_system_message(
+            system_spec, relaxations, renamed=renamed_ends, mismatched=mismatched), *digit_notes])
 
         # The editor records the extraction in the project trace (a call to
         # requirementsModel) and links each requirement to the elements that
@@ -2975,6 +2978,13 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             details.append("no maximum length")
         elif length:
             details.append(f"at most {length} characters")
+        precision, scale = changes.get("precision"), changes.get("scale")
+        if precision == 0:
+            details.append("no limit on its digits")
+        elif precision is not None:
+            details.append(f"at most {precision} digits, {scale or 'none'} of them after the point")
+        elif scale is not None:
+            details.append(f"{scale or 'no'} digits after the point")
         default = changes.get("defaultValue")
         if isinstance(default, str) and default.strip():
             details.append(f"default {default.strip()}")
@@ -3437,6 +3447,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         "maxValue": ("maxValue", None),
         # 0 removes the length, so it is what an attribute without one already has.
         "maxLength": ("maxLength", 0),
+        "precision": ("precision", 0),
+        "scale": ("scale", 0),
     }
 
     def _unchanged_attribute_note(self, mod: Dict[str, Any], elements: Dict[str, Any]) -> Optional[str]:
@@ -3665,6 +3677,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 kept = {k: v for k, v in fields.items() if v not in (None, "", False)}
                 kept.update(self._stored_value_range(attribute, attribute.get("attributeType")))
                 kept.update(self._stored_max_length(attribute, attribute.get("attributeType")))
+                kept.update(self._stored_digits(attribute, attribute.get("attributeType")))
                 ops = [{"action": "remove_element", "target": {"className": _name(owner), "attributeName": member}}]
                 ops += [{"action": "add_attribute", "target": {"className": _name(c)},
                          "changes": {"name": member, **kept}}
@@ -4401,6 +4414,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             guard_notes.extend(handler._keep_identifiers_required(spec, current_model))
             guard_notes.extend(handler._keep_value_ranges_valid(spec, current_model))
             guard_notes.extend(handler._keep_max_lengths_valid(spec, current_model))
+            guard_notes.extend(handler._keep_digits_valid(spec, current_model))
             if guard_notes and not _ops(spec):
                 return assistant_message(" ".join(guard_notes))
             # A new class gets no surrogate id, as in a generated diagram.
@@ -5364,6 +5378,118 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             spec.pop("modifications", None)
         return notes
 
+    @staticmethod
+    def _digits_note(problem: str, where: str, type_name: Optional[str]) -> str:
+        """Why the digits of an attribute were not set, for the reply (*problem* is ``digits_problem``'s)."""
+        if problem == "type":
+            return (f"{where} is `{type_name}`: only float attributes have a number of digits, "
+                    "so I did not set one.")
+        if problem == "total":
+            return (f"The digits of {where} were not set: tell me also how many digits it has in all, "
+                    "not only how many come after the point.")
+        return (f"The digits of {where} were not set: it needs at least 1 digit in all, "
+                "and no more than that after the point.")
+
+    def _keep_new_digits_valid(self, classes: Any) -> List[str]:
+        """Keep only a valid ``precision`` / ``scale`` on the attributes of new *classes*, and return one note
+        per attribute that lost them. An attribute without a type that has them is a float."""
+        notes: List[str] = []
+        for cls in classes if isinstance(classes, list) else []:
+            for attribute in (cls.get("attributes") or [] if isinstance(cls, dict) else []):
+                precision, scale = attribute.get("precision"), attribute.get("scale")
+                if not precision and not scale:  # 0 of both is how some models write that none is stated
+                    attribute.pop("precision", None)
+                    attribute.pop("scale", None)
+                    continue
+                if not cls.get("isEnumeration") and (not attribute.get("type") or is_decimal_type(attribute["type"])):
+                    attribute["type"] = "float"
+                problem = digits_problem(attribute.get("type"), precision, scale)
+                if problem is None:
+                    continue
+                attribute.pop("precision", None)
+                attribute.pop("scale", None)
+                if not cls.get("isEnumeration"):
+                    notes.append(self._digits_note(
+                        problem, f"**{attribute.get('name')}** in **{cls.get('className')}**", attribute.get("type")))
+        return notes
+
+    def _keep_digits_valid(
+        self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        """Keep the rules of ``precision`` and ``scale`` (see ``digits_problem``) in the ops of *spec*.
+
+        A pair is judged with what the attribute has by then: its type and its stored other number, and what an
+        earlier op of the batch sets. One that breaks a rule is removed from the op (an op left with no change
+        is dropped) and the reply says so: the editor would ignore it. ``precision: 0`` stays in a
+        ``modify_attribute`` op, where it removes both. Returns the notes; mutates *spec*.
+        """
+        elements = current_model.get("elements") if isinstance(current_model, dict) else None
+        elements = elements if isinstance(elements, dict) else {}
+        classes = self._existing_classes(current_model) if elements else {}
+        known = {}
+        for el in elements.values():
+            if isinstance(el, dict) and el.get("type") == "ClassAttribute" and el.get("owner") in classes:
+                key = (classes[el["owner"]]["name"].lower(), self._clean_member_name(el.get("name")).lower())
+                known[key] = {"type": el.get("attributeType"), **self._stored_digits(el, el.get("attributeType"))}
+        mods = spec.get("modifications")
+        mods = [m for m in (mods if isinstance(mods, list) else [spec.get("modification")]) if isinstance(m, dict)]
+        kept: List[Dict[str, Any]] = []
+        notes: List[str] = []
+        for mod in mods:
+            kept.append(mod)
+            changes = mod.get("changes")
+            if not isinstance(changes, dict):
+                continue
+            if mod.get("action") == "add_class":
+                notes.extend(self._keep_new_digits_valid([changes]))
+            if mod.get("action") not in ("add_attribute", "modify_attribute"):
+                continue
+            adds = mod["action"] == "add_attribute"
+            target = mod.get("target") if isinstance(mod.get("target"), dict) else {}
+            owner_name = str(target.get("className") or "").strip()
+            attr_name = self._clean_member_name(changes.get("name") if adds else target.get("attributeName"))
+            now = {} if adds else known.get((owner_name.lower(), attr_name.lower()), {})
+            if not adds and not owner_name:  # the one attribute of that name, when the edit names no class
+                same = [found for (_owner, name), found in known.items() if name == attr_name.lower()]
+                now = same[0] if len(same) == 1 else {}
+            precision, scale = changes.get("precision"), changes.get("scale")
+            asked = precision is not None or scale is not None
+            type_name = changes.get("type") or ("float" if adds and asked else now.get("type"))
+            if asked and is_decimal_type(type_name) and (adds or changes.get("type")):
+                changes["type"] = type_name = "float"  # the editor's word for any decimal number
+            where = f"**{attr_name}** in **{owner_name}**" if attr_name and owner_name else "that attribute"
+            if precision == 0:
+                changes.pop("scale", None)
+                if adds or not is_decimal_type(type_name or "float"):
+                    changes.pop("precision")
+                    if not adds and not changes.get("type"):
+                        notes.append(f"{where} is `{type_name}`, which has no limit on its digits.")
+                now = {"type": type_name}
+            elif asked:
+                if precision is None:
+                    precision = now.get("precision")
+                elif scale is None and now.get("scale") is not None:
+                    changes["scale"] = scale = now["scale"]
+                # An attribute the model does not hold is reported by a later check.
+                problem = digits_problem(type_name or "float", precision, scale)
+                if problem:
+                    changes.pop("precision", None)
+                    changes.pop("scale", None)
+                    notes.append(self._digits_note(problem, where, type_name))
+                else:
+                    now = {"type": type_name, "precision": precision, "scale": scale}
+            elif changes.get("type"):
+                now = {**(now if is_decimal_type(type_name) else {}), "type": type_name}
+            if asked and not adds and not any(v not in (None, []) for v in changes.values()):
+                kept.pop()
+            known[(owner_name.lower(), self._clean_member_name(changes.get("name") or attr_name).lower())] = now
+        if kept and len(kept) < len(mods):
+            self._replace_ops(spec, kept)
+        elif not kept:
+            spec.pop("modification", None)
+            spec.pop("modifications", None)
+        return notes
+
     def _expand_refactoring_actions(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]] = None,
         lines: Optional[List[Tuple[Dict[str, Any], str]]] = None,
@@ -5725,6 +5851,12 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         length = clean_max_length(type_name, attribute.get("maxLength"))
         return {} if length is None else {"maxLength": length}
 
+    @staticmethod
+    def _stored_digits(attribute: Dict[str, Any], type_name: Optional[str]) -> Dict[str, Any]:
+        """The ``precision`` / ``scale`` a stored attribute keeps when it moves to another class."""
+        digits = {key: attribute[key] for key in ("precision", "scale") if attribute.get(key) is not None}
+        return digits if digits_problem(type_name, digits.get("precision"), digits.get("scale")) is None else {}
+
     def _class_members(
         self, class_name: str, current_model: Optional[Dict[str, Any]],
     ) -> tuple:
@@ -5793,5 +5925,6 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                         spec[key] = el[key]
                 spec.update(self._stored_value_range(el, spec["type"]))
                 spec.update(self._stored_max_length(el, spec["type"]))
+                spec.update(self._stored_digits(el, spec["type"]))
                 attrs.append(spec)
         return attrs, methods, class_id

@@ -421,17 +421,17 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
+            _can_keep = not isinstance(pending_cs, dict) or pending_cs.get("can_keep", True)
             return {
                 "kind": "replace_confirm",
                 "question": (
                     "A model already exists for this diagram — should I "
-                    "replace it, keep it and add alongside"
+                    "replace it" + (", keep it and add alongside" if _can_keep else "")
                     + (", create it in a new diagram tab" if _can_tab else "")
                     + ", or cancel?"
                 ),
                 "valid_answers": (
-                    ["replace", "keep", "new_tab", "cancel"] if _can_tab
-                    else ["replace", "keep", "cancel"]
+                    ["replace"] + (["keep"] if _can_keep else []) + (["new_tab"] if _can_tab else []) + ["cancel"]
                 ),
             }
         if dialog.kind == pending_dialogs.SMART_GEN:

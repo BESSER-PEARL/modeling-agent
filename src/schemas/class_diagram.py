@@ -11,7 +11,7 @@ import logging
 import math
 import re
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
 
 from schemas.requirements import RealizationSpec
 
@@ -112,6 +112,54 @@ def split_length(type_):
     return m.group("base"), int(m.group("length"))
 
 
+def is_decimal_type(type_name: Optional[str]) -> bool:
+    """Whether an attribute type is a decimal number (the only type that carries ``precision`` and ``scale``)."""
+    return isinstance(type_name, str) and type_name.strip().lower() in _FLOAT_TYPE_NAMES | {"numeric"}
+
+
+def digits_problem(type_name: Optional[str], precision, scale) -> Optional[str]:
+    """Why an attribute of ``type_name`` cannot carry this pair ('type', 'total' or 'fit'), else None.
+
+    ``precision`` is the number of digits in all (at least 1), ``scale`` how many of them come after the
+    point (0 to precision). A scale needs a precision; a precision alone means a scale of 0.
+    """
+    if precision is None and scale is None:
+        return None
+    if not is_decimal_type(type_name):
+        return "type"
+    if precision is None:
+        return "total"
+    whole = all(isinstance(n, int) and not isinstance(n, bool) for n in (precision, scale or 0))
+    return None if whole and precision >= 1 and 0 <= (scale or 0) <= precision else "fit"
+
+
+_DIGITS_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z]+)\s*\(\s*(?P<precision>\d+)\s*(?:,\s*(?P<scale>\d+)\s*)?\)$")
+
+
+def split_digits(type_):
+    """Cut the digits off a type: 'float(10,2)' -> ('float', 10, 2), 'float(10)' -> ('float', 10, None).
+    'str(10,2)' is cut too, so that the handler can refuse it by name. Any other type is kept as it is."""
+    m = _DIGITS_TYPE_RE.match(type_ or "")
+    if not m or not (is_decimal_type(m.group("base")) or m.group("scale") and (
+            numeric_kind(m.group("base")) or is_text_type(m.group("base")))):
+        return type_, None, None
+    return m.group("base"), int(m.group("precision")), int(m.group("scale")) if m.group("scale") else None
+
+
+class _DigitsSpec(BaseModel):
+    """The digits of a decimal attribute. The values stay as they were written: the handler, which knows the
+    attribute, repairs or refuses them (``_keep_digits_valid``). Unset ones are not written at all."""
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unset_digits(self, handler):
+        return {k: v for k, v in handler(self).items() if v is not None or k not in ("precision", "scale")}
+
+    def _read_digits(self) -> None:
+        self.type, precision, scale = split_digits(self.type)
+        if self.precision is None and self.scale is None:
+            self.precision, self.scale = precision, scale
+
+
 _CLOSING = {"(": ")", "[": "]", "{": "}", "<": ">"}
 
 
@@ -132,7 +180,7 @@ def split_parameters(text: str) -> List[str]:
     return parts
 
 
-class AttributeSpec(BaseModel):
+class AttributeSpec(_DigitsSpec):
     name: str = Field(min_length=1, max_length=50, description="Attribute name in camelCase")
     type: Optional[str] = Field(default=None, description="Data type: a PRIMITIVE (String, int, bool, float, Date, datetime) or an ENUM name only. Do NOT use another class as an attribute type — model 'X has a Y' (Y is a class) as a relationship, not an attribute. Null for enum literals.")
     visibility: Literal["public", "private", "protected", "package"] = Field(default="public", description="UML visibility")
@@ -145,11 +193,14 @@ class AttributeSpec(BaseModel):
     maxValue: Optional[float] = Field(default=None, description="Inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Null when the user states none, and always null for any other type. Whole number on an int attribute.")
 
     maxLength: Optional[int] = Field(default=None, description="Maximum number of characters of a str attribute (name is at most 50 characters => 50). Null when the user states none, and always null for any other type. A whole number of at least 1.")
+    precision: Optional[int] = Field(default=None, description="Most digits a float attribute has in all. Null unless the user states it.")
+    scale: Optional[int] = Field(default=None, description="How many of the precision digits come after the point.")
 
     @model_validator(mode='after')
     def _keep_valid_value_range(self) -> 'AttributeSpec':
         """Drop a range or a length the attribute's type cannot carry (see ``clean_value_range``, ``clean_max_length``)."""
         self.type, length = split_length(self.type)
+        self._read_digits()
         self.maxLength = length if self.maxLength is None else self.maxLength
         self.minValue, self.maxValue = clean_value_range(self.type, self.minValue, self.maxValue)
         self.maxLength = clean_max_length(self.type, self.maxLength)
@@ -398,7 +449,7 @@ class ClassModificationTarget(BaseModel):
         return self
 
 
-class ClassModificationChanges(BaseModel):
+class ClassModificationChanges(_DigitsSpec):
     name: Optional[str] = Field(default=None, max_length=50, description=(
         "The name being set: for add_attribute / add_method the new member's name, for "
         "modify_attribute / modify_method / modify_class the new name when renaming (null "
@@ -451,6 +502,8 @@ class ClassModificationChanges(BaseModel):
     minValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive lower bound of an int or float attribute (age must be at least 18 => 18). Whole number on an int attribute. Null leaves it as it is.")
     maxValue: Optional[float] = Field(default=None, description="modify_attribute / add_attribute: the inclusive upper bound of an int or float attribute (capacity at most 8 => 8). Whole number on an int attribute. Null leaves it as it is.")
     maxLength: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: the maximum number of characters of a str attribute (name is at most 50 characters => 50). A whole number of at least 1; 0 removes the maximum length the attribute has. Null leaves it as it is.")
+    precision: Optional[int] = Field(default=None, description="modify_attribute / add_attribute: most digits a float attribute has in all; 0 removes precision and scale.")
+    scale: Optional[int] = Field(default=None, description="How many of the precision digits come after the point.")
     isAbstract: Optional[bool] = Field(default=None, description="Set abstract status for class")
     implementationType: Optional[Literal["none", "code", "bal", "state_machine", "quantum_circuit"]] = Field(default=None, description="Implementation type for method.")
     code: Optional[str] = Field(default=None, description="Python code for method implementation")
@@ -498,6 +551,7 @@ class ClassModificationChanges(BaseModel):
         self.className = _clean_name(self.className)
         removes_length = self.maxLength == 0
         self.type, length = split_length(self.type)
+        self._read_digits()
         self.maxLength = length if self.maxLength is None else self.maxLength
         # A range is checked against a type only when the change names one; for
         # a change that keeps the attribute's type, the handler checks the

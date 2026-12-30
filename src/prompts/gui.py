@@ -76,7 +76,7 @@ def interactions_block(has_classes: bool) -> str:
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
         "the exact attribute name, with a <label>. A form for something no class holds (contact, "
         "waitlist, booking) names the class it needs, like data-class='ContactMessage': the user "
-        "is then asked to add it. Search and login forms get no data-class.\n"
+        "is then asked to add it. A search form gets no data-class.\n"
         "- A button that creates, edits or deletes a record, whatever its label: <button "
         "data-action='create|update|delete' data-class='ClassName'>.\n"
         "- A bound table already searches, sorts and filters in its header: no search box, filter "
@@ -98,6 +98,8 @@ def interactions_block(has_classes: bool) -> str:
         "page with that table. No data-page on these. One control per action on a "
         "page: never two buttons, or a button and a link, that open the same dialog.\n"
         f"{form_rule}"
+        "- Signing in is the DATA section {\"bind\": {\"kind\": \"login\", \"providers\": [\"google\"]}} without \"html\", "
+        "never a form or buttons of your own: list only whom the user names, \"password\": false only when they want none.\n"
         "- No action-less buttons (filters, sort toggles): use a styled span or badge."
     )
 
@@ -212,7 +214,7 @@ Each section is EXACTLY ONE of these two shapes:
 (b) DATA section — LLM-authored chrome + a real, live, data-bound widget:
 {{
   "bind": {{
-    "kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard",
+    "kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard|login",
     "className": "Entity name from the class diagram (when available)",
     "title": "Specific widget title, e.g. 'Overdue loans'",
     "labelField": "chart: category attribute", "valueField": "chart/metric: numeric attribute",
@@ -379,7 +381,7 @@ def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_bl
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), where the user is, then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one). "pageName" is the page, "sectionTitle" the section as listed:
-- update_widget — change settings of an existing table, chart, card list, metric, form or map: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "per month", "other colors for the slices", "zoom the map to the data", "open the customer on a click" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort, rowPage or groupBy off
+- update_widget — change settings of an existing table, chart, card list, metric, form, map or login: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "per month", "other colors for the slices", "zoom the map to the data", "open the customer on a click", "sign in with Microsoft too" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort, rowPage or groupBy off
 - append_section — add a NEW section to a page (author it in "section"); "position" with "anchor" (an existing section) puts it before, after or beside that one
 - edit_section — change the content of an existing section in place: author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button, with its settings: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
 - reorder_section — move a section: "position" top / bottom / up / down, or before / after / beside the section in "anchor"; to another page with "targetPages"
@@ -395,7 +397,7 @@ Emit 1-5 operations — ONE per distinct edit in the request (most requests need
 For append_section / edit_section / add_page, author "section" in the app's design system:
   PREFERRED — rich themed HTML: {{"html": "<section class='ds-section'><h2 class='ds-heading'>Title</h2> ...concrete content... </section>"}}
    - Root element carries a stable class; use ONLY .ds-* classes + semantic tags (h1-h6, p, span, a, ul, li, button, details, dl, svg, plain tables). No scripts/styles/external URLs. Real copy, never placeholders.
-  DATA — a live bound widget: {{"bind": {{"kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard", "className": "Entity from the class diagram", "title": "...", "columns": [...], "rows": [{{"cells": [...]}}], "sampleData": [{{"name": "...", "value": 42}}]}}, "html": "<section class='ds-section'><h3 class='ds-heading'>Title</h3><!--WIDGET:kind--></section>"}}
+  DATA — a live bound widget: {{"bind": {{"kind": "table|card_list|record_details|bar_chart|pie_chart|line_chart|radar_chart|metric_card|form|dashboard|login", "className": "Entity from the class diagram", "title": "...", "columns": [...], "rows": [{{"cells": [...]}}], "sampleData": [{{"name": "...", "value": 42}}]}}, "html": "<section class='ds-section'><h3 class='ds-heading'>Title</h3><!--WIDGET:kind--></section>"}}
    - Populate the widget (columns+rows for tables, sampleData for charts) or it renders empty. {TABLE_COLUMNS_RULE}{editable_rule}
 Design-system classes: ds-section, ds-hero, ds-heading, ds-card, ds-grid-2, ds-grid-3, ds-kpi, ds-kpi-value, ds-kpi-label, ds-table-wrap, ds-btn, ds-btn-primary, ds-notice, ds-badge, ds-field, ds-label, ds-input, ds-container, ds-footer. The content of a ds-hero or ds-footer goes into one <div class='ds-container'>, so it lines up with the rest.
 
@@ -407,7 +409,7 @@ Rules:
 3. edit_section replaces the WHOLE section: whatever you leave out of its source is removed, so carry over the markup, classes and ids that should stay, and the web addresses of its links and pictures: those are the user's.
 4. Keep an entity's field names identical to how they appear elsewhere in the app.
 5. Earlier conversation, when shown, is context only: emit operations for the User Request alone.
-6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, a login, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
+6. A screen can only show and edit records and call their methods. When a request needs more (payments, e-mails, live data of another service), never build something that only looks like it: do the part an operation can do, and say in "answer" what is not possible.
 7. A question about the app, or a message that only says to undo, gets no operations, only an "answer". For undo it is: {UNDO_GUI_REPLY}{class_block}"""
 
 

@@ -37,6 +37,9 @@ from .gui_design_system import (
     pick_domain,
     _hex_to_rgba,
 )
+from .gui_sign_in import (
+    LOGIN_TYPE, change_login, login_component, login_problems, restate_login, ways_in_words,
+)
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
 from llm.model_config import (
     MODEL_GENERATION_GUI,
@@ -656,12 +659,13 @@ def _widget_kind(node: Any) -> str:
 
 _CHART_TYPES = {"bar-chart", "pie-chart", "line-chart", "radar-chart", "radial-bar-chart"}
 _SLICED_CHARTS = {"pie-chart", "radial-bar-chart"}  # one colour per label, not per series
-_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details", "map"}
+_WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-details", "map", LOGIN_TYPE}
 
 
 def _widget_title(node: Dict[str, Any]) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title"))
+    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title")
+                       or (attrs.get("data-title") if node.get("type") == LOGIN_TYPE else ""))
 
 
 def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -698,6 +702,7 @@ def _section_label(comp: Dict[str, Any]) -> str:
     return (
         _heading_text(comp)
         or ", ".join(title for title in map(_widget_title, _walk_nodes(comp)) if title)
+        or ("Login" if any(_widget_kind(node) == LOGIN_TYPE for node in _walk_nodes(comp)) else "")
         or _section_type(comp).replace("-", " ").strip()
         or _node_text(comp)[:40].strip()
         or "section"
@@ -2964,7 +2969,7 @@ def _set_form_options(attrs: Dict[str, Any], options: Dict[str, Any]) -> None:
 
 
 # Widgets that draw a card of their own; charts do not.
-_OWN_CARD_TYPES = {"table", "metric-card", "card-list", "record-details"}
+_OWN_CARD_TYPES = {"table", "metric-card", "card-list", "record-details", LOGIN_TYPE}
 
 
 def _draws_own_card(node: Dict[str, Any]) -> bool:
@@ -3059,6 +3064,11 @@ def _build_bind_widget(
             return _record_details_component(columns, cls, class_metadata or [cls])
     if kind == "dashboard":
         return _dashboard_component(widget_spec, class_metadata)
+    if kind == LOGIN_TYPE:
+        # It has a title of its own: none beside a heading of the section.
+        heading = _clean_text(section_spec.get("_chromeHeading"))
+        stated = _clean_text(bind.get("title")) or None
+        return login_component(bind.get("providers"), bind.get("password"), "" if heading else stated)
     # Unknown kind — a data table is the safest generic widget.
     return _table_component(widget_spec, class_metadata)
 
@@ -3086,6 +3096,8 @@ def _build_bound_section(
     # Tables, charts and metric cards draw their own title, in the editor and
     # in the generated app, so the section must not repeat it.
     widget_title = _clean_text(widget_attrs.get("chart-title") or widget_attrs.get("metric-title"))
+    if widget_node.get("type") == LOGIN_TYPE:
+        title = ""
 
     if _clean_text(chrome):
         if widget_title:
@@ -3105,7 +3117,7 @@ def _build_bound_section(
             return section
 
     # No chrome (or empty conversion): wrap the widget in a themed card section.
-    return _ds_card_section(title, widget_node, heading=not widget_title)
+    return _ds_card_section(title, widget_node, heading=bool(title) and not widget_title)
 
 
 def _kpi_rows(built: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> List[Dict[str, Any]]:
@@ -4786,6 +4798,7 @@ _SETTING_KINDS = {
     **dict.fromkeys(("valueField", "aggregation"), _CHART_TYPES | {"metric-card"}),
     "filter": _CHART_TYPES | {"table", "card-list", "metric-card"},
     "color": _CHART_TYPES | {"table", "metric-card"},
+    **dict.fromkeys(("addProviders", "removeProviders", "password"), {LOGIN_TYPE}),
 }
 _SETTING_WORDS = {
     "columns": "columns", "addColumns": "columns", "removeColumns": "columns", "columnSettings": "columns",
@@ -4796,6 +4809,7 @@ _SETTING_WORDS = {
     "formMode": "form mode", "successPage": "page to open after saving", "successMessage": "message after saving",
     "labelField": "label field", "valueField": "value field", "aggregation": "calculation", "filter": "filter",
     "color": "color", "groupBy": "period", "palette": "colors of the slices", "fitToData": "zoom",
+    **dict.fromkeys(("addProviders", "removeProviders", "password"), "ways to sign in"),
 }
 
 
@@ -5004,10 +5018,12 @@ def _update_widget(
             done.append(on if settings[key] else off)
 
     if "title" in settings:
-        if _widget_title(node):
-            name = {"metric-card": "metric-title", "map": "map-title"}.get(kind, "chart-title")
+        if _widget_title(node) or kind == LOGIN_TYPE:
+            name = {"metric-card": "metric-title", "map": "map-title", LOGIN_TYPE: "data-title"}.get(kind, "chart-title")
             _set_widget_attribute(node, name, _clean_text(settings["title"]))
             done.append(f"title **{_clean_text(settings['title'])}**")
+    if {"addProviders", "removeProviders", "password"} & set(settings):
+        take(change_login(node, settings.get("addProviders"), settings.get("removeProviders"), settings.get("password")))
     if {"columns", "addColumns", "removeColumns", "columnSettings"} & set(settings):
         take(_update_columns(node, settings, cls, classes))
     clear = settings.get("clear") or []
@@ -5110,6 +5126,8 @@ def _update_widget(
 
 def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     """The settings of a widget in a few words, for the edit prompt."""
+    if _widget_kind(node) == LOGIN_TYPE:
+        return f"sign in with {ways_in_words(node)}"
     cls = _widget_class(node, classes)
     if cls is None:
         fit = _read_setting(node, "fit-to-data")
@@ -5137,6 +5155,46 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
     if _widget_kind(node) == "table":
         parts.append("no search box" if read("searchable").lower() == "false" else "search box above its rows")
     return "; ".join(parts)
+
+
+def _keep_login(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any]) -> Optional[List[str]]:
+    """The login of a section an edit rebuilt is the old one with what the edit states changed. What of it could
+    not be done, or None when the section had no login or has none now."""
+    logins = [[n for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE] for comp in (old, new)]
+    if [len(found) for found in logins] != [1, 1] or bind.get("kind") != LOGIN_TYPE:
+        return None
+    login, title = logins[1][0], logins[1][0]["attributes"].get("data-title")
+    kept = copy.deepcopy(logins[0][0])
+    login.clear()
+    login.update(kept)
+    if title:
+        _set_widget_attribute(login, "data-title", title)
+    return restate_login(login, bind.get("providers"), bind.get("password"))
+
+
+def _unlinked_login(model: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, str]]]:
+    """What to say, and the link to offer, when no other page opens the page people sign in on."""
+    table = _route_table(model)
+    routes = _pages_by_route(table)
+    start = _start_page(_pages_named(model, ""))
+    nodes = [(page, list(_walk_nodes(_ensure_page_wrapper(page)))) for page, _route in table]
+    login, route = next((
+        (page, route) for (page, found), (_page, route) in zip(nodes, table)
+        if any(_widget_kind(n) == LOGIN_TYPE for n in found)
+    ), (None, ""))
+    if login is None or login is start or any(
+        page is not login and any(
+            (_is_link(n) and _link_route(n, routes) == route)
+            or any(_clean_text(_read_setting(n, key)).removeprefix("page:") == login.get("id")
+                   for key in ("data-target-screen", "target-screen"))
+            for n in found)
+        for page, found in nodes
+    ):
+        return None
+    name, first = _clean_text(login.get("name")), _clean_text(start.get("name"))
+    ask = f"Add a button on the {first} page that opens the {name} page"
+    return (f"No page links to **{name}** yet: ask me to \"{ask[0].lower() + ask[1:]}\".",
+            {"label": f"Add a button to {name}", "prompt": ask})
 
 
 def _keep_widget_settings(
@@ -5383,6 +5441,8 @@ def _move_page(model: Dict[str, Any], page: Dict[str, Any], position: str, ancho
 
 def _bind_problems(bind: Any, class_metadata: Optional[List[Dict[str, Any]]]) -> List[str]:
     """What a new widget asked for and does not show, for the reply."""
+    if isinstance(bind, dict) and _clean_text(bind.get("kind")).lower() == LOGIN_TYPE:
+        return login_problems(bind.get("providers"), bind.get("password"))
     if not isinstance(bind, dict) or not class_metadata:
         return []
     kind = _clean_text(bind.get("kind")).lower()
@@ -6017,6 +6077,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead_before = _dead_labels(model)
         typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
+        login_before = any(
+            _widget_kind(n) == LOGIN_TYPE for page in _pages_named(model, "") for n in _walk_nodes(_ensure_page_wrapper(page)))
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -6045,6 +6107,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
+        unlinked = None if login_before else _unlinked_login(model)
+        if unlinked:
+            notes.append(unlinked[0])
+            offers.append(unlinked[1])
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead, _clean_text(kwargs.get("raw_request")) or user_request)])
         if extra:
@@ -6357,6 +6423,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 "I can add the class first."
             )
 
+        if operation in ("add_page", "append_section") and _clean_text(bind.get("kind")).lower() == LOGIN_TYPE:
+            there = self._change_the_login(model, bind)
+            if there:
+                return there
+
         if operation == "rename_page":
             new_page_name = _sanitize_page_name(spec.get("newPageName"), fallback=page_name)
             # Two pages of one name: every later edit would reach only the first.
@@ -6497,10 +6568,16 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 if marked != here:
                     new = _band_copy(new, routes, marked, here)
             _keep_widget_settings(comp, new, bind, classes, model)
+            problems = _keep_login(comp, new, bind)
+            if problems is None:
+                problems = _bind_problems(bind, class_metadata)
+            before = _snapshot(model) if problems else None
             parent[idx] = new
+            if problems and _snapshot(model) == before:
+                return False, _joined(problems)
             if len(shared) > 1:
                 self._copy_section(model, page_name, query, shared[1:])
-            return True, _joined([f"Updated {_section_words(query)}{where}."] + _bind_problems(bind, class_metadata))
+            return True, _joined([f"Updated {_section_words(query)}{where}."] + problems)
 
         if operation == "remove_section":
             if query.lower() in ("nav", "footer") and not asked_page:
@@ -6584,6 +6661,9 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if section:
             self._append_section(model, name, _build_section_component(section, classes))
         kind = f" for one {_human_label(record_cls['name']).lower()} at a time" if record_cls else ""
+        login = next((n for n in _walk_nodes(_ensure_page_wrapper(page)) if _widget_kind(n) == LOGIN_TYPE), None)
+        if login:
+            kind = f": people sign in there with {ways_in_words(login)}"
         return True, _joined([f"Added a new page named **{name}**{kind}."] + notes)
 
     @staticmethod
@@ -6613,6 +6693,22 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         start = _clean_text((_start_page(_pages_named(model, "")) or {}).get("name"))
         return True, f"Moved **{page_name}** {where} in the page order. The app opens with **{start}**."
 
+    @staticmethod
+    def _change_the_login(model: Dict[str, Any], bind: Dict[str, Any]) -> Optional[Tuple[bool, str]]:
+        """What a request for a login does when the app has one: that one is changed, no second is added."""
+        found = next((
+            (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+            if _widget_kind(node) == LOGIN_TYPE
+        ), None)
+        if not found:
+            return None
+        page, node = found
+        done, problems = change_login(node, bind.get("providers"), None, bind.get("password"))
+        there = f"People already sign in on **{_clean_text(page.get('name'))}**"
+        if not done:
+            return False, _joined([f"{there}, with {ways_in_words(node)}."] + [p for p in problems if "already" not in p])
+        return True, _joined([f"{there}, so I changed it there: {done[0]}."] + problems)
+
     def _change_widget(
         self, model: Dict[str, Any], page_name: str, query: str, settings: Dict[str, Any],
         classes: List[Dict[str, Any]],
@@ -6632,6 +6728,16 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             found = [w for w in widgets if any(w[1] is comp for comp in sections)]
         elif not query:
             found = widgets
+        if {"addProviders", "removeProviders", "password"} & set(settings) and not any(
+            _widget_kind(n) == LOGIN_TYPE for n, _comp in found
+        ):
+            # An app has one login, whatever the page or the section is called
+            found = [
+                (n, comp) for page in _pages_named(model, "") for _name, _parent, comp in _named_sections(page)
+                for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE
+            ]
+            if not found:
+                return False, "No page has a login yet: ask me to add a login page."
         if not found:
             return False, f"I couldn't find a table, chart, list, metric or form called **{query or 'that'}**."
         if len(found) > 1:
