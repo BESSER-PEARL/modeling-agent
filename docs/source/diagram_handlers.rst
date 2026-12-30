@@ -424,6 +424,8 @@ hold for the guards below:
    * - ``_fix_inverted_inheritance``
      - Turns round a hierarchy stated backwards. Runs before the guards
        that read the direction of the hierarchy.
+       A class with several unrelated parents may also be what the user asked for;
+       one small call on the request tells the two apart.
    * - ``_rewrite_foreign_key_attributes``
      - A string or integer ``<x>Id`` / ``<x>_id`` is removed only when, among
        the ends of the owner and its ancestors, exactly one is named ``<x>``

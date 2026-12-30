@@ -390,6 +390,23 @@ def enumeration_recovery_prompt(wanted: str, request_text: str) -> str:
     )
 
 
+def several_parents_prompt(pairs: str, request_text: str) -> str:
+    return (
+        "Each class on the left was linked by inheritance to all the classes on its right:\n"
+        f"{pairs}\n\n"
+        "For each line, decide which of the two is true:\n"
+        "- the left class is a special kind of every class on the right (an amphibious car is a car and is "
+        "a boat): give its name;\n"
+        "- the classes on the right are special kinds of the left class (a guest is a person, an employee is "
+        "a person): leave its name out.\n"
+        "Go by what the request says; where it does not say, by what the names mean.\n\n"
+        f"Request:\n{request_text}"
+    )
+
+
+SEVERAL_PARENTS_SYSTEM_PROMPT = "You read from a request which class of an inheritance is the special kind of the other."
+
+
 ENUMERATION_RECOVERY_SYSTEM_PROMPT = (
     "You extract enumerated value sets from a system "
     "specification. You never invent a value the "

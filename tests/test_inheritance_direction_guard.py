@@ -16,8 +16,8 @@ generation inverted. The benchmark's own known-good model has it the right way
 round (source=Guest -> target=Person), which is the control for the convention.
 
 The signal is the SHARED SOURCE. A base extended by two kinds appears as two
-links sharing a TARGET; the inverted form shares a SOURCE, i.e. multiple
-inheritance, which these specs never ask for.
+links sharing a TARGET; the inverted form shares a SOURCE. A class asked to
+inherit from two unrelated classes looks the same, so there the request decides.
 
 Keying on ``isAbstract`` is wrong: a spec can emit the direction CORRECTLY
 (``Employee -> Person``) while marking *Employee* abstract and Person concrete
@@ -163,3 +163,105 @@ def test_a_hierarchy_of_two_levels_written_the_wrong_way_round_is_still_correcte
     ])
     handler._fix_inverted_inheritance(spec)
     assert _pairs(spec) == [("Car", "Vehicle"), ("Truck", "Vehicle"), ("Sedan", "Car"), ("Coupe", "Car")]
+
+
+# -- a class that is asked to be two things ------------------------------
+
+class _Asked(ClassDiagramHandler):
+    """Answers which classes are a special kind of all their parents."""
+
+    def __init__(self, special_kinds):
+        super().__init__(None)
+        self.special_kinds, self.prompts = special_kinds, []
+
+    def predict_structured(self, prompt, response_schema, **kwargs):
+        self.prompts.append(prompt)
+        if isinstance(self.special_kinds, Exception):
+            raise self.special_kinds
+        return response_schema(specialKinds=self.special_kinds)
+
+
+CAR_BOAT = [
+    {"type": "Inheritance", "source": "AmphibiousCar", "target": "Car"},
+    {"type": "Inheritance", "source": "AmphibiousCar", "target": "Boat"},
+]
+CAR_BOAT_CLASSES = [{"className": n} for n in ("AmphibiousCar", "Car", "Boat")]
+
+
+def test_a_class_asked_to_inherit_from_two_unrelated_classes_does():
+    """Car and Boat used to become children of AmphibiousCar, and the reply said nothing."""
+    handler = _Asked(["AmphibiousCar"])
+    spec = _spec(CAR_BOAT_CLASSES, CAR_BOAT)
+
+    handler._fix_inverted_inheritance(spec, "An amphibious car is both a car and a boat")
+
+    assert _pairs(spec) == [("AmphibiousCar", "Car"), ("AmphibiousCar", "Boat")]
+    assert "- AmphibiousCar: Car, Boat" in handler.prompts[0]
+    assert "An amphibious car is both a car and a boat" in handler.prompts[0]
+
+
+def test_each_class_with_several_parents_is_judged_on_its_own():
+    handler = _Asked(["AmphibiousCar", "Unknown"])
+    spec = _spec(CAR_BOAT_CLASSES + [PERSON, GUEST, EMPLOYEE], CAR_BOAT + [
+        {"type": "Inheritance", "source": "Person", "target": "Guest"},
+        {"type": "Inheritance", "source": "Person", "target": "Employee"},
+    ])
+
+    handler._fix_inverted_inheritance(spec, "Amphibious cars; persons are guests or employees")
+
+    assert _pairs(spec) == [("AmphibiousCar", "Car"), ("AmphibiousCar", "Boat"),
+                            ("Guest", "Person"), ("Employee", "Person")]
+    assert len(handler.prompts) == 1
+
+
+@pytest.mark.parametrize("answer", [[], RuntimeError("provider is down")])
+def test_an_inverted_hierarchy_is_still_corrected_when_the_request_says_nothing_else(answer):
+    spec = _spec([PERSON, GUEST, EMPLOYEE], [
+        {"type": "Inheritance", "source": "Person", "target": "Guest"},
+        {"type": "Inheritance", "source": "Person", "target": "Employee"},
+    ])
+
+    _Asked(answer)._fix_inverted_inheritance(spec, "Two kinds of persons exist: guests and employees")
+
+    assert _pairs(spec) == [("Guest", "Person"), ("Employee", "Person")]
+
+
+def test_an_ordinary_hierarchy_costs_no_call():
+    handler = _Asked([])
+    handler._fix_inverted_inheritance(_spec([PERSON, GUEST, EMPLOYEE], [
+        {"type": "Inheritance", "source": "Guest", "target": "Person"},
+        {"type": "Inheritance", "source": "Employee", "target": "Person"},
+    ]), "Guests and employees are persons")
+
+    assert handler.prompts == []
+
+
+def test_a_class_with_two_parents_repeats_an_attribute_of_neither(handler):
+    """Only the last parent was looked at; a repeated attribute fails the model's check."""
+    spec = _spec([
+        {"className": "Car", "attributes": [{"name": "wheels"}]},
+        {"className": "Boat", "attributes": [{"name": "draft"}]},
+        {"className": "AmphibiousCar", "attributes": [{"name": "wheels"}, {"name": "draft"}, {"name": "mode"}]},
+    ], CAR_BOAT)
+
+    handler._strip_shadowed_attributes(spec)
+
+    assert spec["classes"][2]["attributes"] == [{"name": "mode"}]
+
+
+def test_the_whole_design_keeps_both_parents(monkeypatch):
+    """The guard gets the user's own words."""
+    from schemas.compact_class_diagram import CompactSystemClassSpec
+
+    handler = _Asked(["AmphibiousCar"])
+    rel = {"k": "inher", "how_many_TARGET_for_one_SOURCE": "", "how_many_SOURCE_for_one_TARGET": "", "l": ""}
+    monkeypatch.setattr(handler, "predict_two_pass_structured", lambda **kw: CompactSystemClassSpec(
+        name="Vehicles",
+        classes=[{"n": n, "a": [f"{n[:3].lower()}Code: str"], "m": [], "k": ""} for n in ("AmphibiousCar", "Car", "Boat")],
+        rels=[{**rel, "f": "AmphibiousCar", "t": "Car"}, {**rel, "f": "AmphibiousCar", "t": "Boat"}],
+        ocl=[],
+    ))
+
+    reply = handler.generate_complete_system("An amphibious car is both a car and a boat")
+
+    assert _pairs(reply["systemSpec"]) == [("AmphibiousCar", "Car"), ("AmphibiousCar", "Boat")]

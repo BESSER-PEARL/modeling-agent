@@ -691,3 +691,12 @@ class RecoveredEnumerationSpec(BaseModel):
 class RecoveredEnumerationsSpec(BaseModel):
     """One entry per referenced-but-undeclared type."""
     enumerations: List[RecoveredEnumerationSpec] = Field(default_factory=list)
+
+
+class SeveralParentsSpec(BaseModel):
+    """Which way round the inheritance of a class with several superclasses is."""
+    specialKinds: List[str] = Field(
+        default_factory=list,
+        description="The asked-about names that are a special kind of EVERY class listed beside them, echoed "
+                    "back exactly. A name whose listed classes are kinds of IT is left out.",
+    )
