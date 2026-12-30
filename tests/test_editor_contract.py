@@ -49,6 +49,18 @@ def test_the_token_fixture_is_what_the_editor_says():
         "editor_tokens.json drifted from the editor: run python tests/editor_tokens_sync.py <editor checkout>"
 
 
+def test_the_sentence_for_files_alone_is_known_in_every_language():
+    """A sentence missing here would be read as the user's own words."""
+    root = Path(os.environ.get("EDITOR_CHECKOUT") or "")
+    files = sorted((root / "packages" / "i18n").glob("*/webapp.json")) if os.environ.get("EDITOR_CHECKOUT") else []
+    if not files:
+        pytest.skip("no editor checkout (set EDITOR_CHECKOUT)")
+    from protocol.adapters import _FILES_ONLY_SENTENCES
+
+    sentences = {json.loads(f.read_text(encoding="utf-8"))["assistant"]["convertFileToDiagram"] for f in files}
+    assert {s.casefold() for s in sentences} == _FILES_ONLY_SENTENCES
+
+
 def _defs(model):
     schema = model.model_json_schema()
     return schema, schema.get("$defs", {})

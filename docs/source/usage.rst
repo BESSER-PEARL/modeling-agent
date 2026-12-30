@@ -242,8 +242,8 @@ codebase rather than a template. Two kinds of request take this route:
 
 - A language or framework outside the assistant's direct generator routes
   (Rails, Rust, Kotlin, Next.js, Go, Laravel, .NET, …).
-- A BESSER stack **plus** extras the template cannot produce — auth, JWT,
-  OAuth, Docker, migrations, tests, rate limiting, custom middleware.
+- A BESSER stack **plus** extras its generator has no option for: JWT, sign-in
+  with Google, roles, migrations, tests, rate limiting, custom middleware.
 
 .. code-block:: text
 
@@ -355,8 +355,10 @@ instructions to reproduce it: the same sections and layout, every visible text
 copied exactly, the mockup's colours, fonts and spacing in the page's
 stylesheet, and pictures redrawn as inline SVG. When a class diagram exists,
 tables and charts shown in the mockup are bound to its classes, so the
-"Basic CRUD pages" / "Experimental AI design" question is skipped. An existing
-GUI gets the usual replace / keep / new-tab question.
+"Basic CRUD pages" / "Experimental AI design" question is skipped. When the
+project already has screens, any new design of them, typed or from a mockup,
+first asks whether to replace them or to use a new tab, unless you asked to
+replace them.
 
 Reading images needs a model with vision: the server's OpenAI models, or your
 own OpenAI or Anthropic key. Pixel values are read by eye, so expect to adjust

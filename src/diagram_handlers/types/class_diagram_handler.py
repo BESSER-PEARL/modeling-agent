@@ -37,7 +37,8 @@ from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MOD
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import (
-    RecoveredEnumerationsSpec, clean_max_length, clean_value_range, digits_problem, is_decimal_type, is_text_type,
+    MAX_PRECISION, MAX_SCALE, RecoveredEnumerationsSpec, SeveralParentsSpec, clean_max_length, clean_value_range,
+    digits_problem, is_decimal_type, is_text_type, stated_digits_problem,
 )
 from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
 from schemas.compact_class_diagram import (
@@ -266,7 +267,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         # Guard: an abstract base declared as the CHILD of its own
         # subclasses. Runs before every guard that reads the direction of
         # the hierarchy: the foreign-key guard next and the shadow-strip.
-        self._fix_inverted_inheritance(system_spec)
+        self._fix_inverted_inheritance(system_spec, raw_request or user_request)
 
         # Guard: an id attribute beside the association that stores the same
         # reference (Order.customerId). The generated backend would define
@@ -554,7 +555,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 rewritten, dropped,
             )
 
-    def _fix_inverted_inheritance(self, system_spec: Dict[str, Any]) -> None:
+    def _fix_inverted_inheritance(self, system_spec: Dict[str, Any], request_text: Optional[str] = None) -> None:
         """Flip an Inheritance whose ends are the wrong way round.
 
         E.g. ``Person -> Guest`` plus ``Person -> Employee``: the converter reads
@@ -564,14 +565,17 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
         The signal is the SHARED SOURCE, not the abstract flag. A base extended
         by two kinds appears as two links sharing a TARGET; the inverted form
-        shares a SOURCE, which would be multiple inheritance -- never what these
-        specs ask for. ``isAbstract`` travels independently of the direction (a
+        shares a SOURCE. ``isAbstract`` travels independently of the direction (a
         correct ``Employee -> Person`` may still mark Employee abstract), so it
         cannot arbitrate.
 
         A single inverted link with no shared end is left alone -- there is no
         evidence to act on. So is a class whose several parents have an
         ancestor in common: that is multiple inheritance as written.
+
+        A shared source without such an ancestor is either the inverted form or
+        a class asked to be two things ("an AmphibiousCar is a Car and a Boat"):
+        the links look the same, so the request decides (:meth:`_special_kinds`).
         """
         rels = [r for r in system_spec.get("relationships", [])
                 if isinstance(r, dict) and r.get("type") == "Inheritance"]
@@ -595,9 +599,15 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             lines = [self._ancestors(edges, rel["target"]) - {rel["target"]} for rel in group]
             return any(a & b for i, a in enumerate(lines) for b in lines[i + 1:])
 
+        suspects = {
+            child: group for child, group in by_source.items() if len(group) > 1 and not _is_diamond(group)
+        }
+        asked_for = self._special_kinds(
+            {child: [rel["target"] for rel in group] for child, group in suspects.items()}, request_text)
+
         flipped = []
-        for child, group in by_source.items():
-            if len(group) < 2 or _is_diamond(group):
+        for child, group in suspects.items():
+            if child in asked_for:
                 continue
             for rel in group:
                 rel["source"], rel["target"] = rel["target"], rel["source"]
@@ -609,6 +619,25 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 "(one class declared as the subclass of several): %s",
                 len(flipped), ", ".join(flipped)[:200],
             )
+
+    def _special_kinds(self, parents_of: Dict[str, List[str]], request_text: Optional[str]) -> FrozenSet[str]:
+        """The classes of *parents_of* that the request makes a special kind of
+        all their parents. One narrow call, made only for this rare shape; none
+        when it fails, which leaves the links to be read as inverted."""
+        if not parents_of or not request_text:
+            return frozenset()
+        pairs = "\n".join(f"- {child}: {', '.join(parents)}" for child, parents in parents_of.items())
+        try:
+            answer = self.predict_structured(
+                class_prompts.several_parents_prompt(pairs, request_text),
+                SeveralParentsSpec,
+                system_prompt=class_prompts.SEVERAL_PARENTS_SYSTEM_PROMPT,
+                model=MODEL_GENERATION_SMALL,
+            )
+        except Exception as exc:  # noqa: BLE001 - the links are then read as before
+            logger.warning("[ClassDiagram] Could not ask which way %s inherit: %s", ", ".join(parents_of), exc)
+            return frozenset()
+        return frozenset(name.strip() for name in answer.specialKinds) & frozenset(parents_of)
 
     def _fix_reversed_compositions(self, system_spec: Dict[str, Any]) -> None:
         """Swap the ends of a Composition stated with its whole as the SOURCE.
@@ -734,15 +763,15 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
             for c in system_spec.get("classes", [])
             if isinstance(c, dict) and c.get("className")
         }
-        parent_of: Dict[str, str] = {}
+        links: List[Tuple[str, str]] = []
         for rel in system_spec.get("relationships", []):
             if not isinstance(rel, dict) or rel.get("type") != "Inheritance":
                 continue
             child, parent = rel.get("source"), rel.get("target")
             if child in classes and parent in classes and child != parent:
-                parent_of[child] = parent
+                links.append((child, parent))
 
-        if not parent_of:
+        if not links:
             return
 
         # Snapshot BEFORE any stripping: inherited sets must come from the
@@ -759,14 +788,8 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
         }
 
         def _ancestor_attribute_names(name: str) -> set:
-            names: set = set()
-            seen: set = {name}
-            parent = parent_of.get(name)
-            while parent and parent not in seen:
-                seen.add(parent)
-                names.update(original_attrs.get(parent, set()))
-                parent = parent_of.get(parent)
-            return names
+            above = self._ancestors(links, name) - {name}
+            return set().union(*(original_attrs.get(parent, set()) for parent in above))
 
         for name, cls in classes.items():
             inherited = _ancestor_attribute_names(name)
@@ -5380,13 +5403,16 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     @staticmethod
     def _digits_note(problem: str, where: str, type_name: Optional[str]) -> str:
-        """Why the digits of an attribute were not set, for the reply (*problem* is ``digits_problem``'s)."""
+        """Why the digits of an attribute were not set, for the reply (*problem* is ``stated_digits_problem``'s)."""
         if problem == "type":
             return (f"{where} is `{type_name}`: only float attributes have a number of digits, "
                     "so I did not set one.")
         if problem == "total":
             return (f"The digits of {where} were not set: tell me also how many digits it has in all, "
                     "not only how many come after the point.")
+        if problem == "many":
+            return (f"The digits of {where} were not set: a database holds at most {MAX_PRECISION} digits in all, "
+                    f"{MAX_SCALE} of them after the point.")
         return (f"The digits of {where} were not set: it needs at least 1 digit in all, "
                 "and no more than that after the point.")
 
@@ -5403,7 +5429,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                     continue
                 if not cls.get("isEnumeration") and (not attribute.get("type") or is_decimal_type(attribute["type"])):
                     attribute["type"] = "float"
-                problem = digits_problem(attribute.get("type"), precision, scale)
+                problem = stated_digits_problem(attribute.get("type"), attribute, precision, scale)
                 if problem is None:
                     continue
                 attribute.pop("precision", None)
@@ -5416,7 +5442,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
     def _keep_digits_valid(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
     ) -> List[str]:
-        """Keep the rules of ``precision`` and ``scale`` (see ``digits_problem``) in the ops of *spec*.
+        """Keep the rules of ``precision`` and ``scale`` (see ``stated_digits_problem``) in the ops of *spec*.
 
         A pair is judged with what the attribute has by then: its type and its stored other number, and what an
         earlier op of the batch sets. One that breaks a rule is removed from the op (an op left with no change
@@ -5453,6 +5479,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 same = [found for (_owner, name), found in known.items() if name == attr_name.lower()]
                 now = same[0] if len(same) == 1 else {}
             precision, scale = changes.get("precision"), changes.get("scale")
+            stated = {"precision": precision, "scale": scale}
             asked = precision is not None or scale is not None
             type_name = changes.get("type") or ("float" if adds and asked else now.get("type"))
             if asked and is_decimal_type(type_name) and (adds or changes.get("type")):
@@ -5471,7 +5498,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 elif scale is None and now.get("scale") is not None:
                     changes["scale"] = scale = now["scale"]
                 # An attribute the model does not hold is reported by a later check.
-                problem = digits_problem(type_name or "float", precision, scale)
+                problem = stated_digits_problem(type_name or "float", stated, precision, scale)
                 if problem:
                     changes.pop("precision", None)
                     changes.pop("scale", None)

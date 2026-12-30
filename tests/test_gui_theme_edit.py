@@ -166,3 +166,35 @@ def test_the_buttons_of_a_hero_follow_its_new_colour():
     assert _rule(model, ".ds-hero")["background"] == "#fef9c3"
     assert _rule(model, ".ds-hero .ds-btn")["color"] == "var(--ds-text)"
     assert _rule(model, ".ds-hero .ds-btn-primary")["color"] == "var(--ds-on-primary)"
+
+
+@pytest.mark.parametrize("own", [{}, {"heroBackground": "#111827", "heroText": "#f9fafb"}])
+def test_a_hero_colour_can_be_changed_again(own):
+    # The theme's :root rule holds no hero colour, so the second change was measured against the preset's
+    from diagram_handlers.types.gui_design_system import merge_theme_overrides
+
+    model = _model(styles=stylesheet_rules_from_tokens(merge_theme_overrides("default", own)))
+    for key, prop, color in (
+        ("heroBackground", "background", "#14532d"), ("heroBackground", "background", "#1e3a8a"),
+        ("heroText", "color", "#fde68a"), ("heroText", "color", "#ffffff"),
+    ):
+        assert change_theme(model, {key: color}) == [key]
+        assert _rule(model, ".ds-hero")[prop] == color
+    assert _rule(model, ".ds-hero .ds-heading")["color"] == "#ffffff"
+    change_theme(model, {"primary": "#7c2d12"})
+    assert _rule(model, ".ds-hero")["background"] == "#1e3a8a"
+
+
+def test_a_hero_gradient_saved_by_the_editor_gives_way_to_a_colour():
+    model = _model()
+    _rule(model, ".ds-hero").update({"background-image": _rule(model, ".ds-hero").pop("background")})
+    change_theme(model, {"heroBackground": "#14532d"})
+    assert _rule(model, ".ds-hero")["background"] == "#14532d"
+    assert "background-image" not in _rule(model, ".ds-hero")
+
+
+def test_the_text_of_a_hero_stays_readable_on_its_new_colour():
+    model = _model()
+    assert change_theme(model, {"heroBackground": "#14532d"}) == ["heroBackground"]
+    assert change_theme(model, {"heroBackground": "#fef9c3"}) == ["heroBackground", "heroText"]
+    assert reads_on(_rule(model, ".ds-hero")["color"], "#fef9c3")

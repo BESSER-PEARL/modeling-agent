@@ -66,6 +66,9 @@ class WorkspaceContext:
     # The editor knows the ``undo_last_change`` action (``context.supportsUndo``).
     # Older editors do not send the field and would ignore the action.
     supports_undo: bool = False
+    # The editor generates the agent from the project's agent diagram, whatever
+    # is open (``context.generatesStoredAgent``). Older editors send the open one.
+    generates_stored_agent: bool = False
 
     def get_active_index(self, diagram_type: str) -> int:
         """Return the active tab index for the given diagram type (default 0)."""
@@ -156,6 +159,14 @@ class AssistantRequest:
     # as ``{"role": "user" | "assistant", "content": str}``. Sent on the first
     # message after a (re)connect; seeds a conversation memory the server lost.
     recent_history: List[Dict[str, str]] = field(default_factory=list)
+
+    # The user sent files and typed nothing: the message is the editor's own sentence.
+    only_files: bool = False
+
+    @property
+    def typed_message(self) -> str:
+        """What the user typed with the files, "" when that is nothing."""
+        return "" if self.only_files else (self.message or "").strip()
 
     @property
     def has_attachments(self) -> bool:

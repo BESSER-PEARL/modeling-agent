@@ -22,7 +22,7 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional
 
-from common.agent_config import TRACE_DIGEST_PROMPT_MAX_CHARS
+from common.agent_config import TRACE_DIGEST_MAX_REQUIREMENTS, TRACE_DIGEST_PROMPT_MAX_CHARS
 
 _SPACE_RE = re.compile(r"\s+")
 # What a "<" or ">" in a value becomes.
@@ -218,7 +218,24 @@ _CUT_ORDER = ("recentOperations", "generations", "requirements", "outOfDate")
 _FOCUS_LISTS = ("derived", "derivedFrom", "history")
 
 
-def _title(key: str, shown: int, total: int) -> str:
+def _may_lack_requirements(digest: Dict[str, Any]) -> bool:
+    """Whether the editor may have left out requirements without saying so.
+
+    It sends no total, but shows the cut: its list is full, or it shortened the
+    digest, which empties the recent operations and the generations first."""
+    counts = digest.get("counts") or {}
+    if "requirements" in counts:
+        return False
+    if len(digest.get("requirements") or []) >= TRACE_DIGEST_MAX_REQUIREMENTS:
+        return True
+    extracted = (counts.get("operations") or {}).get("RequirementExtraction", 0)
+    return bool(extracted) and not digest.get("recentOperations") and not digest.get("generations")
+
+
+def _title(key: str, shown: int, total: int, may_lack: bool = False) -> str:
+    if may_lack:
+        listed = f"{shown} listed, the project may have more" if shown == total else f"{shown} of at least {total} listed"
+        return f"REQUIREMENTS ({listed})"
     return {
         "focus": _FOCUS_TITLE,
         "outOfDate": "OUT-OF-DATE TRACE LINKS (source -> target)",
@@ -228,12 +245,15 @@ def _title(key: str, shown: int, total: int) -> str:
     }[key]
 
 
-def _block(title: str, entries: List[str], omitted: int) -> str:
+def _block(title: str, entries: List[str], omitted: int, may_lack: bool = False) -> str:
     if not entries:
-        return f"{title}: {omitted} entr{'y' if omitted == 1 else 'ies'} not shown (the record was cut to fit)"
+        missing = "the" if may_lack else omitted
+        return f"{title}: {missing} entr{'y' if omitted == 1 and not may_lack else 'ies'} not shown (the record was cut to fit)"
     block = title + ":\n" + "\n".join(entries)
     if omitted:
-        block += f"\n- ... {omitted} more not shown (the record was cut to fit)"
+        block += f"\n- ... {'at least ' if may_lack else ''}{omitted} more not shown (the record was cut to fit)"
+    elif may_lack:
+        block += "\n- ... more entries may exist that are not shown (the record was cut to fit)"
     return block
 
 
@@ -276,7 +296,8 @@ def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     header = _header(digest)[:max_chars]
     totals = {key: len(digest.get(key) or []) for key, _ in _SECTIONS}
     # The editor sends at most 40 requirements and trims more to fit; its count
-    # makes the rows it left out "not shown" too.
+    # makes the rows it left out "not shown" too. Without one, they "may" be.
+    may_lack = _may_lack_requirements(digest)
     totals["requirements"] = max(totals["requirements"], (digest.get("counts") or {}).get("requirements", 0))
     rendered = {
         key: [render(item) for item in digest.get(key) or []]
@@ -287,10 +308,12 @@ def render_trace_digest(digest: Dict[str, Any], max_chars: int = TRACE_DIGEST_PR
     def text() -> str:
         parts = [header]
         for key, _ in _SECTIONS:
-            if not totals[key]:
+            open_ended = may_lack and key == "requirements"
+            if not totals[key] and not open_ended:
                 continue
             entries = [entry.text for entry in focus] if key == "focus" else rendered[key]
-            parts.append("\n" + _block(_title(key, len(entries), totals[key]), entries, totals[key] - len(entries)))
+            omitted = totals[key] - len(entries)
+            parts.append("\n" + _block(_title(key, len(entries), totals[key], open_ended), entries, omitted, open_ended))
         return "\n".join(parts)
 
     out = text()

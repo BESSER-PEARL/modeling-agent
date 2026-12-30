@@ -96,7 +96,8 @@ Not every message from the frontend is a ``user_message``:
        conversation's memory from expiring while the tab is connected). Also arms BYOK (``user_api_key`` /
        ``user_api_provider`` / ``user_api_model`` / ``user_api_base``): these
        stay with the socket and never reach the session, so the client re-arms
-       them on every (re)connect.
+       them on every (re)connect. A message with ``user_api_key`` states the whole
+       choice: a provider, model or address it leaves out is no longer set.
    * - ``frontend_event``
      - Reports the outcome of an action the frontend executed (e.g. a
        generator finishing). Routed deterministically to the generation
@@ -282,9 +283,20 @@ Field Reference
      - No
      - ``true`` when the editor knows the ``undo_last_change`` action. Without
        it "undo that" is answered in words, with where the undo button is.
+   * - ``context.generatesStoredAgent``
+     - No
+     - ``true`` when the editor generates the agent from the project's agent
+       diagram, whatever is open. Without it ``trigger_generator`` with
+       ``agent`` is sent only while an agent diagram with content is open;
+       otherwise the reply asks to open it.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
+   * - ``onlyFiles``
+     - No
+     - ``true`` when the user sent files and typed nothing, so ``message`` is
+       the client's own sentence. The diagram type is then read from the file.
+       The sentences the BESSER editor fills in are recognized without it.
    * - ``recentHistory``
      - No
      - The latest turns of the conversation as the client shows them, oldest
@@ -495,7 +507,8 @@ lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
 are not shown. ``counts.requirements`` is the project's current requirement
 rows: when it is larger than the list sent (the editor caps and trims it), the
-missing rows count as not shown too.
+missing rows count as not shown too. Without it, a full list or a digest the
+editor had to shorten is said to be possibly incomplete.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1248,7 +1261,9 @@ appropriate generator with the provided config.
 ``config`` holds what the user named and what the generator needs, and is empty
 when that is nothing. The editor then adds the options the project keeps from
 its Generate dialog (``settings.generatorOptions`` in the project snapshot). For
-``django`` and ``backend``, a config that is not empty already carries them.
+``django``, ``backend`` and ``web_app``, a config that is not empty already carries them.
+Sign-in is ``accounts: true`` (``web_app``, ``backend``); Docker files are
+``docker_image: true`` (``backend``) or ``containerization: true`` (``django``).
 
 trigger_export
 ~~~~~~~~~~~~~~
@@ -1297,7 +1312,7 @@ trigger_smart_generator
 
 Hand off to the LLM-authored **Spec-Driven Agent**. Emitted when the request names a
 stack BESSER has no deterministic generator for, or a BESSER stack plus
-extras the template cannot produce (auth, JWT, Docker, migrations, tests, …).
+extras its generator has no option for (JWT, roles, migrations, tests, …).
 Built by ``build_trigger_smart_generator_payload()`` in
 ``src/codegen/smart_generation_handler.py``.
 

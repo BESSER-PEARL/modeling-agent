@@ -44,6 +44,7 @@ One JSON object per line in `cases/*.jsonl`:
 | `message` | Exactly what the user typed. |
 | `lang` | ISO 639-1 code of the message. |
 | `workspace` | What the editor holds. All keys optional: `active` (diagram type of the open tab, default `ClassDiagram`), `classes` (class names; empty or absent = no class model), `gui_pages` (number of GUI pages with content), `diagrams` (`{"StateMachineDiagram": ["Idle", "Busy"]}` for other diagram types and their element names), `tabs` (`{"ClassDiagram": {"Shop": ["Order"], "Warehouse": ["Shelf"]}}` for a diagram type with several tabs: title and element names, the first one is open), `github_has_code` (linked repo holds a generated app), `trace` (a traceability record was sent), `change_target` (`"app"` or `"model"`: the editor's "changes go to" indicator, sent as `context.changeTarget` only while the project has a generated app; absent = an editor that does not send it). |
+| `files` | Names of the files attached to the message. |
 | `history` | Earlier turns, oldest first: `[{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]`. |
 | `recent_smart_gen` | `true` when a Spec-Driven run finished in this project minutes ago. |
 | `remembered_target` | `{"kind": "other", "description": "native Android app", "architecture": null}` when the user stated a target earlier. |
@@ -58,7 +59,7 @@ One JSON object per line in `cases/*.jsonl`:
 Scorable `expect` keys: `intent`, `generation_route`, `generator_type`,
 `target_diagram_type`, `target_tab`, `model_disposition`,
 `pending_flow_action`, `pending_flow_answer`, `target_kind`, `needs_clarification`, `start_over`,
-`domain_mismatch`, `trace_view`, `about_last_run`, `undo_last_change`, `plan`.
+`domain_mismatch`, `trace_view`, `about_last_run`, `undo_last_change`, `generator_options` (each accepted value is a list), `plan`.
 
 ## Labelling rules
 

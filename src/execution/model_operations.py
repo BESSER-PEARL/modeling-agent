@@ -32,7 +32,7 @@ from utilities.model_resolution import (
 )
 from utilities.workspace_context import build_workspace_context_block
 from utilities.class_metadata import apply_class_edits, extract_class_metadata
-from utilities.model_context import is_diagram_nontrivial
+from utilities.model_context import is_diagram_nontrivial, lost_gates
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
 )
@@ -95,6 +95,9 @@ SCREENS_LISTED_OP_KEY = "_screens_listed"
 # The screen question to re-offer after a failed design, parked behind the
 # plan's open dialog so asking later designs nothing again.
 _QUEUED_GUI_REOFFER = "_queued_gui_reoffer"
+# "replace" / "new_tab" on a queued screen step whose replace question is settled.
+_SCREENS_DECIDED_OP_KEY = "_screens_decided"
+_GUI = "GUINoCodeDiagram"
 
 # Handler replies that ask the user to rephrase: the LLM call failed, or the
 # handler crashed (generate_fallback_modification).
@@ -517,6 +520,15 @@ def _matches_regen_prompt(session: Session, request: AssistantRequest) -> bool:
     return msg == " ".join(_regen_prompt.strip().lower().split())
 
 
+def _classifier_asked_to_replace_screens(session: Session) -> bool:
+    """True when this turn's verdict says the user gives up the screens there are."""
+    verdict = session.get(UNIFIED_CLASSIFICATION)
+    return (
+        getattr(verdict, "model_disposition", None) == "replace_existing"
+        and getattr(verdict, "target_diagram_type", None) == _GUI
+    )
+
+
 def _classifier_asked_for_new_tab(
     session: Session, request: AssistantRequest, target_diagram_type: str,
 ) -> bool:
@@ -530,13 +542,18 @@ def _classifier_asked_for_new_tab(
     return (len(tabs) if tabs else 1) < MAX_TABS
 
 
-def existing_model_actions(can_add_tab: bool, can_keep: bool = True) -> list:
-    """The buttons of the replace / keep question. The editor cannot put a second circuit beside
-    the first (*can_keep* False), so there the other choice is to leave it as it is."""
+# The diagrams the editor only takes whole: it cannot put a second one beside the
+# first in the same tab. The value is what the user calls them.
+WHOLE_ONLY = {"QuantumCircuitDiagram": "circuit", "GUINoCodeDiagram": "screens"}
+
+
+def existing_model_actions(can_add_tab: bool, can_keep: bool = True, diagram_type: str = "") -> list:
+    """The buttons of the replace / keep question. For a diagram of ``WHOLE_ONLY`` (*can_keep*
+    False) the other choice is to leave it as it is."""
     actions = [
         {"label": "Replace existing", "prompt": "replace"},
         {"label": "Keep and add alongside", "prompt": "keep"} if can_keep
-        else {"label": "Cancel — keep my circuit", "prompt": "cancel"},
+        else {"label": f"Cancel — keep my {WHOLE_ONLY.get(diagram_type, 'model')}", "prompt": "cancel"},
     ]
     if can_add_tab:
         # "new diagram tab" disambiguates from a browser tab. The prompt stays
@@ -564,8 +581,8 @@ def _build_existing_model_confirmation(
     max_tabs = MAX_TABS
     can_add_tab = tab_count < max_tabs
 
-    can_keep = target_diagram_type != "QuantumCircuitDiagram"
-    confirmation_actions = existing_model_actions(can_add_tab, can_keep)
+    can_keep = target_diagram_type not in WHOLE_ONLY
+    confirmation_actions = existing_model_actions(can_add_tab, can_keep, target_diagram_type)
 
     # Store pending state
     pending_data['can_add_tab'] = can_add_tab
@@ -579,11 +596,14 @@ def _build_existing_model_confirmation(
         tab_info = f"(All {max_tabs} tabs are in use)"
 
     # source_description differentiates file-upload vs model-operation path
+    screens = target_diagram_type == _GUI
+    existing, it = ("screens", "them") if screens else ("a model", "it")
     confirmation_msg = (
-        f"{source_description}, but you already have a model ({existing_summary}). "
-        f"Would you like me to **replace** it"
+        f"{source_description}, but you already have {existing} ({existing_summary}). "
+        f"Would you like me to **replace** {it}"
         + (", **keep** it and add alongside" if can_keep else "")
-        + (f", or create it in a **new diagram tab**? {tab_info}" if can_add_tab else f"? {tab_info}")
+        + (f", or create {it if not screens else 'the new ones'} in a **new diagram tab**? {tab_info}"
+           if can_add_tab else f"? {tab_info}")
     )
 
     reply_payload(session, assistant_message(confirmation_msg, suggestedActions=confirmation_actions))
@@ -748,7 +768,7 @@ def _build_destructive_modify_confirmation(
     in_tab = f" in the {tab} tab" if tab else ""
     what = f"would remove {len(removed)}{of_existing} element(s) of your {target_diagram_type}{in_tab}: {shown}."
     if target_diagram_type == "QuantumCircuitDiagram":
-        what = f"would build a new circuit{in_tab} in place of yours."
+        what = f"would build a new circuit{in_tab} in place of yours" + (f", without {shown}." if removed else ".")
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
         "destructive_modify": True,
         "diagram_type": target_diagram_type,
@@ -907,6 +927,10 @@ def execute_model_operation(
     remember_request = spec_to_stash if spec_to_stash and not resuming_spec else None
 
     # ── Existing-model guard for complete_system ─────────────────────────
+    if operation.get(_SCREENS_DECIDED_OP_KEY):
+        # A queued screen step: what happens to the screens there are was settled before.
+        _skip_existing_check, _replace_existing = True, True
+        _create_new_tab = operation[_SCREENS_DECIDED_OP_KEY] == "new_tab"
     if (
         not _skip_existing_check
         and operation_mode == 'complete_system'
@@ -935,6 +959,12 @@ def execute_model_operation(
                 )
                 _create_new_tab = True
                 _replace_existing = True
+            elif (
+                target_diagram_type == _GUI and model_has_elements(existing_model)
+                and _classifier_asked_to_replace_screens(session)
+            ):
+                logger.info("[ModelOp] The user asked to replace the screens — not asking again")
+                _replace_existing = True
             elif model_has_elements(existing_model):
                 from utilities.model_context import compact_model_summary
 
@@ -944,6 +974,13 @@ def execute_model_operation(
                         if remember_request else operation
                     )
                 summary = compact_model_summary(existing_model, target_diagram_type)
+                stored_message, creates = operation_request, f"I can create a new {target_diagram_type}"
+                if target_diagram_type == _GUI:
+                    pages = len(existing_model.get("pages") or [])
+                    summary, creates = f"{pages} page{'' if pages == 1 else 's'}", "I can create new screens"
+                    if gui_choice_from_label(request.message):
+                        # It also answers the question that comes next.
+                        stored_message = request.message
                 stored_operation = {**operation, 'mode': operation_mode}
                 if remember_request:
                     stored_operation[_ORIGINAL_REQUEST_KEY] = remember_request
@@ -954,12 +991,12 @@ def execute_model_operation(
                     target_diagram_type=target_diagram_type,
                     existing_summary=summary,
                     pending_data={
-                        'message': operation_request,
+                        'message': stored_message,
                         'diagram_type': target_diagram_type,
                         'operation': stored_operation,
                         'default_mode': default_mode,
                     },
-                    source_description=f"I can create a new {target_diagram_type}",
+                    source_description=creates,
                 )
                 logger.info(
                     f"[ModelOp] Asked user to confirm replace/keep for existing {target_diagram_type}"
@@ -994,7 +1031,10 @@ def execute_model_operation(
                 'default_mode': default_mode,
                 'diagram_type': target_diagram_type,
                 '_replace_existing': _replace_existing,
+                '_create_new_tab': _create_new_tab,
             }
+            if _create_new_tab or _replace_existing:
+                operation = {**operation, _SCREENS_DECIDED_OP_KEY: "new_tab" if _create_new_tab else "replace"}
             if not _typed_answer and operation.get(SCREENS_LISTED_OP_KEY):
                 logger.info("[ModelOp] The request lists its screens; designing them without the CRUD/AI question")
                 built = execute_model_operation(
@@ -1462,6 +1502,8 @@ def execute_model_operation(
         # A circuit comes back whole: gates that are not where they were would be lost.
         _new_circuit = target_diagram_type == "QuantumCircuitDiagram" and not keeps_circuit(
             target_model, result.get("model"))
+        if _new_circuit:
+            _removed = lost_gates(target_model, result.get("model"))
         if _removed or _new_circuit:
             _existing_count = _count_existing_top_level_elements(target_model)
             if _new_circuit or _is_mass_deletion(len(_removed), _existing_count):

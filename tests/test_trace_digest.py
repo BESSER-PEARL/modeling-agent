@@ -310,6 +310,7 @@ def test_rendering_is_deterministic():
 def _big_digest():
     text = "a requirement statement long enough to fill the record " * 8
     return _parsed({
+        "counts": {"requirements": 40},
         "focus": [{**DIGEST["focus"][0], "artifactId": f"a{i}", "name": f"Class{i}"} for i in range(5)],
         "outOfDate": [{**DIGEST["outOfDate"][0], "source": f"S{i}"} for i in range(30)],
         "requirements": [{"id": f"R{i}", "text": text, "quote": text} for i in range(40)],
@@ -347,6 +348,44 @@ def test_requirements_the_editor_cut_are_counted_as_not_shown():
     assert "requirements 60" in record.splitlines()[1]
     assert "REQUIREMENTS (22 of 60 listed):" in record
     assert "- ... 38 more not shown (the record was cut to fit)" in record
+
+
+def _editor_digest(requirements, **lists):
+    """What the editor sends: its counts say nothing of the requirements."""
+    rows = [{"id": f"R{i}", "kind": "functional", "text": f"Requirement {i}", "covered": True} for i in range(requirements)]
+    return _parsed({"counts": {"artifacts": 90, "links": 70, "outOfDateLinks": 0,
+                               "operations": {"ModelingSession": 3, "CodeGeneration": 0, "RequirementExtraction": 1, "Conversation": 2}},
+                    "requirements": rows, **lists})
+
+
+_OPERATIONS = [{"id": "op-1", "type": "ModelingSession", "status": "completed", "startedAt": "2026-11-01"}]
+
+
+@pytest.mark.parametrize("digest, listed", [
+    (dict(requirements=40, recentOperations=_OPERATIONS), "REQUIREMENTS (40 listed, the project may have more):"),
+    (dict(requirements=22), "REQUIREMENTS (22 listed, the project may have more):"),
+], ids=["its list is full", "it shortened the digest"])
+def test_a_list_the_editor_cut_without_a_total_is_not_presented_as_complete(digest, listed):
+    record = render_trace_digest(_editor_digest(**digest))
+    assert listed in record
+    assert "- ... more entries may exist that are not shown (the record was cut to fit)" in record
+
+
+def test_requirements_the_editor_had_no_room_for_are_mentioned():
+    record = render_trace_digest(_editor_digest(0))
+    assert "REQUIREMENTS (0 listed, the project may have more): the entries not shown (the record was cut to fit)" in record
+
+
+def test_a_list_cut_by_both_says_at_least_how_many_are_missing():
+    record = render_trace_digest(_editor_digest(40), max_chars=1_500)
+    assert len(record) <= 1_500
+    assert " of at least 40 listed):" in record and "- ... at least " in record
+
+
+@pytest.mark.parametrize("rows", [0, 22, 39])
+def test_a_complete_list_carries_no_doubt(rows):
+    record = render_trace_digest(_editor_digest(rows, recentOperations=_OPERATIONS))
+    assert "not shown" not in record and "may have more" not in record
 
 
 def _focus_at_the_caps(i=0):

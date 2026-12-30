@@ -196,6 +196,8 @@ Modes:
   Use this for: "rebuild as Grover's", "replace with a Bell state",
   "change the whole circuit", "start over with", "redo as",
   "convert to", "implement Grover's algorithm".
+  Use it too to remove, move or change a gate: then give EVERY other gate of the
+  current circuit again, in its own column. A gate you leave out is deleted.
 
 When replacing, you can use any of the known quantum algorithms — build the full
 circuit from scratch. Key algorithm patterns:

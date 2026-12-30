@@ -5,6 +5,8 @@ Handles generation of UML Object Diagrams (instances of classes)
 
 import logging
 import re
+import unicodedata
+from itertools import product
 from typing import Dict, Any, List, Optional, Tuple
 from ..core.base_handler import (
     BaseDiagramHandler,
@@ -65,7 +67,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _sanitize_object_name(self, value: str, default_name: str = "object1") -> str:
         if not isinstance(value, str):
             return default_name
-        base = re.sub(r"[^A-Za-z0-9_]", "", value.strip())
+        # A letter of any script, with the signs written on it, is part of the name.
+        base = "".join(
+            c for c in unicodedata.normalize("NFC", value) if c == "_" or unicodedata.category(c)[0] in "LMN")
         if not base:
             return default_name
         if not base[0].isalpha():
@@ -301,6 +305,58 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "links": links,
         }
 
+    @staticmethod
+    def _keep_names_apart(objects: List[Dict[str, Any]]) -> None:
+        """Number the later ones of several objects with one name: a link finds its objects by name."""
+        taken = {obj["objectName"].casefold() for obj in objects}
+        seen: set = set()
+        for obj in objects:
+            name, number = obj["objectName"], 2
+            if name.casefold() in seen:
+                while f"{name}{number}".casefold() in taken:
+                    number += 1
+                obj["objectName"] = f"{name}{number}"
+                taken.add(obj["objectName"].casefold())
+            seen.add(name.casefold())
+
+    def _objects_called(self, name: str, named: List[str], objects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The *objects* a link of the model means by *name*: by the name the model gave them (*named*), written
+        the same or nearly, else by their class (the schema renames an object that is called like its class)."""
+        def exact(text: str) -> str:
+            return unicodedata.normalize("NFC", text.strip()).casefold()
+
+        def near(text: str) -> str:
+            return self._sanitize_object_name(text, "").casefold()
+
+        for wanted, given in (
+            (exact(name), [exact(n) for n in named]),
+            (near(name), [near(n) for n in named]),
+            (near(name), [near(obj["className"]) for obj in objects]),
+        ):
+            found = [obj for obj, key in zip(objects, given) if wanted and key == wanted]
+            if found:
+                return found
+        return []
+
+    @staticmethod
+    def _linked_objects(
+        sources: List[Dict[str, Any]], targets: List[Dict[str, Any]],
+        known_class_pairs: Dict[Tuple[str, str], str], links: List[Dict[str, str]],
+    ) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        """The source and the target of a link. Where several objects share a name: two of classes that are
+        related, and not a pair that *links* joins already."""
+        joined = {(link["source"], link["target"]) for link in links}
+
+        def fit(pair: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[bool, bool, bool]:
+            source, target = pair
+            return (
+                (source["className"].lower(), target["className"].lower()) not in known_class_pairs,
+                source is target,
+                (source["objectName"], target["objectName"]) in joined,
+            )
+
+        return min(product(sources, targets), key=fit, default=None)
+
     def _normalize_system_from_reference(
         self,
         system_spec: Dict[str, Any],
@@ -316,7 +372,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
         normalized_objects: List[Dict[str, Any]] = []
-        object_lookup: Dict[str, Dict[str, str]] = {}
+        named: List[str] = []  # what the model called each of normalized_objects: its links use that name
         per_class_counter: Dict[str, int] = {}
 
         for raw_obj in raw_objects:
@@ -376,13 +432,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 "attributes": normalized_attrs,
             }
             normalized_objects.append(normalized_obj)
-            object_lookup[object_name.lower()] = {
-                "className": class_name,
-                "objectName": object_name,
-            }
+            named.append(str(raw_obj.get("objectName", "")))
 
         if not normalized_objects:
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
+        self._keep_names_apart(normalized_objects)
 
         known_class_pairs = {
             (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
@@ -404,10 +458,14 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             target_name = raw_link.get("target")
             if not isinstance(source_name, str) or not isinstance(target_name, str):
                 continue
-            source_obj = object_lookup.get(source_name.strip().lower())
-            target_obj = object_lookup.get(target_name.strip().lower())
-            if not source_obj or not target_obj:
+            pair = self._linked_objects(
+                self._objects_called(source_name, named, normalized_objects),
+                self._objects_called(target_name, named, normalized_objects),
+                known_class_pairs, normalized_links,
+            )
+            if not pair:
                 continue
+            source_obj, target_obj = pair
 
             rel_name = raw_link.get("relationshipType")
             if not isinstance(rel_name, str) or not rel_name.strip():

@@ -423,6 +423,11 @@ class WebSocketPlatform(Platform):
                                 # replies buffered while the slot was stale/absent.
                                 self._flush_outbox(str(session_key), conn)
                             continue
+                        if "user_api_key" in payload.message:
+                            # A key comes with its whole choice: the editor leaves out a model or an
+                            # address that is not set, and the previous key's must not stay in force.
+                            for name in _BYOK_VARS:
+                                socket_byok.pop(name, None)
                         for key, value in payload.message.items():
                             if key in _BYOK_VARS:
                                 socket_byok[key] = value

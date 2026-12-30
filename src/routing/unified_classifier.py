@@ -173,6 +173,10 @@ class UnifiedClassification(BaseModel):
         default=None,
         description="The built-in generator or action of a deterministic route; null when none is named.",
     )
+    generator_options: List[Literal["sign_in", "docker"]] = Field(
+        default_factory=list,
+        description="deterministic route or then_generate only: the options of that generator the message asks for.",
+    )
     refined_instructions: Optional[str] = Field(
         default=None, description="smart route or then_generate smart only: the brief for the code generator (section 2).",
     )
@@ -274,7 +278,7 @@ class UnifiedClassification(BaseModel):
     @field_validator(
         "generation_route", "generator_type", "trace_view", "target_diagram_type", "then_generate",
         "model_disposition", "target_kind", "pending_flow_action", "pending_flow_answer",
-        "also_diagram_types",
+        "also_diagram_types", "generator_options",
         mode="wrap",
     )
     @classmethod
@@ -286,14 +290,14 @@ class UnifiedClassification(BaseModel):
             return handler(value)
         except ValidationError:
             logger.warning("Classifier sent %s=%r, not one of its values: reading it as unset", info.field_name, value)
-            if info.field_name == "also_diagram_types":
-                known = get_args(_TARGET_DIAGRAM_TYPES)
+            if info.field_name in ("also_diagram_types", "generator_options"):
+                known = get_args(_TARGET_DIAGRAM_TYPES) if info.field_name == "also_diagram_types" else ("sign_in", "docker")
                 items = value if isinstance(value, list) else [value]
                 return [item for item in items if isinstance(item, str) and item in known]
             return None
 
     @field_validator(
-        "start_over", "states_requirements", "needs_clarification", "also_diagram_types",
+        "start_over", "states_requirements", "needs_clarification", "also_diagram_types", "generator_options",
         "about_last_run", "undo_last_change",
         mode="before",
     )
@@ -584,6 +588,8 @@ def _log_classification(
             bits.append(f"route={result.generation_route}")
         if result.generator_type:
             bits.append(f"gen={result.generator_type}")
+        if result.generator_options:
+            bits.append(f"options={result.generator_options}")
         if result.target_diagram_type:
             bits.append(f"target={result.target_diagram_type}")
         if result.model_disposition:
@@ -710,6 +716,16 @@ def _build_user_block(
 ) -> str:
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
+
+    attachments = getattr(request, "attachments", None)
+    if attachments:
+        # The converter reads the type off the file, unless the user asks for one.
+        lines.append("")
+        lines.append(
+            f"ATTACHED FILES: {len(attachments)}. They decide which diagram they hold: set target_diagram_type "
+            "only when the message itself names a diagram, and leave it null otherwise, also for "
+            "create_complete_system_intent."
+        )
 
     if remembered_target:
         # See REMEMBERED TARGET in the system prompt.

@@ -106,6 +106,8 @@ class TestNewDiagram:
 
     @pytest.mark.parametrize("written, told", [
         ("price: float(2,10)", "at least 1 digit in all"),
+        ("price: float(39,2)", "at most 38 digits in all, 30 of them after the point"),
+        ("price: float(38,31)", "at most 38 digits in all, 30 of them after the point"),
         ("price: str(10,2)", "only float attributes have a number of digits"),
         ("price: int(10,2)", "only float attributes have a number of digits"),
     ])
@@ -169,6 +171,16 @@ class TestEdit:
         assert _changes(result) == [{"precision": 12, "scale": 2}]
         assert _ops(_modify(handler, [_op("modify_attribute", "price", scale=11)], stored)) == []
         assert _ops(_modify(handler, [_op("modify_attribute", "price", precision=1)], stored)) == []
+
+    def test_more_digits_than_a_database_holds_are_refused_with_a_sentence(self, handler):
+        result = _modify(handler, [_op("modify_attribute", "price", precision=1000, scale=2)], _model())
+        assert _ops(result) == [] and "at most 38 digits in all" in result["message"]
+        assert _changes(_modify(handler, [_op("modify_attribute", "price", precision=38, scale=30)], _model())) == [
+            {"precision": 38, "scale": 30}]
+
+    def test_a_larger_number_that_is_already_there_does_not_block_the_other_one(self, handler):
+        stored = _model(precision=50, scale=2)
+        assert _changes(_modify(handler, [_op("modify_attribute", "price", scale=4)], stored)) == [{"scale": 4}]
 
     def test_remove_the_limit(self, handler):
         for asked in ({"precision": 0}, {"precision": 0, "scale": 0}):

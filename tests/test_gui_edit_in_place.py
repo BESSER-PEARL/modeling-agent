@@ -1325,3 +1325,36 @@ def test_hiding_a_field_does_not_show_the_password(change, shown):
     node = {"type": "record-details", "attributes": {}}
     H._update_columns(node, change, ACCOUNT[0], ACCOUNT)
     assert [f["field"] for f in json.loads(node["attributes"]["fields"])] == shown
+
+
+_OWN_HERO = [{"name": "Home", "sections": [{
+    "html": "<section class='ds-hero app-hero'><h1 class='app-title'>Hi</h1><p>We care.</p>"
+            "<a class='ds-btn' href='/home'>Go</a></section>"}]}]
+
+
+@pytest.mark.parametrize("css, first", [
+    (".app-hero{background:#111827;color:#fff} .app-title{color:#fff}", []),
+    (".app-hero{background:#111827} .app-hero h1{color:#fff}", []),
+    ("", [{"operation": "recolor_section", "sectionTitle": "Hi", "color": "#111827"}]),
+])
+def test_the_theme_reaches_a_hero_with_colours_of_its_own(css, first):
+    """The hero's own class or an earlier recolouring hid the new colour, and the reply said it was changed."""
+    model = _generate(_OWN_HERO, css=css)["model"]
+    for operation in first:
+        model = _edit(model, operation)["model"]
+    for theme, prop in (("#1e3a8a", "background-color"), ("#14532d", "background-color"),
+                        ("#fde68a", "color"), ("#fef9c3", "color")):
+        key = "heroText" if prop == "color" else "heroBackground"
+        model = _edit(model, {"operation": "set_theme", "theme": {key: theme}})["model"]
+        hero = next(n for n in _nodes(model) if "ds-hero" in _classes_of(n))
+        title, text, button = hero["components"]
+        assert hero["style"][prop] == theme
+        if prop == "color":
+            assert title["style"]["color"] == text["style"]["color"] == theme
+            assert "color" not in (button.get("style") or {})
+
+
+def test_a_hero_colour_for_an_app_without_a_hero_is_not_reported_as_done():
+    model = _generate(PAGES[1:])["model"]
+    reply = _edit(model, {"operation": "set_theme", "theme": {"heroBackground": "#14532d"}})
+    assert "model" not in reply and "No page has a banner" in reply["message"]

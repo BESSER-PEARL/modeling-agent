@@ -215,6 +215,40 @@ def _readable_palette(overrides: Dict[str, str], current: Dict[str, str]) -> Dic
     }
 
 
+_HERO_PARTS = {"heroBackground": ("background", "background-image", "background-color"), "heroText": ("color",)}
+
+
+def _own_hero(styles: List[Dict[str, Any]], root: Dict[str, str], theme: Dict[str, Any]) -> Dict[str, str]:
+    """The hero colours the ``.ds-hero`` rules hold where they are not those of *theme*: ``:root`` has none
+    of them, so a hero colour of the design, or of an earlier change, is known from these rules only."""
+    own = {}
+    for rule in styles:
+        style = rule.get("style")
+        if rule_key(rule) != (".ds-hero", "") or not isinstance(style, dict):
+            continue
+        for key, props in _HERO_PARTS.items():
+            value = next((str(style[p]) for p in props if style.get(p) not in (None, "", "none")), "")
+            if value:
+                own[key] = value
+    given = {"heroBackground": theme["hero_bg"], "heroText": theme["hero_text"]}
+    return {k: v for k, v in own.items() if _plain(v, root) != _plain(given[k], root)}
+
+
+def _set_hero(styles: List[Dict[str, Any]], asked: Dict[str, str]) -> None:
+    """Put the hero colours that are *asked* for in the rules of the hero, whatever these hold now."""
+    for rule in styles:
+        selector, media = rule_key(rule)
+        style = rule.get("style")
+        if media or not isinstance(style, dict):
+            continue
+        for key, selectors in (("heroBackground", (".ds-hero",)), ("heroText", (".ds-hero", ".ds-hero .ds-heading"))):
+            props = _HERO_PARTS[key]
+            if key in asked and selector in selectors and any(p in style for p in props):
+                for prop in props:
+                    style.pop(prop, None)
+                style[props[0]] = asked[key]
+
+
 def change_theme(model: Dict[str, Any], overrides: Dict[str, Any]) -> List[str]:
     """Apply theme *overrides* (the fields of ``GUIThemeSpec``) to *model* in place.
 
@@ -231,6 +265,11 @@ def change_theme(model: Dict[str, Any], overrides: Dict[str, Any]) -> List[str]:
     if old_root.get("--ds-radius"):
         current["radius"] = old_root["--ds-radius"]
     asked = _readable_palette(asked, current or THEMES[domain]["palette"])
+    current.update(_own_hero(styles, old_root, merge_theme_overrides(domain, current)))
+    hero_text = _plain(current.get("heroText") or merge_theme_overrides(domain, {**current, **asked})["hero_text"], old_root)
+    ink = readable_text(asked.get("heroBackground", ""))
+    if ink and "heroText" not in asked and not reads_on(hero_text, asked["heroBackground"]):
+        asked["heroText"] = ink  # the text there was chosen for another background
 
     was = {rule_key(r): r["style"] for r in stylesheet_rules_from_tokens(merge_theme_overrides(domain, current))}
     rules = stylesheet_rules_from_tokens(merge_theme_overrides(domain, {**current, **asked}))
@@ -243,12 +282,13 @@ def change_theme(model: Dict[str, Any], overrides: Dict[str, Any]) -> List[str]:
         fresh = {k: v for k, v in now[(":root", "")].items() if v != was[(":root", "")].get(k) or k not in old_root}
         root["style"].update(fresh)
         root["style"]["--ds-on-primary"] = _readable_on(_hex(root["style"]["--ds-primary"]))
-        changed = [k for k in asked if current.get(k) != asked[k]]
+        changed = [k for k in asked if _plain(current.get(k, ""), old_root) != _plain(asked[k], old_root)]
         before = {**was[(":root", "")], **old_root}
         for rule in styles:
             if rule is not root and isinstance(rule.get("style"), dict) and rule_key(rule) in now:
                 key = rule_key(rule)
                 _follow(rule["style"], _longhands(was[key]), _longhands(now[key]), before, root["style"])
+        _set_hero(styles, asked)
     _follow_old_screens(model, changed)
     _follow_assistant_bands(model, current, asked)
     return changed

@@ -8,6 +8,7 @@ share the same logic.
 """
 
 import re
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from schemas.class_diagram import clean_value_range, digits_problem, is_text_type
@@ -1082,7 +1083,35 @@ _QUIRK_SHORT_MAP: Dict[str, str] = {
 }
 
 
-def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> List[str]:
+def _gate_name(symbol: str) -> str:
+    if symbol.startswith("__FUNC__"):
+        return f"FUNC({symbol[8:]})"
+    if symbol.startswith("<<") and len(symbol) > 2:
+        return f"INTERLEAVE(h={symbol[2:]})"
+    return _QUIRK_SYMBOL_MAP.get(symbol, symbol)
+
+
+def lost_gates(before: Any, after: Any) -> List[str]:
+    """The gates the circuit *before* has and *after* has fewer of, as ``"2 × H (Hadamard)"``.
+
+    A gate that only moved is not lost.
+    """
+    def name_of(cell: Any) -> str:
+        symbol = str(cell)
+        return f"{symbol[8:]} (function)" if symbol.startswith("__FUNC__") else _gate_name(symbol)
+
+    def count(model: Any) -> Counter:
+        gates: Counter = Counter()
+        for col in (model.get("cols") if isinstance(model, dict) else None) or []:
+            names = Counter(name_of(cell) for cell in col if cell not in (1, None)) if isinstance(col, list) else Counter()
+            names["SWAP"] = (names["SWAP"] + 1) // 2  # drawn as a pair of cells
+            gates += names
+        return gates
+
+    return [f"{number} × {name}" for name, number in (count(before) - count(after)).most_common()]
+
+
+def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: Optional[int] = 30) -> List[str]:
     """Summarize a QuantumCircuitDiagram model with rich detail for LLM analysis.
 
     Includes qubit count, column-by-column gate listing, and a gate histogram
@@ -1158,13 +1187,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         for row_idx, cell in enumerate(col):
             if cell == 1 or cell is None:
                 continue
-            symbol = str(cell)
-            if symbol.startswith("__FUNC__"):
-                readable = f"FUNC({symbol[8:]})"
-            elif symbol.startswith("<<") and len(symbol) > 2:
-                readable = f"INTERLEAVE(h={symbol[2:]})"
-            else:
-                readable = _QUIRK_SYMBOL_MAP.get(symbol, symbol)
+            readable = _gate_name(str(cell))
             data = metadata.get(f"{col_idx}_{row_idx}")
             height = data.get("height") if isinstance(data, dict) else None
             spans = f" on {height} qubits" if isinstance(height, int) and height > 1 else ""
@@ -1172,7 +1195,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         if gate_entries:
             lines.append(f"Col {col_idx}: {', '.join(gate_entries)}")
 
-    if len(cols) > max_cols:
+    if max_cols is not None and len(cols) > max_cols:
         lines.append(f"... and {len(cols) - max_cols} more column(s)")
 
     # High-level pattern hints to help the LLM identify algorithms
@@ -1469,7 +1492,9 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: bool = False) -> str:
+def detailed_model_summary(
+    model_data: Any, diagram_type: str, *, every_class: bool = False, every_column: bool = False,
+) -> str:
     """Return a multi-line structural summary of a diagram model for LLM context.
 
     Unlike ``compact_model_summary`` (which returns just counts), this function
@@ -1482,7 +1507,8 @@ def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: b
 
     *every_class* (ClassDiagram only) lists every class and member instead of
     the first 20 classes and 10 members per class: for the class-edit call,
-    which cannot edit what it cannot see.
+    which cannot edit what it cannot see. *every_column* does the same for the
+    columns of a QuantumCircuitDiagram after the first 30.
     """
     if not isinstance(model_data, dict):
         return f"{diagram_type}: no model data."
@@ -1509,7 +1535,7 @@ def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: b
             return "Current GUI model:\n- " + "\n- ".join(lines)
 
     elif diagram_type == "QuantumCircuitDiagram":
-        lines = _summarize_quantum_circuit(model_data)
+        lines = _summarize_quantum_circuit(model_data, **({"max_cols": None} if every_column else {}))
         if lines:
             return "Current quantum circuit:\n- " + "\n- ".join(lines)
 

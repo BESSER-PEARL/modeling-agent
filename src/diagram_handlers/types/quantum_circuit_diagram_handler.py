@@ -12,7 +12,7 @@ from ..core.base_handler import BaseDiagramHandler
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import quantum_circuit as quantum_prompts
 from schemas import SystemQuantumCircuitSpec, QuantumModificationSpec
-from utilities.model_context import detailed_model_summary
+from utilities.model_context import detailed_model_summary, lost_gates
 from protocol.actions import Action, model_reply
 
 DEFAULT_QUBITS = 5
@@ -272,8 +272,9 @@ def _operation_to_placements(operation: Dict[str, Any]) -> Tuple[Optional[int], 
     """Convert a high-level operation dict into concrete (row, symbol) placements.
 
     Returns ``(column_or_None, placements, gate_metadata_or_None)`` where
-    *gate_metadata* is only set for function-style gates that need an entry in
-    ``model["gateMetadata"]``.
+    *gate_metadata* is only set for a gate that needs an entry in
+    ``model["gateMetadata"]``: a function-style gate, or one whose stated height
+    its symbol does not say.
     """
     gate_name = _normalize_gate_name(operation.get("gate"))
     explicit_column = operation.get("column")
@@ -343,7 +344,74 @@ def _operation_to_placements(operation: Dict[str, Any]) -> Tuple[Optional[int], 
     # --- Default: look up from GATE_SYMBOLS ----------------------------------
     row = _to_int(operation.get("row"), 0)
     symbol = GATE_SYMBOLS.get(gate_name, gate_name if gate_name else "H")
+    height = _to_int(operation.get("height"), 0)
+    if gate_name in MULTI_QUBIT_HEIGHTS and height >= 1:
+        return column, [(row, symbol)], {"type": gate_name, "height": height}
     return column, [(row, symbol)], None
+
+
+Cell = Tuple[int, int]  # (column, row)
+
+
+def _cells_by_symbol(cols: List[List[Any]]) -> Dict[Any, List[Cell]]:
+    """Where each gate symbol stands, by column. A swap written as a pair of cells is left out:
+    the pair says how far it reaches."""
+    cells: Dict[Any, List[Cell]] = {}
+    for column, col in enumerate(cols):
+        for row, symbol in enumerate(col):
+            if symbol not in (1, None) and not (symbol == "Swap" and col.count("Swap") > 1):
+                cells.setdefault(symbol, []).append((column, row))
+    return cells
+
+
+def _follow_gates(before: List[Cell], after: List[Cell]) -> List[Tuple[Cell, Cell]]:
+    """Which of the same-named gates *before* is which *after*: one that is still in its place, else the
+    next one of its qubit (a column put in front moves them all), else the next one of the circuit."""
+    stayed = [cell for cell in after if cell in before]
+    if len(stayed) in (len(before), len(after)):
+        return [(cell, cell) for cell in stayed]
+    pairs: List[Tuple[Cell, Cell]] = []
+    for row in sorted({row for _, row in before}):
+        old, new = ([cell for cell in cells if cell[1] == row] for cells in (before, after))
+        if len(old) == len(new):
+            pairs.extend(zip(old, new))
+        else:
+            pairs.extend((cell, cell) for cell in old if cell in new)
+    old_rest = [cell for cell in before if cell not in {old for old, _ in pairs}]
+    new_rest = [cell for cell in after if cell not in {new for _, new in pairs}]
+    return pairs + list(zip(old_rest, new_rest))
+
+
+def _carry_gate_data(
+    before: Dict[str, Any], cols: List[List[Any]], metadata: Dict[str, Any], stated_heights: Dict[str, int],
+) -> List[str]:
+    """Give the gates of the rewritten circuit *cols* what the circuit *before* stores about them.
+
+    An answer names a gate but cannot tell what is inside it, so a gate that is still there keeps it, moved or
+    not; a height the answer states wins. Mutates *metadata*. Returns the names of the function gates
+    of which several moved, so that which one holds which circuit is a guess.
+    """
+    stored = before["gateMetadata"]
+    now = _cells_by_symbol(cols)
+    unsure = []
+    for symbol, old_cells in _cells_by_symbol(before["cols"]).items():
+        data = [stored.get(f"{column}_{row}") for column, row in old_cells]
+        new_cells = now.get(symbol, [])
+        if not new_cells or not any(isinstance(d, dict) for d in data):
+            continue
+        pairs = _follow_gates(old_cells, new_cells)
+        for (old_column, old_row), (column, row) in pairs:
+            kept, key = stored.get(f"{old_column}_{old_row}"), f"{column}_{row}"
+            if not isinstance(kept, dict):
+                continue
+            metadata[key] = {**metadata.get(key, {}), **copy.deepcopy(kept)}
+            if key in stated_heights:
+                metadata[key]["height"] = stated_heights[key]
+        moved = any(old != new for old, new in pairs)
+        alike = all(d == data[0] for d in data) and len(new_cells) <= len(old_cells)
+        if moved and not alike and any(isinstance(d, dict) and d.get("nestedCircuit") for d in data):
+            unsure.append(str(symbol).removeprefix("__FUNC__"))
+    return unsure
 
 
 class QuantumCircuitDiagramHandler(BaseDiagramHandler):
@@ -364,7 +432,10 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         operations: List[Dict[str, Any]],
         append: bool,
         qubit_count_hint: Optional[int] = None,
+        unsure: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
+        """The circuit *model* with *operations* added, or rewritten as them. *unsure* collects the names
+        ``_carry_gate_data`` returns."""
         normalized = _normalize_quantum_model(model)
         existing_cols = normalized.get("cols", []) if append else []
 
@@ -373,12 +444,16 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         # DEFAULT_QUBITS (a 2-qubit Bell state must not be padded to 5 qubits).
         max_row = (normalized.get("qubitCount", DEFAULT_QUBITS) - 1) if append else -1
         for op in operations:
-            _, placements, _ = _operation_to_placements(op)
+            _, placements, metadata = _operation_to_placements(op)
+            # A stated height needs its qubits: the backend refuses a gate that reaches below the last one.
+            reach = metadata["height"] if metadata and op.get("height") is not None else 1
             for row, _ in placements:
-                max_row = max(max_row, row)
+                max_row = max(max_row, row + max(reach, 1) - 1)
 
         qubit_count = _normalize_qubit_count(qubit_count_hint, fallback=max(max_row + 1, 1))
-        qubit_count = max(qubit_count, max_row + 1, 1)
+        # MAX_QUBITS limits what the assistant builds, never a circuit that is there.
+        there = min(_to_int(qubit_count_hint, 0), normalized["qubitCount"])
+        qubit_count = max(qubit_count, max_row + 1, there, 1)
 
         cols: List[List[Any]] = []
         for col in existing_cols:
@@ -404,7 +479,7 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
                 _place_symbol(column_values, row, symbol)
                 if isinstance(symbol, str) and symbol.upper().startswith("MEASURE"):
                     measured_rows.add(row)
-            # Store function-gate metadata so the frontend can restore nested-circuit info
+            # Store what the symbol does not say, so the frontend can restore it
             if metadata is not None and placements:
                 first_row = placements[0][0]
                 gate_metadata[f"{target_column}_{first_row}"] = metadata
@@ -414,18 +489,9 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
                 next_free_column += 1
 
         if not append:
-            # An answer cannot tell what is inside a gate: one that is still where it was keeps it.
-            for index, (old_col, col) in enumerate(zip(normalized["cols"], cols)):
-                for row, (old_symbol, symbol) in enumerate(zip(old_col, col)):
-                    key = f"{index}_{row}"
-                    stored = normalized["gateMetadata"].get(key)
-                    if symbol in (1, None) or symbol != old_symbol or not isinstance(stored, dict):
-                        continue
-                    if symbol == "Swap" and "Swap" in col[row + 1:]:
-                        continue  # written as a pair of cells, which says how far it reaches
-                    gate_metadata[key] = {**gate_metadata.get(key, {}), **stored}
-                    if key in stated_heights:
-                        gate_metadata[key]["height"] = stated_heights[key]
+            guessed = _carry_gate_data(normalized, cols, gate_metadata, stated_heights)
+            if unsure is not None:
+                unsure.extend(guessed)
 
         normalized["cols"] = cols
         normalized["qubitCount"] = qubit_count
@@ -526,7 +592,8 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         # Build context from current circuit using centralized helper
         context_block = ''
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'QuantumCircuitDiagram')
+            # A rewrite holds only the gates the model was shown.
+            summary = detailed_model_summary(current_model, 'QuantumCircuitDiagram', every_column=True)
             if summary:
                 context_block = f"\n\n{summary}"
 
@@ -551,18 +618,25 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
 
         mode = str(spec.get("mode", "append")).strip().lower()
         append = mode != "replace"
+        unsure: List[str] = []
         model = self._apply_operations(
             base_model,
             typed_operations,
             append=append,
-            qubit_count_hint=spec.get("qubitCount"),
+            # A circuit rewritten without a number of qubits keeps those it has.
+            qubit_count_hint=spec.get("qubitCount") or base_model["qubitCount"],
+            unsure=unsure,
         )
         action_label = "updated" if append else "replaced"
+        check = "".join(
+            f" Several gates are called **{name}** and moved: please check what is inside each." for name in unsure)
+        lost = lost_gates(base_model, model)
+        gone = f" It no longer has: {', '.join(f'**{gate}**' for gate in lost)}." if lost else ""
         return model_reply(
             Action.MODIFY_MODEL,
             self.get_diagram_type(),
             model,
-            f"Quantum circuit **{action_label}** with {len(typed_operations)} operation(s). You can add more gates or change the circuit layout!",
+            f"Quantum circuit **{action_label}** with {len(typed_operations)} operation(s).{gone}{check} You can add more gates or change the circuit layout!",
         )
 
     def _modification_crash_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:

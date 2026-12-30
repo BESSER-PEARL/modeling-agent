@@ -173,3 +173,28 @@ def test_the_turns_of_a_socket_share_one_gateway_session_id(platform):
 
     first, second, other_socket = (turn.session_id for turn in platform._agent.turns)
     assert first and first == second != other_socket
+
+
+@pytest.mark.parametrize("before, saved, expected", [
+    ({}, {"user_api_provider": "anthropic"}, ("anthropic", None, None)),
+    ({}, {"user_api_provider": "openai"}, ("openai", None, None)),
+    ({"user_api_base": "http://127.0.0.1:1234/v1"}, {"user_api_provider": "openai"}, ("openai", None, None)),
+    ({}, {"user_api_provider": "openai", "user_api_model": "gpt-other"}, ("openai", "gpt-other", None)),
+], ids=["another provider", "recommended default", "from a local server", "another model"])
+def test_a_saved_key_replaces_the_whole_earlier_choice(platform, monkeypatch, before, saved, expected):
+    """The editor sends the model and the address only when they are set, in one frame with the key."""
+    monkeypatch.setenv("BESSER_AGENT_ALLOW_CUSTOM_BASE_URL", "true")
+    _run_socket(platform, _set_variable({**ARM, **before}), USER_MESSAGE,
+                _set_variable({"user_api_key": "sk-second-not-real", **saved}), USER_MESSAGE)
+
+    first, second = platform._agent.turns
+    assert (first.model, first.base_url) == ("gpt-test", before.get("user_api_base"))
+    assert second.api_key == "sk-second-not-real"
+    assert (second.provider, second.model, second.base_url) == expected
+
+
+def test_nothing_of_a_removed_key_joins_the_next_one(platform):
+    _run_socket(platform, _set_variable(ARM), _set_variable({"user_api_key": ""}),
+                _set_variable({"user_api_key": "sk-second-not-real", "user_api_provider": "anthropic"}), USER_MESSAGE)
+
+    assert (platform._agent.turns[0].provider, platform._agent.turns[0].model) == ("anthropic", None)

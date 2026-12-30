@@ -1,5 +1,7 @@
 """Tests for the User Profile (UserDiagram) handler and schemas."""
 
+import pytest
+
 
 def _mods(result):
     """Normalize a modify_model result to a flat list of modifications."""
@@ -455,3 +457,85 @@ def test_criteria_for_an_existing_linked_singleton_box_still_reach_the_editor(mo
 
     mods = _mods(result)
     assert [(m["action"], m["target"].get("attributeName")) for m in mods] == [("modify_attribute_value", "age")]
+
+
+# ---------------------------------------------------------------------------
+# "Between 18 and 30": the editor's form and BESSER hold one criterion per attribute
+# ---------------------------------------------------------------------------
+
+def _age(operator, value):
+    return {"name": "age", "operator": operator, "value": value}
+
+
+def _set_age(operator, value):
+    return {"action": "modify_attribute_value",
+            "target": {"profileName": "personal_information", "attributeName": "age"},
+            "changes": {"operator": operator, "value": value}}
+
+
+def _add_age(*attributes):
+    return {"action": "add_object", "target": {"profileName": "personal_information1"},
+            "changes": {"className": "Personal_Information", "attributes": list(attributes)}}
+
+
+def _edit_profile(monkeypatch, modifications, age_row="age == "):
+    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
+    from schemas import UserProfileModificationResponse
+
+    answer = UserProfileModificationResponse.model_validate({"modifications": modifications})
+    monkeypatch.setattr(UserProfileDiagramHandler, "predict_structured", lambda self, *a, **k: answer)
+    model = _profile_with_personal_information(linked=True)
+    model["elements"]["a1"]["name"] = age_row
+    result = UserProfileDiagramHandler(None).generate_modification("aged between 18 and 30", current_model=model)
+    ages = [(m["changes"]["operator"], m["changes"]["value"]) for m in _mods(result)
+            if m["action"] == "modify_attribute_value"] if result["action"] == "modify_model" else []
+    return ages, result
+
+
+@pytest.mark.parametrize("profiles", [
+    [{"className": "Personal_Information", "attributes": [_age(">=", "18"), _age("<=", "30")]}],
+    [{"className": "Personal_Information", "attributes": [_age(">=", "18")]},
+     {"className": "Personal_Information", "attributes": [_age("<=", "30")]}],
+])
+def test_a_new_profile_says_which_end_of_a_range_is_missing(monkeypatch, profiles):
+    from diagram_handlers.types.user_profile_handler import UserProfileDiagramHandler
+    from schemas import SystemUserProfileSpec
+
+    monkeypatch.setattr(UserProfileDiagramHandler, "predict_structured",
+                        lambda self, *a, **k: SystemUserProfileSpec(profiles=profiles))
+    result = UserProfileDiagramHandler(None).generate_complete_system("Users aged between 18 and 30")
+
+    ages = [(a["operator"], a["value"]) for p in result["systemSpec"]["profiles"]
+            for a in p["attributes"] if a["name"] == "age"]
+    assert ages == [(">=", "18")]
+    assert "**age <= 30** is missing, the profile has **age >= 18**" in result["message"]
+
+
+@pytest.mark.parametrize("modifications", [
+    [_set_age(">=", "18"), _set_age("<=", "30")],
+    [_add_age(_age(">=", "18"), _age("<=", "30"))],
+])
+def test_an_edit_keeps_the_first_end_of_a_range_and_names_the_other(monkeypatch, modifications):
+    ages, result = _edit_profile(monkeypatch, modifications)
+    assert ages == [(">=", "18")]
+    assert "**age <= 30** is missing, the profile has **age >= 18**" in result["message"]
+
+
+def test_a_new_bound_that_replaces_the_other_end_says_so(monkeypatch):
+    ages, result = _edit_profile(monkeypatch, [_set_age("<=", "30")], age_row="age >= 18")
+    assert ages == [("<=", "30")]
+    assert "**age >= 18** is missing, the profile has **age <= 30**" in result["message"]
+
+
+def test_a_bound_for_a_row_that_is_taken_is_not_dropped_without_a_word(monkeypatch):
+    ages, result = _edit_profile(monkeypatch, [_add_age(_age("<=", "30"))], age_row="age >= 18")
+    assert ages == []
+    assert result["action"] == "assistant_message"
+    assert "**age <= 30** is missing, the profile has **age >= 18**" in result["message"]
+
+
+@pytest.mark.parametrize("age_row, bound", [("age >= 18", (">=", "21")), ("age == 40", (">=", "18")), ("age == ", ("<=", "30"))])
+def test_a_plain_change_of_a_criterion_mentions_nothing_missing(monkeypatch, age_row, bound):
+    ages, result = _edit_profile(monkeypatch, [_set_age(*bound)], age_row=age_row)
+    assert ages == [bound]
+    assert "missing" not in result["message"]

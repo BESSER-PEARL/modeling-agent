@@ -38,9 +38,10 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, change_login, login_component, login_problems, restate_login, ways_in_words,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems,
+    restate_login, ways_in_words,
 )
-from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme
+from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
     MODEL_GENERATION_GUI,
     MODEL_GENERATION_SMALL,
@@ -664,8 +665,15 @@ _WIDGET_TYPES = _CHART_TYPES | {"table", "metric-card", "card-list", "record-det
 
 def _widget_title(node: Dict[str, Any]) -> str:
     attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
-    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title")
-                       or (attrs.get("data-title") if node.get("type") == LOGIN_TYPE else ""))
+    if node.get("type") == LOGIN_TYPE:
+        return _clean_text(attrs.get("data-title"))
+    return _clean_text(attrs.get("chart-title") or attrs.get("metric-title") or attrs.get("map-title"))
+
+
+def _title_setting(node: Dict[str, Any]) -> str:
+    """The setting that holds the title a widget shows."""
+    return {"metric-card": "metric-title", "map": "map-title", LOGIN_TYPE: "data-title"}.get(
+        _widget_kind(node), "chart-title")
 
 
 def _page_shell(wrapper: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -739,10 +747,12 @@ def _set_section_heading(comp: Dict[str, Any], new_title: str) -> bool:
     if heading is not None:
         _set_text(heading, new_title)
         return True
-    widget = next((n for n in _walk_nodes(comp) if _widget_title(n)), None)
+    # A login without a title shows one of its own
+    widget = next((n for n in _walk_nodes(comp) if _widget_title(n)), None) or next(
+        (n for n in _walk_nodes(comp) if _widget_kind(n) == LOGIN_TYPE), None)
     if widget is None:
         return False
-    _set_widget_attribute(widget, "metric-title" if widget.get("type") == "metric-card" else "chart-title", new_title)
+    _set_widget_attribute(widget, _title_setting(widget), new_title)
     return True
 
 
@@ -923,6 +933,7 @@ def _form_component(
     cls: Optional[Dict[str, Any]] = None,
     classes: Optional[List[Dict[str, Any]]] = None,
     heading: bool = True,
+    searches: bool = False,
 ) -> Dict[str, Any]:
     """A styled form; with *cls*, a create form bound to that class. Without
     *heading* the section around it shows the title.
@@ -930,8 +941,11 @@ def _form_component(
     A bound form carries ``data-source`` = the class id and one labelled
     input per attribute, named after it: *fields* that name attributes, then
     every other attribute a new record needs. BESSER generates it as a form
-    that POSTs the record.
+    that POSTs the record. A form that *searches* asks for the same and is never
+    bound: it would add a record on every search.
     """
+    if searches and cls:
+        fields, cls = fields or [a["name"] for a in _create_form_attributes(cls, [], classes or [cls])], None
     input_style = {
         "padding": "12px 14px",
         "border": "1px solid var(--ds-border, #e2e8f0)",
@@ -990,6 +1004,8 @@ def _form_component(
     }
     if cls:
         form["attributes"] = {"data-source": cls["id"]}
+    elif searches:
+        form["attributes"] = {"role": "search"}
 
     return {
         "tagName": "section",
@@ -1117,7 +1133,8 @@ def _labelled_input(attr: Dict[str, Any], form_key: str, input_style: Dict[str, 
     """A ``<label>`` + ``<input name=attribute>`` pair for a create form."""
     input_id = f"{form_key}-{_slug(attr['name'])}"
     label = _human_label(attr["name"])
-    input_type = _INPUT_TYPES.get(str(attr.get("type", "")).lower(), "text")
+    input_type = "password" if is_password_field(attr["name"], attr.get("type")) else _INPUT_TYPES.get(
+        str(attr.get("type", "")).lower(), "text")
     input_attrs = {"type": input_type, "name": attr["name"], "id": input_id}
     if input_type != "checkbox":
         input_attrs["placeholder"] = label
@@ -3048,12 +3065,15 @@ def _build_bind_widget(
         form_cls = (
             _resolve_class_binding({"className": class_name}, class_metadata) if class_name else None
         )
-        if form_cls and not _clean_text(section_spec.get("ctaLabel")):
+        searches = bind.get("formMode") == "search"
+        if searches:
+            cta = _clean_text(section_spec.get("ctaLabel"), fallback="Search")
+        elif form_cls and not _clean_text(section_spec.get("ctaLabel")):
             cta = f"Add {form_cls['name'].lower()}"
             if bind.get("formMode") == "edit":
                 cta = "Save changes"
-        section = _form_component(title or "Form", columns, cta, form_cls, class_metadata, heading=False)
-        if form_cls:
+        section = _form_component(title or "Form", columns, cta, form_cls, class_metadata, heading=False, searches=searches)
+        if form_cls and not searches:
             _set_form_options(section["components"][-1]["attributes"], bind)
         return section
     if kind in ("card_list", "record_details"):
@@ -3623,41 +3643,123 @@ def _control_attribute(names: List[str], attrs: List[Dict[str, Any]]) -> Optiona
     return None
 
 
+def _form_class(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The class an authored ``<form>`` is for: its ``data-class`` (as a bare name while the class diagram has no
+    such class), else the one class whose own (then also inherited) attributes name every field."""
+    stated = _clean_text((form.get("attributes") or {}).get("data-class"))
+    if stated:
+        return _resolve_class_binding({"className": stated}, classes) or {"name": stated}
+    controls = _form_controls(form)
+    for scope in (lambda c: c.get("attributes", []), lambda c: _all_attributes(c, classes)) if controls else ():
+        matches = [c for c in classes if all(_control_attribute(names, scope(c)) for _, names in controls)]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return None
+
+
+# A class, id or name in the markup that is the one of a search box ("app-search", "searchBar", "q")
+_SEARCH_NAME = re.compile(
+    r"(?:^|[^a-z])(?:search|filter|lookup|query|q)(?:[^a-z]*(?:form|bar|box|field|input|text|term))?$")
+_SEARCH_WORD = re.compile(r"(?:^|[^a-z])(?:search|filter|lookup|query|q)(?![a-z])")
+# Inputs to type a word into; the others beside a search box narrow what it finds
+_TYPED_INPUTS = {"", "text", "email", "tel", "url", "password", "search"}
+
+
+def _markup_name(name: Any) -> str:
+    return re.sub(r"([a-z])([A-Z])", r"\1-\2", str(name or "")).lower()
+
+
+def _declares_search(
+    form: Dict[str, Any], classes: List[Dict[str, Any]], saves: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Whether the markup of a ``<form>`` declares it as a search, so that sending it must not add a record:
+    ``role="search"``, a search box as its only input to type into, or, unless it states the class it saves
+    (``data-class``), the class, id or name of a search box.
+
+    What its labels say is never read: no list of words holds in every language, and a form taken for a search
+    loses what people enter. A name that may be the one of its class (*saves*: the class it saves already) or
+    of an attribute declares nothing ("search-form" for ``Search``)."""
+    def attributes(node: Dict[str, Any]) -> Dict[str, Any]:
+        return node["attributes"] if isinstance(node.get("attributes"), dict) else {}
+
+    if str(attributes(form).get("role") or "").strip().lower() == "search":
+        return True
+    cls = saves or _form_class(form, classes)
+    own = [cls["name"]] + [a["name"] for a in _all_attributes(cls, classes)] if cls else []
+    names_count = not attributes(form).get("data-class") and not any(_SEARCH_WORD.search(_markup_name(name)) for name in own)
+
+    def is_named(node: Dict[str, Any]) -> bool:
+        attrs = attributes(node)
+        names = str(attrs.get("class") or "").split() + [attrs.get("id"), attrs.get("name")]
+        return names_count and any(_SEARCH_NAME.search(_markup_name(name)) for name in names)
+
+    typed = [
+        node for node in _walk_nodes(form)
+        if node.get("tagName") == "textarea"
+        or node.get("tagName") == "input" and str(attributes(node).get("type") or "").lower() in _TYPED_INPUTS
+    ]
+    return is_named(form) or bool(typed) and all(
+        str(attributes(node).get("type") or "").lower() == "search" or node.get("tagName") == "input" and is_named(node)
+        for node in typed)
+
+
+def _hide_passwords(form: Dict[str, Any]) -> None:
+    """What people type into a password field is not shown, whatever the form does with it."""
+    for node, names in _form_controls(form):
+        kind = str((node.get("attributes") or {}).get("type") or "text").lower()
+        if node.get("tagName") == "input" and kind == "text" and any(is_password_field(name, "str") for name in names):
+            node.setdefault("attributes", {})["type"] = "password"
+
+
+_UNBOUND = "input-"
+
+
+def _keep_unbound(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
+    """Rename the fields of a form that must not add a record: BESSER connects every form whose fields
+    are named like the attributes of a class."""
+    renamed = {}
+    attributes = [a for c in classes for a in c.get("attributes") or []]
+    for node in _walk_nodes(form):
+        attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        for key in ("name", "id") if node.get("tagName") in _FORM_CONTROL_TAGS else ():
+            value = _clean_text(attrs.get(key))
+            if value and any(_names_match(a["name"], value) for a in attributes):
+                attrs[key] = renamed[value] = f"{_UNBOUND}{value}"
+        for held, key in ((attrs, "data-field-name"), (node, "field-name")) if _is_editor_input(node) else ():
+            value = _clean_text(held.get(key))
+            if value and any(_names_match(a["name"], value) for a in attributes):
+                held[key] = f"{_UNBOUND}{value}"
+    for node in _walk_nodes(form):
+        attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        if node.get("tagName") == "label" and attrs.get("for") in renamed:
+            attrs["for"] = renamed[attrs["for"]]
+
+
 def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     """Bind an authored ``<form>`` to the class it creates records of, in place.
 
     The class is the form's ``data-class``, else the one class whose own (then
     also inherited) attributes name every field. It is bound only when its
-    fields cover every attribute a new record needs, so a search, login or
-    lookup form stays a plain form. Binding sets ``data-source`` = the class
+    fields cover every attribute a new record needs, and never when its markup
+    declares it as a search. Binding sets ``data-source`` = the class
     id and renames each field after its attribute. A form that cannot be bound
     yet keeps its ``data-class``: it is bound once the class diagram has it.
     """
     attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
     if attrs.get("data-source"):
         return  # already bound
-    class_ref = attrs.get("data-class")
-    controls = _form_controls(form)
-    if not controls:
+    _hide_passwords(form)
+    if _declares_search(form, classes):
+        _keep_unbound(form, classes)
         return
-    if _clean_text(class_ref):
-        cls = _resolve_class_binding({"className": class_ref}, classes)
-    else:
-        cls = None
-        for scope in (lambda c: c.get("attributes", []), lambda c: _all_attributes(c, classes)):
-            matches = [
-                c for c in classes
-                if all(_control_attribute(names, scope(c)) for _, names in controls)
-            ]
-            if matches:
-                cls = matches[0] if len(matches) == 1 else None
-                break
-    if cls is None:
+    controls = _form_controls(form)
+    cls = _form_class(form, classes)
+    if not controls or cls is None or "id" not in cls:
         return
     class_attrs = _all_attributes(cls, classes)
     fields = [(node, _control_attribute(names, class_attrs)) for node, names in controls]
     covered = {attr["name"] for _, attr in fields if attr}
-    if any(_is_required(a) and a["name"] not in covered for a in class_attrs):
+    if attrs.get("data-mode") != "edit" and any(_is_required(a) and a["name"] not in covered for a in class_attrs):
         logger.info("[GUINoCode] form fields do not cover %s; left unbound", cls["name"])
         return
     attrs["data-source"] = cls["id"]
@@ -3746,6 +3848,8 @@ def _wire_page_actions(
     for node, _, _ in entries:
         if node.get("tagName") == "form" and all_classes:
             _bind_form(node, all_classes)
+        elif node.get("tagName") == "form":
+            _hide_passwords(node)
 
     # 3. Authored buttons and links.
     anchors = {
@@ -3994,7 +4098,7 @@ def _dead_controls(page: Dict[str, Any], route: str) -> List[str]:
     return dead
 
 
-# The button of a form that looks something up or signs in: it keeps no record
+# The button of a form without a class for which the reply does not offer to add one
 _LOOKUP_LABEL = re.compile(r"(search|find|filter|look ?up|log ?in|sign ?in)\b", re.IGNORECASE)
 
 
@@ -4003,6 +4107,30 @@ def _form_button(form: Dict[str, Any]) -> str:
         text for node in _walk_nodes(form) if node.get("tagName") == "button" or "button" in str(node.get("type"))
         for text in [_node_text(node)] if text
     ), "The form")
+
+
+def _saving_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], str, str, Any]]:
+    """``(form, its button and page in words, class name, page id)`` of every form that adds a record when it is sent."""
+    names = {c["id"]: c["name"] for c in classes}
+    return [
+        (form, f"**{_form_button(form)}** on **{_clean_text(page.get('name'))}**", names[_read_setting(form, "data-source")],
+         page.get("id"))
+        for page in _pages_named(model, "") for form in _walk_nodes(_ensure_page_wrapper(page))
+        if _is_form(form) and _read_setting(form, "data-source") in names and _read_setting(form, "data-mode") != "edit"
+    ]
+
+
+def _saving_note(saving: List[Tuple[Dict[str, Any], str, str, Any]]) -> str:
+    """One sentence for all of these forms: what sending them does, and how to make one a search."""
+    said = list(dict.fromkeys((where, name) for _form, where, name, _page in saving))
+    if not said:
+        return ""
+    if len(said) == 1:
+        [(where, name)] = said
+        return (f"{where} adds a record of **{name}** each time it is sent: "
+                "if it should only search, ask me to add a new search form.")
+    return ("These forms add a record each time they are sent: " + ", ".join(f"{where} ({name})" for where, name in said)
+            + ". If one should only search, ask me to add a new search form.")
 
 
 def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, str]]]]:
@@ -4015,9 +4143,15 @@ def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tu
             controls = _form_controls(form)
             fields = {str((n.get("attributes") or {}).get(k)).lower() for n in _walk_nodes(form) for k in ("type", "name")}
             button = _form_button(form)
+            stated = _clean_text(attrs.get("data-class"))
+            if stated and not attrs.get("data-source") and _declares_search(form, classes):
+                found[(page.get("id"), button)] = (
+                    f"**{button}** on **{where}** only searches, so it saves nothing: "
+                    f"if it should add a record of **{stated}**, ask me to connect it.", None)
+                continue
             if (
-                attrs.get("data-source") or not controls or _LOOKUP_LABEL.match(button)
-                or fields & {"q", "query", "search", "password"}
+                attrs.get("data-source") or not controls or not stated and _LOOKUP_LABEL.match(button)
+                or _declares_search(form, classes) or fields & {"q", "query", "search", "password"}
             ):
                 continue
             name = _clean_text(attrs.get("data-class"))
@@ -4042,8 +4176,9 @@ def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tu
 
 def _connect_open_forms(
     model: Dict[str, Any], classes: List[Dict[str, Any]], waiting: Dict[Tuple[str, str], Any],
+    connected: List[Dict[str, Any]],
 ) -> List[str]:
-    """Bind the *waiting* forms whose class is there by now; what to say about each."""
+    """Bind the *waiting* forms whose class is there by now, and add them to *connected*; what to say about each."""
     said = []
     for page in _pages_named(model, "") if classes else []:
         for form in filter(_is_form, _walk_nodes(_ensure_page_wrapper(page))):
@@ -4053,6 +4188,7 @@ def _connect_open_forms(
             _bind_form(form, classes)
             cls = next((c for c in classes if c["id"] == (form.get("attributes") or {}).get("data-source")), None)
             if cls:
+                connected.append(form)
                 said.append(f"**{button}** on **{_clean_text(page.get('name'))}** now saves records of **{cls['name']}**.")
     return said
 
@@ -4791,7 +4927,7 @@ _SETTING_KINDS = {
     **dict.fromkeys(("columns", "addColumns", "removeColumns"), {"table", "record-details"}),
     **dict.fromkeys(("sortField", "sortDirection", "rowPage", "relationship"), {"table", "card-list"}),
     **dict.fromkeys(("layout", "titleField", "subtitleField", "badgeField", "imageField"), {"card-list"}),
-    **dict.fromkeys(("formMode", "successPage", "successMessage"), {"form"}),
+    **dict.fromkeys(("formMode", "successPage", "successMessage", "fields", "addFields", "removeFields"), {"form"}),
     **dict.fromkeys(("labelField", "groupBy"), _CHART_TYPES),
     "palette": _SLICED_CHARTS,
     "fitToData": {"map"},
@@ -4806,7 +4942,7 @@ _SETTING_WORDS = {
     "searchable": "search box", "sortField": "sort order", "sortDirection": "sort order",
     "rowPage": "page to open from a record", "relationship": "relationship", "layout": "layout",
     "titleField": "card title", "subtitleField": "card subtitle", "badgeField": "badge", "imageField": "picture",
-    "formMode": "form mode", "successPage": "page to open after saving", "successMessage": "message after saving",
+    "fields": "fields", "addFields": "fields", "removeFields": "fields", "formMode": "form mode", "successPage": "page to open after saving", "successMessage": "message after saving",
     "labelField": "label field", "valueField": "value field", "aggregation": "calculation", "filter": "filter",
     "color": "color", "groupBy": "period", "palette": "colors of the slices", "fitToData": "zoom",
     **dict.fromkeys(("addProviders", "removeProviders", "password"), "ways to sign in"),
@@ -4901,6 +5037,368 @@ def _update_columns(
     return done, problems
 
 
+# ---------------------------------------------------------------------------
+# The fields of a form
+# ---------------------------------------------------------------------------
+
+_EDITOR_INPUT = "gui-input-"  # the type of a field put in with the editor: one component, its label included
+_EDITOR_INPUTS = {
+    "text": "text", "password": "password", "number": "number", "date": "date", "time": "time",
+    "datetime-local": "datetime", "checkbox": "checkbox",
+}
+_EDITOR_INPUT_NAMES = {
+    "datetime": "datetime-local", "checkbox": "Checkbox", "dropdown": "Dropdown", "multi-select": "MultiSelect",
+}
+
+
+def _is_editor_input(node: Dict[str, Any]) -> bool:
+    return str(node.get("type") or "").startswith(_EDITOR_INPUT)
+
+
+def _form_options(cls: Dict[str, Any], classes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """What a form of *cls* can ask for: its attributes, then the records it links to."""
+    fields = [{"name": a["name"], "attr": a, "required": _is_required(a)} for a in _all_attributes(cls, classes)]
+    return fields + [
+        {"name": _end_name(e), "end": e, "required": bool(e.get("isRequired"))}
+        for e in _all_ends(cls, classes) if _end_name(e)
+    ]
+
+
+def _find_option(options: List[Dict[str, Any]], names: Iterable[Any]) -> Optional[Dict[str, Any]]:
+    for name in names:
+        exact = next((o for o in options if o["name"] == name), None)
+        option = exact or next((o for o in options if _names_match(o["name"], name)), None) or next(
+            (o for o in options if "end" in o and _names_match(o["end"].get("targetClassName"), name)), None)
+        if option:
+            return option
+    return None
+
+
+def _form_fields(form: Dict[str, Any], options: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The fields of *form* in order: ``{"name", "option", "parts"}``. *option* is what the field saves (None: an
+    input that names nothing of the class), *parts* its ``(parent, nodes)`` in the form: the box around
+    it when it has one of its own, else its label and its control."""
+    nodes = list(_walk_nodes(form))
+    parent_of = {id(child): node for node in nodes for child in node.get("components") or [] if isinstance(child, dict)}
+    editor_inputs = [n for n in nodes if _is_editor_input(n)]
+    drawn = {id(n) for box in editor_inputs for n in _walk_nodes(box) if n is not box}
+    found = [
+        (n, [_read_setting(n, "data-field-name"), n.get("field-name"), _read_setting(n, "data-label"), n.get("input-label")])
+        for n in editor_inputs
+    ] + [(n, names) for n, names in _form_controls(form) if id(n) not in drawn]
+    order = {id(n): i for i, n in enumerate(nodes)}
+    fields: List[Dict[str, Any]] = []
+    owner: Dict[int, Dict[str, Any]] = {}
+    for node, names in sorted(found, key=lambda item: order[id(item[0])]):
+        names = [_clean_text(n) for n in names if _clean_text(n)]
+        option = _find_option(options, names)
+        field = next((f for f in fields if option and f["option"] is option), None)  # the buttons of one choice
+        if field is None:
+            field = {"name": _human_label(option["name"] if option else next(iter(names), "field")), "option": option,
+                     "controls": [], "parts": []}
+            fields.append(field)
+        field["controls"].append(node)
+        owner[id(node)] = field
+
+    def is_own(node: Dict[str, Any], field: Dict[str, Any]) -> bool:
+        """Whether *node* is there for *field* only: it holds its control, or it is a word about it."""
+        held = [owner[id(n)] for n in _walk_nodes(node) if id(n) in owner]
+        if held:
+            return all(f is field for f in held)
+        return node.get("tagName") in ("label", "small", "span") or (node.get("type") == "textnode" and not _node_text(node))
+
+    for field in fields:
+        for node in field["controls"]:
+            if any(node is n for _, own in field["parts"] for part in own for n in _walk_nodes(part)):
+                continue
+            box = node
+            while (parent := parent_of.get(id(box))) is not form and parent is not None and all(
+                is_own(child, field) or (parent.get("tagName") == "label" and child.get("type") == "textnode")
+                for child in parent.get("components") or [] if isinstance(child, dict)
+            ):
+                box = parent
+            parent = parent_of[id(box)]
+            siblings = parent["components"]
+            at = next(i for i, n in enumerate(siblings) if n is box)
+            attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+            refs = {attrs.get("id"), attrs.get("name")} - {None, ""}
+            labels = [
+                n for i, n in enumerate(siblings) if isinstance(n, dict) and n.get("tagName") == "label" and n is not box
+                and ((n.get("attributes") or {}).get("for") in refs or (i == at - 1 and not (n.get("attributes") or {}).get("for")))
+            ]
+            field["parts"].append((parent, [n for n in siblings if any(n is x for x in labels + [box])]))
+    return fields
+
+
+def _editor_input(option: Dict[str, Any]) -> Dict[str, Any]:
+    """A field as the editor's own form builder adds it: the only one that offers the records of a link."""
+    attr, end = option.get("attr"), option.get("end")
+    if end:
+        block = "multi-select" if end.get("isMany") else "dropdown"
+    elif attr.get("enumLiterals"):
+        block = "dropdown"
+    else:
+        block = _EDITOR_INPUTS[_labelled_input(attr, "", {})["components"][-1]["attributes"]["type"]]
+    label, kind = _human_label(option["name"]), f"{_EDITOR_INPUT}{block}"
+    required = option["required"] and block != "checkbox"
+    return {
+        "type": kind, "tagName": "div", "field-name": option["name"], "input-label": label, "required": required,
+        "attributes": {
+            "class": "gui-input-field ds-field", "data-gui-type": _EDITOR_INPUT_NAMES.get(block, block),
+            "data-gui-component": kind, "data-field-name": option["name"], "data-label": label,
+            "data-required": "true" if required else "false",
+        },
+    }
+
+
+def _new_form_field(
+    option: Dict[str, Any], fields: List[Dict[str, Any]], cls: Dict[str, Any], model: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """The components of a new field for *option*, which look like the last field of the form."""
+    controls = [f["controls"][0] for f in fields]
+    if option.get("end") or (controls and _is_editor_input(controls[-1])):
+        return [_editor_input(option)]
+    made = _labelled_input(option["attr"], f"form-{_slug(cls['name'])}", {
+        "padding": "12px 14px", "border": "1px solid var(--ds-border, #e2e8f0)", "border-radius": "10px",
+        "font-size": "0.95rem", "background-color": "var(--ds-background, #f8fafc)",
+    })
+    label, control = made["components"]
+    ids = _model_ids(model)
+    number, wanted = 2, control["attributes"]["id"]
+    while control["attributes"]["id"] in ids:
+        control["attributes"]["id"] = label["attributes"]["for"] = f"{wanted}-{number}"
+        number += 1
+
+    def is_box(node: Dict[str, Any]) -> bool:
+        return (node.get("attributes") or {}).get("type") in ("checkbox", "radio")
+
+    for field in reversed(fields):
+        if len(field["parts"]) != 1 or len(field["controls"]) != 1:
+            continue
+        twin = {"components": copy.deepcopy(field["parts"][0][1])}
+        labels = [n for n in _walk_nodes(twin) if n.get("tagName") == "label"]
+        inputs = [n for n in _walk_nodes(twin) if n.get("tagName") in ("input", "select")]
+        if len(labels) != 1 or len(inputs) != 1 or is_box(inputs[0]) != is_box(control) or inputs[0] in _walk_nodes(labels[0]):
+            continue
+        _fresh_ids(twin, model)
+        old, look = inputs[0], inputs[0].get("attributes") or {}
+        attrs = {**control["attributes"], **{k: look[k] for k in ("id", "class") if look.get(k)}}
+        if old.get("tagName") == "input" and not look.get("placeholder"):
+            attrs.pop("placeholder", None)
+        kept = {k: old[k] for k in ("style", "classes") if k in old}
+        old.clear()
+        old.update({**control, "attributes": attrs, **kept})
+        _set_text(labels[0], _node_text(label))
+        labels[0]["attributes"] = {**(labels[0].get("attributes") or {}), "for": attrs["id"]}
+        return twin["components"]
+    return [made]
+
+
+def _submit_button(form: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    buttons = [n for n in _walk_nodes(form) if n.get("tagName") == "button" or n.get("type") == "action-button"]
+    return next((n for n in buttons if (n.get("attributes") or {}).get("type") == "submit"), next(iter(buttons), None))
+
+
+def _put_in_form(form: Dict[str, Any], fields: List[Dict[str, Any]], nodes: List[Dict[str, Any]]) -> None:
+    """Put *nodes* after the last field of the form, or before its button when it has none."""
+    if fields:
+        parent, last = fields[-1]["parts"][-1]
+        at = next(i for i, n in enumerate(parent["components"]) if n is last[-1]) + 1
+    else:
+        parent, button = form, _submit_button(form)
+        kids = form.setdefault("components", [])
+        at = next((i for i, n in enumerate(kids) if button is not None and any(x is button for x in _walk_nodes(n))), len(kids))
+    parent["components"][at:at] = nodes
+
+
+def _order_fields(fields: List[Dict[str, Any]], wanted: List[Dict[str, Any]]) -> None:
+    """Put the fields in the *wanted* order, each in a place where a field is now."""
+    places = []
+    for field in fields:
+        for number, (parent, nodes) in enumerate(field["parts"]):
+            kids = parent["components"]
+            at = next(i for i, n in enumerate(kids) if n is nodes[0])
+            place: Dict[str, Any] = {}
+            kids[:] = [n for i, n in enumerate(kids) if i == at or not any(n is x for x in nodes)]
+            kids[next(i for i, n in enumerate(kids) if n is nodes[0])] = place
+            if number == 0:
+                places.append((parent, place))
+            else:
+                kids[:] = [n for n in kids if n is not place]
+    for (parent, place), field in zip(places, wanted):
+        at = next(i for i, n in enumerate(parent["components"]) if n is place)
+        parent["components"][at:at + 1] = [n for _, nodes in field["parts"] for n in nodes]
+
+
+def _update_form_fields(
+    form: Dict[str, Any], settings: Dict[str, Any], cls: Dict[str, Any], classes: List[Dict[str, Any]],
+    model: Dict[str, Any],
+) -> Tuple[List[str], List[str]]:
+    """Add, take away or order the fields of a bound form; the form itself, and every field that stays, is left
+    as it is. A form that creates records keeps what a new record needs, one that edits may ask for less."""
+    done: List[str] = []
+    problems: List[str] = []
+    options = _form_options(cls, classes)
+    creates = str(_read_setting(form, "data-mode") or "create").lower() != "edit"
+    a_new = f"a new {cls['name']} needs it"
+
+    def fields() -> List[Dict[str, Any]]:
+        return _form_fields(form, options)
+
+    def words(names: Iterable[str]) -> str:
+        return ", ".join(f"**{name}**" for name in names)
+
+    def asked(names: Any) -> List[Dict[str, Any]]:
+        found, unknown, own = [], [], []
+        for name in names or []:
+            option = _find_option(options, [name])
+            if option is None:
+                unknown.append(_clean_text(name))
+            elif option.get("attr") and _is_server_owned(option["attr"]):
+                own.append(_human_label(option["name"]))
+            elif option not in found:
+                found.append(option)
+        if unknown:
+            problems.append(f"{cls['name']} has no {words(unknown)} to fill in.")
+        if own:
+            problems.append(f"The app fills in {words(own)} by itself.")
+        return found
+
+    def add(wanted: List[Dict[str, Any]]) -> List[str]:
+        added = []
+        for option in wanted:
+            now = fields()
+            if not any(f["option"] is option for f in now):
+                _put_in_form(form, now, _new_form_field(option, now, cls, model))
+                added.append(_human_label(option["name"]))
+        return added
+
+    def remove(gone: List[Dict[str, Any]]) -> List[str]:
+        removed, needed = [], []
+        for field in gone:
+            if creates and field["option"] and field["option"]["required"]:
+                needed.append(field["name"])
+            elif len(fields()) == 1:
+                problems.append(f"**{field['name']}** is the last field, so I kept it.")
+            else:
+                for parent, nodes in field["parts"]:
+                    parent["components"] = [n for n in parent["components"] if not any(n is x for x in nodes)]
+                    for node in nodes:
+                        _drop_id_rules(node, model)
+                removed.append(field["name"])
+        if needed:
+            problems.append(f"I kept {words(needed)}: {a_new}.")
+        return removed
+
+    if settings.get("fields"):
+        wanted = asked(settings["fields"])
+        before = [f["name"] for f in fields()]
+        if wanted:
+            add(wanted)
+            # An input that names nothing of the class is not one the list could name
+            remove([f for f in fields() if f["option"] and f["option"] not in wanted])
+            now = fields()
+            place = {id(option): i for i, option in enumerate(wanted)}
+            _order_fields(now, sorted(now, key=lambda f: place.get(id(f["option"]), len(place))))
+            after = [f["name"] for f in fields()]
+            if after != before:
+                done.append("fields " + ", ".join(after))
+            elif not problems:
+                problems.append(f"This form already asks for {words(after)}.")
+    absent, gone = [], []
+    for name in settings.get("removeFields") or []:
+        option = _find_option(options, [name])
+        field = next((f for f in fields() if (option and f["option"] is option) or _names_match(f["name"], name)), None)
+        if field is None:
+            absent.append(_clean_text(name))
+        else:
+            gone.append(field)
+    if absent:
+        problems.append(f"The form has no field {words(absent)}.")
+    removed = [name for field in gone for name in remove([next(f for f in fields() if f["name"] == field["name"])])]
+    if removed:
+        done.append("without " + ", ".join(removed))
+    wanted = asked(settings.get("addFields"))
+    added = add(wanted)
+    if added:
+        done.append("with " + ", ".join(added))
+    elif wanted:
+        problems.append(f"This form already asks for {words(_human_label(o['name']) for o in wanted)}.")
+    if creates:
+        # A form that edited until now may have left out what a new record needs
+        needed = add([o for o in options if o["required"] and o.get("attr")])
+        if needed:
+            done.append(f"with {', '.join(needed)} ({a_new})")
+    return done, problems
+
+
+_NO_SEARCH = "A search form has to be added as a new form."
+
+
+def _makes_a_search(old: Dict[str, Any], new: Dict[str, Any], classes: List[Dict[str, Any]]) -> bool:
+    """Whether an edit writes a search in place of a form of a section with a form that saves."""
+    cls = next((c for n in _walk_nodes(old) if _widget_kind(n) == "form" and (c := _widget_class(n, classes))), None)
+    if cls is None:
+        return False
+
+    def count(comp: Dict[str, Any]) -> Tuple[int, int]:
+        forms = [n for n in _walk_nodes(comp) if _is_form(n)]
+        searches = sum(_widget_kind(n) != "form" and _declares_search(n, classes, saves=cls) for n in forms)
+        return searches, len(forms) - searches
+
+    (searched, others), (searches, left) = count(old), count(new)
+    return searches > searched and left < others
+
+
+def _keep_form(
+    old: Dict[str, Any], new: Dict[str, Any], section: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
+) -> List[str]:
+    """The form of a section an edit rebuilt goes on doing what it did: it edits or creates, and shows its message
+    and opens its page after saving, unless the edit states another. Returns what to say about its fields."""
+    before = [n for n in _walk_nodes(old) if _widget_kind(n) == "form"]
+    after = [n for n in _walk_nodes(new) if _is_form(n)]
+    if len(before) != 1 or len(after) != 1 or after[0] == before[0]:
+        return []
+    was, form = before[0], after[0]
+    cls = _widget_class(was, classes)
+    attrs = form.setdefault("attributes", {})
+    if cls is None:
+        return []
+    if attrs.get("data-source"):
+        # Built from its settings, not written: the form that is there, with those settings
+        if _widget_class(form, classes) is not cls:
+            return []
+        kept, bind = copy.deepcopy(was), section.get("bind") or {}
+        done, problems = _update_widget(
+            kept, {k: v for k, v in bind.items() if k in _WIDGET_FIELDS and k != "title"}, classes, model)
+        button, text = _submit_button(kept), _clean_text(section.get("ctaLabel"))
+        if button is not None and text:
+            if button.get("type") == "action-button":
+                _set_widget_attribute(button, "data-button-label", text)
+                button["button-label"] = text
+            else:
+                _set_text(button, text)
+        form.clear()
+        form.update(kept)
+        asks = next((what.removeprefix("fields ") for what in done if what.startswith("fields ")), "")
+        return ([f"The form now asks for {asks}."] if asks else []) + problems
+    stated = _clean_text(attrs.get("data-class"))
+    options = _form_options(cls, classes)
+    controls = _form_controls(form)
+    if stated:
+        same = _resolve_class_binding({"className": stated}, classes) is cls
+    else:
+        same = bool(controls) and all(_find_option(options, names) for _, names in controls)
+    if same:
+        attrs["data-class"] = cls["name"]
+        for name in ("data-mode", "data-success-screen", "data-success-message"):
+            if _read_setting(was, name) not in (None, "") and not attrs.get(name) and not (
+                name == "data-success-screen" and attrs.get(_SUCCESS_PAGE)
+            ):
+                attrs[name] = _read_setting(was, name)
+    return []
+
+
 # What a series shows, without its name, colour and sample numbers
 _SERIES_BINDING = ("label-field", "data-field", "filter", "group-by", "aggregation")
 
@@ -4993,6 +5491,10 @@ def _update_widget(
     kind = _widget_kind(node)
     done: List[str] = []
     problems: List[str] = []
+    # A form has fields where a table has columns
+    for key, other in (("columns", "fields"), ("addColumns", "addFields"), ("removeColumns", "removeFields")):
+        if kind == "form" and key in settings:
+            settings.setdefault(other, settings.pop(key))
     unfit = [k for k in settings if kind not in _SETTING_KINDS.get(k, {kind})]
     if unfit:
         words = ", ".join(dict.fromkeys(_SETTING_WORDS[k] for k in unfit))
@@ -5000,7 +5502,7 @@ def _update_widget(
         settings = {k: v for k, v in settings.items() if k not in unfit}
     cls = _widget_class(node, classes, [f for f in (
         settings.get("labelField"), settings.get("valueField"), (settings.get("filter") or {}).get("field")) if f])
-    bound = {"columns", "addColumns", "removeColumns", "columnSettings", "filter", "labelField", "valueField",
+    bound = {"columns", "addColumns", "removeColumns", "columnSettings", "fields", "addFields", "removeFields", "filter", "labelField", "valueField",
              "aggregation", "groupBy", "sortField", "titleField", "subtitleField", "badgeField", "imageField"} & set(settings)
     if bound and cls is None:
         return done, problems + [f"This {_widget_word(node)} shows no class of the class diagram."]
@@ -5019,8 +5521,7 @@ def _update_widget(
 
     if "title" in settings:
         if _widget_title(node) or kind == LOGIN_TYPE:
-            name = {"metric-card": "metric-title", "map": "map-title", LOGIN_TYPE: "data-title"}.get(kind, "chart-title")
-            _set_widget_attribute(node, name, _clean_text(settings["title"]))
+            _set_widget_attribute(node, _title_setting(node), _clean_text(settings["title"]))
             done.append(f"title **{_clean_text(settings['title'])}**")
     if {"addProviders", "removeProviders", "password"} & set(settings):
         take(change_login(node, settings.get("addProviders"), settings.get("removeProviders"), settings.get("password")))
@@ -5121,6 +5622,8 @@ def _update_widget(
     if kind == "form" and {"formMode", "successPage", "successMessage"} & set(settings):
         _set_form_options(attrs, settings)
         done.append("what the form does when it is saved")
+    if {"fields", "addFields", "removeFields"} & set(settings) or (settings.get("formMode") == "create" and cls):
+        take(_update_form_fields(node, settings, cls, classes, model))
     return done, problems
 
 
@@ -5141,6 +5644,12 @@ def _widget_state(node: Dict[str, Any], classes: List[Dict[str, Any]]) -> str:
 
     others = [c["name"] for c in classes for s in series if s.get("data-source") in (c["id"], c["name"]) and c is not cls]
     parts = [cls["name"]] + [f"also series of {name}" for name in dict.fromkeys(others)]
+    if _widget_kind(node) == "form":
+        parts.append("fields: " + ", ".join(f["name"] for f in _form_fields(node, _form_options(cls, classes))))
+        parts.append(f"formMode: {read('data-mode') or 'create'}")
+        if read("data-success-message"):
+            parts.append(f"successMessage: {read('data-success-message')}")
+        return "; ".join(parts)
     is_record = _widget_kind(node) == "record-details"
     columns = [str(c.get("label") or c.get("field")) for c in _read_list(node, "fields" if is_record else "columns")]
     if columns or is_record:
@@ -5167,9 +5676,30 @@ def _keep_login(old: Dict[str, Any], new: Dict[str, Any], bind: Dict[str, Any]) 
     kept = copy.deepcopy(logins[0][0])
     login.clear()
     login.update(kept)
-    if title:
+    attrs = login.setdefault("attributes", {})
+    if title is not None:
         _set_widget_attribute(login, "data-title", title)
+    elif attrs.get("data-title") == "" and not _section_has_heading(new):
+        _set_widget_attribute(login, "data-title", None)  # the heading that stood for it is gone
     return restate_login(login, bind.get("providers"), bind.get("password"))
+
+
+def _login_of(model: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``(page, component)`` of the login of the app."""
+    return next((
+        (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        if _widget_kind(node) == LOGIN_TYPE
+    ), None)
+
+
+def _title_logins_once(components: List[Dict[str, Any]], page_name: str) -> None:
+    """Take the title off a login when a heading of its page already says it, or names the page."""
+    nodes = [n for comp in components for n in _walk_nodes(comp)]
+    headings = {_node_text(n).casefold() for n in nodes if n.get("tagName") in ("h1", "h2", "h3")}
+    for login in (n for n in nodes if _widget_kind(n) == LOGIN_TYPE):
+        shown = login["attributes"].get("data-title", SIGN_IN_TITLE)
+        if headings & {shown.casefold(), page_name.casefold()}:
+            login["attributes"]["data-title"] = ""
 
 
 def _unlinked_login(model: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, str]]]:
@@ -5273,6 +5803,7 @@ def _color_ground(node: Dict[str, Any], model: Dict[str, Any], color: str) -> No
 
 
 def _color_text(node: Dict[str, Any], model: Dict[str, Any], ground: str, ink: str) -> None:
+    """Give the text on *node* the colour *ink*, but for what reads on *ground* as it is (without *ground*, all of it)."""
     for child in node.get("components") or []:
         if not isinstance(child, dict) or child.get("type") == "textnode":
             continue
@@ -5288,9 +5819,55 @@ def _color_text(node: Dict[str, Any], model: Dict[str, Any], ground: str, ink: s
         )
         chosen = next((s["color"] for s in own if s.get("color")), "")
         # A colour the user gave this text stays while it can be read
-        if has_text and not reads_on(chosen, ground):
+        if has_text and not (ground and reads_on(chosen, ground)):
             _set_style(child, model, {"color": ink})
         _color_text(child, model, ground, ink)
+
+
+def _own_look(node: Dict[str, Any], model: Dict[str, Any], props: Tuple[str, ...], within: Iterable[str] = ()) -> bool:
+    """Whether *node* has one of *props* of its own, from its style or a class rule of the design, so that the rules of the
+    design system do not reach it. *within*: the classes of the section it is in."""
+    if any(s.get(p) not in (None, "") for s in _own_styles(node, model) for p in props):
+        return True
+    classes = set(_classes_of(node))
+    for rule in model.get("styles") or []:
+        style = rule.get("style") if isinstance(rule, dict) else None
+        if not isinstance(style, dict) or not any(p in style for p in props) or rule_key(rule)[1]:
+            continue
+        for selector in rule_key(rule)[0].split(","):
+            *_around, last = re.split(r"[\s>+~]+", selector.strip())
+            names = re.findall(r"\.([\w-]+)", last)
+            if ":" in last or not set(names) <= classes:
+                continue
+            if any(not n.startswith("ds-") for n in names) or (
+                not names and last == node.get("tagName") and set(within) & set(re.findall(r"\.([\w-]+)", selector))
+            ):
+                return True
+    return False
+
+
+def _color_heroes(model: Dict[str, Any], theme: Dict[str, str]) -> bool:
+    """Give the hero colours of *theme* to the heroes that have colours of their own, over which the
+    stylesheet has no say. False when the app has no hero."""
+    ground, text = theme.get("heroBackground", ""), theme.get("heroText", "")
+    heroes = [
+        node for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
+        if {"ds-hero", "assistant-hero"} & set(_classes_of(node))
+    ]
+    for hero in heroes:
+        if ground and _own_look(hero, model, _BACKGROUNDS):
+            solid = "gradient" not in ground
+            _set_style(hero, model, {"background-color": ground, "background-image": "none"} if solid else {
+                "background": ground}, _BACKGROUNDS)
+        ink = text or readable_text(ground)
+        own_text = _own_look(hero, model, ("color",)) or any(
+            _own_look(n, model, ("color",), _classes_of(hero)) for n in _walk_nodes(hero)
+            if n is not hero and not (_OWN_GROUND & set(_classes_of(n)))
+        )
+        if ink and own_text:
+            _set_style(hero, model, {"color": ink})
+            _color_text(hero, model, "" if text else ground, ink)
+    return bool(heroes)
 
 
 def _page_ground(wrapper: Dict[str, Any]) -> Dict[str, Any]:
@@ -5681,6 +6258,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             (section, _build_section_component(section, class_metadata))
             for section in sections
         ]))
+        _title_logins_once(page_components, page_name)
         _wire_page_actions(
             page_components, page_entry, page_index, class_pages or {}, class_metadata, notes
         )
@@ -5980,6 +6558,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             label for page, route in zip(pages, _page_routes(all_page_names)) for label in _dead_controls(page, route)
         ]
         open_forms = _open_forms({"pages": pages}, class_metadata or [])
+        notes[:0] = [_saving_note(_saving_forms({"pages": pages}, class_metadata or []))]
         notes += [note for note, _offer in open_forms.values()] + [_dead_control_note(dead)]
         offers = [
             offer for page, entry in zip(pages_spec, page_index)
@@ -6077,8 +6656,10 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         dead_before = _dead_labels(model)
         typed, idle = _typed_addresses(model), tuple(_links_without_target(model))
         forms_before = _open_forms(model, class_metadata or [])
-        login_before = any(
-            _widget_kind(n) == LOGIN_TYPE for page in _pages_named(model, "") for n in _walk_nodes(_ensure_page_wrapper(page)))
+        saving = _saving_forms(model, class_metadata or [])
+        saved_before = [form for form, *_words in saving]
+        contents_before = [(page_id, copy.deepcopy(form)) for form, _where, _name, page_id in saving]
+        login_before = _login_of(model)
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -6088,7 +6669,11 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 model, op, page_names, class_metadata,
             )
             messages.append(message)
-        connected = _connect_open_forms(model, class_metadata or [], forms_before)
+        no_login = (
+            "The app has no login any more: ask me to add one if people should sign in."
+            if login_before and not _login_of(model) else ""
+        )
+        connected = _connect_open_forms(model, class_metadata or [], forms_before, saved_before)
         offers = [
             offer for op in operations[:5] for offer in _bind_offers(op, "", class_metadata)
         ]
@@ -6102,12 +6687,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             if not combined.endswith(_UNCHANGED):
                 combined += "\n" + _UNCHANGED.strip()
             return _with_offers(assistant_message("\n\n".join(filter(None, [combined, answer]))), offers)
-        notes = connected
+        notes = connected + ([no_login] if no_login else [])
         self._wire_model_safely(model, class_metadata, notes, typed, idle)
         open_forms = [found for key, found in _open_forms(model, class_metadata or []).items() if key not in forms_before]
+        # A form that was there, or was only copied, is not spoken of again
+        notes[:0] = filter(None, [_saving_note([
+            found for found in _saving_forms(model, class_metadata or [])
+            if not any(found[0] is form for form in saved_before) and (found[3], found[0]) not in contents_before])])
         notes += [note for note, _offer in open_forms]
         offers += [offer for _note, offer in open_forms]
-        unlinked = None if login_before else _unlinked_login(model)
+        stays = login_before and (_login_of(model) or (None,))[0] is login_before[0]
+        unlinked = None if stays else _unlinked_login(model)
         if unlinked:
             notes.append(unlinked[0])
             offers.append(unlinked[1])
@@ -6523,14 +7113,20 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         if operation == "set_theme":
             asked = spec.get("theme") or {}
             theme, unread = resolve_theme(asked, model)
-            changed = change_theme(model, theme)
             if not theme:
                 return False, "I couldn't read a new color or corner radius from that."
-            words = ", ".join(_THEME_WORDS.get(k, k) for k in changed)
+            no_banner = {"heroBackground", "heroText"} & set(theme) and not _color_heroes(model, theme)
+            if no_banner:
+                theme = {k: v for k, v in theme.items() if k not in ("heroBackground", "heroText")}
+                no_banner = "No page has a banner of the theme: name the section whose color you want to change."
+                if not theme:
+                    return False, no_banner
+            changed = change_theme(model, theme)
+            words = ", ".join(_THEME_WORDS.get(k, k) for k in changed or theme)
             left = ", ".join(f"**{asked[k]}** for the {_THEME_WORDS.get(k, k)}" for k in unread)
             return True, (
                 f"Changed the theme of the whole app: {words}. Colors you set on single elements stay."
-                + (f" I couldn't use {left}." if left else "")
+                + (f" I couldn't use {left}." if left else "") + (f" {no_banner}" if no_banner else "")
             )
 
         if operation == "set_texts":
@@ -6567,10 +7163,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 marked = next((r for nav in _navs(new) for *_, link, r in _nav_entries(nav, routes) if _is_marked(link)), here)
                 if marked != here:
                     new = _band_copy(new, routes, marked, here)
+            if _makes_a_search(comp, new, classes):
+                return False, _NO_SEARCH
             _keep_widget_settings(comp, new, bind, classes, model)
+            kept_form = _keep_form(comp, new, section, classes, model) if classes else []
             problems = _keep_login(comp, new, bind)
             if problems is None:
-                problems = _bind_problems(bind, class_metadata)
+                problems = _bind_problems(bind, class_metadata) + kept_form
             before = _snapshot(model) if problems else None
             parent[idx] = new
             if problems and _snapshot(model) == before:
@@ -6696,10 +7295,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     @staticmethod
     def _change_the_login(model: Dict[str, Any], bind: Dict[str, Any]) -> Optional[Tuple[bool, str]]:
         """What a request for a login does when the app has one: that one is changed, no second is added."""
-        found = next((
-            (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
-            if _widget_kind(node) == LOGIN_TYPE
-        ), None)
+        found = _login_of(model)
         if not found:
             return None
         page, node = found
@@ -6722,10 +7318,17 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             (n, comp) for page in pages for _name, _parent, comp in _named_sections(page)
             for n in _walk_nodes(comp) if _widget_kind(n)
         ]
+
+        def fit(among: List[Tuple[Dict[str, Any], Dict[str, Any]]]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+            """The widgets that have every one of these settings."""
+            return [w for w in among if all(_widget_kind(w[0]) in _SETTING_KINDS.get(k, {_widget_kind(w[0])}) for k in settings)]
+
         found = [w for w in widgets if query and _widget_title(w[0]).lower() == query.lower()]
-        if not found and query:
+        if not fit(found) and query:
+            # A form has no title of its own: the section it is in may be called like a table
             sections = [comp for _parent, comp in self._find_sections(model, page_name, query, every=True)]
-            found = [w for w in widgets if any(w[1] is comp for comp in sections)]
+            in_sections = [w for w in widgets if any(w[1] is comp for comp in sections)]
+            found = fit(in_sections) or found or in_sections
         elif not query:
             found = widgets
         if {"addProviders", "removeProviders", "password"} & set(settings) and not any(
@@ -6742,12 +7345,13 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"I couldn't find a table, chart, list, metric or form called **{query or 'that'}**."
         if len(found) > 1:
             # Of several, the one that has these settings ("25 rows per page" is about the table)
-            fits = [w for w in found if all(_widget_kind(w[0]) in _SETTING_KINDS.get(k, {_widget_kind(w[0])}) for k in settings)]
-            found = fits or found
+            found = fit(found) or found
         if len(found) > 1:
             names = ", ".join(f"**{_widget_label(n, comp, classes)}** ({_widget_word(n)})" for n, comp in found)
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
+        if _widget_kind(node) == "form" and settings.get("formMode") == "search":
+            return False, _NO_SEARCH
         name = _widget_label(node, comp, classes)
         done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):

@@ -96,6 +96,16 @@ class TestANewLoginPage:
         handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Tracker", pages=pages)
         assert _ways(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]) == ("microsoft", "true")
 
+    @pytest.mark.parametrize("heading, title", [("Sign in", ""), ("LOGIN", ""), ("Welcome to Tracker", None)])
+    def test_a_new_design_shows_the_title_once(self, heading, title):
+        """A band above the login said "Sign in", and the login said it again."""
+        handler = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
+        pages = PAGES + [{"name": "Login", "sections": [
+            {"html": f"<section class='ds-section'><h1>{heading}</h1><p>Hello</p></section>"}, {"bind": {"kind": "login"}}]}]
+        handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Tracker", pages=pages)
+        [login] = _logins(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"])
+        assert login["attributes"].get("data-title") == title
+
 
 def _app(*pages):
     return {"pages": [{"id": f"p-{name.lower()}", "name": name, "frames": [{"component": {
@@ -187,6 +197,15 @@ class TestTheLoginThatIsThere:
         assert _ways(reply["model"]) == ways
         assert _logins(reply["model"])[0]["attributes"].get("data-title") == stated.get("title")
 
+    def test_a_heading_written_around_it_is_the_only_title(self, with_login):
+        def write(model, name, html):
+            return _edit(model, {"operation": "edit_section", "pageName": "Login", "sectionTitle": name,
+                                 "section": {"bind": {"kind": "login"}, "html": html}})["model"]
+        around = write(with_login, "Login", "<section class='ds-section'><h2>Welcome back</h2><!--WIDGET:login--></section>")
+        assert _logins(around)[0]["attributes"]["data-title"] == ""
+        again = write(around, "Welcome back", "<section class='ds-section'><p>Hello</p><!--WIDGET:login--></section>")
+        assert "data-title" not in _logins(again)[0]["attributes"]
+
     def test_a_section_written_again_for_a_provider_that_is_not_offered(self, with_login):
         reply = _edit(with_login, {"operation": "edit_section", "pageName": "Login", "sectionTitle": "Login",
                                    "section": {"bind": {"kind": "login", "providers": ["GitHub"]}}})
@@ -234,3 +253,93 @@ class TestTheLoginThatIsThere:
         outline = handler._page_outline(with_login).splitlines()
         assert [line.endswith("| Login") for line in outline if line.startswith("- Login: ")] == [True]
         assert "login (sign in with Google or a password)-->" in handler._section_sources(with_login, TASK_METADATA)
+
+
+def _rename(section, title, page="Login"):
+    return {"operation": "rename_section", "pageName": page, "sectionTitle": section, "newSectionTitle": title}
+
+
+@pytest.mark.parametrize("bind, called", [({"title": "Staff sign in"}, "Staff sign in"), ({}, "Login")])
+def test_renaming_its_section_changes_the_title_people_see(bind, called):
+    """The new title went into a setting of charts, which neither the editor nor the app reads here."""
+    model = _edit(_generate(), _add_page(**bind))["model"]
+    reply = _edit(model, _rename(called, "Welcome back"))
+    [login] = _logins(reply["model"])
+    assert login["attributes"]["data-title"] == "Welcome back"
+    assert "chart-title" not in login["attributes"]
+    assert reply["message"] == f"Renamed the **{called}** section to **Welcome back**."
+
+
+class TestRemovingItWithOtherEdits:
+    HOME = "Overview"
+    REMOVE = {"operation": "remove_section", "pageName": HOME, "sectionTitle": "Staff"}
+
+    @pytest.fixture
+    def at_home(self):
+        return _edit(_generate(), {"operation": "append_section", "pageName": self.HOME, "section": {
+            "bind": {"kind": "login", "title": "Staff", "providers": ["google"]}}})["model"]
+
+    @pytest.mark.parametrize("bind, ways", [
+        ({"providers": ["microsoft"], "password": False}, ("microsoft", "false")), ({"password": True}, ("", "true"))])
+    def test_a_new_login_has_only_the_ways_that_were_asked_for(self, at_home, bind, ways):
+        """It got the providers and the title of the login that was removed in the same request."""
+        model = _edit(at_home, self.REMOVE, _add_page("Portal", **bind))["model"]
+        assert _ways(model) == ways and "data-title" not in _logins(model)[0]["attributes"]
+
+    def test_without_a_removal_the_login_stays_where_it_is(self, at_home):
+        reply = _edit(at_home, _add_page("Sign in"))
+        assert "model" not in reply and "People already sign in on **Overview**" in reply["message"]
+
+    @pytest.mark.parametrize("operations", [
+        [{"operation": "remove_page", "pageName": HOME}],
+        [{"operation": "add_page", "newPageName": "Contact", "section": {
+            "html": "<section class='ds-section'><h2>Contact</h2></section>"}}, REMOVE],
+    ])
+    def test_a_login_that_goes_with_something_else_is_said(self, at_home, operations):
+        reply = _edit(at_home, *operations)
+        assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
+
+    @pytest.mark.parametrize("first", [True, False])
+    @pytest.mark.parametrize("words, page", [
+        ("Remove the sign-in from the overview and add an empty Contact page", "Contact"),
+        ("Move the table to the top, remove the sign-in and add an empty Contact page", "Contact"),
+        ("Remove the sign-in I put on the overview, and put an empty Contact page in the menu", "Contact"),
+        ("Entferne die Anmeldung und füge eine leere Seite Kontakt hinzu", "Kontakt"),
+        ("Supprime la connexion et ajoute une page vide Horaires", "Horaires"),
+        ("remove the login and add a page Portal", "Portal"),
+        ("Elimina el inicio de sesión y añade una página Portal", "Portal"),
+        ("I don't need the login any more, remove it and add a page Portal", "Portal"),
+        ("Remove the Staff section and add a page Portal", "Portal"),
+        ("Remove the login and add a page Portal with a map on it", "Portal"),
+        ("Remove the login and add a page Viola", "Viola"),
+    ])
+    def test_a_removed_login_does_not_land_on_another_new_page(self, at_home, words, page, first):
+        add = {"operation": "add_page", "newPageName": page}
+        reply = _edit(at_home, *([add, self.REMOVE] if first else [self.REMOVE, add]), request=words)
+        assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
+        assert _page(reply["model"], page)
+
+    @pytest.mark.parametrize("words", [
+        "Remove the login without deleting Home and add a page Portal",
+        "Elimina el inicio de sesión que ya no necesito y añade una página Portal",
+    ])
+    def test_removing_the_login_and_adding_portal_leaves_no_login(self, words):
+        model = _edit(_app(("Home", [])), {"operation": "append_section", "pageName": "Home", "section": {
+            "bind": {"kind": "login", "title": "Staff", "providers": ["google"]}}})["model"]
+        reply = _edit(model, {"operation": "add_page", "newPageName": "Portal"},
+                      {"operation": "remove_section", "pageName": "Home", "sectionTitle": "Staff"}, request=words)
+        assert _logins(reply["model"]) == []
+        assert _page(reply["model"], "Portal") and _page(reply["model"], "Home")
+        assert "no login any more" in reply["message"]
+
+    @pytest.mark.parametrize("page", ["Portal", "Sign in", "Staff login", "Anmeldung", "Staff"])
+    def test_an_empty_page_never_gets_a_login_taken_away_by_edits(self, at_home, page):
+        reply = _edit(at_home, {"operation": "add_page", "newPageName": page}, self.REMOVE,
+                      request=f"Move the login to {page}")
+        assert _logins(reply["model"]) == []
+        assert "no login any more" in reply["message"]
+
+    def test_naming_a_destination_does_not_restore_the_removed_login(self, at_home):
+        reply = _edit(at_home, *({"operation": "add_page", "newPageName": n} for n in ("About", "Portal")),
+                      self.REMOVE, request="Add the pages About and Portal, with the login on Portal")
+        assert _logins(reply["model"]) == []

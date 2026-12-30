@@ -200,9 +200,12 @@ class GUIWidgetOptions(BaseModel):
     subtitleField: Optional[str] = Field(default=None, description="card_list: attribute shown under the title.")
     badgeField: Optional[str] = Field(default=None, description="card_list: attribute shown as a badge, e.g. a status.")
     imageField: Optional[str] = Field(default=None, description="card_list: attribute holding a picture URL.")
-    formMode: Optional[Literal["create", "edit"]] = Field(
+    formMode: Optional[Literal["create", "edit", "search"]] = Field(
         default=None,
-        description="form only: 'edit' changes the open record of a record page; default 'create' adds one.",
+        description=(
+            "form only: 'edit' changes the open record of a record page; 'search' only looks something up and "
+            "saves nothing; default 'create' adds a record each time the form is sent."
+        ),
     )
     successPage: Optional[str] = Field(
         default=None, description="form only: name of the page that opens after saving.",
@@ -271,12 +274,27 @@ class GUIBindSpec(GUIWidgetOptions):
 
 class GUIWidgetUpdate(GUIWidgetOptions):
     """What to change on an existing widget ('update_widget'); the rest stays."""
+    formMode: Optional[Literal["create", "edit"]] = Field(
+        default=None, description="form only: create adds a record; edit changes the open record; a search form must be added as a new form.",
+    )
+
+    @field_validator("formMode", mode="wrap")
+    @classmethod
+    def _accept_unsupported_search(cls, value, handler):
+        # Accept an old caller's value so the handler can explain without changing the form.
+        return value if value == "search" else handler(value)
+
     columns: Optional[List[str]] = Field(
         default=None,
         description="table or record details: ALL columns to show, in order — only to reorder or replace them.",
     )
     addColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to add at the end.")
     removeColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to take away.")
+    fields: Optional[List[str]] = Field(
+        default=None, description="form: ALL fields to ask for, in order — only to reorder or replace them.",
+    )
+    addFields: Optional[List[str]] = Field(default=None, description="form: attributes to add as fields.")
+    removeFields: Optional[List[str]] = Field(default=None, description="form: fields to take away.")
     addProviders: Optional[List[str]] = Field(default=None, description="login: whom to sign in with besides the current ones.")
     removeProviders: Optional[List[str]] = Field(default=None, description="login: whom to take away.")
     color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")

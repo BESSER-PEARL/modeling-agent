@@ -47,6 +47,8 @@ DATA_PARTS_RULE = (
     "- A chart over a date names the period: \"groupBy\" day, week, month or year (orders per "
     "month: \"labelField\" the date, \"groupBy\": \"month\", \"aggregation\": \"count\"). "
     "\"palette\" lists the colors of the slices of a pie_chart.\n"
+    "- A form adds a record each time it is sent; a NEW one that only looks something up has "
+    "\"formMode\": \"search\".\n"
     "- form: \"successPage\" and \"successMessage\" say what follows once it is saved.\n"
     "- A class name must be one of the class diagram. For anything it does not have, use "
     "that name anyway: the user is then asked to add the class. Never bind another class instead."
@@ -76,7 +78,9 @@ def interactions_block(has_classes: bool) -> str:
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
         "the exact attribute name, with a <label>. A form for something no class holds (contact, "
         "waitlist, booking) names the class it needs, like data-class='ContactMessage': the user "
-        "is then asked to add it. A search form gets no data-class.\n"
+        "is then asked to add it. A form that only looks something up, in any "
+        "language, is <form role='search'> without data-class: every other form adds a record "
+        "each time it is sent.\n"
         "- A button that creates, edits or deletes a record, whatever its label: <button "
         "data-action='create|update|delete' data-class='ClassName'>.\n"
         "- A bound table already searches, sorts and filters in its header: no search box, filter "
@@ -381,7 +385,8 @@ def modification_prompt(class_metadata: Optional[List[Dict[str, Any]]], class_bl
     return f"""You are the design agent for an existing web GUI. Apply the user's requested edit(s) precisely and surgically — change ONLY what they asked for. The user message lists the CURRENT APP (pages with their sections, in order), the SECTION SOURCE (the current markup of each section), where the user is, then the request.
 
 Emit 1-5 operations — ONE per distinct edit in the request (most requests need exactly one). "pageName" is the page, "sectionTitle" the section as listed:
-- update_widget — change settings of an existing table, chart, card list, metric, form, map or login: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "per month", "other colors for the slices", "zoom the map to the data", "open the customer on a click", "sign in with Microsoft too" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort, rowPage or groupBy off
+- update_widget — change settings of an existing table, chart, card list, metric, form, map or login: only the fields that change, in "widget"; the rest of it stays. "Add a column", "hide the price", "add the phone to that form", "only the open ones", "newest first", "20 rows", "show it as euros", "sum instead of count", "per month", "other colors for the slices", "zoom the map to the data", "open the customer on a click", "sign in with Microsoft too" are all this, never edit_section. "sectionTitle" may be the widget's own title. "clear" takes a filter, sort, rowPage or groupBy off
+- An existing form cannot be changed to search, with update_widget or edit_section: leave it unchanged and explain in answer that a search form has to be added as a new form.
 - append_section — add a NEW section to a page (author it in "section"); "position" with "anchor" (an existing section) puts it before, after or beside that one
 - edit_section — change the content of an existing section in place: author the full replacement in "section", starting from that section's SECTION SOURCE and changing only what was asked. A <!--WIDGET:keep-n ...--> marker in the source is a live widget or wired button, with its settings: copy the marker where it should stay and it is kept exactly as it is (no "bind"); leave it out to remove it; give a "bind" only to put a NEW widget in the section
 - reorder_section — move a section: "position" top / bottom / up / down, or before / after / beside the section in "anchor"; to another page with "targetPages"

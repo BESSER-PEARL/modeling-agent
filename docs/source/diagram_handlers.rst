@@ -424,6 +424,8 @@ hold for the guards below:
    * - ``_fix_inverted_inheritance``
      - Turns round a hierarchy stated backwards. Runs before the guards
        that read the direction of the hierarchy.
+       A class with several unrelated parents may also be what the user asked for;
+       one small call on the request tells the two apart.
    * - ``_rewrite_foreign_key_attributes``
      - A string or integer ``<x>Id`` / ``<x>_id`` is removed only when, among
        the ends of the owner and its ancestors, exactly one is named ``<x>``
@@ -831,9 +833,19 @@ converter and web-app generator read. With a ClassDiagram:
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
-  record. Any other form but a search or login form saves nothing: the reply says
+  record. A form is a search only when its markup declares it: ``role="search"``, a search
+  box as its only input to type into, or the class, id or name of a search box when it states no
+  ``data-class``; a form widget declares ``formMode: "search"`` when it is added. A form that saves
+  cannot be changed to search with ``update_widget`` or ``edit_section``: it stays unchanged, and the
+  reply says to add a new search form. Its labels are never read. Every other form saves, and the reply names it once. The fields of a search are renamed
+  (``input-title``), as BESSER binds a form by the names of its fields too. Password fields hide
+  what is typed on every form. A form that cannot be bound, but for a search or login form, saves nothing: the reply says
   why and offers the class it needs. It keeps its ``data-class``, and the first edit
-  after the class is there binds it. A generated app has no login, so whoever opens
+  after the class is there binds it. An edit form (``data-mode="edit"``) may leave
+  out what a new record needs. ``update_widget`` adds, removes and orders the fields
+  of a form in place, also those put in with the editor; a section written again keeps
+  what its form did (edit or create, message, page after saving). A create form keeps
+  the fields a new record needs, and the reply says so. A generated app has no login, so whoever opens
   it can read what such a form collects.
 - **Buttons.** ``data-action="create|update|delete"`` with ``data-class`` says
   what a button does whatever its label; ``data-page`` naming the id of a
@@ -887,6 +899,8 @@ model in place, and only the part they name:
   ``removeProviders``, ``password``). A provider that is not offered is named in the
   reply with those that are, and the last way to sign in is never taken away.
   When no page links to a new login page, the reply says so and offers a button.
+  When edits remove the login, it stays removed and the reply says that the app has none.
+  Renaming it changes its visible title.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
@@ -1025,7 +1039,9 @@ It mirrors ``ObjectDiagramHandler``, with two differences:
    ``load_user_metamodel_semantics()`` supplies element and attribute
    descriptions for the prompt.
 2. **Attributes carry an inferred operator** from ``<``, ``<=``, ``==``,
-   ``>=``, ``>``.
+   ``>=``, ``>``. The editor's form and BESSER read one criterion per
+   attribute, so of a range ("between 18 and 30") the first bound is kept and
+   the reply names the missing one.
 
 The handler also understands the metamodel's structure: it builds an
 association graph, knows which classes are singletons, computes each class's
@@ -1109,6 +1125,9 @@ Features
   Bell state, teleportation) and generates optimized circuits.
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
+- **Edits:** Gates are added after the circuit; any other change rewrites it, so
+  the prompt shows every column and the reply (and the question before it) names
+  the gates the new circuit no longer has.
 - **The circuit that is there is kept.** An edit adds to it, with its own gates,
   start states and width. A gate that an answer writes again where it was keeps its
   ``gateMetadata`` (the circuit inside a function gate). When the answer no longer

@@ -133,6 +133,20 @@ def digits_problem(type_name: Optional[str], precision, scale) -> Optional[str]:
     return None if whole and precision >= 1 and 0 <= (scale or 0) <= precision else "fit"
 
 
+# What every database a model can be generated for accepts (38 digits in all: Oracle and SQL Server;
+# 30 after the point: MySQL and MariaDB).
+MAX_PRECISION, MAX_SCALE = 38, 30
+
+
+def stated_digits_problem(type_name: Optional[str], stated: dict, precision, scale) -> Optional[str]:
+    """``digits_problem`` for a pair of which the user states the numbers in *stated*, or 'many' when one of
+    those is more than a database can hold. A stored number is not judged: it was not asked for now."""
+    problem = digits_problem(type_name, precision, scale)
+    if problem is None and ((stated.get("precision") or 0) > MAX_PRECISION or (stated.get("scale") or 0) > MAX_SCALE):
+        return "many"
+    return problem
+
+
 _DIGITS_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z]+)\s*\(\s*(?P<precision>\d+)\s*(?:,\s*(?P<scale>\d+)\s*)?\)$")
 
 
@@ -677,3 +691,12 @@ class RecoveredEnumerationSpec(BaseModel):
 class RecoveredEnumerationsSpec(BaseModel):
     """One entry per referenced-but-undeclared type."""
     enumerations: List[RecoveredEnumerationSpec] = Field(default_factory=list)
+
+
+class SeveralParentsSpec(BaseModel):
+    """Which way round the inheritance of a class with several superclasses is."""
+    specialKinds: List[str] = Field(
+        default_factory=list,
+        description="The asked-about names that are a special kind of EVERY class listed beside them, echoed "
+                    "back exactly. A name whose listed classes are kinds of IT is left out.",
+    )

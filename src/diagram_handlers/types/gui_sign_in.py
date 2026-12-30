@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 LOGIN_TYPE = "login"
+#: The title the component shows when it states none.
+SIGN_IN_TITLE = "Sign in"
 #: What can be chosen, in the order the editor writes it, and how a reply names it.
 PROVIDERS = {"google": "Google", "microsoft": "Microsoft"}
 _PASSWORD_WORDS = {"password", "email", "e-mail", "username"}
