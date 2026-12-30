@@ -35,6 +35,8 @@ from common.pending_dialogs import (
 from execution import execute_model_operation
 from execution.model_operations import (
     FAILED,
+    GUI_CHOICE_IN_REQUEST,
+    WHOLE_ONLY,
     destructive_confirm_actions,
     existing_model_actions,
     gui_choice_actions,
@@ -217,8 +219,9 @@ def _gui_keyword_answer(user_msg: str, pending: dict) -> Optional[str]:
     return None
 
 
-def handle_pending_gui_choice(session: Session) -> bool:
-    """Process a pending GUI generation-mode choice, if one exists.
+def handle_pending_gui_choice(session: Session, answer: Optional[str] = None) -> bool:
+    """Process a pending GUI generation-mode choice, if one exists. *answer* is
+    the choice when an earlier message already made it.
 
     Returns ``True`` when a pending choice was found **and** handled
     (caller should ``return``).  Returns ``False`` otherwise.
@@ -236,7 +239,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
     # unambiguous, so it decides before the classifier, which on 2026-10-12
     # mapped "Experimental AI design" to the basic CRUD answer. Otherwise the
     # verdict decides; the keywords are only the outage fallback.
-    answer = gui_choice_from_label(user_msg)
+    answer = answer or gui_choice_from_label(user_msg)
     if answer is None and not _no_verdict(_uc):
         if getattr(_uc, "pending_flow_action", None) == "new_request":
             logger.info("[GUIChoice] Classifier: message is a NEW REQUEST — abandoning the screen question")
@@ -295,6 +298,9 @@ def handle_pending_gui_choice(session: Session) -> bool:
                 operation_mode="complete_system",
                 available_diagrams=["ClassDiagram"],
             )
+        if pending.get('_create_new_tab'):
+            # The editor makes these pages in the open tab.
+            reply_payload(session, {"action": Action.CREATE_DIAGRAM_TAB, "diagramType": "GUINoCodeDiagram"})
         reply_payload(session, {
             "action": Action.AUTO_GENERATE_GUI,
             "diagramType": "GUINoCodeDiagram",
@@ -340,6 +346,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
             _skip_existing_check=True,
             _replace_existing=stored_replace,
             _skip_gui_choice=True,
+            **({"_create_new_tab": True} if pending.get('_create_new_tab') else {}),
         )
     except Exception as exc:
         logger.error(f"❌ [GUIChoice] Error executing LLM GUI generation: {exc}", exc_info=True)
@@ -382,6 +389,7 @@ def _abandon_plan(session: Session, pending: dict) -> None:
     """Close the question and the plan behind it: a generator the plan paused goes
     too, unless it is built from none of the diagrams that are now not made."""
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
     queued = [op.get('diagramType') for op in pending.get('remaining_operations') or [] if isinstance(op, dict)]
     for diagram_type in [pending.get('diagram_type'), *queued]:
         _clear_paused_plan_generation(session, diagram_type)
@@ -454,7 +462,8 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             + (", **keep** it and add alongside" if pending.get('can_keep', True) else "")
             + (", create it in a **new diagram tab**" if _can_add_tab else "")
             + ", or **cancel**?",
-            suggestedActions=existing_model_actions(_can_add_tab, pending.get('can_keep', True)),
+            suggestedActions=existing_model_actions(
+                _can_add_tab, pending.get('can_keep', True), pending.get('diagram_type', '')),
         ))
         return True
 
@@ -491,7 +500,8 @@ def handle_pending_system_confirmation(session: Session) -> bool:
 
     if wants_keep and not wants_replace and not wants_new_tab and not pending.get('can_keep', True):
         _abandon_plan(session, pending)
-        reply_message(session, "Your existing circuit is unchanged.")
+        what = WHOLE_ONLY.get(pending.get('diagram_type'), 'model')
+        reply_message(session, f"Your existing {what} {'are' if what == 'screens' else 'is'} unchanged.")
         return True
 
     if not wants_replace and not wants_keep and not wants_new_tab:
@@ -543,49 +553,9 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     # place would corrupt the cached object for any later read this turn.
     working_request = replace(request, message=stored_message)
 
-    # ── New tab path ──────────────────────────────────────────────────
-    if wants_new_tab:
-        logger.info(f"🔄 [PendingConfirm] User chose NEW TAB for {stored_diagram_type}")
-        try:
-            result = execute_model_operation(
-                session=session,
-                request=working_request,
-                operation=stored_operation,
-                default_mode=stored_default_mode,
-                _skip_existing_check=True,
-                _replace_existing=True,  # New tab is empty, replace is fine
-                _create_new_tab=True,
-            )
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-        except Exception as exc:
-            logger.error(f"❌ [PendingConfirm] Error after new tab creation: {exc}", exc_info=True)
-            reply_message(session, _APPLY_ANSWER_FAILED)
-            return True
-
-        # Resume remaining operations same as replace/keep path
-        failed_types = _failed_types(session, result, stored_diagram_type)
-        remaining_ops = pending.get('remaining_operations')
-        if isinstance(remaining_ops, list) and remaining_ops:
-            logger.info(
-                f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
-                f"after new tab creation"
-            )
-            _resume_remaining_ops(
-                session, remaining_ops, working_request,
-                stored_diagram_type, stored_default_mode, stored_message, pending,
-                failed_types=failed_types,
-            )
-
-        return True
-
-    # ── Replace / Keep path ───────────────────────────────────────────
-    replace_existing = wants_replace
-
-    if replace_existing:
-        logger.info(f"🔄 [PendingConfirm] User chose REPLACE for {stored_diagram_type}")
-    else:
-        logger.info(f"🔄 [PendingConfirm] User chose KEEP for {stored_diagram_type}")
-
+    # A new tab is empty, so replacing there is fine.
+    logger.info("🔄 [PendingConfirm] User chose %s for %s",
+                "NEW TAB" if wants_new_tab else "REPLACE" if wants_replace else "KEEP", stored_diagram_type)
     try:
         result = execute_model_operation(
             session=session,
@@ -593,12 +563,24 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             operation=stored_operation,
             default_mode=stored_default_mode,
             _skip_existing_check=True,
-            _replace_existing=replace_existing,
+            _replace_existing=wants_new_tab or wants_replace,
+            **({"_create_new_tab": True} if wants_new_tab else {}),
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)  # Clear only on success
     except Exception as exc:
         logger.error(f"❌ [PendingConfirm] Error executing stored operation: {exc}", exc_info=True)
         reply_message(session, _APPLY_ANSWER_FAILED)
+        return True
+
+    screens_question = pending_dialogs.get(session, PENDING_GUI_CHOICE) if result is None else None
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)  # Clear only on success
+    if isinstance(screens_question, dict):
+        # The screens step asks how to make them: the rest of the plan waits for that answer.
+        pending_dialogs.put(session, PENDING_GUI_CHOICE, {
+            **screens_question,
+            **{key: pending[key] for key in ("remaining_operations", "original_message", "app_update") if key in pending},
+        })
+        if screens_question.get(GUI_CHOICE_IN_REQUEST):
+            handle_pending_gui_choice(session, answer=gui_choice_from_label(stored_message))
         return True
 
     # ── Resume remaining operations from the original plan ───────────
@@ -614,6 +596,8 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             stored_diagram_type, stored_default_mode, stored_message, pending,
             failed_types=failed_types,
         )
+    elif stored_diagram_type == "GUINoCodeDiagram" and isinstance(result, str):
+        _maybe_emit_webapp_prompt(session)
 
     return True
 

@@ -6,9 +6,12 @@ from typing import Any, Dict, List, Optional
 
 
 def model_has_elements(model: Optional[Dict[str, Any]]) -> bool:
-    """Return True when *model* contains at least one user-visible element, or a gate when it is a circuit."""
+    """Return True when *model* contains at least one user-visible element: a gate when it is a circuit, a page
+    with something on it when it holds screens."""
     if not isinstance(model, dict):
         return False
+    if isinstance(model.get('pages'), list):
+        return _model_has_content(model)
     elements = model.get('elements')
     return (isinstance(elements, dict) and len(elements) > 0) or bool(_gate_columns(model))
 
