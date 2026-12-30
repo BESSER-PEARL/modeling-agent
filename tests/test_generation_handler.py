@@ -567,6 +567,40 @@ class TestHandleGenerationRequest:
         assert "library management" not in result["message"]
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
 
+    @pytest.mark.parametrize("open_type, open_tab, says_it_can, starts", [
+        ("ClassDiagram", 0, False, False),
+        ("AgentDiagram", 1, False, False),  # an empty agent tab beside the one with content
+        ("AgentDiagram", 0, False, True),
+        ("ClassDiagram", 0, True, True),
+    ])
+    def test_the_agent_is_generated_only_when_the_editor_would_send_it(
+        self, monkeypatch, open_type, open_tab, says_it_can, starts,
+    ):
+        """The editor sent the open class diagram as the agent: an empty agent was reported as ready."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type="agent", reason="named",
+        ))
+        models = {
+            "ClassDiagram": [{"elements": {"c": {"type": "Class", "name": "Book"}}, "relationships": {}}],
+            "AgentDiagram": [{"elements": {"s": {"type": "AgentState", "name": "welcome"}}, "relationships": {}},
+                             {"elements": {}, "relationships": {}}],
+        }
+        request = _make_request("generate the agent")
+        request.context = WorkspaceContext(
+            active_diagram_type=open_type, active_model=models[open_type][open_tab],
+            project_snapshot={"diagrams": {name: [{"model": m} for m in tabs] for name, tabs in models.items()}},
+            current_diagram_indices={open_type: open_tab}, generates_stored_agent=says_it_can,
+        )
+
+        result = handle_generation_request(FakeSession(), request)
+
+        if starts:
+            assert (result["action"], result["generatorType"]) == ("trigger_generator", "agent")
+        else:
+            assert result["action"] == "assistant_message"
+            assert "Open your **Agent Diagram**" in result["message"]
+            assert result["suggestedActions"][0]["prompt"] == "generate the agent"
+
 
 # ---------------------------------------------------------------------------
 # should_route_to_generation — diagram creation guard

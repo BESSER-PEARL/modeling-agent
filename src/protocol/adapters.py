@@ -541,6 +541,7 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         change_target=_parse_change_target(context_payload),
         gui_focus=_parse_gui_focus(context_payload),
         supports_undo=context_payload.get("supportsUndo") is True,
+        generates_stored_agent=context_payload.get("generatesStoredAgent") is True,
     )
 
     # ── Parse file attachments ──

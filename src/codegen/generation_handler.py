@@ -389,6 +389,16 @@ def _missing_generator_prerequisites(context: Any, generator_type: str) -> List[
     ]
 
 
+def _agent_diagram_not_open(context: Any) -> bool:
+    """Whether the editor would generate the agent from something else than an
+    agent diagram with content: it sends the diagram that is open."""
+    if context is None or getattr(context, "generates_stored_agent", False):
+        return False
+    return getattr(context, "active_diagram_type", None) != "AgentDiagram" or not is_diagram_nontrivial(
+        getattr(context, "active_model", None), "AgentDiagram",
+    )
+
+
 # Fix/error vocabulary in the USER'S OWN words. Used only to frame the
 # confirmation copy honestly (from-scratch wording reads wrong when the user
 # just pasted a traceback / asked for a fix). Strong, unambiguous
@@ -2127,6 +2137,17 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 f"(e.g. *\"{example}\"*), then ask me to "
                 f"generate the code."
             ),
+        }
+
+    if generator_type == "agent" and _agent_diagram_not_open(request_context):
+        _clear_pending_state(session)
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                "The agent is generated from the diagram that is open, and that is not your agent. "
+                "Open your **Agent Diagram**, then ask me again."
+            ),
+            "suggestedActions": [{"label": "Generate the agent", "prompt": "generate the agent"}],
         }
 
     config = parse_inline_generator_config(

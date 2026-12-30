@@ -283,6 +283,12 @@ Field Reference
      - No
      - ``true`` when the editor knows the ``undo_last_change`` action. Without
        it "undo that" is answered in words, with where the undo button is.
+   * - ``context.generatesStoredAgent``
+     - No
+     - ``true`` when the editor generates the agent from the project's agent
+       diagram, whatever is open. Without it ``trigger_generator`` with
+       ``agent`` is sent only while an agent diagram with content is open;
+       otherwise the reply asks to open it.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
@@ -496,7 +502,8 @@ lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
 are not shown. ``counts.requirements`` is the project's current requirement
 rows: when it is larger than the list sent (the editor caps and trims it), the
-missing rows count as not shown too.
+missing rows count as not shown too. Without it, a full list or a digest the
+editor had to shorten is said to be possibly incomplete.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
