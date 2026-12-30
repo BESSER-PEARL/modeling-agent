@@ -258,7 +258,8 @@ def test_native_agent_spec_creates_attributed_links_without_relaxing_bounds(monk
     assert report["classes"]["ReservedRoom"]["kind"] == "AssociationClass"
     assert report["classes"]["Booking"]["ends"]["rooms"][:2] == ["Room", 1]
     assert report["http"]["links"] == [[100.0, 12.5], [200.0, 0.0]]
-    assert report["http"]["empty_rooms_status"] == 400
+    # A required list that is empty: 422 since BESSER 9.1, 400 before.
+    assert report["http"]["empty_rooms_status"] in (400, 422)
     assert report["http"]["duplicate_room_status"] == 409
 
 
