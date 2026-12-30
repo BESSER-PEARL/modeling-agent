@@ -37,7 +37,8 @@ from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL, MOD
 from prompts import class_diagram as class_prompts
 from schemas import SystemClassSpec, ClassModificationResponse
 from schemas.class_diagram import (
-    RecoveredEnumerationsSpec, clean_max_length, clean_value_range, digits_problem, is_decimal_type, is_text_type,
+    MAX_PRECISION, MAX_SCALE, RecoveredEnumerationsSpec, clean_max_length, clean_value_range, digits_problem,
+    is_decimal_type, is_text_type, stated_digits_problem,
 )
 from schemas.compact_class_modification import CompactClassModificationResponse, expand_compact_modifications
 from schemas.compact_class_diagram import (
@@ -5380,13 +5381,16 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
 
     @staticmethod
     def _digits_note(problem: str, where: str, type_name: Optional[str]) -> str:
-        """Why the digits of an attribute were not set, for the reply (*problem* is ``digits_problem``'s)."""
+        """Why the digits of an attribute were not set, for the reply (*problem* is ``stated_digits_problem``'s)."""
         if problem == "type":
             return (f"{where} is `{type_name}`: only float attributes have a number of digits, "
                     "so I did not set one.")
         if problem == "total":
             return (f"The digits of {where} were not set: tell me also how many digits it has in all, "
                     "not only how many come after the point.")
+        if problem == "many":
+            return (f"The digits of {where} were not set: a database holds at most {MAX_PRECISION} digits in all, "
+                    f"{MAX_SCALE} of them after the point.")
         return (f"The digits of {where} were not set: it needs at least 1 digit in all, "
                 "and no more than that after the point.")
 
@@ -5403,7 +5407,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                     continue
                 if not cls.get("isEnumeration") and (not attribute.get("type") or is_decimal_type(attribute["type"])):
                     attribute["type"] = "float"
-                problem = digits_problem(attribute.get("type"), precision, scale)
+                problem = stated_digits_problem(attribute.get("type"), attribute, precision, scale)
                 if problem is None:
                     continue
                 attribute.pop("precision", None)
@@ -5416,7 +5420,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
     def _keep_digits_valid(
         self, spec: Dict[str, Any], current_model: Optional[Dict[str, Any]],
     ) -> List[str]:
-        """Keep the rules of ``precision`` and ``scale`` (see ``digits_problem``) in the ops of *spec*.
+        """Keep the rules of ``precision`` and ``scale`` (see ``stated_digits_problem``) in the ops of *spec*.
 
         A pair is judged with what the attribute has by then: its type and its stored other number, and what an
         earlier op of the batch sets. One that breaks a rule is removed from the op (an op left with no change
@@ -5453,6 +5457,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 same = [found for (_owner, name), found in known.items() if name == attr_name.lower()]
                 now = same[0] if len(same) == 1 else {}
             precision, scale = changes.get("precision"), changes.get("scale")
+            stated = {"precision": precision, "scale": scale}
             asked = precision is not None or scale is not None
             type_name = changes.get("type") or ("float" if adds and asked else now.get("type"))
             if asked and is_decimal_type(type_name) and (adds or changes.get("type")):
@@ -5471,7 +5476,7 @@ class ClassDiagramHandler(ClassEditChecks, BaseDiagramHandler):
                 elif scale is None and now.get("scale") is not None:
                     changes["scale"] = scale = now["scale"]
                 # An attribute the model does not hold is reported by a later check.
-                problem = digits_problem(type_name or "float", precision, scale)
+                problem = stated_digits_problem(type_name or "float", stated, precision, scale)
                 if problem:
                     changes.pop("precision", None)
                     changes.pop("scale", None)

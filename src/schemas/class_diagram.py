@@ -133,6 +133,20 @@ def digits_problem(type_name: Optional[str], precision, scale) -> Optional[str]:
     return None if whole and precision >= 1 and 0 <= (scale or 0) <= precision else "fit"
 
 
+# What every database a model can be generated for accepts (38 digits in all: Oracle and SQL Server;
+# 30 after the point: MySQL and MariaDB).
+MAX_PRECISION, MAX_SCALE = 38, 30
+
+
+def stated_digits_problem(type_name: Optional[str], stated: dict, precision, scale) -> Optional[str]:
+    """``digits_problem`` for a pair of which the user states the numbers in *stated*, or 'many' when one of
+    those is more than a database can hold. A stored number is not judged: it was not asked for now."""
+    problem = digits_problem(type_name, precision, scale)
+    if problem is None and ((stated.get("precision") or 0) > MAX_PRECISION or (stated.get("scale") or 0) > MAX_SCALE):
+        return "many"
+    return problem
+
+
 _DIGITS_TYPE_RE = re.compile(r"^(?P<base>[A-Za-z]+)\s*\(\s*(?P<precision>\d+)\s*(?:,\s*(?P<scale>\d+)\s*)?\)$")
 
 
