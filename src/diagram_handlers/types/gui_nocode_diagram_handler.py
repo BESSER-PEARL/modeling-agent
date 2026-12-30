@@ -39,7 +39,7 @@ from .gui_design_system import (
 )
 from .gui_sign_in import (
     LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems,
-    restate_login, ways_in_words, ways_of,
+    restate_login, ways_in_words,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
@@ -3673,7 +3673,8 @@ def _declares_search(
     form: Dict[str, Any], classes: List[Dict[str, Any]], saves: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Whether the markup of a ``<form>`` declares it as a search, so that sending it must not add a record:
-    ``role="search"``, the class, id or name of a search box, or a search box as its only input to type into.
+    ``role="search"``, a search box as its only input to type into, or, unless it states the class it saves
+    (``data-class``), the class, id or name of a search box.
 
     What its labels say is never read: no list of words holds in every language, and a form taken for a search
     loses what people enter. A name that may be the one of its class (*saves*: the class it saves already) or
@@ -3685,7 +3686,7 @@ def _declares_search(
         return True
     cls = saves or _form_class(form, classes)
     own = [cls["name"]] + [a["name"] for a in _all_attributes(cls, classes)] if cls else []
-    names_count = not any(_SEARCH_WORD.search(_markup_name(name)) for name in own)
+    names_count = not attributes(form).get("data-class") and not any(_SEARCH_WORD.search(_markup_name(name)) for name in own)
 
     def is_named(node: Dict[str, Any]) -> bool:
         attrs = attributes(node)
@@ -3698,7 +3699,8 @@ def _declares_search(
         or node.get("tagName") == "input" and str(attributes(node).get("type") or "").lower() in _TYPED_INPUTS
     ]
     return is_named(form) or bool(typed) and all(
-        str(attributes(node).get("type") or "").lower() == "search" or is_named(node) for node in typed)
+        str(attributes(node).get("type") or "").lower() == "search" or node.get("tagName") == "input" and is_named(node)
+        for node in typed)
 
 
 def _hide_passwords(form: Dict[str, Any]) -> None:
@@ -5330,6 +5332,24 @@ def _update_form_fields(
     return done, problems
 
 
+_NO_SEARCH = "A search form has to be added as a new form."
+
+
+def _makes_a_search(old: Dict[str, Any], new: Dict[str, Any], classes: List[Dict[str, Any]]) -> bool:
+    """Whether an edit writes a search in place of a form of a section with a form that saves."""
+    cls = next((c for n in _walk_nodes(old) if _widget_kind(n) == "form" and (c := _widget_class(n, classes))), None)
+    if cls is None:
+        return False
+
+    def count(comp: Dict[str, Any]) -> Tuple[int, int]:
+        forms = [n for n in _walk_nodes(comp) if _is_form(n)]
+        searches = sum(_widget_kind(n) != "form" and _declares_search(n, classes, saves=cls) for n in forms)
+        return searches, len(forms) - searches
+
+    (searched, others), (searches, left) = count(old), count(new)
+    return searches > searched and left < others
+
+
 def _keep_form(
     old: Dict[str, Any], new: Dict[str, Any], section: Dict[str, Any], classes: List[Dict[str, Any]], model: Dict[str, Any],
 ) -> List[str]:
@@ -5344,9 +5364,6 @@ def _keep_form(
     attrs = form.setdefault("attributes", {})
     if cls is None:
         return []
-    if not attrs.get("data-source") and _declares_search(form, classes, saves=cls):
-        attrs.pop("data-class", None)
-        return [f"The form only searches now: it no longer saves records of **{cls['name']}**."]
     if attrs.get("data-source"):
         # Built from its settings, not written: the form that is there, with those settings
         if _widget_class(form, classes) is not cls:
@@ -5673,21 +5690,6 @@ def _login_of(model: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str,
         (page, node) for page in _pages_named(model, "") for node in _walk_nodes(_ensure_page_wrapper(page))
         if _widget_kind(node) == LOGIN_TYPE
     ), None)
-
-
-def _adds_login(op: Dict[str, Any]) -> bool:
-    section = op.get("section") if isinstance(op.get("section"), dict) else {}
-    return op.get("operation") in ("add_page", "append_section") and _clean_text(
-        (section.get("bind") or {}).get("kind")).lower() == LOGIN_TYPE
-
-
-def _state_login(bind: Dict[str, Any], login: Dict[str, Any]) -> None:
-    """Have the login *bind* asks for keep what the one it replaces offers and is called."""
-    kept = copy.deepcopy(login)
-    change_login(kept, bind.get("providers"), None, bind.get("password"))
-    names, password = ways_of(kept)
-    unknown = [p for p in bind.get("providers") or [] if p not in names]
-    bind.update(providers=names + unknown, password=password, title=bind.get("title") or _widget_title(login) or None)
 
 
 def _title_logins_once(components: List[Dict[str, Any]], page_name: str) -> None:
@@ -6658,16 +6660,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         saved_before = [form for form, *_words in saving]
         contents_before = [(page_id, copy.deepcopy(form)) for form, _where, _name, page_id in saving]
         login_before = _login_of(model)
-        if login_before:
-            operations = self._login_leaves_first(model, operations, login_before[1])
-        waiting: Optional[Tuple[int, Dict[str, Any]]] = None  # a place for the login, asked for while it was elsewhere
         messages: List[str] = []
         for op in operations[:5]:
-            if login_before and _adds_login(op):
-                if _login_of(model):
-                    waiting = (len(messages), op)
-                else:
-                    _state_login(op["section"]["bind"], login_before[1])
             # Recompute page names between ops — an earlier add/rename
             # must be visible to the next op in the same batch.
             page_names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
@@ -6675,12 +6669,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 model, op, page_names, class_metadata,
             )
             messages.append(message)
-            if waiting and not _login_of(model):
-                at, asked = waiting
-                _state_login(asked["section"]["bind"], login_before[1])
-                page_names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
-                model, messages[at] = self._apply_modification_spec(model, asked, page_names, class_metadata)
-                waiting = None
         no_login = (
             "The app has no login any more: ask me to add one if people should sign in."
             if login_before and not _login_of(model) else ""
@@ -7175,6 +7163,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
                 marked = next((r for nav in _navs(new) for *_, link, r in _nav_entries(nav, routes) if _is_marked(link)), here)
                 if marked != here:
                     new = _band_copy(new, routes, marked, here)
+            if _makes_a_search(comp, new, classes):
+                return False, _NO_SEARCH
             _keep_widget_settings(comp, new, bind, classes, model)
             kept_form = _keep_form(comp, new, section, classes, model) if classes else []
             problems = _keep_login(comp, new, bind)
@@ -7302,25 +7292,6 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         start = _clean_text((_start_page(_pages_named(model, "")) or {}).get("name"))
         return True, f"Moved **{page_name}** {where} in the page order. The app opens with **{start}**."
 
-    def _login_leaves_first(
-        self, model: Dict[str, Any], operations: List[Dict[str, Any]], login: Dict[str, Any],
-    ) -> List[Dict[str, Any]]:
-        """*operations* with an edit that takes the login off its section before the one that puts it elsewhere:
-        an app has one login, so the new place is refused while the old one is there."""
-        at = next((i for i, op in enumerate(operations) if _adds_login(op)), None)
-        if at is None:
-            return operations
-        names = [_clean_text(page.get("name")) for page in _pages_named(model, "")]
-        leaves = []
-        for op in operations[at + 1:]:
-            if op.get("operation") in ("remove_section", "edit_section"):
-                page = _known_page(names, op.get("pageName")) or _clean_text(op.get("pageName"))
-                found, _problem = self._locate(model, page, _clean_text(op.get("sectionTitle")), "move")
-                if found and any(n is login for n in _walk_nodes(found[1])):
-                    leaves.append(op)
-        rest = [op for op in operations if not any(op is leaving for leaving in leaves)]
-        return rest[:at] + leaves + rest[at:]
-
     @staticmethod
     def _change_the_login(model: Dict[str, Any], bind: Dict[str, Any]) -> Optional[Tuple[bool, str]]:
         """What a request for a login does when the app has one: that one is changed, no second is added."""
@@ -7380,7 +7351,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             return False, f"Several widgets match **{query or 'that'}**: {names}. Which one should I change?"
         node, comp = found[0]
         if _widget_kind(node) == "form" and settings.get("formMode") == "search":
-            return False, "A search form has to be added as a new form."
+            return False, _NO_SEARCH
         name = _widget_label(node, comp, classes)
         done, problems = _update_widget(node, settings, classes, model)
         if "title" in settings and not _widget_title(node) and _set_section_heading(comp, _clean_text(settings["title"])):

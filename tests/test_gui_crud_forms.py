@@ -676,7 +676,7 @@ def _input_attributes(form):
     "<form name='q'><input name='title'><button>Reservar</button></form>",
     "<form><input class='field search-input' name='title'><select name='genre'></select><button>Guardar</button></form>",
     "<form role='search' data-class='Book'><input name='title'><button>Ajouter</button></form>",
-    "<form class='search-form' data-class='Book'><input name='title'><button>追加</button></form>",
+    "<form data-class='Book'><input type='search' name='title'><button>追加</button></form>",
     "<form class='app-search'><label for='title'>Título</label><input id='title' name='title'><button>Ir</button></form>",
 ])
 def test_a_form_declared_as_a_search_never_adds_a_record(markup):
@@ -737,6 +737,17 @@ def test_a_form_that_names_its_class_saves_whatever_else_its_button_looks_for(la
 ])
 def test_a_search_word_beside_the_button_does_not_stop_a_form_from_saving(markup):
     assert _authored(markup)["attributes"]["data-source"] == "c-book"
+
+
+@pytest.mark.parametrize("name", ["q", "query"])
+@pytest.mark.parametrize("key", ["id", "name"])
+@pytest.mark.parametrize("stated, tag", [("data-class='Question'", "input"), ("data-class='Question'", "textarea"), ("", "textarea")])
+def test_a_question_is_saved_whatever_its_field_is_called(stated, tag, key, name):
+    form = html_to_components(
+        f"<form class='search-form' {stated}><label>Question</label><{tag} {key}='{name}'></{tag}><button>Send</button></form>"
+        if stated else f"<form><label>Question</label><{tag} {key}='{name}'></{tag}><button>Send</button></form>")[0]
+    _bind_form(form, [{"id": "c-q", "name": "Question", "methods": [], "attributes": [_text_attr("question")]}])
+    assert form["attributes"]["data-source"] == "c-q"
 
 
 def test_a_field_named_like_a_search_box_is_the_attribute_it_names():

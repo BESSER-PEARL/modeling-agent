@@ -270,7 +270,7 @@ def test_renaming_its_section_changes_the_title_people_see(bind, called):
     assert reply["message"] == f"Renamed the **{called}** section to **Welcome back**."
 
 
-class TestMovingItToAPageOfItsOwn:
+class TestRemovingItWithOtherEdits:
     HOME = "Overview"
     REMOVE = {"operation": "remove_section", "pageName": HOME, "sectionTitle": "Staff"}
 
@@ -279,28 +279,12 @@ class TestMovingItToAPageOfItsOwn:
         return _edit(_generate(), {"operation": "append_section", "pageName": self.HOME, "section": {
             "bind": {"kind": "login", "title": "Staff", "providers": ["google"]}}})["model"]
 
-    @pytest.mark.parametrize("operations", [
-        [_add_page("Sign in"), REMOVE],
-        [REMOVE, _add_page("Sign in")],
-        [{"operation": "add_page", "newPageName": "Sign in"},
-         {"operation": "reorder_section", "pageName": HOME, "sectionTitle": "Staff", "targetPages": ["Sign in"]}],
-        [_add_page("Sign in"), {"operation": "set_start_page", "pageName": "Sign in"}, REMOVE],
-        [_add_page("Sign in"), {"operation": "remove_page", "pageName": HOME}],
-        [_add_page("Sign in"), {"operation": "edit_section", "pageName": HOME, "sectionTitle": "Staff",
-                                "section": {"html": "<section class='ds-section'><h2>Hello</h2></section>"}}],
-    ])
-    def test_the_app_keeps_its_login(self, at_home, operations):
-        """The new page was refused because people already sign in elsewhere, and the login there was removed."""
-        reply = _edit(at_home, *operations, request="move the sign-in to its own page")
-        model = reply["model"]
-        [login] = _logins(model)
-        assert any(n is login for n in _walk_nodes(_page(model, "Sign in")["frames"][0]["component"]))
-        assert login["attributes"] == {"data-providers": "google", "data-password": "true", "data-title": "Staff"}
-        assert "already sign in" not in reply["message"]
-
-    def test_a_new_way_to_sign_in_is_added_to_the_ones_it_had(self, at_home):
-        model = _edit(at_home, _add_page("Sign in", providers=["microsoft"]), self.REMOVE)["model"]
-        assert _ways(model) == ("google,microsoft", "true")
+    @pytest.mark.parametrize("bind, ways", [
+        ({"providers": ["microsoft"], "password": False}, ("microsoft", "false")), ({"password": True}, ("", "true"))])
+    def test_a_new_login_has_only_the_ways_that_were_asked_for(self, at_home, bind, ways):
+        """It got the providers and the title of the login that was removed in the same request."""
+        model = _edit(at_home, self.REMOVE, _add_page("Portal", **bind))["model"]
+        assert _ways(model) == ways and "data-title" not in _logins(model)[0]["attributes"]
 
     def test_without_a_removal_the_login_stays_where_it_is(self, at_home):
         reply = _edit(at_home, _add_page("Sign in"))

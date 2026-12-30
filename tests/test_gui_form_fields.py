@@ -241,9 +241,6 @@ def test_another_form_takes_nothing_from_the_one_it_replaces():
     model = _app()
     form = _form(_rewrite(model, bind={"kind": "form", "className": "Author", "columns": ["name"]})["model"])
     assert _settings(form) == {"data-source": "c-Author"}
-    form = _form(_rewrite(model, html=(
-        "<section class='ds-section'><h2>The book</h2><form role='search'><input name='title'><button>Find</button></form></section>"))["model"])
-    assert _settings(form) == {}
 
 
 def _section(form):
@@ -260,12 +257,30 @@ def test_a_form_that_saves_goes_on_saving_with_a_button_that_finds_something(sta
     assert "**Find a room** on **Book** adds a record of **Book** each time it is sent" in reply["message"]
 
 
-def test_a_form_that_becomes_a_search_says_that_it_no_longer_saves():
-    reply = _edit(_app("create", columns=("title", "isbn")), {
-        "operation": "edit_section", "pageName": "Book", "sectionTitle": "The book", "section": _section(
-            "<form role='search'><input name='title'><button>Search</button></form>")}, classes=CLASSES)
-    assert "data-source" not in _form(reply["model"])["attributes"]
-    assert "no longer saves records of **Book**" in reply["message"]
+@pytest.mark.parametrize("mode", ["create", "edit"])
+@pytest.mark.parametrize("section", [
+    _section("<form role='search'><input name='title'><button>Search</button></form>"),
+    _section("<form role='search' data-class='Book'><input name='title'><input name='isbn'><button>Search</button></form>"),
+    _section("<form class='search-form'><input name='title'><input name='isbn'><button>Search</button></form>"),
+    {"bind": {"kind": "form", "className": "Book", "columns": ["title"], "formMode": "search"}},
+])
+def test_a_form_that_saves_is_not_rewritten_as_a_search(section, mode):
+    model = _app(mode, columns=("title", "isbn"))
+    before = copy.deepcopy(model)
+    reply = _rewrite(model, **section)
+    assert model == before and "model" not in reply
+    assert "A search form has to be added as a new form." in reply["message"]
+
+
+def test_one_of_two_forms_that_save_is_not_rewritten_as_a_search():
+    author = "<form data-class='Author'><input name='name'><button>Add</button></form>"
+    book = "<form {}><input name='title'><input name='isbn'><button>Add</button></form>"
+    search = "<form role='search'><input name='q'><button>Go</button></form>"
+    model = _rewrite(_app("create"), **_section(book.format("data-class='Book'") + author))["model"]
+    assert "added as a new form" in _rewrite(model, **_section(book.format("role='search'") + author))["message"]
+    beside = _rewrite(model, **_section(book.format("data-class='Book'") + author + search))["model"]
+    gone = _rewrite(beside, **_section(author + search))["model"]
+    assert [n["attributes"].get("data-source") for n in _nodes(gone, "Book") if n.get("tagName") == "form"] == ["c-Author", None]
 
 
 def _add(model, markup, page="Books"):
@@ -322,6 +337,6 @@ def test_the_update_schema_does_not_offer_search_but_a_new_form_does():
 
 
 def test_a_search_that_names_a_class_says_that_it_saves_nothing():
-    reply = _add(_app(), "<form class='search-form' data-class='Book'><input name='title'><input name='isbn'><button>Reserva</button></form>")
+    reply = _add(_app(), "<form role='search' data-class='Book'><input name='title'><input name='isbn'><button>Reserva</button></form>")
     assert ("**Reserva** on **Books** only searches, so it saves nothing: "
             "if it should add a record of **Book**, ask me to connect it.") in reply["message"]

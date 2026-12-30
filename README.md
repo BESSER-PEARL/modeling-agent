@@ -104,7 +104,7 @@ token is `BPMN` (not `BPMNDiagram`) and the user-profile token is `UserDiagram`.
   skills, workspaces, GUIs) and all 17 state reply types.
 
 New search forms save no records; every other form saves. To get a search form, add a new
-one: `update_widget` keeps an existing form unchanged when asked to turn it into a search.
+one: a form that saves stays unchanged when asked to become a search.
 
 ## Code generation
 
