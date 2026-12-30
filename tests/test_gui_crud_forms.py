@@ -21,8 +21,11 @@ import pytest
 from diagram_handlers.types.gui_html_converter import html_to_components
 from diagram_handlers.types.gui_nocode_diagram_handler import (
     GUINoCodeDiagramHandler,
+    _bind_form,
+    _build_section_component,
     _class_lists,
     _node_text,
+    _walk_nodes,
     _wire_model_actions,
 )
 from schemas import AuthoredSystemGUISpec
@@ -641,3 +644,92 @@ def test_rewriting_a_read_only_table_section_keeps_it_read_only():
     stated = next(n for n in _nodes(rewrite({"title": "Old loans", "editable": True}), "Archive")
                   if n.get("type") == "table")
     assert stated["attributes"]["action-buttons"] == "true"
+
+
+# -- forms that look something up, and passwords --------------------------------
+
+def _text_attr(name, **more):
+    return {"id": f"x-{name}", "name": name, "type": "str", "isString": True, "isNumeric": False, **more}
+
+
+ONE_FIELD = [
+    {"id": "c-book", "name": "Book", "methods": [], "attributes": [_text_attr("title")]},
+    {"id": "c-user", "name": "User", "methods": [],
+     "attributes": [_text_attr("username"), _text_attr("password"), _text_attr("passwordHint", isOptional=True)]},
+]
+
+
+def _authored(markup):
+    form = html_to_components(markup)[0]
+    _bind_form(form, ONE_FIELD)
+    return form
+
+
+def _input_attributes(form):
+    return [n["attributes"] for n in _walk_nodes(form) if n.get("tagName") == "input"]
+
+
+@pytest.mark.parametrize("markup", [
+    "<form><input type='text' name='title'><button>Search</button></form>",
+    "<form data-class='Book'><input name='title'><button>Find a book</button></form>",
+    "<form role='search'><input name='title'><button>OK</button></form>",
+    "<form><input type='search' name='title'><button>OK</button></form>",
+    "<form><input name='title' placeholder='Search by title'><button>Go</button></form>",
+    "<form class='app-search'><label for='title'>Título</label><input id='title' name='title'><button>Ir</button></form>",
+    "<form><input name='title'><button aria-label='Search'><svg></svg></button></form>",
+    "<form><input name='title'><button>Buscar</button></form>",
+    "<form><input name='title'><button>検索する</button></form>",
+])
+def test_a_search_box_never_adds_a_record(markup):
+    """It was connected to the class whose only required attribute it asks for. BESSER connects a form
+    by the names of its fields too, so they must not stay the names of attributes."""
+    form = _authored(markup)
+    assert "data-source" not in (form.get("attributes") or {})
+    assert [c["name"] for c in _input_attributes(form)] == ["input-title"]
+    labels = [n["attributes"]["for"] for n in _walk_nodes(form) if n.get("tagName") == "label"]
+    assert labels == [c["id"] for c in _input_attributes(form) if c.get("id")]
+    again = copy.deepcopy(form)
+    _bind_form(again, ONE_FIELD)
+    assert again == form
+
+
+@pytest.mark.parametrize("markup", [
+    "<form><input name='title'><button>Add book</button></form>",
+    "<form><input name='title'><button>Save</button></form>",
+    "<form data-class='Book'><input name='title'><button>Hinzufügen</button></form>",
+    "<form data-class='Book'><input name='title'><button>Sichern</button></form>",
+    "<form class='search-panel' data-class='Book'><input name='title' placeholder='Find a good title'><button>OK</button></form>",
+])
+def test_a_create_form_with_one_field_still_adds_a_record(markup):
+    form = _authored(markup)
+    assert form["attributes"]["data-source"] == "c-book"
+    assert _input_attributes(form)[0]["name"] == "title"
+
+
+def test_a_form_that_signs_in_adds_no_account():
+    form = _authored("<form data-class='User'><input name='username'><input type='password' name='password'>"
+                     "<button>Log in</button></form>")
+    assert "data-source" not in form["attributes"]
+
+
+@pytest.mark.parametrize("bind, section, bound", [
+    ({"title": "Search books"}, {}, False), ({}, {"ctaLabel": "Search"}, False), ({"title": "New book"}, {}, True),
+])
+def test_a_stated_form_that_searches_adds_no_record(bind, section, bound):
+    made = _build_section_component(
+        {**section, "bind": {"kind": "form", "className": "Book", "columns": ["title"], **bind}}, ONE_FIELD)
+    form = _forms(list(_walk_nodes(made)))[0]
+    assert ("data-source" in form["attributes"]) is bound
+    button = next(n for n in _walk_nodes(form) if n.get("tagName") == "button")
+    assert button["content"] == ("Add book" if bound else "Search")
+
+
+def test_a_password_is_hidden_while_it_is_typed():
+    built = _build_section_component(
+        {"bind": {"kind": "form", "className": "User", "columns": ["username", "password", "passwordHint"]}}, ONE_FIELD)
+    authored = _authored(
+        "<form data-class='User'><input name='username'><label for='p'>Password</label><input id='p' type='text'>"
+        "<input name='passwordHint'><button>Sign up</button></form>")
+    for form in (built, authored):
+        kinds = {c["name"]: c.get("type", "text") for c in _input_attributes(form)}
+        assert kinds == {"username": "text", "password": "password", "passwordHint": "text"}

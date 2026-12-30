@@ -76,7 +76,7 @@ def interactions_block(has_classes: bool) -> str:
         "per attribute a new record needs, each <input name='attribute_name'> carrying "
         "the exact attribute name, with a <label>. A form for something no class holds (contact, "
         "waitlist, booking) names the class it needs, like data-class='ContactMessage': the user "
-        "is then asked to add it. A search form gets no data-class.\n"
+        "is then asked to add it. A search form is <form role='search'> without data-class.\n"
         "- A button that creates, edits or deletes a record, whatever its label: <button "
         "data-action='create|update|delete' data-class='ClassName'>.\n"
         "- A bound table already searches, sorts and filters in its header: no search box, filter "

@@ -916,6 +916,25 @@ def _content_component(title: str, body: str) -> Dict[str, Any]:
     }
 
 
+# What a form that looks something up calls itself, in the languages of the editor and other common ones.
+_SEARCH_WORDS = re.compile(
+    r"(?:(?:search|find|filter|look ?up|buscar?|b[uú]squeda|cercar?|rechercher?|recherche|chercher|filtrer|filtrar?|suchen?|"
+    r"suche|filtern|sichen|zoek|zoeken|pesquisar?|pesquisa|procurar|szukaj|wyszukaj|hledat|s[øö][kg]e?|hae|etsi|keres[eé]s|"
+    r"caut[aă]|ara|поиск|найти|искать|пошук|знайти|αναζήτηση|بحث|ابحث|חיפוש|חפש)\b|"
+    r"搜索|搜尋|查找|検索|검색|खोज|tìm|[🔍🔎])", re.IGNORECASE)
+
+
+def _is_search_text(text: Any) -> bool:
+    """Whether a label starts with a word for searching ("Search", "Find a book", "Suchen")."""
+    return bool(_SEARCH_WORDS.match(_clean_text(text)))
+
+
+def _is_search_form(title: str, cta_label: str, cls: Optional[Dict[str, Any]]) -> bool:
+    """Whether a stated form is a search box; "Search profile" may also be the name of its class."""
+    return _is_search_text(cta_label) or (
+        _is_search_text(title) and not (cls and _is_search_text(_human_label(cls["name"]))))
+
+
 def _form_component(
     title: str,
     fields: List[str],
@@ -930,8 +949,12 @@ def _form_component(
     A bound form carries ``data-source`` = the class id and one labelled
     input per attribute, named after it: *fields* that name attributes, then
     every other attribute a new record needs. BESSER generates it as a form
-    that POSTs the record.
+    that POSTs the record. A form that searches is never bound: it would add a
+    record on every search.
     """
+    searches = _is_search_form(title, cta_label, cls)
+    if searches and cls:
+        fields, cls = fields or [a["name"] for a in _create_form_attributes(cls, [], classes or [cls])], None
     input_style = {
         "padding": "12px 14px",
         "border": "1px solid var(--ds-border, #e2e8f0)",
@@ -990,6 +1013,8 @@ def _form_component(
     }
     if cls:
         form["attributes"] = {"data-source": cls["id"]}
+    elif searches:
+        form["attributes"] = {"role": "search"}
 
     return {
         "tagName": "section",
@@ -1117,7 +1142,8 @@ def _labelled_input(attr: Dict[str, Any], form_key: str, input_style: Dict[str, 
     """A ``<label>`` + ``<input name=attribute>`` pair for a create form."""
     input_id = f"{form_key}-{_slug(attr['name'])}"
     label = _human_label(attr["name"])
-    input_type = _INPUT_TYPES.get(str(attr.get("type", "")).lower(), "text")
+    input_type = "password" if is_password_field(attr["name"], attr.get("type")) else _INPUT_TYPES.get(
+        str(attr.get("type", "")).lower(), "text")
     input_attrs = {"type": input_type, "name": attr["name"], "id": input_id}
     if input_type != "checkbox":
         input_attrs["placeholder"] = label
@@ -3052,9 +3078,12 @@ def _build_bind_widget(
             cta = f"Add {form_cls['name'].lower()}"
             if bind.get("formMode") == "edit":
                 cta = "Save changes"
+            elif _is_search_form(title, "", form_cls):
+                cta = "Search"
         section = _form_component(title or "Form", columns, cta, form_cls, class_metadata, heading=False)
-        if form_cls:
-            _set_form_options(section["components"][-1]["attributes"], bind)
+        form = section["components"][-1]
+        if (form.get("attributes") or {}).get("data-source"):
+            _set_form_options(form["attributes"], bind)
         return section
     if kind in ("card_list", "record_details"):
         cls = _resolve_class_binding({"className": class_name}, class_metadata)
@@ -3623,6 +3652,51 @@ def _control_attribute(names: List[str], attrs: List[Dict[str, Any]]) -> Optiona
     return None
 
 
+def _looks_up(form: Dict[str, Any]) -> bool:
+    """Whether an authored ``<form>`` finds records or signs somebody in, so that sending it must not add a record.
+
+    It says so by its ``role``, by its button, or, when it names no class, by what its markup calls it."""
+    attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
+    nodes = list(_walk_nodes(form))
+    held = [n.get("attributes") if isinstance(n.get("attributes"), dict) else {} for n in nodes]
+    if attrs.get("role") == "search":
+        return True
+    buttons = [
+        _node_text(n) or _clean_text(a.get("aria-label") or a.get("title") or a.get("value")) for n, a in zip(nodes, held)
+        if n.get("tagName") == "button" or a.get("type") in ("submit", "image")
+    ]
+    if any(map(_is_search_text, buttons[:1])):
+        return True
+    if any(a.get("type") == "password" or is_password_field(a.get("name"), "str") for a in held):
+        return any(map(_LOOKUP_LABEL.match, buttons[:1]))
+    if _clean_text(attrs.get("data-class")) or any(set(_words(b)) & _SAVE_WORDS for b in buttons):
+        return False
+    named = [str(a.get(k) or "") for n, a in zip(nodes, held) if n is form or n.get("tagName") in _FORM_CONTROL_TAGS
+             for k in ("class", "id", "name")]
+    return any(a.get("type") == "search" or _is_search_text(a.get("placeholder")) for a in held) or any(
+        {"search", "filter", "lookup", "query", "q"} & set(re.split(r"[^a-z0-9]+", name.lower())) for name in named)
+
+
+_SAVE_WORDS = {"add", "new", "create", "save", "register"}
+
+
+def _keep_unbound(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
+    """Rename the fields of a form that must not add a record: BESSER connects every form whose fields
+    are named like the attributes of a class."""
+    renamed = {}
+    attributes = [a for c in classes for a in c.get("attributes") or []]
+    for node in _walk_nodes(form):
+        attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        for key in ("name", "id") if node.get("tagName") in _FORM_CONTROL_TAGS else ():
+            value = _clean_text(attrs.get(key))
+            if value and any(_names_match(a["name"], value) for a in attributes):
+                attrs[key] = renamed[value] = f"input-{value}"
+    for node in _walk_nodes(form):
+        attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        if node.get("tagName") == "label" and attrs.get("for") in renamed:
+            attrs["for"] = renamed[attrs["for"]]
+
+
 def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     """Bind an authored ``<form>`` to the class it creates records of, in place.
 
@@ -3636,10 +3710,18 @@ def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     attrs = form.get("attributes") if isinstance(form.get("attributes"), dict) else {}
     if attrs.get("data-source"):
         return  # already bound
+    if _looks_up(form):
+        attrs.pop("data-class", None)
+        _keep_unbound(form, classes)
+        return
     class_ref = attrs.get("data-class")
     controls = _form_controls(form)
     if not controls:
         return
+    for node, names in controls:
+        kind = str((node.get("attributes") or {}).get("type") or "text").lower()
+        if node.get("tagName") == "input" and kind == "text" and any(is_password_field(name, "str") for name in names):
+            node["attributes"]["type"] = "password"
     if _clean_text(class_ref):
         cls = _resolve_class_binding({"className": class_ref}, classes)
     else:
@@ -4016,7 +4098,7 @@ def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tu
             fields = {str((n.get("attributes") or {}).get(k)).lower() for n in _walk_nodes(form) for k in ("type", "name")}
             button = _form_button(form)
             if (
-                attrs.get("data-source") or not controls or _LOOKUP_LABEL.match(button)
+                attrs.get("data-source") or not controls or _LOOKUP_LABEL.match(button) or _looks_up(form)
                 or fields & {"q", "query", "search", "password"}
             ):
                 continue
