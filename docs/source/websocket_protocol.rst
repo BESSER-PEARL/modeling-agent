@@ -96,7 +96,8 @@ Not every message from the frontend is a ``user_message``:
        conversation's memory from expiring while the tab is connected). Also arms BYOK (``user_api_key`` /
        ``user_api_provider`` / ``user_api_model`` / ``user_api_base``): these
        stay with the socket and never reach the session, so the client re-arms
-       them on every (re)connect.
+       them on every (re)connect. A message with ``user_api_key`` states the whole
+       choice: a provider, model or address it leaves out is no longer set.
    * - ``frontend_event``
      - Reports the outcome of an action the frontend executed (e.g. a
        generator finishing). Routed deterministically to the generation
