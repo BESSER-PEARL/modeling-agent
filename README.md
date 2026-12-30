@@ -103,6 +103,9 @@ token is `BPMN` (not `BPMNDiagram`) and the user-profile token is `UserDiagram`.
 - `AgentDiagram` also covers agent components (intents, LLMs, RAG databases, tools,
   skills, workspaces, GUIs) and all 17 state reply types.
 
+New search forms save no records; every other form saves. To get a search form, add a new
+one: `update_widget` keeps an existing form unchanged when asked to turn it into a search.
+
 ## Code generation
 
 Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routing/unified_classifier.py`):

@@ -100,7 +100,7 @@ VARIANTS = {
 }
 
 EXPECTED = {
-    "gui.DATA_PARTS_RULE": "f26bdb67d0d236b6",
+    "gui.DATA_PARTS_RULE": "48952c7e125aaf98",
     "agent_diagram.AGENT_ACTIONS_BLOCK": "3ace08ebd44d6a48",
     "agent_diagram.AGENT_RULES_BLOCK": "40e2610d8bf1570d",
     "agent_diagram.COMPLETE_SYSTEM_PROMPT": "0091e541ef3b35f4",
@@ -203,7 +203,7 @@ EXPECTED = {
     "gui.CHART_RULE_FOR_CLASSES": "fd57c31e287c8ce3",
     "gui.DATA_MODEL_STEP": "033f9d7024a9501b",
     "gui.MOCKUP_REASONING_ADDENDUM": "c2b3920b4a068408",
-    "gui.STATIC_COPY_RULES": "a9f2eb0e5132f9ca",
+    "gui.STATIC_COPY_RULES": "4019aade6153d808",
     "gui.SVG_THUMB_HINT": "d940d49684416059",
     "gui.TABLE_COLUMNS_RULE": "31f690a204953d53",
     "gui.TABLE_EDITABLE_RULE": "28a1fb57dfd47915",
@@ -214,8 +214,8 @@ EXPECTED = {
     "gui.mockup_block": "f4152cebd1b87112",
     "gui.mockup_block[image_count=1]": "85c7b09e5ed65311",
     "gui.UNDO_GUI_REPLY": "213683b24e01a04f",
-    "gui.modification_prompt": "fe48eed24fbf0174",
-    "gui.modification_prompt[class_metadata=[]]": "31d22e5b9855b132",
+    "gui.modification_prompt": "764025224fc6703a",
+    "gui.modification_prompt[class_metadata=[]]": "abb31e0e9dc4b403",
     "gui.modification_request": "5e8c41ee52624ac2",
     "gui.reasoning_prompt": "9209345b96765cc7",
     "gui.system_prompt": "973ddb6fc8296eff",

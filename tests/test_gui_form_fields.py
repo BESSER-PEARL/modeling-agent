@@ -1,5 +1,7 @@
 """Changing the fields of a form: it goes on editing (or creating), with its message and the page after saving."""
 
+import copy
+
 import pytest
 
 from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _walk_nodes, _widget_state
@@ -274,7 +276,7 @@ def test_a_form_that_saves_is_said_once():
     form = "<form><input name='title'><input name='isbn'><button>Buch suchen</button></form>"
     first = _add(_app(), form)
     assert ("**Buch suchen** on **Books** adds a record of **Book** each time it is sent: "
-            "if it should only search, ask me to make it a search form.") in first["message"]
+            "if it should only search, ask me to add a new search form.") in first["message"]
     later = _edit(first["model"], {"operation": "add_page", "newPageName": "About"}, classes=CLASSES)
     assert "Buch suchen" not in later["message"]
     again = _add(later["model"], form, "About")
@@ -289,27 +291,34 @@ def test_one_sentence_names_every_form_that_saves():
         ("Books", book), ("Find", searches), ("Authors", "<form data-class='Author'><input name='name'><button>OK</button></form>"))])
     reply = handler.generate_complete_system("a shop", class_metadata=CLASSES)
     assert ("These forms add a record each time they are sent: **Reserva ara** on **Books** (Book), **OK** on **Authors** (Author). "
-            "If one should only search, ask me to make it a search form.") in reply["message"]
+            "If one should only search, ask me to add a new search form.") in reply["message"]
     assert "Boeken zoeken" not in reply["message"]
 
 
-def test_a_form_is_made_a_search_and_keeps_its_fields():
-    model = _app("create", columns=("title", "isbn"))
-    reply = _change(model, formMode="search")
-    form = _form(reply["model"])
-    assert _settings(form) == {} and form["attributes"]["role"] == "search"
-    assert _asks_for(form) == ["input-title", "input-isbn"]
-    assert "it only searches now and saves nothing" in reply["message"] and "adds a record" not in reply["message"]
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("extra", [{}, {"successMessage": "Changed", "addFields": ["pages"], "title": "Changed"}])
+def test_a_search_update_changes_nothing_and_books_can_still_be_edited(stored, extra):
+    model = _app("edit", columns=("title", "isbn"), stored=stored)
+    before = copy.deepcopy(model)
+    reply = _change(model, formMode="search", **extra)
+    assert model == before and "model" not in reply
+    assert "A search form has to be added as a new form." in reply["message"]
+    changed = _change(model, formMode="create", successMessage="Book saved", addFields=["pages"])
+    form = _form(changed["model"])
+    assert _settings(form)["data-source"] == "c-book"
+    assert _settings(form)["data-mode"] == "create"
+    assert _settings(form)["data-success-message"] == "Book saved"
+    assert "pages" in _asks_for(form)
 
 
-def test_a_form_of_the_editor_is_made_a_search():
-    """BESSER connects a form by the names of its fields too."""
-    model = _app("create", columns=("title", "isbn"))
-    _form(model)["components"].insert(0, {
-        "type": "gui-input-text", "tagName": "div", "field-name": "notes",
-        "attributes": {"data-field-name": "notes", "data-label": "Notes"}})
-    form = _form(_change(model, formMode="search")["model"])
-    assert _asks_for(form)[0] == "input-notes" and "notes" not in [n.get("field-name") for n in _walk_nodes(form)]
+def test_the_update_schema_does_not_offer_search_but_a_new_form_does():
+    from schemas.gui_diagram import GUIBindSpec, GUIWidgetUpdate
+
+    def modes(schema):
+        return schema.model_json_schema()["properties"]["formMode"]["anyOf"][0]["enum"]
+
+    assert modes(GUIWidgetUpdate) == ["create", "edit"]
+    assert modes(GUIBindSpec) == ["create", "edit", "search"]
 
 
 def test_a_search_that_names_a_class_says_that_it_saves_nothing():

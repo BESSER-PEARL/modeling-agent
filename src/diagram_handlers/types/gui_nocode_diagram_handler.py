@@ -3733,16 +3733,6 @@ def _keep_unbound(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
             attrs["for"] = renamed[attrs["for"]]
 
 
-def _make_search(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
-    """Have a form that saves records only search, in place."""
-    attrs = form.setdefault("attributes", {})
-    for name in ("data-source", "data-class", "data-mode", "data-success-message", "data-success-screen", _SUCCESS_PAGE):
-        attrs.pop(name, None)
-        form.pop(name, None)
-    attrs["role"] = "search"
-    _keep_unbound(form, classes)
-
-
 def _bind_form(form: Dict[str, Any], classes: List[Dict[str, Any]]) -> None:
     """Bind an authored ``<form>`` to the class it creates records of, in place.
 
@@ -4136,9 +4126,9 @@ def _saving_note(saving: List[Tuple[Dict[str, Any], str, str, Any]]) -> str:
     if len(said) == 1:
         [(where, name)] = said
         return (f"{where} adds a record of **{name}** each time it is sent: "
-                "if it should only search, ask me to make it a search form.")
+                "if it should only search, ask me to add a new search form.")
     return ("These forms add a record each time they are sent: " + ", ".join(f"{where} ({name})" for where, name in said)
-            + ". If one should only search, ask me to make it a search form.")
+            + ". If one should only search, ask me to add a new search form.")
 
 
 def _open_forms(model: Dict[str, Any], classes: List[Dict[str, Any]]) -> Dict[Tuple[str, str], Tuple[str, Optional[Dict[str, str]]]]:
@@ -5612,15 +5602,11 @@ def _update_widget(
     if settings.get("successPage") and not _pages_named(model, _clean_text(settings["successPage"])):
         problems.append(f"There is no page named **{settings['successPage']}** to open.")
         settings = {k: v for k, v in settings.items() if k != "successPage"}
-    searches = kind == "form" and settings.get("formMode") == "search"
-    if kind == "form" and not searches and {"formMode", "successPage", "successMessage"} & set(settings):
+    if kind == "form" and {"formMode", "successPage", "successMessage"} & set(settings):
         _set_form_options(attrs, settings)
         done.append("what the form does when it is saved")
     if {"fields", "addFields", "removeFields"} & set(settings) or (settings.get("formMode") == "create" and cls):
         take(_update_form_fields(node, settings, cls, classes, model))
-    if searches:
-        _make_search(node, classes)
-        done.append("it only searches now and saves nothing")
     return done, problems
 
 
@@ -7354,6 +7340,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
     ) -> Tuple[bool, str]:
         """Change settings of one table, chart, list, metric or form, in place."""
         settings = _stated(settings)
+        if settings.get("formMode") == "search":
+            return False, "A search form has to be added as a new form."
         if not settings:
             return False, "Tell me what to change on it."
         pages = _pages_named(model, page_name)

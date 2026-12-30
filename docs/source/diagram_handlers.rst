@@ -835,8 +835,9 @@ converter and web-app generator read. With a ClassDiagram:
   must be linked to another one, the generated app adds the select of that
   record. A form is a search only when its markup declares it: ``role="search"``, the
   class, id or name of a search box, or a search box as its only input to type into; a form
-  widget says ``formMode: "search"``. Its labels are never read. Every other form saves, and
-  the reply names it once, with how to make it a search. The fields of a search are renamed
+  widget declares ``formMode: "search"`` when it is added. An existing form cannot be changed
+  to search with ``update_widget``: it stays unchanged, and the reply says to add a new search
+  form. Its labels are never read. Every other form saves, and the reply names it once. The fields of a search are renamed
   (``input-title``), as BESSER binds a form by the names of its fields too. Password fields hide
   what is typed on every form. A form that cannot be bound, but for a search or login form, saves nothing: the reply says
   why and offers the class it needs. It keeps its ``data-class``, and the first edit
@@ -898,9 +899,8 @@ model in place, and only the part they name:
   ``removeProviders``, ``password``). A provider that is not offered is named in the
   reply with those that are, and the last way to sign in is never taken away.
   When no page links to a new login page, the reply says so and offers a button.
-  A login is gone only when the request clearly asks to remove it. Otherwise, when an edit
-  takes it away and adds a page, that page gets it: one called like a login, one the request
-  gives it, or an empty one. Without such a page the reply says that the app has none.
+  When edits remove the login, it stays removed and the reply says that the app has none.
+  Moving its section to another page keeps the login; renaming it changes its visible title.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.

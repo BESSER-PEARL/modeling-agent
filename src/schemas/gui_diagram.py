@@ -274,6 +274,16 @@ class GUIBindSpec(GUIWidgetOptions):
 
 class GUIWidgetUpdate(GUIWidgetOptions):
     """What to change on an existing widget ('update_widget'); the rest stays."""
+    formMode: Optional[Literal["create", "edit"]] = Field(
+        default=None, description="form only: create adds a record; edit changes the open record; a search form must be added as a new form.",
+    )
+
+    @field_validator("formMode", mode="wrap")
+    @classmethod
+    def _accept_unsupported_search(cls, value, handler):
+        # Accept an old caller's value so the handler can explain without changing the form.
+        return value if value == "search" else handler(value)
+
     columns: Optional[List[str]] = Field(
         default=None,
         description="table or record details: ALL columns to show, in order — only to reorder or replace them.",
