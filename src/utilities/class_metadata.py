@@ -291,6 +291,7 @@ def _add_association_ends(classes: Dict[str, Dict[str, Any]], rid: str, rel: Dic
             "targetClassName": end_cls["name"],
             "role": role,
             "isMany": _is_many(end.get("multiplicity")),
+            "isRequired": not str(end.get("multiplicity") or "1").strip().startswith(("0", "*", "n")),
             "displayAttributeId": shown.get("id"),
             "displayAttributeName": shown.get("name"),
         })

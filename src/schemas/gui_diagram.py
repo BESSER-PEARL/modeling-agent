@@ -277,6 +277,11 @@ class GUIWidgetUpdate(GUIWidgetOptions):
     )
     addColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to add at the end.")
     removeColumns: Optional[List[str]] = Field(default=None, description="table or record details: columns to take away.")
+    fields: Optional[List[str]] = Field(
+        default=None, description="form: ALL fields to ask for, in order — only to reorder or replace them.",
+    )
+    addFields: Optional[List[str]] = Field(default=None, description="form: attributes to add as fields.")
+    removeFields: Optional[List[str]] = Field(default=None, description="form: fields to take away.")
     addProviders: Optional[List[str]] = Field(default=None, description="login: whom to sign in with besides the current ones.")
     removeProviders: Optional[List[str]] = Field(default=None, description="login: whom to take away.")
     color: Optional[str] = Field(default=None, description="Main colour of the widget (hex value or CSS colour name).")

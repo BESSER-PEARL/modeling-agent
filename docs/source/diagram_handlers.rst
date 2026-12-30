@@ -835,7 +835,11 @@ converter and web-app generator read. With a ClassDiagram:
   must be linked to another one, the generated app adds the select of that
   record. Any other form but a search or login form saves nothing: the reply says
   why and offers the class it needs. It keeps its ``data-class``, and the first edit
-  after the class is there binds it. A generated app has no login, so whoever opens
+  after the class is there binds it. An edit form (``data-mode="edit"``) may leave
+  out what a new record needs. ``update_widget`` adds, removes and orders the fields
+  of a form in place, also those put in with the editor; a section written again keeps
+  what its form did (edit or create, message, page after saving). A create form keeps
+  the fields a new record needs, and the reply says so. A generated app has no login, so whoever opens
   it can read what such a form collects.
 - **Buttons.** ``data-action="create|update|delete"`` with ``data-class`` says
   what a button does whatever its label; ``data-page`` naming the id of a
