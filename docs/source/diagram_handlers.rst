@@ -1027,7 +1027,9 @@ It mirrors ``ObjectDiagramHandler``, with two differences:
    ``load_user_metamodel_semantics()`` supplies element and attribute
    descriptions for the prompt.
 2. **Attributes carry an inferred operator** from ``<``, ``<=``, ``==``,
-   ``>=``, ``>``.
+   ``>=``, ``>``. The editor's form and BESSER read one criterion per
+   attribute, so of a range ("between 18 and 30") the first bound is kept and
+   the reply names the missing one.
 
 The handler also understands the metamodel's structure: it builds an
 association graph, knows which classes are singletons, computes each class's

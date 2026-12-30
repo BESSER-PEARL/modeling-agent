@@ -258,9 +258,9 @@ EXPECTED = {
     "uml_rag.RAG_PROMPT": "04bd76f9d5ab9d35",
     "uml_rag.error_fallback_prompt": "39bbd9c99a1b51e1",
     "uml_rag.fallback_prompt": "f684f006348a7001",
-    "user_profile.MODIFY_SYSTEM_PROMPT_USER": "1e5afd5ec6fcbca9",
-    "user_profile.SYSTEM_GENERATION_PROMPT": "fcbc1da892e35284",
-    "user_profile.SYSTEM_PROMPT": "55fdff2cf88681c0",
+    "user_profile.MODIFY_SYSTEM_PROMPT_USER": "ce01c0dbf2742362",
+    "user_profile.SYSTEM_GENERATION_PROMPT": "1805e5caad8d2382",
+    "user_profile.SYSTEM_PROMPT": "1e6299a4d89f38da",
 }
 
 
