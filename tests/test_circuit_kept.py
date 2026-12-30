@@ -203,7 +203,7 @@ def test_an_edit_that_would_rebuild_the_circuit_asks_first(chat):
     session, reply = chat.say(CIRCUIT, "make it a Bell state", "modify_model",
                               {"mode": "replace", "operations": BELL["operations"], "qubitCount": 2})
     assert "model" not in reply
-    assert reply["message"] == ("That change would build a new circuit in place of yours. "
+    assert reply["message"] == ("That change would build a new circuit in place of yours, without **1 × Oracle (function)**. "
                                 "**Confirm** to go ahead, or **cancel** to keep your model as is.")
     assert all("model" not in r for r in chat.answer(session, CIRCUIT, "cancel"))
     session, _ = chat.say(CIRCUIT, "make it a Bell state", "modify_model",

@@ -12,7 +12,7 @@ from ..core.base_handler import BaseDiagramHandler
 from llm.model_config import MODEL_GENERATION_LARGE, MODEL_GENERATION_SMALL
 from prompts import quantum_circuit as quantum_prompts
 from schemas import SystemQuantumCircuitSpec, QuantumModificationSpec
-from utilities.model_context import detailed_model_summary
+from utilities.model_context import detailed_model_summary, lost_gates
 from protocol.actions import Action, model_reply
 
 DEFAULT_QUBITS = 5
@@ -592,7 +592,8 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         # Build context from current circuit using centralized helper
         context_block = ''
         if current_model and isinstance(current_model, dict):
-            summary = detailed_model_summary(current_model, 'QuantumCircuitDiagram')
+            # A rewrite holds only the gates the model was shown.
+            summary = detailed_model_summary(current_model, 'QuantumCircuitDiagram', every_column=True)
             if summary:
                 context_block = f"\n\n{summary}"
 
@@ -629,11 +630,13 @@ class QuantumCircuitDiagramHandler(BaseDiagramHandler):
         action_label = "updated" if append else "replaced"
         check = "".join(
             f" Several gates are called **{name}** and moved: please check what is inside each." for name in unsure)
+        lost = lost_gates(base_model, model)
+        gone = f" It no longer has: {', '.join(f'**{gate}**' for gate in lost)}." if lost else ""
         return model_reply(
             Action.MODIFY_MODEL,
             self.get_diagram_type(),
             model,
-            f"Quantum circuit **{action_label}** with {len(typed_operations)} operation(s).{check} You can add more gates or change the circuit layout!",
+            f"Quantum circuit **{action_label}** with {len(typed_operations)} operation(s).{gone}{check} You can add more gates or change the circuit layout!",
         )
 
     def _modification_crash_reply(self, exc, user_request, current_model, *, prepared=None, **kwargs) -> Dict[str, Any]:

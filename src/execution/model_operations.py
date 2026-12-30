@@ -32,7 +32,7 @@ from utilities.model_resolution import (
 )
 from utilities.workspace_context import build_workspace_context_block
 from utilities.class_metadata import apply_class_edits, extract_class_metadata
-from utilities.model_context import is_diagram_nontrivial
+from utilities.model_context import is_diagram_nontrivial, lost_gates
 from utilities.original_request import (
     current_target, original_request_for_project, remember_original_request, request_project_id,
 )
@@ -768,7 +768,7 @@ def _build_destructive_modify_confirmation(
     in_tab = f" in the {tab} tab" if tab else ""
     what = f"would remove {len(removed)}{of_existing} element(s) of your {target_diagram_type}{in_tab}: {shown}."
     if target_diagram_type == "QuantumCircuitDiagram":
-        what = f"would build a new circuit{in_tab} in place of yours."
+        what = f"would build a new circuit{in_tab} in place of yours" + (f", without {shown}." if removed else ".")
     pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {
         "destructive_modify": True,
         "diagram_type": target_diagram_type,
@@ -1502,6 +1502,8 @@ def execute_model_operation(
         # A circuit comes back whole: gates that are not where they were would be lost.
         _new_circuit = target_diagram_type == "QuantumCircuitDiagram" and not keeps_circuit(
             target_model, result.get("model"))
+        if _new_circuit:
+            _removed = lost_gates(target_model, result.get("model"))
         if _removed or _new_circuit:
             _existing_count = _count_existing_top_level_elements(target_model)
             if _new_circuit or _is_mass_deletion(len(_removed), _existing_count):

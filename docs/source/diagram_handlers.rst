@@ -1113,6 +1113,9 @@ Features
   Bell state, teleportation) and generates optimized circuits.
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
+- **Edits:** Gates are added after the circuit; any other change rewrites it, so
+  the prompt shows every column and the reply (and the question before it) names
+  the gates the new circuit no longer has.
 - **The circuit that is there is kept.** An edit adds to it, with its own gates,
   start states and width. A gate that an answer writes again where it was keeps its
   ``gateMetadata`` (the circuit inside a function gate). When the answer no longer

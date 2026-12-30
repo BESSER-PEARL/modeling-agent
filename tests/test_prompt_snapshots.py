@@ -231,7 +231,7 @@ EXPECTED = {
     "object_diagram.SYSTEM_PROMPT": "18cb50aeee26cd21",
     "quantum_circuit.ALGORITHM_TEMPLATES": "0e180461b0b5ccc5",
     "quantum_circuit.ALGORITHM_TEMPLATES_HEADER": "51ca332ee414e5a8",
-    "quantum_circuit.MODIFY_SYSTEM_PROMPT": "d34ea186b270d28c",
+    "quantum_circuit.MODIFY_SYSTEM_PROMPT": "0e40d6fdf65776e8",
     "quantum_circuit.SYSTEM_PROMPT": "7b749245192dac74",
     "quantum_circuit.complete_system_prompt": "05f176f69f2407fb",
     "reply_language.translation_prompt": "879d43f4fee00665",
