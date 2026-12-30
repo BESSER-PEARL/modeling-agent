@@ -21,16 +21,18 @@ _LOGIN = (
     r"(?:log[ -]?ins?|sign[ -]?ins?|anmeldung|anmelden|einloggen|umeldung|umellen|connexion|se connecter|identification|"
     r"iniciar sesi[oó]n|inicio de sesi[oó]n|accesso|accedi|inloggen|aanmelden|aanmelding|entrar|logowanie|вход)")
 _NAMES_LOGIN = re.compile(rf"\b{_LOGIN}\b", re.IGNORECASE)
-_MOVES = re.compile(
-    r"\b(?:mov(?:e|es|ed|ing)|put|place|relocate|transfer|shift|own page|separate page|verschieb\w*|verleg\w*|"
-    r"eigene[nr]? seite|leg|setz\w*|pack\w*|verréck\w*|eege\w* säit|déplac\w*|mets|mettre|propre page|muev\w*|mover|"
-    r"p[oó]n|propia página|spost\w*|metti|verplaats\w*|zet|eigen pagina|mova)\b", re.IGNORECASE)
 _REMOVES = re.compile(
     r"\b(?:remov\w*|delet\w*|drop|get rid|entfern\w*|lösch\w*|supprim\w*|enl[eè]v\w*|elimin\w*|quita\w*|verwijder\w*|läsch\w*)\b",
     re.IGNORECASE)
-# "put it on Members", "add a Members page for the login"
-_IT = re.compile(r"\b(?:it|this|that|es|sie|ihn|diese|le|la|lo|het|deze)\b", re.IGNORECASE)
-_FOR_LOGIN = re.compile(rf"\b(?:for|für|fir|pour|para|per|voor)\b.*\b{_LOGIN}\b", re.IGNORECASE)
+# "don't remove the login", "without removing it"
+_NOT = re.compile(r"n['’]t\b|\b(?:not|never|without|nicht|ohne|net|ouni|pas|jamais|sans|no|nunca|sin|non|mai|senza|niet|zonder)\b", re.IGNORECASE)
+_NEW = "\0"  # stands for the name of the new page, which may hold any word
+# A word that stands for the login on its way to the page: "put it on Members", "mets-la sur Portal", "ponlo en Portal"
+_IT_THERE = re.compile(
+    rf"\b(?:it|es|sie|ihn|hem|\w+-l[ae]|\w{{2,}}l[oa])\b.*{_NEW}|{_NEW}.*\b(?:for it|für (?:es|sie|ihn)|pour (?:elle|lui))\b", re.IGNORECASE)
+_IT = re.compile(r"\b(?:it|es|sie|ihn|hem|\w+-l[ae]|\w{2,}l[oa])\b", re.IGNORECASE)
+_PAGE = re.compile(r"\b(?:page|seite|säit|p[aá]gina)", re.IGNORECASE)
+_PARTS = re.compile(r"[.,;:!?\n]|\b(?:and|und|an|et|y|e|en|then|but|aber|mais|pero|ma|maar)\b", re.IGNORECASE)
 
 NO_WAY_LEFT = "People need at least one way to sign in, so the password stays."
 
@@ -138,10 +140,34 @@ def names_login(page: str) -> bool:
     return bool(_NAMES_LOGIN.search(page))
 
 
-def moves_login(request: str, page: str) -> bool:
-    """Whether *request* moves the login, to the new *page*: a part of it speaks of moving and of one of the two.
-    A login that is only taken away leaves a page that is added beside it empty."""
-    parts = re.split(r"[.,;:\n]|\b(?:and|und|an|et|y|e|en|then)\b", request, flags=re.IGNORECASE)
+def _parts_of(request: str, page: str, title: str) -> List[Tuple[str, bool, bool]]:
+    """``(part, whether it asks to remove something, whether it names the login)`` of *request*. The login may be
+    called by its *title*; the name of the new *page* is taken out, and may be the one of the login itself."""
+    if page:
+        request = re.sub(rf"(?<!\w){re.escape(page)}(?!\w)", _NEW, request, flags=re.IGNORECASE)
+    is_login = names_login(page) or page.casefold() == title.casefold()
+    return [
+        (part, bool(_REMOVES.search(part)),
+         names_login(part) or is_login and _NEW in part or bool(title) and title.casefold() in part.casefold())
+        for part in _PARTS.split(request)]
+
+
+def gives_login_a_page(request: str, page: str, title: str = "") -> bool:
+    """Whether a part of *request* that removes nothing puts the login, called *title*, on the new *page*."""
     return any(
-        _MOVES.search(part) and (names_login(part) or named and _IT.search(part)) or named and _FOR_LOGIN.search(part)
-        for part in parts if not _REMOVES.search(part) for named in [page.casefold() in part.casefold()])
+        not removes and (named and _NEW in part or bool(_IT_THERE.search(part)))
+        for part, removes, named in _parts_of(request, page, title))
+
+
+def removes_login(request: str, page: str, title: str = "") -> bool:
+    """Whether *request* clearly asks to take the login away, while the new *page* is added.
+
+    Anything less keeps it, in whatever words or language it is said: a login too many is easy to delete. A
+    request that also gives the login a page ("remove it from Home and put it on Portal") moves it."""
+    parts = _parts_of(request, page, title)
+    asked = [(part, named) for part, removes, named in parts if removes and not _NOT.search(part)]
+    is_spoken_of = any(named for _part, _removes, named in parts)
+    if not any(named or is_spoken_of and _IT.search(part) for part, named in asked):
+        return False
+    return not gives_login_a_page(request, page, title) and not any(
+        named and _PAGE.search(part) for part, removes, named in parts if not removes)

@@ -774,6 +774,10 @@ def test_a_stated_form_saves_whatever_its_title_looks_for(title, button, legacy)
     ("password", True), ("passwort", True), ("motDePasse", True), ("mot_de_passe", True), ("contraseña", True),
     ("wachtwoord", True), ("passwortBestätigung", True), ("neuesPasswort", True), ("пароль", True), ("パスワード", True),
     ("passage", False), ("passport", False), ("passeport", False), ("reisepass", False), ("passwortlos", False),
+    ("contrasenya", True), ("paraulaDePas", True), ("mdp", True), ("clave", True), ("password2", True), ("nuevaClave", True),
+    ("clave_acceso", True), ("şifre", True), ("lozinka", True), ("كلمة_المرور", True), ("mật khẩu", True), ("password_confirm_2", True),
+    ("palabraClave", False), ("clavePrimaria", False), ("claveProducto", False), ("palabra_clave_2", False), ("clavel", False),
+    ("address2", False), ("parola", False), ("paraula", False), ("pass", False), ("mdpi", False), ("passwordHint", False),
 ])
 @pytest.mark.parametrize("label", ["Log in", "Sign in", "Anmelden", "Send"])
 def test_what_is_typed_into_a_password_field_is_hidden_on_every_form(name, hidden, label):

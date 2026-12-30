@@ -38,8 +38,8 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems, moves_login, names_login, restate_login,
-    ways_in_words, ways_of,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, gives_login_a_page, login_component, login_problems, names_login, removes_login,
+    restate_login, ways_in_words, ways_of,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
@@ -7338,19 +7338,24 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         self, model: Dict[str, Any], operations: List[Dict[str, Any]], before: Tuple[Dict[str, Any], Dict[str, Any]],
         pages_before: Dict[int, Any], request: str = "",
     ) -> str:
-        """What to say when the edits took the login away. A page they added for it gets it: one called like it,
-        or one without content when *request* moves the login."""
+        """What to say when the edits took the login away. Unless *request* clearly asks for that, a page they
+        added gets it: one called like it, one the request gives it, or one without content."""
         if _login_of(model) or [op.get("operation") for op in operations] == ["remove_section"]:
             return ""
         login = before[1]
-        called = {_widget_title(login).casefold()} - {""}
-        added = [page for page in _pages_named(model, "") if id(page) not in pages_before]
+        title = _widget_title(login)
         empty = {
             _clean_text(op.get("newPageName") or op.get("pageName")).casefold() for op in operations
             if op.get("operation") == "add_page" and not op.get("section")}
-        names = {id(p): _clean_text(p.get("name")) for p in added}
-        page = next((p for p in added if names[id(p)].casefold() in called or names_login(names[id(p)])), None) or next(
-            (p for p in added if names[id(p)].casefold() in empty and moves_login(request, names[id(p)])), None)
+        added = [
+            (page, name) for page in _pages_named(model, "") if id(page) not in pages_before
+            for name in [_clean_text(page.get("name"))] if not removes_login(request, name, title)]
+        fits = (
+            lambda name: name.casefold() == title.casefold() or names_login(name),
+            lambda name: gives_login_a_page(request, name, title),
+            lambda name: name.casefold() in empty,
+        )
+        page = next((page for fit in fits for page, name in added if fit(name)), None)
         if page is None:
             return "The app has no login any more: ask me to add one if people should sign in."
         bind: Dict[str, Any] = {"kind": LOGIN_TYPE}

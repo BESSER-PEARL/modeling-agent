@@ -27,13 +27,18 @@ _ABSTRACT_TYPES = {"AbstractClass"}
 # Beyond BESSER's English words, those of the other languages people name a password in, without accents.
 _NAME_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[^\W\d_a-zA-Z]+")
 _PASSWORD_WORD = re.compile(
-    r"(?:hashed|encrypted)?(?:password|passwd|pwd|passphrase|passcode|passwort|kennwort|passwuert|motdepasse|contrasena|"
-    r"wachtwoord|senha|palavrapasse|paroladordine|losenord|passord|adgangskode|salasana|haslo|heslo|jelszo|пароль|密码|密碼|"
-    r"パスワード|비밀번호)(?:hash|digest)?")
+    r"(?:hashed|encrypted)?(?:password|passwd|pwd|pswd|psw|passphrase|passcode|passwort|kennwort|passwuert|motdepasse|mdp|"
+    r"contrasena|contrasenya|contrasinal|pasahitza|parauladepas|clave(?:de)?acceso|clavesecreta|wachtwoord|senha|palavra(?:de)?passe|"
+    r"paroladordine|paroladiaccesso|losenord|passord|adgangskode|kodeord|salasana|haslo|heslo|geslo|lozinka|jelszo|sifre|"
+    r"slaptazodis|matkhau|katasandi|katalaluan|пароль|парола|лозинка|κωδικοςπροσβασης|συνθηματικο|סיסמה|סיסמא|كلمةالمرور|كلمةالسر|"
+    r"密码|密碼|パスワード|비밀번호)(?:hash|digest)?")
+# A password only as the whole name: "palabraClave" is a keyword
+_PASSWORD_NAMES = {"clave"}
 _PASSWORD_TRAILING_WORDS = {
     "confirm", "confirmation", "digest", "hash", "hashed", "new", "old", "bestatigen", "bestatigung", "wiederholen",
     "wiederholung", "neu", "alt", "confirmer", "nouveau", "ancien", "confirmar", "confirmacion", "repetir", "nueva", "actual",
-    "bevestigen", "herhalen", "nieuw", "confirmacao", "nova", "atual",
+    "bevestigen", "herhalen", "nieuw", "confirmacao", "nova", "atual", "repeat", "again", "current", "repetida", "confirma",
+    "confirmacio", "actuel", "conferma", "nuova", "vecchia", "ripeti", "attuale",
 }
 
 
@@ -43,8 +48,12 @@ def is_password_field(name: Any, type_name: Any) -> bool:
         return False
     plain = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFD", name.replace("ł", "l")))
     words = [word.lower() for word in _NAME_WORDS.findall(unicodedata.normalize("NFC", plain))]
+    if len(words) > 1 and words[-1].isdigit():  # "password2" is the one typed again
+        words = words[:-1]
     if len(words) > 1 and words[-1] in _PASSWORD_TRAILING_WORDS:
         words = words[:-1]
+    if words and words[-1] in _PASSWORD_NAMES and set(words[:-1]) <= _PASSWORD_TRAILING_WORDS:
+        return True
     # A password can be several words: "mot de passe"
     ends = ["".join(words[-n:]) for n in (1, 2, 3)]
     return bool(words) and words[0] not in ("is", "has") and any(map(_PASSWORD_WORD.fullmatch, ends))

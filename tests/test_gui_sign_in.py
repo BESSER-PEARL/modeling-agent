@@ -323,6 +323,12 @@ class TestMovingItToAPageOfItsOwn:
         ("Remove the sign-in I put on the overview, and put an empty Contact page in the menu", "Contact"),
         ("Entferne die Anmeldung und füge eine leere Seite Kontakt hinzu", "Kontakt"),
         ("Supprime la connexion et ajoute une page vide Horaires", "Horaires"),
+        ("remove the login and add a page Portal", "Portal"),
+        ("Elimina el inicio de sesión y añade una página Portal", "Portal"),
+        ("I don't need the login any more, remove it and add a page Portal", "Portal"),
+        ("Remove the Staff section and add a page Portal", "Portal"),
+        ("Remove the login and add a page Portal with a map on it", "Portal"),
+        ("Remove the login and add a page Viola", "Viola"),
     ])
     def test_a_removed_login_does_not_land_on_another_new_page(self, at_home, words, page, first):
         add = {"operation": "add_page", "newPageName": page}
@@ -330,11 +336,30 @@ class TestMovingItToAPageOfItsOwn:
         assert _logins(reply["model"]) == [] and "no login any more" in reply["message"]
         assert _page(reply["model"], page)
 
+    def test_the_page_the_request_names_gets_the_login(self, at_home):
+        words = "Add the pages About and Portal, with the login on Portal"
+        reply = _edit(at_home, *({"operation": "add_page", "newPageName": n} for n in ("About", "Portal")), self.REMOVE, request=words)
+        assert "The login is on **Portal** now" in reply["message"]
+
     @pytest.mark.parametrize("first", [True, False])
     @pytest.mark.parametrize("words, page", [
         ("move the sign-in to its own page", "Welcome"), ("Take the login off the overview and put it on a Members page", "Members"),
         ("Add a Members page for the login and take it off the overview", "Members"),
         ("Verschiebe die Anmeldung auf eine eigene Seite", "Willkommen"), ("Déplace la connexion sur une page Bienvenue", "Bienvenue"),
+        ("I want the sign-in on a separate Portal page instead of Home", "Portal"),
+        ("The login should be on a new page, Portal", "Portal"),
+        ("Quiero el inicio de sesión en su propia página", "Portal"),
+        ("Je veux la connexion sur une page à part", "Portal"),
+        ("Remove the login from Home and put it on Portal", "Portal"),
+        ("The login should be on a new page, Portal, remove it from Home", "Portal"),
+        ("Entferne den Login von der Startseite und bring ihn auf Portal", "Portal"),
+        ("Supprime la connexion de l'accueil et mets-la sur Portal", "Portal"),
+        ("Remove the login from Home and put it on Food and Drinks", "Food and Drinks"),
+        ("Remove the login from Home, add a page Portal for it", "Portal"),
+        ("Remove the sign-in from Home and add a Sign in page", "Sign in"),
+        ("Don't remove the login, only give it a page Portal", "Portal"),
+        ("Remove the table and add a page Portal for the login", "Portal"),
+        ("ログインを別のページに", "Portal"), ("no word about it", "Portal"),
         ("no word about it", "Staff login"), ("no word about it", "Anmeldung"), ("no word about it", "Staff"),
     ])
     def test_a_moved_login_is_on_the_new_page_whatever_it_is_called(self, at_home, words, page, first):

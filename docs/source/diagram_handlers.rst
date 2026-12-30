@@ -898,9 +898,9 @@ model in place, and only the part they name:
   ``removeProviders``, ``password``). A provider that is not offered is named in the
   reply with those that are, and the last way to sign in is never taken away.
   When no page links to a new login page, the reply says so and offers a button.
-  A login that an edit takes away goes to a new page only when that page has a login in it, is
-  called like one, or is empty while the request moves the login; otherwise it is gone and the
-  reply says that the app has none.
+  A login is gone only when the request clearly asks to remove it. Otherwise, when an edit
+  takes it away and adds a page, that page gets it: one called like a login, one the request
+  gives it, or an empty one. Without such a page the reply says that the app has none.
 - ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
   values of the design system that repeat them; a colour the user gave a rule
   or an element stays.
