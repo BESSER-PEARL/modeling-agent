@@ -139,7 +139,7 @@ EXPECTED = {
     "class_diagram.reasoning_prompt": "f765046c8caf7a4a",
     "class_diagram.requirements_block": "fbbaf9fc0d8d91ef",
     "class_diagram.several_parents_prompt": "655d8793929d9857",
-    "classifier.SYSTEM_PROMPT": "9b04293abc33dfd5",
+    "classifier.SYSTEM_PROMPT": "7f6f6f104915b442",
     "component_diagram.MODIFY_SYSTEM_PROMPT_COMPONENT": "fe4dd2c42056f455",
     "component_diagram.SYSTEM_PROMPT": "ffa8c535ee8689d1",
     "component_diagram.reasoning_prompt": "f97a36ba245af4cd",
