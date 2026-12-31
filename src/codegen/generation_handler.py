@@ -1076,19 +1076,38 @@ def parse_inline_generator_config(
     return config
 
 
-# The generators' own names for the options of the verdict. A web app always has its Docker files.
-_GENERATOR_OPTIONS: Dict[Tuple[str, str], str] = {
-    ("web_app", "sign_in"): "accounts",
-    ("backend", "sign_in"): "accounts",
-    ("backend", "docker"): "docker_image",
-    ("django", "docker"): "containerization",
+# What each option of the verdict sets, by the generators' own names (BESSER's generators/registry.py).
+_BACKEND_OPTIONS: Dict[str, Dict[str, Any]] = {
+    "sign_in": {"accounts": True},
+    "docker": {"docker": True},
+    "no_docker": {"docker": False},
+    "read_only": {"http_methods": ["GET"]},
+    "no_read_only": {"http_methods": ["GET", "POST", "PUT", "DELETE"]},
+    "tests": {"tests": True},
+    "no_tests": {"tests": False},
+    "extra_routes": {"extra_routes": ["bulk", "paginated", "links"]},
+    "no_extra_routes": {"extra_routes": ["none"]},
+    "list_search": {"list_search": True},
+    "no_list_search": {"list_search": False},
+}
+_GENERATOR_OPTIONS: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "backend": _BACKEND_OPTIONS,
+    # "auto" keeps the extra routes that a page calls: with "none" BESSER refuses such an app.
+    "web_app": {**_BACKEND_OPTIONS, "no_extra_routes": {"extra_routes": ["auto"]}},
+    "django": {"docker": {"containerization": True}, "no_docker": {"containerization": False}},
 }
 
 
 def with_asked_options(generator_type: str, config: Dict[str, Any], verdict: Any) -> Dict[str, Any]:
-    """*config* with the options *verdict* read in the message turned on; a value the message states stays."""
-    asked = [_GENERATOR_OPTIONS.get((generator_type, option)) for option in getattr(verdict, "generator_options", None) or []]
-    return {**{name: True for name in asked if name}, **config}
+    """*config* with the options *verdict* read in the message, which win over the ones it already has."""
+    known = _GENERATOR_OPTIONS.get(generator_type, {})
+    asked: Dict[str, Any] = {}
+    for option in getattr(verdict, "generator_options", None) or []:
+        asked.update(known.get(option, {}))
+    if config.get("containerization") is False:
+        # Django's own reading of the message found "no docker" in it.
+        asked.pop("containerization", None)
+    return {**config, **asked}
 
 
 def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
@@ -1462,7 +1481,10 @@ def _normalize_defaults(generator_type: str, request: AssistantRequest, config: 
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
     elif generator_type in ("backend", "web_app") and config:
-        config = {**_kept_options(generator_type, request), **config}
+        kept = _kept_options(generator_type, request)
+        if "docker_image" in kept:  # its name in projects saved before BESSER 9.1
+            kept.setdefault("docker", kept.pop("docker_image"))
+        config = {**kept, **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
         config.setdefault("shots", 1024)
