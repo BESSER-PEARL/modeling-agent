@@ -234,6 +234,24 @@ Supported generator types and their keywords:
      - ``generate an RDF vocabulary``
      - RDF trigger
 
+Settings of a generator
+^^^^^^^^^^^^^^^^^^^^^^^
+
+Say them in the same message; the free generator then runs with them:
+
+- ``web_app`` and ``backend``: sign-in with a user name and password, Docker
+  files, a read-only API, tests of the API, the extra routes (bulk, paginated,
+  links) and search in lists. All but sign-in can also be switched off. A web
+  app can be read-only only when its pages just show records: with a form, or
+  with buttons that add, edit or delete, the reply says that it is not.
+- ``django``: with or without Docker files.
+- ``rest_api``: read-only.
+
+.. code-block:: text
+
+   generate the backend, read-only and with tests
+   generate the web app without Docker
+
 Spec-Driven Agent (smart route)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -243,7 +261,8 @@ codebase rather than a template. Two kinds of request take this route:
 - A language or framework outside the assistant's direct generator routes
   (Rails, Rust, Kotlin, Next.js, Go, Laravel, .NET, …).
 - A BESSER stack **plus** extras its generator has no option for: JWT, sign-in
-  with Google, roles, migrations, tests, rate limiting, custom middleware.
+  with Google, roles, migrations, tests of screens or rules, rate limiting,
+  custom middleware.
 
 .. code-block:: text
 

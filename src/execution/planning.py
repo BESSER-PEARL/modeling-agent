@@ -186,7 +186,12 @@ def execute_planned_operations(
     )
     # The flag belongs to this plan: one left by an earlier web-app plan that
     # failed or was abandoned must not announce screens for this one.
-    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True if _webapp_build else None)
+    _webapp_plan = None
+    if _webapp_build:
+        from codegen.generation_handler import with_asked_options
+
+        _webapp_plan = with_asked_options("web_app", {}, _uc) or True
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, _webapp_plan)
     if _webapp_build:
         logger.info("⏸️ [PlannedOps] Web-app build — stripped auto-generation; "
                     "user will be asked to generate after the GUI is built")
@@ -406,12 +411,14 @@ def execute_planned_operations(
     # here directly). The GUI-choice path emits the same prompt from
     # confirmation._resume_remaining_ops.
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         # Only when the screen step produced screens: a step that raised has
         # already sent its error.
         if screens_built:
+            pending_dialogs.offer_webapp(session)
             logger.info("⏸️ [PlannedOps] Web-app GUI built — asking the user to generate")
             emit_webapp_generate_prompt(session)
+        else:
+            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
 
     # "Make X required, then update the generated app": once the edit is
     # applied, offer the Spec-Driven run the same message asked for.

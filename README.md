@@ -113,8 +113,14 @@ Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routin
 `jsonschema`, `smartdata`, `agent`, `qiskit`, `rest_api`, `rdf`, plus the `export` and
 `deploy` actions.
 
-Some have options you can ask for in the chat: people sign in with a user name and password
-(`web_app`, `backend`), and Docker files (`backend`, `django`; a `web_app` always has them).
+Some have settings you can ask for in the chat, in plain words:
+
+- `web_app` and `backend`: people sign in with a user name and password, Docker files, a
+  read-only API, tests of the API, the extra routes (bulk, paginated, links) and search in
+  lists. All but sign-in can also be switched off ("the web app without Docker"). A `web_app`
+  has Docker files unless you say so, and can be read-only only when its pages just show records.
+- `django`: with or without Docker files.
+- `rest_api`: read-only.
 
 Anything outside that list, such as a non-BESSER language or framework, or a BESSER stack
 plus extras the generator has no option for (roles, sign-in with Google, migrations…), goes to

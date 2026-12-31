@@ -1264,9 +1264,9 @@ its Generate dialog (``settings.generatorOptions`` in the project snapshot). For
 ``django``, ``backend`` and ``web_app``, a config that is not empty already carries them.
 Sign-in is ``accounts: true`` (``web_app``, ``backend``); Docker files are
 ``docker`` (``web_app``, ``backend``) or ``containerization`` (``django``), true or
-false. ``web_app`` and ``backend`` also take ``http_methods`` (``["GET"]`` is a
-read-only API), ``tests``, ``extra_routes`` and ``list_search``. All are BESSER's
-own option names; one the message does not state is left out.
+false. ``web_app``, ``backend`` and ``rest_api`` take ``http_methods`` (``["GET"]``
+is a read-only API); ``web_app`` and ``backend`` also take ``tests``,
+``extra_routes`` and ``list_search``. All are BESSER's own option names; one the message does not state is left out.
 
 trigger_export
 ~~~~~~~~~~~~~~

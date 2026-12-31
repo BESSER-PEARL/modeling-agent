@@ -280,8 +280,8 @@ LLM call:
    * - ``generator_options``
      - The options of that built-in the message states: ``sign_in``, ``docker``,
        ``read_only``, ``tests``, ``extra_routes``, ``list_search`` (``web_app``,
-       ``backend``; ``django`` has ``docker`` only). ``no_`` in front switches one
-       off, except ``sign_in``. They become
+       ``backend``; ``django`` has ``docker`` only, ``rest_api`` ``read_only`` only).
+       ``no_`` in front switches one off, except ``sign_in``. They become
        the generator's config (``generation_handler.with_asked_options``)
    * - ``refined_instructions``
      - The polished prompt handed to the Spec-Driven Agent when
