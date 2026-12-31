@@ -139,6 +139,14 @@ _PLAN_GENERATOR_TYPES = Literal[
 _THEN_GENERATE_TYPES = Literal[_PLAN_GENERATOR_TYPES, "smart"]
 
 
+# The settings of a built-in generator a message can state. ``no_`` switches one off;
+# sign-in is only ever switched on here, off is a choice of the Generate dialog.
+_GENERATOR_OPTIONS = Literal[
+    "sign_in", "docker", "no_docker", "read_only", "no_read_only", "tests", "no_tests",
+    "extra_routes", "no_extra_routes", "list_search", "no_list_search",
+]
+
+
 # Which diagram the user is talking about, for create_complete_system /
 # modify_model / describe_model routes.
 _TARGET_DIAGRAM_TYPES = Literal[
@@ -173,9 +181,9 @@ class UnifiedClassification(BaseModel):
         default=None,
         description="The built-in generator or action of a deterministic route; null when none is named.",
     )
-    generator_options: List[Literal["sign_in", "docker"]] = Field(
+    generator_options: List[_GENERATOR_OPTIONS] = Field(
         default_factory=list,
-        description="deterministic route or then_generate only: the options of that generator the message asks for.",
+        description="deterministic route or then_generate only: the options of that generator the message states.",
     )
     refined_instructions: Optional[str] = Field(
         default=None, description="smart route or then_generate smart only: the brief for the code generator (section 2).",
@@ -291,7 +299,7 @@ class UnifiedClassification(BaseModel):
         except ValidationError:
             logger.warning("Classifier sent %s=%r, not one of its values: reading it as unset", info.field_name, value)
             if info.field_name in ("also_diagram_types", "generator_options"):
-                known = get_args(_TARGET_DIAGRAM_TYPES) if info.field_name == "also_diagram_types" else ("sign_in", "docker")
+                known = get_args(_TARGET_DIAGRAM_TYPES if info.field_name == "also_diagram_types" else _GENERATOR_OPTIONS)
                 items = value if isinstance(value, list) else [value]
                 return [item for item in items if isinstance(item, str) and item in known]
             return None

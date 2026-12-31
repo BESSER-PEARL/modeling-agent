@@ -50,7 +50,8 @@ What the planner adds
   ``ClassDiagram`` and ``GUINoCodeDiagram``, in a workspace that holds
   neither, becomes: the class diagram (domain data only, no UI classes), then
   the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
-  ``web_app`` step and asks the user once the screens are built. The
+  ``web_app`` step and asks the user once the screens are built; settings the
+  message named ("without Docker") wait with it. The
   classifier names both diagrams when the message describes software people
   use, whether or not it says "web" (:doc:`intent_recognition`,
   ``also_diagram_types``), so the screens step and the generation each wait

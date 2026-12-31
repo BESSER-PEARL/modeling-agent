@@ -1076,19 +1076,90 @@ def parse_inline_generator_config(
     return config
 
 
-# The generators' own names for the options of the verdict. A web app always has its Docker files.
-_GENERATOR_OPTIONS: Dict[Tuple[str, str], str] = {
-    ("web_app", "sign_in"): "accounts",
-    ("backend", "sign_in"): "accounts",
-    ("backend", "docker"): "docker_image",
-    ("django", "docker"): "containerization",
+# What each option of the verdict sets, by the generators' own names (BESSER's generators/registry.py).
+_BACKEND_OPTIONS: Dict[str, Dict[str, Any]] = {
+    "sign_in": {"accounts": True},
+    "docker": {"docker": True},
+    "no_docker": {"docker": False},
+    "read_only": {"http_methods": ["GET"]},
+    "no_read_only": {"http_methods": ["GET", "POST", "PUT", "DELETE"]},
+    "tests": {"tests": True},
+    "no_tests": {"tests": False},
+    "extra_routes": {"extra_routes": ["bulk", "paginated", "links"]},
+    "no_extra_routes": {"extra_routes": ["none"]},
+    "list_search": {"list_search": True},
+    "no_list_search": {"list_search": False},
 }
+_GENERATOR_OPTIONS: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "backend": _BACKEND_OPTIONS,
+    # "auto" keeps the extra routes that a page calls: with "none" BESSER refuses such an app.
+    "web_app": {**_BACKEND_OPTIONS, "no_extra_routes": {"extra_routes": ["auto"]}},
+    "django": {"docker": {"containerization": True}, "no_docker": {"containerization": False}},
+    "rest_api": {
+        "read_only": {"http_methods": ["GET"]},
+        "no_read_only": {"http_methods": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+    },
+}
+# How the reply names an option that the generator does not have.
+_OPTION_LABELS = {
+    "sign_in": "sign-in", "docker": "Docker files", "read_only": "a read-only API", "tests": "API tests",
+    "extra_routes": "extra routes", "list_search": "search in lists",
+}
+# Key in a generator's config: the options asked for that it does not have. It waits there
+# with the settings of a paused generator and never leaves in a reply's config.
+_NOT_AVAILABLE = "_not_available"
 
 
 def with_asked_options(generator_type: str, config: Dict[str, Any], verdict: Any) -> Dict[str, Any]:
-    """*config* with the options *verdict* read in the message turned on; a value the message states stays."""
-    asked = [_GENERATOR_OPTIONS.get((generator_type, option)) for option in getattr(verdict, "generator_options", None) or []]
-    return {**{name: True for name in asked if name}, **config}
+    """*config* with the options *verdict* read in the message, which win over the ones it already has.
+
+    Those the generator does not have are listed under ``_NOT_AVAILABLE``."""
+    known = _GENERATOR_OPTIONS.get(generator_type, {})
+    # Settings of another generator stay behind when the user switches ("generate django instead").
+    foreign = {name for options in _GENERATOR_OPTIONS.values() for setting in options.values() for name in setting}
+    foreign -= {name for setting in known.values() for name in setting}
+    config = {name: value for name, value in config.items() if name not in foreign}
+    options = [*config.pop(_NOT_AVAILABLE, []), *(getattr(verdict, "generator_options", None) or [])]
+    asked: Dict[str, Any] = {}
+    for option in options:
+        asked.update(known.get(option, {}))
+    # Without the option, "no Docker" is what the generator does anyway.
+    missing = [option for option in dict.fromkeys(options) if option in _OPTION_LABELS and option not in known]
+    if missing:
+        asked[_NOT_AVAILABLE] = missing
+    if config.get("containerization") is False:
+        # Django's own reading of the message found "no docker" in it.
+        asked.pop("containerization", None)
+    return {**config, **asked}
+
+
+def _changes_records(component: Any) -> bool:
+    """Whether a component of a page, or one inside it, adds, changes or deletes records."""
+    if isinstance(component, list):
+        return any(map(_changes_records, component))
+    if not isinstance(component, dict):
+        return False
+    attributes = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+    kind = component.get("type")
+    actions = {holder.get(name) for holder in (component, attributes) for name in ("action-type", "data-action-type")
+               if isinstance(holder.get(name), str)}
+    return (
+        kind in ("form", "gui-form") or component.get("tagName") == "form" or attributes.get("data-gui-type") == "Form"
+        or (kind == "table" and str(attributes.get("action-buttons")).strip().lower() == "true")
+        or bool(actions & {"create", "update", "delete", "run-method"})
+        or _changes_records(component.get("components"))
+    )
+
+
+def _pages_change_records(request: AssistantRequest) -> bool:
+    """Whether the web app has a page that needs more than reading: BESSER refuses a read-only API for it."""
+    model = (request.context.get_diagram_from_snapshot("GUINoCodeDiagram") or {}).get("model")
+    pages = model.get("pages") if isinstance(model, dict) else None
+    return any(
+        _changes_records(frame.get("component"))
+        for page in (pages if isinstance(pages, list) else []) if isinstance(page, dict)
+        for frame in page.get("frames") or [] if isinstance(frame, dict)
+    )
 
 
 def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
@@ -1462,7 +1533,10 @@ def _normalize_defaults(generator_type: str, request: AssistantRequest, config: 
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
     elif generator_type in ("backend", "web_app") and config:
-        config = {**_kept_options(generator_type, request), **config}
+        kept = _kept_options(generator_type, request)
+        if "docker_image" in kept:  # its name in projects saved before BESSER 9.1
+            kept.setdefault("docker", kept.pop("docker_image"))
+        config = {**kept, **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
         config.setdefault("shots", 1024)
@@ -2178,6 +2252,10 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             session.get(UNIFIED_CLASSIFICATION), "pending_flow_action", None) != "new_request",
     )
     config = with_asked_options(generator_type, config, session.get(UNIFIED_CLASSIFICATION))
+    pages_need_writing = (
+        generator_type == "web_app" and config.get("http_methods") == ["GET"] and _pages_change_records(request))
+    if pages_need_writing:
+        config.update(_BACKEND_OPTIONS["no_read_only"])
 
     # Validate config enum values early
     config_errors = _validate_config(generator_type, config)
@@ -2216,6 +2294,7 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     # Only apply defaults AFTER confirming none are required-but-missing,
     # so users are always asked for parameters the generator needs.
     config = _normalize_defaults(generator_type, request, config)
+    not_available = config.pop(_NOT_AVAILABLE, [])
 
     _clear_pending_state(session)
     # ------------------------------------------------------------------
@@ -2256,5 +2335,11 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         "config": config,
         "message": f"Starting **{generator_type}** code generation — this may take a moment." + (
             " People sign in to use it: open it first yourself, because the first account becomes the administrator."
-            if config.get("accounts") is True else ""),
+            if config.get("accounts") is True else "") + (
+            " It is not read-only, because its pages add, change or delete records: ask me to take the forms and the "
+            "add, edit and delete buttons off the pages, then generate it again."
+            if pages_need_writing else "") + (
+            f" This generator has no setting for {' or '.join(_OPTION_LABELS[option] for option in not_available)}, "
+            "so I left that out."
+            if not_available else ""),
     }

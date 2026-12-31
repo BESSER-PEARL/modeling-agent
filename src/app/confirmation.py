@@ -179,7 +179,7 @@ def _maybe_emit_webapp_prompt(session: Session) -> None:
     if pending_dialogs.get(session, PENDING_GUI_CHOICE) or pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM):
         return
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+        pending_dialogs.offer_webapp(session)
         emit_webapp_generate_prompt(session)
 
 
@@ -290,7 +290,7 @@ def handle_pending_gui_choice(session: Session, answer: Optional[str] = None) ->
         # because this message carries the prompt, so no later path repeats it.
         _offer_generation = bool(pending_dialogs.get(session, PENDING_WEBAPP_GENERATE))
         if _offer_generation:
-            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+            pending_dialogs.offer_webapp(session)
             _suggestions = get_post_spec_suggestions("web_app")
         else:
             _suggestions = get_suggested_actions(

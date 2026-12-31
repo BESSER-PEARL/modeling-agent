@@ -47,6 +47,7 @@ AI_DESIGN_FAILED = "ai_design_failed"
 # on any execution path; this flag then drives the "generate the web app?" prompt
 # once the GUI is built. The user triggers generation explicitly afterwards
 # (exactly like the class-diagram flow, which has no generation op in its plan).
+# The settings the request named are its value, else True; see offer_webapp.
 PENDING_WEBAPP_GENERATE = "_pending_webapp_generate"
 
 # Generator menu (``_awaiting_selection``) or the generator whose settings are
@@ -151,6 +152,16 @@ def clear(session: Any, *slots: str) -> None:
         for slot in slots:
             current.pop(slot, None)
         session.set(PENDING_DIALOGS, current)
+
+
+def offer_webapp(session: Any) -> None:
+    """The screens of a web-app plan are there and the user is asked whether to generate the app: close the
+    plan. Settings its request named wait for the answer, as those of every other paused generator do."""
+    settings = get(session, PENDING_WEBAPP_GENERATE)
+    clear(session, PENDING_WEBAPP_GENERATE)
+    if isinstance(settings, dict):
+        put(session, PENDING_GENERATOR_TYPE, "web_app")
+        put(session, PENDING_GENERATOR_CONFIG, {**settings, PLAN_GENERATION_CONFIRM_FLAG: True})
 
 
 # Kept in the same dict, not a slot: the editor conversation (payload
