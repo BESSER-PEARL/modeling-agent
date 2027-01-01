@@ -67,6 +67,20 @@ def ways_in_words(node: Dict[str, Any]) -> str:
     return _listed([PROVIDERS[p] for p in providers] + (["a password"] if password else []), "or")
 
 
+def providers_of(node: Dict[str, Any]) -> List[str]:
+    """Who offers the sign-in on the component *node*."""
+    return _ways(node)[0]
+
+
+def keys_note(providers: List[str]) -> str:
+    """What the buttons of newly added *providers* still need, ``""`` without any."""
+    if not providers:
+        return ""
+    names = _listed([PROVIDERS[p] for p in providers], "and")
+    shown = "button appears once the app has its" if len(providers) == 1 else "buttons appear once the app has their"
+    return f"The {names} {shown} keys: see the README.md of the generated app."
+
+
 def login_component(providers: Optional[Iterable[Any]], password: Optional[bool], title: Optional[str]) -> Dict[str, Any]:
     """The component; without a *title* the app shows its own, with an empty one none."""
     attrs = _attributes(_read(providers)[0], password is not False)

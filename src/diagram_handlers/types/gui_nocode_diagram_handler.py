@@ -38,8 +38,8 @@ from .gui_design_system import (
     _hex_to_rgba,
 )
 from .gui_sign_in import (
-    LOGIN_TYPE, SIGN_IN_TITLE, change_login, login_component, login_problems,
-    restate_login, ways_in_words,
+    LOGIN_TYPE, SIGN_IN_TITLE, change_login, keys_note, login_component, login_problems,
+    providers_of, restate_login, ways_in_words,
 )
 from .gui_theme_edit import change_theme, readable_text, reads_on, resolve_color, resolve_theme, rule_key
 from llm.model_config import (
@@ -5692,6 +5692,12 @@ def _login_of(model: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Dict[str,
     ), None)
 
 
+def _providers_in(model: Dict[str, Any]) -> List[str]:
+    """Who offers the sign-in of the app, besides a password."""
+    found = _login_of(model)
+    return providers_of(found[1]) if found else []
+
+
 def _title_logins_once(components: List[Dict[str, Any]], page_name: str) -> None:
     """Take the title off a login when a heading of its page already says it, or names the page."""
     nodes = [n for comp in components for n in _walk_nodes(comp)]
@@ -6580,7 +6586,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             Action.INJECT_COMPLETE_SYSTEM,
             self.get_diagram_type(),
             model,
-            self._build_gui_system_message(pages, left_out, _joined(notes)),
+            self._build_gui_system_message(pages, left_out, " ".join(filter(None, [
+                _joined(notes), keys_note(_providers_in(model))]))),
         ), offers)
 
     def _system_failure_reply(self, exc, user_request, existing_model, **kwargs) -> Dict[str, Any]:
@@ -6660,6 +6667,7 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
         saved_before = [form for form, *_words in saving]
         contents_before = [(page_id, copy.deepcopy(form)) for form, _where, _name, page_id in saving]
         login_before = _login_of(model)
+        providers_before = _providers_in(model)  # read now: the login is changed in place
         messages: List[str] = []
         for op in operations[:5]:
             # Recompute page names between ops — an earlier add/rename
@@ -6703,6 +6711,8 @@ class GUINoCodeDiagramHandler(BaseDiagramHandler):
             offers.append(unlinked[1])
         dead = [label for label in _dead_labels(model) if label not in dead_before]
         extra = _joined(notes + [_dead_control_note(dead, _clean_text(kwargs.get("raw_request")) or user_request)])
+        keys = keys_note([p for p in _providers_in(model) if p not in providers_before])
+        extra = " ".join(filter(None, [keys, extra]))
         if extra:
             combined += ("\n- " if len(messages) > 1 else " ") + extra
         combined = "\n\n".join(filter(None, [combined, answer]))

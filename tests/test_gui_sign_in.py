@@ -56,6 +56,7 @@ class TestANewLoginPage:
         for other in model["pages"]:
             assert "/login" in _nav_routes(model, other["name"])
         assert "**Login**: people sign in there with Google or a password." in reply["message"]
+        assert "The Google button appears once the app has its keys: see the README.md" in reply["message"]
 
     def test_no_heading_is_written_beside_the_title_of_the_component(self, with_login):
         nodes = list(_walk_nodes(_page(with_login, "Login")["frames"][0]["component"]))
@@ -94,7 +95,9 @@ class TestANewLoginPage:
         handler = GUINoCodeDiagramHandler.__new__(GUINoCodeDiagramHandler)
         pages = PAGES + [{"name": "Sign in", "sections": [{"bind": {"kind": "login", "providers": ["microsoft"]}}]}]
         handler.predict_two_pass_structured = lambda **kw: AuthoredSystemGUISpec(projectName="Tracker", pages=pages)
-        assert _ways(handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]) == ("microsoft", "true")
+        reply = handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)
+        assert _ways(reply["model"]) == ("microsoft", "true")
+        assert "The Microsoft button appears once the app has its keys" in reply["message"]
 
     @pytest.mark.parametrize("heading, title", [("Sign in", ""), ("LOGIN", ""), ("Welcome to Tracker", None)])
     def test_a_new_design_shows_the_title_once(self, heading, title):
@@ -144,7 +147,15 @@ class TestTheLoginThatIsThere:
     def test_also_microsoft(self, with_login):
         reply = _edit(with_login, _update(addProviders=["microsoft"]))
         assert _ways(reply["model"]) == ("google,microsoft", "true")
-        assert reply["message"] == "Changed **Login**: people sign in with Google, Microsoft or a password."
+        assert reply["message"] == (
+            "Changed **Login**: people sign in with Google, Microsoft or a password. "
+            "The Microsoft button appears once the app has its keys: see the README.md of the generated app.")
+
+    def test_keys_are_spoken_of_only_for_a_button_that_is_new(self, with_login):
+        both = _edit(_generate(), _add_page(providers=["google", "microsoft"]))
+        assert "The Google and Microsoft buttons appear once the app has their keys" in both["message"]
+        assert "keys" not in _edit(with_login, _update(password=False))["message"]
+        assert "keys" not in _edit(_generate(), _add_page())["message"]
 
     def test_without_password_and_back(self, with_login):
         without = _edit(with_login, _update(password=False))["model"]

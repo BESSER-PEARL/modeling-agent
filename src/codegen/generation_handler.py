@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple  # noqa: F401
 
 from baf.core.session import Session
 
+from diagram_handlers.types.gui_sign_in import LOGIN_TYPE
 from codegen.smart_generation_handler import (
     build_trigger_smart_generator_payload,
 )
@@ -1151,15 +1152,41 @@ def _changes_records(component: Any) -> bool:
     )
 
 
-def _pages_change_records(request: AssistantRequest) -> bool:
-    """Whether the web app has a page that needs more than reading: BESSER refuses a read-only API for it."""
+def _page_components(request: AssistantRequest) -> List[Any]:
+    """The component of each frame of the screens."""
     model = (request.context.get_diagram_from_snapshot("GUINoCodeDiagram") or {}).get("model")
     pages = model.get("pages") if isinstance(model, dict) else None
-    return any(
-        _changes_records(frame.get("component"))
+    return [
+        frame.get("component")
         for page in (pages if isinstance(pages, list) else []) if isinstance(page, dict)
         for frame in page.get("frames") or [] if isinstance(frame, dict)
-    )
+    ]
+
+
+def _pages_change_records(request: AssistantRequest) -> bool:
+    """Whether the web app has a page that needs more than reading: BESSER refuses a read-only API for it."""
+    return _changes_records(_page_components(request))
+
+
+def _holds_login(component: Any) -> bool:
+    """Whether a component of a page, or one inside it, is a login."""
+    if isinstance(component, list):
+        return any(map(_holds_login, component))
+    return isinstance(component, dict) and (
+        component.get("type") == LOGIN_TYPE or _holds_login(component.get("components")))
+
+
+def _sign_in_note(generator_type: str, config: Dict[str, Any], request: AssistantRequest) -> str:
+    """What to do first when people sign in to the generated app, else ``""``."""
+    if generator_type not in ("web_app", "backend"):
+        return ""
+    # The editor adds the kept options to an empty config; a login on a page is enough for a web app.
+    asked = {**_kept_options(generator_type, request), **config}.get("accounts") is True
+    if not (asked or (generator_type == "web_app" and _holds_login(_page_components(request)))):
+        return ""
+    code = ("`start.py` fills in the setup code it needs; otherwise it is in the backend's log."
+            if generator_type == "web_app" else "It needs the setup code in the backend's log.")
+    return f" People sign in to use it: make the first account, the administrator, yourself. {code}"
 
 
 def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
@@ -2333,9 +2360,8 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         "action": Action.TRIGGER_GENERATOR,
         "generatorType": generator_type,
         "config": config,
-        "message": f"Starting **{generator_type}** code generation — this may take a moment." + (
-            " People sign in to use it: open it first yourself, because the first account becomes the administrator."
-            if config.get("accounts") is True else "") + (
+        "message": f"Starting **{generator_type}** code generation — this may take a moment."
+        + _sign_in_note(generator_type, config, request) + (
             " It is not read-only, because its pages add, change or delete records: ask me to take the forms and the "
             "add, edit and delete buttons off the pages, then generate it again."
             if pages_need_writing else "") + (
