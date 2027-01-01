@@ -824,19 +824,73 @@ def test_bpmn_added_node_without_a_neighbour_goes_into_the_first_lane(monkeypatc
     assert _added_owners(mods) == {"Log Result": "lane-w", "Escalate": "Supervisor"}
 
 
-def test_bpmn_added_node_is_not_forced_into_a_lane_when_a_pool_has_none(monkeypatch):
+_COLLABORATION = {"elements": {
+    "c-pool": {"type": "BPMNPool", "name": "Customer", "owner": None},
+    "s-pool": {"type": "BPMNPool", "name": "Shop", "owner": None},
+    "d-pool": {"type": "BPMNPool", "name": "Depot", "owner": None},
+    "d-lane": {"type": "BPMNSwimlane", "name": "Clerk", "owner": "d-pool"},
+    "c-order": {"type": "BPMNTask", "name": "Order", "owner": "c-pool"},
+    "s-ship": {"type": "BPMNTask", "name": "Ship", "owner": "s-pool"},
+    "s-done": {"type": "BPMNEndEvent", "name": "Shipped", "owner": "s-pool"},
+    "d-load": {"type": "BPMNTask", "name": "Load", "owner": "d-lane"},
+    "d-loose": {"type": "BPMNTask", "name": "Weigh", "owner": "d-pool"},
+    "s-doc": {"type": "BPMNDataObject", "name": "Invoice", "owner": None},
+}, "relationships": {}}
+
+
+def _flow(source, target):
+    return {"action": "add_flow", "target": {}, "changes": {"source": source, "target": target}}
+
+
+def test_bpmn_node_added_to_a_pool_without_lanes_goes_into_that_pool(monkeypatch):
+    """The new task got no owner when its pool had no lanes, so it landed in a process of its own
+    and the backend refused its flows ("crosses a process / sub-process boundary")."""
+    mods = _bpmn_modify(monkeypatch, _COLLABORATION, [
+        {"action": "add_data_object", "target": {"nodeName": "Packing List"}},
+        {"action": "add_task", "target": {"nodeName": "Pack Items"}},
+        _flow("Invoice", "Pack Items"), _flow("Pack Items", "Packing List"),
+        _flow("Ship", "Pack Items"), _flow("Pack Items", "Shipped"),
+        {"action": "remove_flow", "target": {}, "changes": {"source": "Ship", "target": "Shipped"}},
+    ])
+    owners = {m["target"]["nodeName"]: m["changes"].get("owner") for m in mods if m["action"].startswith("add_")
+              and m["action"] != "add_flow"}
+    assert owners == {"Packing List": "s-pool", "Pack Items": "s-pool"}
+
+
+def test_bpmn_each_added_node_follows_the_pool_of_its_neighbour(monkeypatch):
+    mods = _bpmn_modify(monkeypatch, _COLLABORATION, [
+        {"action": "add_task", "target": {"nodeName": "Pay"}}, _flow("Order", "Pay"),
+        {"action": "add_task", "target": {"nodeName": "Drive"}}, _flow("Load", "Drive"),
+        {"action": "add_task", "target": {"nodeName": "Seal"}}, _flow("Weigh", "Seal"),
+        {"action": "add_task", "target": {"nodeName": "Label"}, "changes": {"owner": "Shop"}},
+        {"action": "add_task", "target": {"nodeName": "Stamp"}}, _flow("Label", "Stamp"),
+        {"action": "add_task", "target": {"nodeName": "Rest"}},
+    ])
+    assert _added_owners(mods) == {
+        "Pay": "c-pool", "Drive": "d-lane",
+        "Seal": "d-lane",  # its neighbour sits beside the lanes of Depot
+        "Label": "Shop", "Stamp": "Shop",
+        "Rest": "c-pool",  # no neighbour: the first pool, as in a new process
+    }
+
+
+def test_bpmn_added_node_stays_outside_the_pools_like_its_neighbour(monkeypatch):
     model = {"elements": {
         "c-pool": {"type": "BPMNPool", "name": "Customer", "owner": None},
-        "v-pool": {"type": "BPMNPool", "name": "Vendor", "owner": None},
-        "v-lane": {"type": "BPMNSwimlane", "name": "Clerk", "owner": "v-pool"},
-        "c-order": {"type": "BPMNTask", "name": "Order Pizza", "owner": "c-pool"},
+        "ship": {"type": "BPMNTask", "name": "Ship", "owner": None},
     }, "relationships": {}}
     mods = _bpmn_modify(monkeypatch, model, [
-        {"action": "add_task", "target": {"nodeName": "Pay"}},
-        {"action": "add_task", "target": {"nodeName": "Eat"}},
-        {"action": "add_flow", "target": {}, "changes": {"source": "Order Pizza", "target": "Eat"}},
+        {"action": "add_task", "target": {"nodeName": "Pack"}}, _flow("Ship", "Pack"),
+        {"action": "add_task", "target": {"nodeName": "Rest"}},
     ])
-    assert _added_owners(mods) == {"Pay": None, "Eat": None}
+    assert _added_owners(mods) == {"Pack": None, "Rest": None}
+
+
+def test_bpmn_context_shows_the_pool_of_a_node_without_a_lane():
+    from utilities.model_context import detailed_model_summary
+    summary = detailed_model_summary({"type": "BPMN", **_COLLABORATION}, "BPMN")
+    assert "[s-ship] Ship (Task, pool=Shop)" in summary
+    assert "[d-load] Load (Task, lane=Clerk)" in summary
 
 
 def test_bpmn_modifications_always_carry_a_changes_object(monkeypatch):

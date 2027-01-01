@@ -331,7 +331,7 @@ BESSER_CATALOG_PRICES = {
     "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0},
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5},
     "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
-    "gpt-6.1-sol": {"input": 2.0, "output": 10.0},
+    "gpt-6.1-sol": {"input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5},
 }
 
 
@@ -350,6 +350,16 @@ def _assert_priced_as(model, rates):
 @pytest.mark.parametrize("model", sorted(BESSER_CATALOG_PRICES))
 def test_besser_default_catalog_models_have_its_price(model):
     _assert_priced_as(model, BESSER_CATALOG_PRICES[model])
+
+
+def test_cached_input_of_gpt_6_1_sol_is_billed_once_at_the_cached_rate(tracker):
+    """OpenAI's prompt_tokens include the cached ones: 200 at 2.0, 800 at 0.1, 100 out at 10.0."""
+    usage = _MockUsage(prompt_tokens=1000, completion_tokens=100)
+    usage.prompt_tokens_details = type("Details", (), {"cached_tokens": 800})()
+    tracker.record_from_usage(usage, model="gpt-6.1-sol")
+    s = tracker.summary()
+    assert (s["prompt_tokens"], s["cached_prompt_tokens"]) == (1000, 800)
+    assert s["estimated_cost_usd"] == pytest.approx((200 * 2.0 + 800 * 0.1 + 100 * 10.0) / 1e6)
 
 
 def test_every_price_in_besser_s_default_catalog_is_ours():

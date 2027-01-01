@@ -61,20 +61,26 @@ def target_for_project(session, project_id):
     return value if isinstance(value, dict) and value else None
 
 
-def current_target(session, request):
-    """The target for this request: what this message stated, else what was
-    remembered for its project. ``{"kind", "description", "architecture"}`` or None."""
+def stated_target(session):
+    """What this message itself states: ``{"kind", "description", "architecture"}``,
+    each None when it states none."""
     from common.session_keys import UNIFIED_CLASSIFICATION
 
-    remembered = target_for_project(session, request_project_id(request)) or {}
     verdict = session.get(UNIFIED_CLASSIFICATION)
     kind = getattr(verdict, "target_kind", None)
-    stated = {
+    return {
         "kind": kind,
         "description": getattr(verdict, "target_description", None) if kind else None,
         "architecture": getattr(verdict, "architecture", None),
     }
+
+
+def current_target(session, request):
+    """The target for this request: what this message stated, else what was
+    remembered for its project. ``{"kind", "description", "architecture"}`` or None."""
+    remembered = target_for_project(session, request_project_id(request)) or {}
+    stated = stated_target(session)
     merged = {key: stated.get(key) or remembered.get(key) for key in ("kind", "description", "architecture")}
-    if kind:
+    if stated["kind"]:
         merged["description"] = stated["description"]
     return merged if any(merged.values()) else None

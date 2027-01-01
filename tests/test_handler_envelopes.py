@@ -151,6 +151,15 @@ CANNED: Dict[str, Dict[str, Any]] = {
             {"action": "modify_class", "target": {"className": "Author"}, "changes": {"name": "Writer"}},
         ],
     },
+    # The same two edits in the compact encoding, which the class handler asks for by default.
+    "CompactClassModificationResponse": {
+        "modifications": [
+            {"action": "add_attribute", "target": [{"field": "className", "value": "Book"}],
+             "changes": [{"field": "name", "value": "isbn"}, {"field": "type", "value": "str"}]},
+            {"action": "modify_class", "target": [{"field": "className", "value": "Author"}],
+             "changes": [{"field": "name", "value": "Writer"}]},
+        ],
+    },
     "AgentModificationResponse": {
         "modifications": [
             {"action": "add_state", "target": {"stateName": "farewell"},

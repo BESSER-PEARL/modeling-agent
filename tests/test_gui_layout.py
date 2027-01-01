@@ -36,12 +36,12 @@ def test_consecutive_metric_cards_share_one_row():
     sections = _main_sections(model)
     assert len(sections) == 4  # heading, KPI row, table, the lone metric
     row = sections[1]
-    assert row["attributes"]["class"] == "ds-section"
+    assert row["classes"] == ["ds-section"]
     grid = row["components"][0]
-    assert grid["attributes"]["class"] == "ds-grid-3"
+    assert grid["classes"] == ["ds-grid-3"]
     assert [len(_widgets(item, "metric-card")) for item in grid["components"]] == [1, 1, 1]
     # A grid item keeps its authored class but not the section spacing.
-    assert [item["attributes"].get("class") for item in grid["components"]] == [None, "app-kpi", None]
+    assert [item.get("classes") for item in grid["components"]] == [None, ["app-kpi"], None]
     assert all(item["tagName"] == "div" for item in grid["components"])
     assert len(_widgets(sections[3], "metric-card")) == 1 and "ds-grid-3" not in str(sections[3])
 
@@ -50,7 +50,7 @@ def test_two_metric_cards_use_the_two_column_grid():
     model = _generate([{"name": "Dashboard", "sections": [
         _metric("Books", aggregation="count"), _metric("Copies", aggregation="sum", valueField="copies"),
     ]}])
-    assert _main_sections(model)[0]["components"][0]["attributes"]["class"] == "ds-grid-2"
+    assert _main_sections(model)[0]["components"][0]["classes"] == ["ds-grid-2"]
 
 
 def test_sections_stacked_in_the_page_column_sit_close():

@@ -103,6 +103,9 @@ token is `BPMN` (not `BPMNDiagram`) and the user-profile token is `UserDiagram`.
 - `AgentDiagram` also covers agent components (intents, LLMs, RAG databases, tools,
   skills, workspaces, GUIs) and all 17 state reply types.
 
+New search forms save no records; every other form saves. To get a search form, add a new
+one: a form that saves stays unchanged when asked to become a search.
+
 ## Code generation
 
 Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routing/unified_classifier.py`):
@@ -110,9 +113,18 @@ Deterministic BESSER generators (`_DETERMINISTIC_GENERATOR_TYPES` in `src/routin
 `jsonschema`, `smartdata`, `agent`, `qiskit`, `rest_api`, `rdf`, plus the `export` and
 `deploy` actions.
 
+Some have settings you can ask for in the chat, in plain words:
+
+- `web_app` and `backend`: people sign in with a user name and password, Docker files, a
+  read-only API, tests of the API, the extra routes (bulk, paginated, links) and search in
+  lists. All but sign-in can also be switched off ("the web app without Docker"). A `web_app`
+  has Docker files unless you say so, and can be read-only only when its pages just show records.
+- `django`: with or without Docker files.
+- `rest_api`: read-only.
+
 Anything outside that list, such as a non-BESSER language or framework, or a BESSER stack
-plus extras the template cannot produce (auth, Docker, migrations…), goes to the
-**Spec-Driven Agent** through a `trigger_smart_generator` payload.
+plus extras the generator has no option for (roles, sign-in with Google, migrations…), goes to
+the **Spec-Driven Agent** through a `trigger_smart_generator` payload.
 
 ## Quick start
 
@@ -193,7 +205,7 @@ It is normalized into an internal `AssistantRequest` (`src/protocol/types.py`). 
 responses are `inject_complete_system`, `inject_element`, `modify_model`,
 `assistant_message`, `trigger_generator`, `trigger_smart_generator`, `trigger_export`,
 `trigger_deploy`, `trigger_github_save`, `trigger_github_import`, `auto_generate_gui`, `create_diagram_tab`,
-`show_trace` and `agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
+`show_trace`, `undo_last_change` (only for an editor that sends `context.supportsUndo`) and `agent_error`; `progress` and `stream_start` / `stream_chunk` / `stream_done` are
 non-terminal. Full payload shapes:
 [WebSocket protocol](https://modeling-agent.readthedocs.io/en/latest/websocket_protocol.html).
 
@@ -231,7 +243,7 @@ modeling-agent/
     routing/                       # ONE classification call per message (routing brain) + signals
     memory/                        # Conversation memory + rolling summary
     diagram_handlers/
-      core/                        # Base handlers + deterministic layout
+      core/                        # Base handlers
       types/                       # Concrete per-diagram handlers
       registry/                    # Factory + metadata registry
     prompts/                       # Prompt text, one module per diagram type or state

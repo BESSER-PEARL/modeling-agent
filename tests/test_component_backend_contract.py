@@ -92,13 +92,19 @@ _STALE = {
 @pytest.mark.parametrize(("dependency", "refused_by"), [
     ({"source": "tester", "target": "lead", "stereotype": "supervises"}, "editor: a supervises dependency"),
     ({"source": "coder", "target": "lint", "stereotype": "uses"}, "AgenticEdge[USES] target must be a Tool"),
-    # The editor copies a null direction onto the edge.
-    ({"source": "coder", "target": "tester", "stereotype": "collaborates"}, "collaborationDirection must be"),
 ])
 def test_a_stale_llm_answer_is_refused_without_the_check(dependency, refused_by):
     # Calibrates the probe: each raw dependency really does break the editor or BESSER.
     raw = SystemComponentSpec.model_validate({**_STALE, "dependencies": [dependency]}).model_dump()
     assert refused_by.lower() in _besser(raw)["error"].lower()
+
+
+def test_a_collaboration_with_a_null_direction_exports_without_one():
+    # The editor leaves a null direction off the edge, and BESSER reads a missing one as reciprocal.
+    dependency = {"source": "coder", "target": "tester", "stereotype": "collaborates"}
+    raw = SystemComponentSpec.model_validate({**_STALE, "dependencies": [dependency]}).model_dump()
+    assert raw["dependencies"][0]["collaborationDirection"] is None
+    assert _besser(raw) == {"edges": [["Coder", "Tester", "collaborates", None]]}
 
 
 def test_a_stale_llm_answer_exports_after_the_check(monkeypatch):

@@ -217,9 +217,9 @@ def test_bind_without_chrome_card_wraps_widget():
     section = {"title": "KPIs", "bind": {"kind": "table", "className": "Book"}}
     comp = _build_section_component(section, BOOK_METADATA)
     blob = _blob(comp)
-    # No chrome -> themed ds-card section wrapping the widget; the table draws the title.
+    # No chrome -> themed section around the widget; the table draws its own card and title.
     assert _class_of(comp) == "ds-section"
-    assert "ds-card" in blob
+    assert "ds-card" not in blob
     assert '"type": "table"' in blob
     assert _visible_titles(comp) == ["KPIs"]
 

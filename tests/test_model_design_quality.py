@@ -305,7 +305,7 @@ def _generate(html, css):
 
 
 def _classes(node):
-    return str((node.get("attributes") or {}).get("class", "")).split()
+    return node.get("classes") or str((node.get("attributes") or {}).get("class", "")).split()
 
 
 def _by_class(model, name):

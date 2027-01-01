@@ -5,6 +5,8 @@ Handles generation of UML Object Diagrams (instances of classes)
 
 import logging
 import re
+import unicodedata
+from itertools import product
 from typing import Dict, Any, List, Optional, Tuple
 from ..core.base_handler import (
     BaseDiagramHandler,
@@ -65,7 +67,9 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _sanitize_object_name(self, value: str, default_name: str = "object1") -> str:
         if not isinstance(value, str):
             return default_name
-        base = re.sub(r"[^A-Za-z0-9_]", "", value.strip())
+        # A letter of any script, with the signs written on it, is part of the name.
+        base = "".join(
+            c for c in unicodedata.normalize("NFC", value) if c == "_" or unicodedata.category(c)[0] in "LMN")
         if not base:
             return default_name
         if not base[0].isalpha():
@@ -77,43 +81,49 @@ class ObjectDiagramHandler(BaseDiagramHandler):
         enum_literals: Dict[str, List[str]],
     ) -> str:
         normalized_type = (attr_type or "").strip().lower()
-        key = (attr_name or "").strip().lower()
+        # Whole words: "paid" and "width" contain "id", "country" contains "count".
+        words = {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", attr_name or "")}
+        is_price = bool(words & {"price", "amount", "cost"})
+        is_count = bool(words & {"count", "quantity", "copies", "stock"})
 
         # Check if the attribute type is an enumeration — pick a valid literal
         if attr_type and attr_type in enum_literals and enum_literals[attr_type]:
             literals = enum_literals[attr_type]
             return literals[index % len(literals)]
 
-        if "id" in key:
-            prefix = re.sub(r"[^A-Za-z]", "", class_name).upper()[:3] or "OBJ"
-            return f"{prefix}{index:03d}"
-        if "name" in key:
-            return f"{class_name}{index}"
-        if "email" in key:
-            return f"{class_name.lower()}{index}@example.com"
-        if "date" in key:
-            return "2026-01-01"
-        if "time" in key:
-            return "10:00:00"
-        if "price" in key or "amount" in key or "cost" in key:
-            return "99.99"
-        if "count" in key or "quantity" in key or "copies" in key or "stock" in key:
-            return "10"
-        if "status" in key:
-            return "active"
-
+        # The type decides first: the backend refuses a value that does not fit it.
         if normalized_type in {"int", "integer", "long"}:
-            return str(index)
+            return "10" if is_count else str(index)
         if normalized_type in {"float", "double", "decimal"}:
-            return "1.0"
+            return "99.99" if is_price else "10" if is_count else "1.0"
         if normalized_type in {"bool", "boolean"}:
             return "true"
-        if normalized_type in {"date"}:
+        if normalized_type == "date":
             return "2026-01-01"
-        if normalized_type in {"time"}:
+        if normalized_type == "time":
             return "10:00:00"
         if normalized_type in {"datetime", "timestamp"}:
             return "2026-01-01T10:00:00"
+        if normalized_type == "timedelta":
+            return "1:00:00"
+
+        if "id" in words:
+            prefix = re.sub(r"[^A-Za-z]", "", class_name).upper()[:3] or "OBJ"
+            return f"{prefix}{index:03d}"
+        if "name" in words:
+            return f"{class_name}{index}"
+        if "email" in words:
+            return f"{class_name.lower()}{index}@example.com"
+        if "date" in words:
+            return "2026-01-01"
+        if "time" in words:
+            return "10:00:00"
+        if is_price:
+            return "99.99"
+        if is_count:
+            return "10"
+        if "status" in words:
+            return "active"
         return f"sample_{attr_name or 'value'}_{index}"
 
     def _extract_reference_catalog(
@@ -295,6 +305,58 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             "links": links,
         }
 
+    @staticmethod
+    def _keep_names_apart(objects: List[Dict[str, Any]]) -> None:
+        """Number the later ones of several objects with one name: a link finds its objects by name."""
+        taken = {obj["objectName"].casefold() for obj in objects}
+        seen: set = set()
+        for obj in objects:
+            name, number = obj["objectName"], 2
+            if name.casefold() in seen:
+                while f"{name}{number}".casefold() in taken:
+                    number += 1
+                obj["objectName"] = f"{name}{number}"
+                taken.add(obj["objectName"].casefold())
+            seen.add(name.casefold())
+
+    def _objects_called(self, name: str, named: List[str], objects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The *objects* a link of the model means by *name*: by the name the model gave them (*named*), written
+        the same or nearly, else by their class (the schema renames an object that is called like its class)."""
+        def exact(text: str) -> str:
+            return unicodedata.normalize("NFC", text.strip()).casefold()
+
+        def near(text: str) -> str:
+            return self._sanitize_object_name(text, "").casefold()
+
+        for wanted, given in (
+            (exact(name), [exact(n) for n in named]),
+            (near(name), [near(n) for n in named]),
+            (near(name), [near(obj["className"]) for obj in objects]),
+        ):
+            found = [obj for obj, key in zip(objects, given) if wanted and key == wanted]
+            if found:
+                return found
+        return []
+
+    @staticmethod
+    def _linked_objects(
+        sources: List[Dict[str, Any]], targets: List[Dict[str, Any]],
+        known_class_pairs: Dict[Tuple[str, str], str], links: List[Dict[str, str]],
+    ) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        """The source and the target of a link. Where several objects share a name: two of classes that are
+        related, and not a pair that *links* joins already."""
+        joined = {(link["source"], link["target"]) for link in links}
+
+        def fit(pair: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[bool, bool, bool]:
+            source, target = pair
+            return (
+                (source["className"].lower(), target["className"].lower()) not in known_class_pairs,
+                source is target,
+                (source["objectName"], target["objectName"]) in joined,
+            )
+
+        return min(product(sources, targets), key=fit, default=None)
+
     def _normalize_system_from_reference(
         self,
         system_spec: Dict[str, Any],
@@ -310,7 +372,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
 
         normalized_objects: List[Dict[str, Any]] = []
-        object_lookup: Dict[str, Dict[str, str]] = {}
+        named: List[str] = []  # what the model called each of normalized_objects: its links use that name
         per_class_counter: Dict[str, int] = {}
 
         for raw_obj in raw_objects:
@@ -370,13 +432,11 @@ class ObjectDiagramHandler(BaseDiagramHandler):
                 "attributes": normalized_attrs,
             }
             normalized_objects.append(normalized_obj)
-            object_lookup[object_name.lower()] = {
-                "className": class_name,
-                "objectName": object_name,
-            }
+            named.append(str(raw_obj.get("objectName", "")))
 
         if not normalized_objects:
             return self._build_reference_fallback_system(classes, relationships, enum_literals)
+        self._keep_names_apart(normalized_objects)
 
         known_class_pairs = {
             (rel["sourceClass"].lower(), rel["targetClass"].lower()): rel["name"]
@@ -398,10 +458,14 @@ class ObjectDiagramHandler(BaseDiagramHandler):
             target_name = raw_link.get("target")
             if not isinstance(source_name, str) or not isinstance(target_name, str):
                 continue
-            source_obj = object_lookup.get(source_name.strip().lower())
-            target_obj = object_lookup.get(target_name.strip().lower())
-            if not source_obj or not target_obj:
+            pair = self._linked_objects(
+                self._objects_called(source_name, named, normalized_objects),
+                self._objects_called(target_name, named, normalized_objects),
+                known_class_pairs, normalized_links,
+            )
+            if not pair:
                 continue
+            source_obj, target_obj = pair
 
             rel_name = raw_link.get("relationshipType")
             if not isinstance(rel_name, str) or not rel_name.strip():
@@ -473,7 +537,7 @@ class ObjectDiagramHandler(BaseDiagramHandler):
     def _build_system(self, user_request: str, existing_model: Dict[str, Any] = None,
                                 reference_diagram: Dict[str, Any] = None, *, prepared=None,
                                 **kwargs) -> Dict[str, Any]:
-        """Generate a complete object diagram with deterministic positioning."""
+        """Generate a complete object diagram."""
         classes, class_relationships, enum_literals, system_prompt, user_prompt = prepared
 
         # Complete-system generation → LARGE tier (see model_config).

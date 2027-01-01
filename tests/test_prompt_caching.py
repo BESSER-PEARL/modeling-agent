@@ -125,7 +125,7 @@ def test_class_handler_passes_system_prompt_separately(monkeypatch):
 
     monkeypatch.setattr(ClassDiagramHandler, "_execute_modification", fake_execute)
 
-    handler = ClassDiagramHandler.__new__(ClassDiagramHandler)
+    handler = ClassDiagramHandler(None)
     handler.generate_modification("rename User to Customer", current_model=None)
 
     assert captured["system"] == MODIFY_SYSTEM_PROMPT_CLASS
@@ -150,7 +150,7 @@ def test_class_handler_system_prompt_stable_across_model_summaries(monkeypatch):
 
     monkeypatch.setattr(ClassDiagramHandler, "_execute_modification", fake_execute)
 
-    handler = ClassDiagramHandler.__new__(ClassDiagramHandler)
+    handler = ClassDiagramHandler(None)
 
     model_a = {
         "elements": {"c1": {"type": "Class", "name": "User", "attributes": []}},

@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator, NamedTuple, Optional
 
+from common import session_keys
 from common.session_keys import PENDING_DIALOGS
 
 # ── Slots ─────────────────────────────────────────────────────────────
@@ -46,6 +47,7 @@ AI_DESIGN_FAILED = "ai_design_failed"
 # on any execution path; this flag then drives the "generate the web app?" prompt
 # once the GUI is built. The user triggers generation explicitly afterwards
 # (exactly like the class-diagram flow, which has no generation op in its plan).
+# The settings the request named are its value, else True; see offer_webapp.
 PENDING_WEBAPP_GENERATE = "_pending_webapp_generate"
 
 # Generator menu (``_awaiting_selection``) or the generator whose settings are
@@ -82,6 +84,8 @@ PENDING_SMART_GEN_TIMESTAMP = "_pending_smart_gen_timestamp"
 PENDING_SMART_GEN_ORIGINAL_REQUEST = "_pending_smart_gen_original_request"
 # The run mode to force on the editor; unset leaves the choice to the editor.
 PENDING_SMART_GEN_MODE = "_pending_smart_gen_mode"
+# Whether the card is an update of the existing app: decided by the request that made it, also for a resume.
+PENDING_SMART_GEN_UPDATES_APP = "_pending_smart_gen_updates_app"
 # False when the stashed request ends with a message that states nothing new.
 PENDING_SMART_GEN_REMEMBER_NEWEST = "_pending_smart_gen_remember_newest"
 # ``{"request", "project"}`` remembered before this card's request replaced it,
@@ -150,6 +154,16 @@ def clear(session: Any, *slots: str) -> None:
         session.set(PENDING_DIALOGS, current)
 
 
+def offer_webapp(session: Any) -> None:
+    """The screens of a web-app plan are there and the user is asked whether to generate the app: close the
+    plan. Settings its request named wait for the answer, as those of every other paused generator do."""
+    settings = get(session, PENDING_WEBAPP_GENERATE)
+    clear(session, PENDING_WEBAPP_GENERATE)
+    if isinstance(settings, dict):
+        put(session, PENDING_GENERATOR_TYPE, "web_app")
+        put(session, PENDING_GENERATOR_CONFIG, {**settings, PLAN_GENERATION_CONFIRM_FLAG: True})
+
+
 # Kept in the same dict, not a slot: the editor conversation (payload
 # ``sessionId``) of the last turn that carried one.
 _CONVERSATION = "_conversation"
@@ -186,6 +200,38 @@ def current(session: Any) -> Optional[PendingDialog]:
         if payload:
             return PendingDialog(kind, payload)
     return None
+
+
+# ── A turn that is not the user's ─────────────────────────────────────
+
+_set_aside: ContextVar[bool] = ContextVar("dialogs_set_aside", default=False)
+
+
+@contextmanager
+def set_aside(session: Any) -> Iterator[None]:
+    """Within this block no dialog is open, and afterwards the ones that were are open again as they were,
+    with the clicks of their buttons. For a message the user did not write: it answers no question."""
+    with _lock:
+        slots = dict(session.get(PENDING_DIALOGS) or {})
+        held = {key: value for key, value in slots.items() if key != _CONVERSATION}
+        if held:
+            session.set(PENDING_DIALOGS, {key: value for key, value in slots.items() if key == _CONVERSATION})
+    prompts = list(session.get(session_keys.LAST_SUGGESTED_PROMPTS) or ())
+    token = _set_aside.set(bool(held))
+    try:
+        yield
+    finally:
+        _set_aside.reset(token)
+        if held:
+            with _lock:
+                session.set(PENDING_DIALOGS, {**(session.get(PENDING_DIALOGS) or {}), **held})
+            session.set(session_keys.LAST_SUGGESTED_PROMPTS, prompts + [
+                p for p in session.get(session_keys.LAST_SUGGESTED_PROMPTS) or () if p not in prompts])
+
+
+def set_aside_now() -> bool:
+    """Whether open dialogs are set aside for this turn: it may not ask a question of its own."""
+    return _set_aside.get()
 
 
 # ── One question per parallel plan ────────────────────────────────────

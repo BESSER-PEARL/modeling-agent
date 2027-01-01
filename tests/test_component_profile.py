@@ -130,7 +130,7 @@ class TestGeneratedDependencies:
         assert "Lead → Coder: «collaborates» connects two agents with the same role" in message
 
     def test_a_collaboration_without_a_direction_is_written_as_reciprocal(self, monkeypatch):
-        # The editor copies a null direction onto the edge, and the backend rejects null.
+        # Editors up to 9.0.3 copy a null direction onto the edge, and the backend rejects null.
         result = _generate(monkeypatch, [{"source": "coder", "target": "tester", "stereotype": "collaborates"}])
         assert _edges(result) == [("coder", "tester", "collaborates", "reciprocal")]
 

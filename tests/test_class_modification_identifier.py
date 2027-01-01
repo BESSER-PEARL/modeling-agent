@@ -144,7 +144,8 @@ class TestOneIdentifierPerClass:
                          _library(**{"a-bid": {"isId": True}}))
 
         assert _changes(result) == [("Book", "id", {"isId": False}), ("Book", "isbn", {"isId": True})]
-        assert "no longer the primary key" not in result["message"]
+        # The reply says what the two edits do; the guard's own note about a key it cleared is absent.
+        assert "is no longer the primary key of" not in result["message"]
 
     def test_another_class_keeps_its_primary_key(self, handler):
         result = _modify(handler, [_op("Book", "id", isId=True)],

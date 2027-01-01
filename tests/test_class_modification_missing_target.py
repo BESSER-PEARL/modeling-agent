@@ -331,6 +331,33 @@ class TestExistingClassReferences:
         assert mods[1]["changes"]["name"] == "bio"
         assert "Added the **Writer** class" not in result["message"]
 
+    @pytest.mark.parametrize("taken", [
+        {"action": "modify_class", "target": {"className": "Publication"}, "changes": {"name": "Author"}},
+        {"action": "add_class", "target": {"className": "Author"},
+         "changes": {"className": "Author", "attributes": [{"name": "name"}]}},
+    ], ids=["renamed", "added"])
+    def test_a_name_taken_over_by_another_class_means_that_class(self, handler, taken):
+        """After Author became Writer and another class became Author, an attribute
+        for Author was added to Writer."""
+        result = _modify(handler, [
+            {"action": "modify_class", "target": {"className": "Author"}, "changes": {"name": "Writer"}},
+            taken,
+            {"action": "add_attribute", "target": {"className": "Author"}, "changes": {"name": "isbn", "type": "str"}},
+        ], _library_with_abstract_publication())
+
+        mods = result["modifications"]
+        assert [m["action"] for m in mods] == ["modify_class", taken["action"], "add_attribute"]
+        assert mods[-1]["target"]["className"] == "Author"
+
+    def test_a_class_renamed_twice_is_found_by_its_first_name(self, handler):
+        result = _modify(handler, [
+            {"action": "modify_class", "target": {"className": "Author"}, "changes": {"name": "Writer"}},
+            {"action": "modify_class", "target": {"className": "Writer"}, "changes": {"name": "Poet"}},
+            {"action": "add_attribute", "target": {"className": "Author"}, "changes": {"name": "bio", "type": "str"}},
+        ], _library_with_abstract_publication())
+
+        assert result["modifications"][-1]["target"]["className"] == "Poet"
+
     def test_add_class_before_the_rename_that_gives_its_name_is_kept(self, handler):
         result = _modify(handler, [
             {"action": "add_class", "target": {},
@@ -338,7 +365,10 @@ class TestExistingClassReferences:
             {"action": "modify_class", "target": {"className": "Author"}, "changes": {"name": "Writer"}},
         ], _library_with_abstract_publication())
 
-        assert [m["action"] for m in result["modifications"]] == ["add_class", "modify_class"]
+        # The new class is kept as one (not turned into members of Author); the rename that
+        # would give two classes one name is not sent, and the reply says so.
+        assert result["modification"]["action"] == "add_class"
+        assert "already has a class **Writer**" in result["message"]
 
     def test_a_class_named_by_its_element_id_is_resolved(self, handler):
         result = _modify(handler, [
@@ -390,13 +420,13 @@ class TestIdentifierStaysRequired:
     def test_other_changes_to_the_identifier_and_the_batch_still_apply(self, handler):
         result = _modify(handler, [
             {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "email"},
-             "changes": {"isOptional": True, "type": "text"}},
+             "changes": {"isOptional": True, "type": "any"}},
             {"action": "modify_attribute", "target": {"className": "Customer", "attributeName": "nickname"},
              "changes": {"isOptional": True}},
         ], _shop_with_identifiers())
 
         email, nickname = result["modifications"]
-        assert "isOptional" not in email["changes"] and email["changes"]["type"] == "text"
+        assert "isOptional" not in email["changes"] and email["changes"]["type"] == "any"
         assert nickname["changes"]["isOptional"] is True
         assert "I kept **email** in **Customer** required" in result["message"]
 

@@ -8,9 +8,10 @@ share the same logic.
 """
 
 import re
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
-from schemas.class_diagram import clean_value_range
+from schemas.class_diagram import clean_value_range, digits_problem, is_text_type
 
 from .whole_part import whole_part_kind
 
@@ -147,11 +148,25 @@ def _clean_attr_name(raw: str) -> str:
     return name
 
 
+def enum_value_name(raw: Any) -> str:
+    """A value of an enumeration as it is stored: the signs of +1 and 16:9 are part of it. Only
+    the row of an older diagram, ``+ LOW: str``, has a visibility and a type to cut off."""
+    text = raw.strip() if isinstance(raw, str) else ""
+    row = re.match(r"\+\s+([^:]+)", text)
+    return row.group(1).strip() if row else text
+
+
 # Edges in a class diagram that are not associations between classes.
 _NON_ASSOCIATION_LINKS = frozenset({"ClassOCLLink", "ClassLinkRel", "Link"})
+_GENERALIZATION_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
+_RELATIONSHIP_KINDS = {
+    "ClassComposition": "composition", "ClassAggregation": "aggregation",
+    "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
+    "ClassDependency": "dependency", "ClassAssociation": "association",
+}
 # The header of one OCL block, as BESSER's ocl_parser._HEADER_RE reads it:
 # ``context Class[::op(params)] inv|pre|post [name]:``.
-_OCL_HEADER_RE = re.compile(
+OCL_HEADER_RE = re.compile(
     r"\bcontext\s+(?P<cls>\w+)(?:::(?P<op>\w+)\s*\([^)]*\))?"
     r"\s+(?P<kw>inv|pre|post)\b(?:\s+(?P<name>\w+))?\s*:",
     re.IGNORECASE,
@@ -177,7 +192,7 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
         text = el.get("constraint")
         if not isinstance(text, str):
             continue
-        headers = list(_OCL_HEADER_RE.finditer(text))
+        headers = list(OCL_HEADER_RE.finditer(text))
         for i, m in enumerate(headers):
             end = headers[i + 1].start() if i + 1 < len(headers) else len(text)
             owner = f"{m.group('cls')}::{m.group('op')}" if m.group("op") else m.group("cls")
@@ -188,6 +203,23 @@ def ocl_constraint_blocks(model: Dict[str, Any]) -> List[Dict[str, str]]:
                 "element_id": eid,
             })
     return blocks
+
+
+def attribute_type_text(attribute: Dict[str, Any], attr_type: str) -> str:
+    """``str(50)`` for a str attribute with a maximum length, ``float(10,2)`` for a float one with
+    precision and scale, else the type as it is.
+
+    The same notation the compact class schema reads, so the model the LLM reads
+    and the spec it answers with agree.
+    """
+    length = attribute.get("maxLength")
+    if (is_text_type(attr_type) and isinstance(length, int) and not isinstance(length, bool)
+            and length >= 1):
+        return f"{attr_type}({length})"
+    precision, scale = attribute.get("precision"), attribute.get("scale")
+    if precision is not None and digits_problem(attr_type, precision, scale) is None:
+        return f"{attr_type}({precision})" if scale is None else f"{attr_type}({precision},{scale})"
+    return attr_type
 
 
 def value_range_suffix(attribute: Dict[str, Any]) -> str:
@@ -201,6 +233,30 @@ def value_range_suffix(attribute: Dict[str, Any]) -> str:
     if low is None and high is None:
         return ""
     return f" [{'' if low is None else low}..{'' if high is None else high}]"
+
+
+_VISIBILITY_MARKS = {"private": "- ", "protected": "# ", "package": "~ "}
+
+
+def attribute_marks(attribute: Dict[str, Any]) -> tuple:
+    """``(prefix, suffix)`` for what an attribute carries besides its type, in
+    the notation the compact class schema reads: '/' derived, '- ' private,
+    '?' optional, '!' identifier, ' {id}' primary key, ' = value' default.
+    Empty for a plain public attribute, so most lines read as before. Without
+    them the edit call could not see what it is asked to change back."""
+    prefix = _VISIBILITY_MARKS.get(attribute.get("visibility"), "") + ("/" if attribute.get("isDerived") is True else "")
+    suffix = ("?" if attribute.get("isOptional") is True else "") + ("!" if attribute.get("isExternalId") is True else "")
+    if attribute.get("isId") is True:
+        suffix += " {id}"
+    default = attribute.get("defaultValue")
+    if default is not None and str(default).strip():
+        suffix += f" = {str(default).strip()}"
+    return prefix, suffix
+
+
+def _role(end: Dict[str, Any]) -> str:
+    role = end.get("role")
+    return role.strip() if isinstance(role, str) else ""
 
 
 def _more(items: List[Any], cap: Optional[int]) -> str:
@@ -244,17 +300,20 @@ def _summarize_class_diagram(
         if not isinstance(raw_name, str) or not raw_name.strip():
             continue
         if el_type == "ClassAttribute" and class_data[owner]["kind"] == "Enumeration":
-            class_data[owner]["attrs"].append(_clean_attr_name(raw_name))
+            class_data[owner]["attrs"].append(enum_value_name(raw_name))
         elif el_type == "ClassAttribute":
             attr_type = el.get("attributeType", "")
             clean = _clean_attr_name(raw_name)
             if not attr_type and ":" in raw_name:
                 attr_type = raw_name.rsplit(":", 1)[1].strip()
-            type_str = f": {attr_type}" if attr_type else ""
-            class_data[owner]["attrs"].append(f"{clean}{type_str}{value_range_suffix(el)}")
+            type_str = f": {attribute_type_text(el, attr_type)}" if attr_type else ""
+            prefix, suffix = attribute_marks(el)
+            class_data[owner]["attrs"].append(f"{prefix}{clean}{type_str}{value_range_suffix(el)}{suffix}")
         elif el_type == "ClassMethod":
-            clean = _clean_attr_name(raw_name)
-            class_data[owner]["methods"].append(clean)
+            # The whole signature without the visibility mark: cutting at the first
+            # colon turned "cancel(reason: str): bool" into "cancel(reason".
+            signature = raw_name.strip().lstrip("+-#~").strip()
+            class_data[owner]["methods"].append(signature if "(" in signature else _clean_attr_name(raw_name))
 
     # Explicit class COUNT header first — so factual queries ("how many
     # classes?") are answered from a stated number, and relationships are
@@ -282,16 +341,18 @@ def _summarize_class_diagram(
 
     # Relationships — separate generalizations (inheritance) from associations
     # so "is X a subclass of Y?" is answerable and the two are never conflated.
-    _GEN_TYPES = {"ClassInheritance", "ClassGeneralization", "ClassRealization"}
-    _REL_LABEL = {
-        "ClassComposition": "composition", "ClassAggregation": "aggregation",
-        "ClassBidirectional": "association", "ClassUnidirectional": "directed association",
-        "ClassDependency": "dependency", "ClassAssociation": "association",
-    }
     gens: List[str] = []
     assocs: List[str] = []
+    # An association class hangs on its association by a ClassLinkRel edge.
+    link_classes: Dict[str, str] = {}
+    for rel in relationships.values() if isinstance(relationships, dict) else ():
+        if isinstance(rel, dict) and rel.get("type") == "ClassLinkRel":
+            ends = [(rel.get(end) or {}).get("element") for end in ("source", "target")]
+            for end, other in (ends, ends[::-1]):
+                if end in relationships and other in names:
+                    link_classes[end] = names[other]
     if isinstance(relationships, dict):
-        for rel in relationships.values():
+        for rid, rel in relationships.items():
             if not isinstance(rel, dict) or rel.get("type") in _NON_ASSOCIATION_LINKS:
                 continue
             source = rel.get("source")
@@ -301,18 +362,15 @@ def _summarize_class_diagram(
             src_name = names.get(source.get("element", ""), source.get("element", ""))
             tgt_name = names.get(target.get("element", ""), target.get("element", ""))
             rtype = rel.get("type", "ClassBidirectional")
-            if rtype in _GEN_TYPES:
+            if rtype in _GENERALIZATION_TYPES:
                 # Apollon inheritance arrow points child -> parent.
                 gens.append(f"{src_name} extends {tgt_name}")
             else:
-                label = _REL_LABEL.get(rtype, "association")
-                # The v4 editor sends a directed association as ClassBidirectional with one end
-                # not navigable; name it like ClassUnidirectional, pointing at the navigable end.
-                if label == "association" and {source.get("navigable"), target.get("navigable")} == {True, False}:
-                    label = "directed association"
-                    if source.get("navigable") is True:
-                        source, target = target, source
-                        src_name, tgt_name = tgt_name, src_name
+                label = relationship_kind(rel)
+                # Point a directed association of the v4 editor at its navigable end.
+                if label == "directed association" and rtype != "ClassUnidirectional" and source.get("navigable") is True:
+                    source, target = target, source
+                    src_name, tgt_name = tgt_name, src_name
                 if whole_part_kind(rtype):
                     # The editor draws the diamond at the TARGET end, which is
                     # the whole (BESSER-PEARL/BESSER#746). Say so in words: a
@@ -322,12 +380,18 @@ def _summarize_class_diagram(
                              f"diamond at {tgt_name}")
                 # One multiplicity per END, each tagged with its class: the old
                 # "[1..0..*]" read as a single range.
-                ends = [f"{n} {m}" for n, m in ((src_name, source.get("multiplicity", "")),
-                                                (tgt_name, target.get("multiplicity", ""))) if m]
+                # The role of an end follows its multiplicity: "Order 0..* role orders".
+                ends = [
+                    " ".join(part for part in (n, m, f"role {role}" if role else "") if part)
+                    for n, m, role in ((src_name, source.get("multiplicity", ""), _role(source)),
+                                       (tgt_name, target.get("multiplicity", ""), _role(target)))
+                    if m or role
+                ]
                 mult = f" [{', '.join(ends)}]" if ends else ""
                 rel_name = rel.get("name", "")
                 name_str = f' "{rel_name}"' if rel_name else ""
-                assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}")
+                linked = f" with association class {link_classes[rid]}" if rid in link_classes else ""
+                assocs.append(f"{src_name} -> {tgt_name} ({label}){mult}{name_str}{linked}")
     if gens:
         lines.append(f"Generalizations ({len(gens)}): " + "; ".join(gens[:_SECTION_CAP]))
     if assocs:
@@ -356,6 +420,21 @@ def _capped(lines: List[str], noun: str) -> List[str]:
     if len(lines) <= _SECTION_CAP:
         return lines
     return lines[:_SECTION_CAP] + [f"  …and {len(lines) - _SECTION_CAP} more {noun}"]
+
+
+def relationship_kind(rel: Dict[str, Any]) -> str:
+    """What a user calls a class-diagram relationship of this type; "" for a line that is none (an OCL link)."""
+    kind = rel.get("type")
+    if kind in _NON_ASSOCIATION_LINKS:
+        return ""
+    if kind in _GENERALIZATION_TYPES:
+        return "inheritance"
+    label = _RELATIONSHIP_KINDS.get(kind, "association")
+    # The v4 editor sends a directed association as ClassBidirectional with one end not navigable.
+    ends = [rel.get(end) if isinstance(rel.get(end), dict) else {} for end in ("source", "target")]
+    if label == "association" and {end.get("navigable") for end in ends} == {True, False}:
+        return "directed association"
+    return label
 
 
 def _summarize_state_machine(model: Dict[str, Any], *, max_items: int = _SECTION_CAP) -> List[str]:
@@ -517,7 +596,7 @@ def _summarize_object_diagram(model: Dict[str, Any], *, max_objects: int = 15) -
         overflow = len(lines) - max_objects
         lines = lines[:max_objects]
         lines.append(f"  …and {overflow} more object(s)")
-    return lines
+    return lines + _named_links(model)
 
 
 def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> List[str]:
@@ -554,7 +633,20 @@ def _summarize_user_profile(model: Dict[str, Any], *, max_boxes: int = 15) -> Li
         overflow = len(lines) - max_boxes
         lines = lines[:max_boxes]
         lines.append(f"  …and {overflow} more box(es)")
-    return lines
+    return lines + _named_links(model)
+
+
+def _named_links(model: Dict[str, Any]) -> List[str]:
+    """The links between the objects of a model, with the name a removal needs."""
+    elements, relationships = model.get("elements") or {}, model.get("relationships")
+    links: List[str] = []
+    for rel in relationships.values() if isinstance(relationships, dict) else ():
+        ends = [rel.get(end) if isinstance(rel, dict) else None for end in ("source", "target")]
+        boxes = [elements.get(end.get("element")) if isinstance(end, dict) else None for end in ends]
+        if all(isinstance(box, dict) for box in boxes):
+            name = f' "{rel["name"]}"' if rel.get("name") else ""
+            links.append(f"Link: {boxes[0].get('name')} -> {boxes[1].get('name')}{name}")
+    return _capped(links, "link(s)")
 
 
 def _summarize_gui_model(model: Dict[str, Any]) -> List[str]:
@@ -648,6 +740,16 @@ def _reasoning_note(el: Dict[str, Any]) -> str:
     if isinstance(fallback, str) and fallback.strip():
         parts.append(f"fallback message: {fallback.strip()[:80]}")
     return ", ".join(parts)
+
+
+def agent_transition_trigger(rel: Dict[str, Any]) -> str:
+    """What an agent transition waits for, named as in the summary: its intent, condition or event; "" if none."""
+    predefined = rel.get("predefined") if isinstance(rel.get("predefined"), dict) else {}
+    kind, value = predefined.get("predefinedType"), predefined.get("conditionValue")
+    if kind == "when_variable_operation_matched" and isinstance(value, dict):
+        return " ".join(str(value.get(key) or "?") for key in ("variable", "operator", "targetValue"))
+    custom = rel.get("custom") if isinstance(rel.get("custom"), dict) else {}
+    return predefined.get("intentName") or kind or custom.get("event") or ""
 
 
 def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> List[str]:
@@ -766,16 +868,10 @@ def _summarize_agent_diagram(model: Dict[str, Any], *, max_items: int = 20) -> L
             src_name = source.get("name") or ("initial" if source.get("type") == "StateInitialNode" else "?")
             tgt_name = target.get("name") or "?"
             predefined = rel.get("predefined")
-            predefined_type = predefined.get("predefinedType", "") if isinstance(predefined, dict) else ""
-            intent_name = predefined.get("intentName", "") if isinstance(predefined, dict) else ""
-            if intent_name:
-                detail = f" (on intent: {intent_name})"
-            elif predefined_type == "auto":
-                detail = " (auto)"
-            elif predefined_type:
-                detail = f" ({predefined_type})"
-            else:
-                detail = ""
+            trigger = agent_transition_trigger(rel)
+            if isinstance(predefined, dict) and predefined.get("intentName"):
+                trigger = f"on intent: {trigger}"
+            detail = f" ({trigger})" if trigger else ""
             transitions.append(f"{src_name} -> {tgt_name}{detail}")
         if transitions:
             trans_str = "; ".join(transitions[:_SECTION_CAP])
@@ -799,12 +895,14 @@ def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
     lines: List[str] = []
     names: Dict[str, str] = {}
     lane_names: Dict[str, str] = {}
+    pool_names: Dict[str, str] = {}
 
     # Pools first: this makes the hierarchy visible before its nodes.
     for eid, el in elements.items():
         if not isinstance(el, dict) or el.get("type") != "BPMNPool":
             continue
         name = el.get("name") or ""
+        pool_names[eid] = name
         display = f" {name}" if name else ""
         lines.append(f"Pool: [{eid}]{display}")
 
@@ -848,6 +946,8 @@ def _summarize_bpmn(model: Dict[str, Any]) -> List[str]:
         owner = el.get("owner")
         if isinstance(owner, str) and owner in lane_names:
             details.append(f"lane={lane_names[owner] or owner}")
+        elif isinstance(owner, str) and owner in pool_names:
+            details.append(f"pool={pool_names[owner] or owner}")
 
         if el.get("isAgentic") is True:
             details.append("agentic=true")
@@ -983,7 +1083,35 @@ _QUIRK_SHORT_MAP: Dict[str, str] = {
 }
 
 
-def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> List[str]:
+def _gate_name(symbol: str) -> str:
+    if symbol.startswith("__FUNC__"):
+        return f"FUNC({symbol[8:]})"
+    if symbol.startswith("<<") and len(symbol) > 2:
+        return f"INTERLEAVE(h={symbol[2:]})"
+    return _QUIRK_SYMBOL_MAP.get(symbol, symbol)
+
+
+def lost_gates(before: Any, after: Any) -> List[str]:
+    """The gates the circuit *before* has and *after* has fewer of, as ``"2 × H (Hadamard)"``.
+
+    A gate that only moved is not lost.
+    """
+    def name_of(cell: Any) -> str:
+        symbol = str(cell)
+        return f"{symbol[8:]} (function)" if symbol.startswith("__FUNC__") else _gate_name(symbol)
+
+    def count(model: Any) -> Counter:
+        gates: Counter = Counter()
+        for col in (model.get("cols") if isinstance(model, dict) else None) or []:
+            names = Counter(name_of(cell) for cell in col if cell not in (1, None)) if isinstance(col, list) else Counter()
+            names["SWAP"] = (names["SWAP"] + 1) // 2  # drawn as a pair of cells
+            gates += names
+        return gates
+
+    return [f"{number} × {name}" for name, number in (count(before) - count(after)).most_common()]
+
+
+def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: Optional[int] = 30) -> List[str]:
     """Summarize a QuantumCircuitDiagram model with rich detail for LLM analysis.
 
     Includes qubit count, column-by-column gate listing, and a gate histogram
@@ -1051,6 +1179,7 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         lines.append(f"Controlled gates: {', '.join(controlled_pairs[:10])}")
 
     # Column-by-column detail
+    metadata = model.get("gateMetadata") if isinstance(model.get("gateMetadata"), dict) else {}
     for col_idx, col in enumerate(cols[:max_cols]):
         if not isinstance(col, list):
             continue
@@ -1058,18 +1187,15 @@ def _summarize_quantum_circuit(model: Dict[str, Any], *, max_cols: int = 30) -> 
         for row_idx, cell in enumerate(col):
             if cell == 1 or cell is None:
                 continue
-            symbol = str(cell)
-            if symbol.startswith("__FUNC__"):
-                readable = f"FUNC({symbol[8:]})"
-            elif symbol.startswith("<<") and len(symbol) > 2:
-                readable = f"INTERLEAVE(h={symbol[2:]})"
-            else:
-                readable = _QUIRK_SYMBOL_MAP.get(symbol, symbol)
-            gate_entries.append(f"q{row_idx}: {readable}")
+            readable = _gate_name(str(cell))
+            data = metadata.get(f"{col_idx}_{row_idx}")
+            height = data.get("height") if isinstance(data, dict) else None
+            spans = f" on {height} qubits" if isinstance(height, int) and height > 1 else ""
+            gate_entries.append(f"q{row_idx}: {readable}{spans}")
         if gate_entries:
             lines.append(f"Col {col_idx}: {', '.join(gate_entries)}")
 
-    if len(cols) > max_cols:
+    if max_cols is not None and len(cols) > max_cols:
         lines.append(f"... and {len(cols) - max_cols} more column(s)")
 
     # High-level pattern hints to help the LLM identify algorithms
@@ -1186,7 +1312,8 @@ def _summarize_deployment_diagram(model: Dict[str, Any]) -> List[str]:
             t_id = target.get("element", "") if isinstance(target, dict) else ""
             s_name = names.get(s_id, s_id)
             t_name = names.get(t_id, t_id)
-            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}")
+            label = f" [{rel['name']}]" if rel.get("name") else ""
+            dependencies.append(f"Dependency: [{s_id}] {s_name} ---> [{t_id}] {t_name}{label}")
 
     if dependencies:
         lines.append(f"Dependencies ({len(dependencies)}):")
@@ -1365,7 +1492,9 @@ def is_diagram_nontrivial(model_data: Any, diagram_type: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: bool = False) -> str:
+def detailed_model_summary(
+    model_data: Any, diagram_type: str, *, every_class: bool = False, every_column: bool = False,
+) -> str:
     """Return a multi-line structural summary of a diagram model for LLM context.
 
     Unlike ``compact_model_summary`` (which returns just counts), this function
@@ -1378,7 +1507,8 @@ def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: b
 
     *every_class* (ClassDiagram only) lists every class and member instead of
     the first 20 classes and 10 members per class: for the class-edit call,
-    which cannot edit what it cannot see.
+    which cannot edit what it cannot see. *every_column* does the same for the
+    columns of a QuantumCircuitDiagram after the first 30.
     """
     if not isinstance(model_data, dict):
         return f"{diagram_type}: no model data."
@@ -1405,7 +1535,7 @@ def detailed_model_summary(model_data: Any, diagram_type: str, *, every_class: b
             return "Current GUI model:\n- " + "\n- ".join(lines)
 
     elif diagram_type == "QuantumCircuitDiagram":
-        lines = _summarize_quantum_circuit(model_data)
+        lines = _summarize_quantum_circuit(model_data, **({"max_cols": None} if every_column else {}))
         if lines:
             return "Current quantum circuit:\n- " + "\n- ".join(lines)
 

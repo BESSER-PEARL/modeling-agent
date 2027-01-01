@@ -34,6 +34,9 @@ from schemas.class_diagram import (
     SingleClassSpec,
     SystemClassSpec,
     numeric_kind,
+    split_digits,
+    split_length,
+    split_parameters,
 )
 from schemas.requirements import RealizationSpec
 
@@ -130,7 +133,9 @@ COMPACT_ENCODING_RULES = (
     "'= value' suffix for defaults, '[min..max]' suffix for the value range of "
     "an int or float attribute ('age: int [0..130]', '[18..]' for a lower bound "
     "only, '[..100]' for an upper bound only; inclusive, whole numbers on an "
-    "int; no range on any other type), '?' suffix for optional, '!' suffix for "
+    "int; no range on any other type), '(n)' after 'str' for the maximum "
+    "number of characters of a str attribute ('name: str(50)'; no length on any "
+    "other type, none when the user states none), '(precision,scale)' after 'float' for stated digits, '?' suffix for optional, '!' suffix for "
     "the identifier the user states or clearly implies (isExternalId — "
     "'roomNumber: str!' when every room is identified by its room number; "
     "none when the user names none; usually one per class, as rule 13 says). Enumeration "
@@ -199,7 +204,7 @@ def _split_range(s: str):
     m = _RANGE_SUFFIX_RE.search(head) if equals else None
     if m:
         default = f" {equals}{default}"
-    elif equals and numeric_kind(re.sub(r"^[\s?!]+|[\s?!]+$", "", head.rpartition(":")[2])) is None:
+    elif equals and numeric_kind(split_digits(re.sub(r"^[\s?!]+|[\s?!]+$", "", head.rpartition(":")[2]))[0]) is None:
         # Brackets that end the default of a type without a range are part of the default.
         return s, None, None
     else:
@@ -212,11 +217,18 @@ def _split_range(s: str):
 
 
 def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
-    """'[vis][/]name: type [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
+    """'[vis][/]name: type[(n)|(precision,scale)] [= default] [[min..max]] [?] [!]' → AttributeSpec. Never raises.
 
-    The range is also read when it comes before the default ('age: int [0..130] = 18').
+    The range is also read when it comes before the default ('age: int [0..130] = 18'); the
+    length of a str attribute is the '(n)' after its type ('name: str(50)'); '{id}' before the
+    default is the primary key, as the model's summary writes it ('isbn: str! {id}').
     """
     s = (raw or "").strip()
+    head, equals, value = s.partition("=")
+    bare = head if is_enum_class else re.sub(r"\s*\{id\}", "", head)
+    is_id = bare != head
+    if is_id:
+        s = f"{bare} {equals}{value}".strip()
     visibility = "public"
     derived = False
     optional = False
@@ -257,6 +269,8 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
         # Bare name — an enum literal, or an untyped attribute.
         name, type_ = s, None
 
+    type_, max_length = split_length(type_)
+
     if not name:
         name = "attribute"
     if is_enum_class:
@@ -265,7 +279,8 @@ def _parse_attribute(raw: str, is_enum_class: bool) -> AttributeSpec:
     return AttributeSpec(
         name=name[:50], type=type_, visibility=visibility,
         isDerived=derived, defaultValue=default, isOptional=optional,
-        isExternalId=external_id, minValue=min_value, maxValue=max_value,
+        isExternalId=external_id, isId=is_id, minValue=min_value, maxValue=max_value,
+        maxLength=max_length,
     )
 
 
@@ -305,7 +320,7 @@ def _parse_method(raw: str) -> MethodSpec:
         trailer = trailer.strip()
         if trailer.startswith(":") and return_type == "void":
             return_type = trailer[1:].strip() or "void"
-        for chunk in params_raw.split(","):
+        for chunk in split_parameters(params_raw):
             chunk = chunk.strip()
             if not chunk:
                 continue

@@ -1,9 +1,8 @@
 """The hotel prose end to end: agent spec -> editor JSON -> BUML -> model contract.
 
-Generation runs took a hotel description and shipped a model BESSER's
-model-contract check rejects: a mandatory
-creation cycle (``Booking -> BookedRoom -> Booking``) and three class pairs
-connected twice. The prose, in the shape that matters here: a booking covers
+Generation runs took a hotel description and shipped a model with a booking and
+its rooms that required each other and three class pairs connected twice.
+BESSER's model-contract check still names the pairs. The prose, in the shape that matters here: a booking covers
 at least one room and may cover several; each room is tied to zero or
 multiple booking records; the agreed price is fixed per booking on the link;
 at least one guest must be listed; a bill belongs to exactly one booking, and
@@ -19,7 +18,8 @@ Two calibration targets:
 2. The human-modelled reference for the same prose
    (BESSER-PEARL/Agentic-Low-Code-Benchmark,
    ``hotel-booking/2-validation-and-business-rules/low-code-model/model.json``,
-   stored under ``tests/fixtures/``) must validate with zero warnings. It pins
+   stored under ``tests/fixtures/`` with the status in its double-booking rule
+   written ``BookingStatus::canceled``) must validate with zero warnings. It pins
    the checks themselves against a known-good model — ``ReservedRoom``
    included, as a native association class.
 
@@ -166,11 +166,11 @@ def reference_report():
 
 
 # -- reproduction ----------------------------------------------------------
-def test_the_live_shape_trips_both_checks(live_shape_report):
-    """The raw LLM spec, converted as-is, is what the agent produced and
-    what the model-contract check refuses — proof the checks see the defect."""
-    assert any("Booking" in w and "ReservedRoom" in w
-               for w in _cycle_warnings(live_shape_report))
+def test_the_live_shape_connects_pairs_twice(live_shape_report):
+    """The raw LLM spec, converted as-is, is what the agent produced: the model-contract
+    check names the three pairs it connects twice. "At least one room" is no creation
+    cycle: the booking is created first and the room names it."""
+    assert _cycle_warnings(live_shape_report) == []
     assert len(_duplicate_warnings(live_shape_report)) == 3
 
 
@@ -258,7 +258,8 @@ def test_native_agent_spec_creates_attributed_links_without_relaxing_bounds(monk
     assert report["classes"]["ReservedRoom"]["kind"] == "AssociationClass"
     assert report["classes"]["Booking"]["ends"]["rooms"][:2] == ["Room", 1]
     assert report["http"]["links"] == [[100.0, 12.5], [200.0, 0.0]]
-    assert report["http"]["empty_rooms_status"] == 400
+    # A required list that is empty: 422 since BESSER 9.1, 400 before.
+    assert report["http"]["empty_rooms_status"] in (400, 422)
     assert report["http"]["duplicate_room_status"] == 409
 
 

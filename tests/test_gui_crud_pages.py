@@ -171,7 +171,7 @@ def test_menu_is_copied_to_a_page_made_in_the_editor(handler, model):
         "clone the menu on all pages", copy.deepcopy(result["model"]),
         raw_request="clone the menu on all pages", class_metadata=None,
     )
-    assert again["model"] == result["model"]
+    assert "model" not in again and "already on" in again["message"]
 
 
 def test_recolor_wins_over_a_background_in_the_id_rule(handler, model):

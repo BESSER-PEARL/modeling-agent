@@ -166,7 +166,7 @@ one of them:
 2. **generation_intent**: the route (``deterministic`` / ``smart``), the
    three fixed actions (``export``, ``deploy``, ``github``), the smart-gen
    follow-up, ``refined_instructions`` and ``domain_mismatch``.
-3. **Which diagrams**: ``target_diagram_type``, ``also_diagram_types``,
+3. **Which diagrams**: ``target_diagram_type``, ``target_tab``, ``also_diagram_types``,
    ``then_generate`` and ``model_disposition``.
 4. **What kind of software**: ``target_kind``, ``target_description``,
    ``architecture`` and the remembered target.
@@ -277,6 +277,12 @@ LLM call:
        modify verdict that reaches it (``guards.generation_route()``)
    * - ``generator_type``
      - Which BESSER built-in to run when ``generation_route="deterministic"``
+   * - ``generator_options``
+     - The options of that built-in the message states: ``sign_in``, ``docker``,
+       ``read_only``, ``tests``, ``extra_routes``, ``list_search`` (``web_app``,
+       ``backend``; ``django`` has ``docker`` only, ``rest_api`` ``read_only`` only).
+       ``no_`` in front switches one off, except ``sign_in``. They become
+       the generator's config (``generation_handler.with_asked_options``)
    * - ``refined_instructions``
      - The polished prompt handed to the Spec-Driven Agent when
        ``generation_route="smart"``
@@ -288,10 +294,26 @@ LLM call:
        Always set for ``create_complete_system_intent`` (``ClassDiagram`` for
        a new system or app). ``None`` on a modify keeps the open diagram.
        ``_TARGET_DIAGRAM_TYPES`` lists every supported token
+   * - ``target_tab``
+     - The title of the tab the message names when it is not the open one
+       ("in the warehouse diagram, rename Shelf to Rack"). WORKSPACE CONTEXT
+       lists the tabs of a type that has several. An edit then works on that
+       tab (``execution.tabs.aim``) and the editor opens it. When no tab or
+       several have that title, nothing is changed and the user is asked;
+       screens are edited in the open tab only
    * - ``also_diagram_types``
      - Further diagrams the same message asks for, in order: "a class
-       diagram and a state machine for orders". A new web app, or a new app
-       that asks for screens, is ``ClassDiagram`` plus ``[GUINoCodeDiagram]``
+       diagram and a state machine for orders". A new app is ``ClassDiagram``
+       plus ``[GUINoCodeDiagram]`` when the message, in any wording or
+       language, describes software people use: they sign in, add, book,
+       browse or vote in it ("an app to manage my tasks", "something my
+       customers can use to book a table"), with or without the words web,
+       screens or UI. It stays ``ClassDiagram`` only for a request for a
+       diagram or model, one that only lists the data, "only the data model",
+       an API or backend, or a non-web target (stated or remembered). After a
+       class diagram built without screens, the reply offers a **Create the
+       screens** chip (``suggestions.get_suggested_actions``), unless the
+       project has a GUI diagram or a non-web target
    * - ``then_generate``
      - Create / modify only: the built-in generator the same message asks to
        run once the model is built ("design a library and generate
@@ -313,6 +335,10 @@ LLM call:
      - True when the message only asks what the last generation run produced
        ("what did you generate?"). The generation handler answers it from the
        run's outcome or the linked repository's recap instead of arming a run
+   * - ``undo_last_change``
+     - ``modify_model_intent`` only: true when the message only asks to take
+       back the assistant's last change as a whole. The editor undoes it
+       (``undo_last_change`` action); undoing one named part is an edit
    * - ``needs_clarification`` / ``clarifying_question``
      - Set when acting would require a guess; the agent asks instead
    * - ``pending_flow_action`` / ``pending_flow_answer``
@@ -380,10 +406,15 @@ The classifier sees it as a ``REMEMBERED TARGET`` line, so
 request planner never plans ``web_app`` and never adds the GUI diagram on its
 own (the GUI editor designs web pages); it keeps the GUI diagram only when the
 user asks for it (``target_diagram_type="GUINoCodeDiagram"``). The
-smart-generation confirmation names the target
-and says the code is AI-written and not compiled on the build server. A
-"no, X instead" in any language is a correction of the pending generation,
-not ``decline_intent``.
+smart-generation confirmation names the target and the architecture, and the
+run's instructions carry a line for each (``_agreed_target`` in
+``src/codegen/generation_handler.py`` makes the two together). An update of an
+existing app sends only what the message itself states, never a remembered
+target or architecture. Another language or framework states the target
+again, so the new stack replaces the remembered one. A script, job, bot or API that the application gets is
+a feature of it and leaves the remembered target as it is. A "no, X instead"
+in any language is a correction of the pending generation, not
+``decline_intent``.
 
 ``reply_language`` is kept in ``REPLY_LANGUAGE`` (a quick-action click, which
 sends the button's English prompt, does not change it). LLM-written replies
@@ -505,12 +536,11 @@ only maps the decision to a reply. The tables in
      - create / modify states
      - The classifier's create-vs-modify verdict over the state's default
        (they differ when a pending flow suppressed intent routing)
-   * - ``modeling_guard(message, intent_name)``
+   * - ``modeling_guard(message, verdict, intent_name)``
      - create / modify states
      - First match wins: ``non_modeling`` (prompt injection, persona
-       hijack, shell commands; both states), then ``undo`` (modify only: a
-       message that only asks to undo or revert is pointed to the editor's
-       undo). An empty or contentless create is the classifier's
+       hijack, shell commands; both states), then ``undo`` (modify only: the
+       verdict's ``undo_last_change`` is the editor's to do). An empty or contentless create is the classifier's
        ``needs_clarification``
    * - ``quick_response_key()``
      - a message with no verdict (``fallback_intent``) in the global

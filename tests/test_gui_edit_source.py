@@ -73,7 +73,7 @@ def _of_type(model, page, kind):
 def test_prompt_shows_the_markup_with_widgets_as_keep_markers():
     source = _source(_generate([CATALOG, JOIN]), "Our catalogue")
     assert "<p class='app-intro'>Every title we hold.</p>" in source
-    assert '<!--WIDGET:keep-0 table "Books"-->' in source
+    assert '<!--WIDGET:keep-0 table "Books" (' in source
     assert "action-button" in source  # the wired buttons are kept nodes too
     assert "data-source" not in source and "columns=" not in source
 

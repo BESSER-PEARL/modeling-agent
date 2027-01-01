@@ -112,10 +112,72 @@ class TestParseInlineConfig:
         config = parse_inline_generator_config("sqlalchemy", request.message, request)
         assert config["dbms"] == "mysql"
 
+    @pytest.mark.parametrize("message, dialect", [
+        ("generate postgres sql for our mysql servers", "postgresql"),
+        ("we run oracle today, generate sql for a sql server database", "mssql"),
+        ("generate sql for our mysql servers", "mysql"),
+        ("generate sql, we moved from mysql to postgres", None),
+    ])
+    def test_the_dialect_asked_for_wins_over_another_database_named(self, message, dialect):
+        """'generate postgres sql for our mysql servers' generated MySQL: the exact
+        names were tried before the aliases, wherever they stood."""
+        config = parse_inline_generator_config("sql", message, _make_request(message))
+        assert config.get("dialect") == dialect
+
     def test_jsonschema_mode(self):
         request = _make_request("generate json schema smart")
         config = parse_inline_generator_config("jsonschema", request.message, request)
         assert config["mode"] == "smart_data"
+
+    @pytest.mark.parametrize("message, mode", [
+        ("generate a JSON schema for my smart home", None),
+        ("generate a json schema for smartphones", None),
+        ("json schema for regular customers and smart lockers", None),
+        ("generate the json schema smart home needs", None),
+        ("generate a smart data JSON schema", "smart_data"),
+        ("generate jsonschema mode=smart_data", "smart_data"),
+        ("generate jsonschema in smart mode", "smart_data"),
+        ("generate jsonschema, mode: regular", "regular"),
+        ("generate a regular JSON schema", "regular"),
+    ])
+    def test_jsonschema_mode_is_not_a_word_of_the_domain(self, message, mode):
+        """'generate a JSON schema for my smart home' ran in smart_data mode
+        without asking: the code looked for the letters "smart"."""
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message))
+        assert config.get("mode") == mode
+
+    @pytest.mark.parametrize("message, mode", [
+        ("generate json schema: regular", "regular"),
+        ("json schema, regular please", "regular"),
+        ("generate json schema regular please", "regular"),
+        ("mode is smart", "smart_data"),
+        ("generate json schema (smart)", "smart_data"),
+        ("generate json schema - smart", "smart_data"),
+        ("generate json schema: smart home devices", None),
+        ("generate json schema - regular customers", None),
+    ])
+    def test_a_mode_stated_after_the_generator_is_read(self, message, mode):
+        """'generate json schema: regular' was asked which mode to use."""
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message))
+        assert config.get("mode") == mode
+
+    @pytest.mark.parametrize("message, mode", [
+        ("smart", "smart_data"), ("the smart one please", "smart_data"),
+        ("smart_data", "smart_data"), ("regular", "regular"),
+    ])
+    def test_a_bare_word_answers_the_open_mode_question(self, message, mode):
+        config = parse_inline_generator_config("jsonschema", message, _make_request(message), answering=True)
+        assert config["mode"] == mode
+
+    @pytest.mark.parametrize("generator, message, expected", [
+        ("sql", "generate sql for Maria's bakery", {}),
+        ("sql", "generate sql for maria db", {"dialect": "mariadb"}),
+        ("django", "generate django for my container shipping system", {}),
+        ("backend", "generate the backend for my flasks and vials shop", {}),
+        ("smartdata", "generate smart data for my jsonnet files", {}),
+    ])
+    def test_settings_match_whole_words(self, generator, message, expected):
+        assert parse_inline_generator_config(generator, message, _make_request(message)) == expected
 
     def test_qiskit_backend_and_shots(self):
         request = _make_request("generate qiskit backend=aer_simulator shots=2048")
@@ -188,15 +250,37 @@ class TestNormalizeDefaults:
         assert config["backend"] == "aer_simulator"
         assert config["shots"] == 1024
 
-    def test_backend_defaults(self):
-        request = _make_request("")
-        config = _normalize_defaults("backend", request, {})
-        assert config["framework"] == "django"
+    @pytest.mark.parametrize("generator", ["backend", "smartdata"])
+    def test_a_generator_that_needs_nothing_gets_nothing(self, generator):
+        """The editor adds what the project keeps for the generator only to an empty config: a "framework"
+        nobody named replaced the sign-in chosen in the Generate dialog."""
+        assert _normalize_defaults(generator, _make_request(""), {}) == {}
 
-    def test_smartdata_defaults(self):
+    @pytest.mark.parametrize("generator, message, kept, expected", [
+        ("backend", "generate the backend", {"accounts": True}, {}),  # the editor adds what is kept
+        ("backend", "generate the fastapi backend", {"accounts": True}, {"accounts": True, "framework": "fastapi"}),
+        ("django", "generate django", {"containerization": False},
+         {"project_name": "testproject", "app_name": "core_app", "containerization": False}),
+        ("django", "generate django", {"project_name": "corner"}, {"project_name": "corner", "app_name": "core_app"}),
+        ("django", "generate django with docker", {"app_name": "store", "containerization": False},
+         {"project_name": "testproject", "app_name": "store", "containerization": True}),
+        # The two names must differ.
+        ("django", "generate django, project_name=store", {"app_name": "store"},
+         {"project_name": "store", "app_name": "store_app"}),
+    ])
+    def test_the_choices_of_the_generate_dialog_are_kept(self, generator, message, kept, expected):
+        request = _make_request(message)
+        request.context.project_snapshot["settings"] = {"generatorOptions": {generator: kept}}
+        stated = parse_inline_generator_config(generator, message, request)
+        assert _normalize_defaults(generator, request, stated) == expected
+        assert request.context.project_snapshot["settings"]["generatorOptions"] == {generator: kept}
+
+    @pytest.mark.parametrize("settings", [None, [], {"generatorOptions": None}, {"generatorOptions": {"django": []}}])
+    def test_a_project_that_keeps_nothing_gets_the_defaults(self, settings):
         request = _make_request("")
-        config = _normalize_defaults("smartdata", request, {})
-        assert config["output_format"] == "json"
+        request.context.project_snapshot["settings"] = settings
+        assert _normalize_defaults("django", request, {}) == {
+            "project_name": "testproject", "app_name": "core_app", "containerization": True}
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +340,26 @@ class TestHandleGenerationRequest:
         # prompting the user (no model to generate from).
         assert result["action"] == "assistant_message"
 
+    def test_the_mode_is_asked_then_read_from_the_answer(self):
+        """The request repeated at the open question is still no answer to it."""
+        from common.session_keys import UNIFIED_CLASSIFICATION
+        from routing.unified_classifier import UnifiedClassification
+
+        session = FakeSession()
+
+        def turn(message, flow_action):
+            session.set(UNIFIED_CLASSIFICATION, UnifiedClassification(
+                intent="generation_intent", generation_route="deterministic", generator_type="jsonschema",
+                pending_flow_action=flow_action, reason="test"))
+            return handle_generation_request(session, _make_request(message))
+
+        for flow_action in (None, "new_request"):
+            asked = turn("generate a JSON schema for my smart home", flow_action)
+            assert "JSON Schema mode" in asked["message"]
+        result = turn("the smart one", "answer")
+        assert result["action"] == "trigger_generator"
+        assert result["config"] == {"mode": "smart_data"}
+
     def test_unknown_generator(self):
         request = _make_request("do something")
         session = FakeSession()
@@ -304,7 +408,7 @@ class TestHandleGenerationRequest:
         result = handle_generation_request(session, request)
         assert result["action"] == "trigger_generator"
         assert result["generatorType"] == "backend"
-        assert result["config"]["framework"] == "django"
+        assert result["config"] == {}
 
     def test_smartdata_generator_trigger(self, monkeypatch):
         _patch_classifier(monkeypatch, GenerationClassification(
@@ -316,7 +420,7 @@ class TestHandleGenerationRequest:
         result = handle_generation_request(session, request)
         assert result["action"] == "trigger_generator"
         assert result["generatorType"] == "smartdata"
-        assert result["config"]["output_format"] == "json"
+        assert result["config"] == {}
 
     @staticmethod
     def _cache_classification(session, *, route="deterministic",
@@ -462,6 +566,40 @@ class TestHandleGenerationRequest:
         assert example in result["message"]
         assert "library management" not in result["message"]
         assert pending_dialogs.get(session, PENDING_GENERATOR_TYPE) is None
+
+    @pytest.mark.parametrize("open_type, open_tab, says_it_can, starts", [
+        ("ClassDiagram", 0, False, False),
+        ("AgentDiagram", 1, False, False),  # an empty agent tab beside the one with content
+        ("AgentDiagram", 0, False, True),
+        ("ClassDiagram", 0, True, True),
+    ])
+    def test_the_agent_is_generated_only_when_the_editor_would_send_it(
+        self, monkeypatch, open_type, open_tab, says_it_can, starts,
+    ):
+        """The editor sent the open class diagram as the agent: an empty agent was reported as ready."""
+        _patch_classifier(monkeypatch, GenerationClassification(
+            route="deterministic", generator_type="agent", reason="named",
+        ))
+        models = {
+            "ClassDiagram": [{"elements": {"c": {"type": "Class", "name": "Book"}}, "relationships": {}}],
+            "AgentDiagram": [{"elements": {"s": {"type": "AgentState", "name": "welcome"}}, "relationships": {}},
+                             {"elements": {}, "relationships": {}}],
+        }
+        request = _make_request("generate the agent")
+        request.context = WorkspaceContext(
+            active_diagram_type=open_type, active_model=models[open_type][open_tab],
+            project_snapshot={"diagrams": {name: [{"model": m} for m in tabs] for name, tabs in models.items()}},
+            current_diagram_indices={open_type: open_tab}, generates_stored_agent=says_it_can,
+        )
+
+        result = handle_generation_request(FakeSession(), request)
+
+        if starts:
+            assert (result["action"], result["generatorType"]) == ("trigger_generator", "agent")
+        else:
+            assert result["action"] == "assistant_message"
+            assert "Open your **Agent Diagram**" in result["message"]
+            assert result["suggestedActions"][0]["prompt"] == "generate the agent"
 
 
 # ---------------------------------------------------------------------------

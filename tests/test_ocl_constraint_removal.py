@@ -14,7 +14,7 @@ name is the handle of one block, not of the box.
 import pytest
 
 from diagram_handlers.types.class_diagram_handler import ClassDiagramHandler
-from execution.model_operations import _count_removed_top_level_elements
+from execution.model_operations import _removed_top_level_elements
 from schemas import ClassModificationResponse
 from schemas.class_diagram import ClassModificationTarget
 from utilities.model_context import detailed_model_summary, ocl_constraint_blocks
@@ -160,4 +160,4 @@ def test_constraint_removals_do_not_count_as_deleting_the_model():
         {"action": "remove_element", "target": {"className": "Book", "constraintName": n}}
         for n in ("a", "b", "c")
     ]}
-    assert _count_removed_top_level_elements(plan) == 0
+    assert _removed_top_level_elements(plan) == []

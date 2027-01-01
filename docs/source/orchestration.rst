@@ -50,12 +50,23 @@ What the planner adds
   ``ClassDiagram`` and ``GUINoCodeDiagram``, in a workspace that holds
   neither, becomes: the class diagram (domain data only, no UI classes), then
   the GUI, then ``web_app``. ``execute_planned_operations()`` holds the
-  ``web_app`` step and asks the user once the screens are built.
+  ``web_app`` step and asks the user once the screens are built; settings the
+  message named ("without Docker") wait with it. The
+  classifier names both diagrams when the message describes software people
+  use, whether or not it says "web" (:doc:`intent_recognition`,
+  ``also_diagram_types``), so the screens step and the generation each wait
+  for the user's confirmation; an inferred web app is not remembered as the
+  project's target.
 - **The follow-up generator.** ``then_generate`` becomes a generation step
   when it is a generator that runs on diagrams (``ALLOWED_GENERATORS``: the
   classifier's ``_PLAN_GENERATOR_TYPES``).
   ``export``, ``deploy`` and ``github`` are never a plan step. The step
-  pauses for the user's go-ahead after the model is built.
+  pauses for the user's go-ahead after the model is built, with the settings
+  the message named ("generate postgres sql", "django without docker").
+- **The app update.** ``then_generate="smart"`` (modify only) is not a plan
+  step: once the whole edit is applied, the turn ends on the Spec-Driven
+  Agent's card. When a step asks for a confirmation first, the card follows
+  the confirmed edit; a cancel or a failed step drops it.
 - **Prerequisites** (``_with_prerequisites()``): a diagram a step needs and
   neither the workspace nor the plan has. A generator needs its
   ``GENERATOR_PREREQUISITES``; a new GUI needs a class diagram, since screens
@@ -222,8 +233,7 @@ The orchestration and execution layers work together:
        R1 --> R2["Resolve target model"]
        R2 --> R3["Build workspace context"]
        R3 --> R4["Dispatch to handler"]
-       R4 --> R5["Apply layout"]
-       R5 --> R6["Send reply"]
+       R4 --> R5["Send reply"]
        LOOP -->|"type == generation"| PAUSE["Stash it and ask first<br/>(web-app prompt or plan pause)"]
 
 Common Preamble
@@ -275,18 +285,27 @@ asks the same — so the order is fixed in ``PRECEDENCE``:
      - Basic CRUD pages or experimental AI design?
      - ``handle_pending_gui_choice``
    * - ``SYSTEM_CONFIRMATION``
-     - Replace, keep or new tab; or confirm a destructive modify
+     - Replace, keep or new tab (no keep for a quantum circuit: the editor shows
+       one per tab); or confirm a destructive modify
      - ``handle_pending_system_confirmation``
    * - ``SMART_GEN``
      - Run the Spec-Driven Agent? (exact phrases confirm; the classifier may
-       only cancel; a new request, except the mismatch card's rebuild or an
+       only cancel, and a yes it reads in other words is asked again with the
+       run kept, or gets a new card when it adds a requirement; a new request, except the mismatch card's rebuild or an
        off-topic aside, and an expired run close it)
      - ``handle_pending_smart_gen_confirmation``
    * - ``GENERATOR``
      - Continue with the paused generator? (exact yes/ok/generate/no only,
-       because the classifier has stamped a bare "ok" as ``decline_intent``; a
-       new request routed outside generation closes it)
+       because the classifier has stamped a bare "ok" as ``decline_intent``.) A
+       new request routed outside generation closes it, and an open generator
+       menu or settings question too (a question or an off-topic aside leaves
+       those two open)
      - ``handle_pending_plan_generation_confirmation``
+
+The editor's own ``[auto-fix]`` message is nobody's answer: no handler sees it,
+and ``pending_dialogs.set_aside`` hides every open dialog while the repair runs
+and restores it afterwards. A repair that would need a question of its own then
+changes nothing.
 
 A handler returns ``True`` when it consumed the message and ``False`` when the
 message is not its answer, after either leaving its dialog open or abandoning
@@ -303,6 +322,10 @@ the last turn's: a project switch, a new chat, or the editor restarting the
 conversation after another tab changed it) closes every open dialog
 (``follow_conversation``) and drops the last suggested prompts. A Spec-Driven
 card closed this way gives back the request it replaced, as a cancel does.
+
+Cancelling a replace/keep or destructive-modify question also drops the rest of
+its plan: the queued steps, and the paused generator when it needs one of the
+diagrams that are not made.
 
 A plan's model operations on independent diagram types run in parallel, but
 open at most one replace/keep, GUI-choice or destructive-modify question

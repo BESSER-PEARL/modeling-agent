@@ -57,3 +57,28 @@ def test_oracle_passes_every_change_target_row(row_id):
 
 def test_the_change_target_rows_exist():
     assert sum(r["file"] == "change_target" for r in _ROWS.values()) >= 30
+
+
+@pytest.mark.parametrize("row_id", sorted(i for i, r in _ROWS.items() if r["file"] == "tabs"))
+def test_oracle_passes_every_tab_row(row_id):
+    row = _ROWS[row_id]
+    provider = run.OracleProvider()
+    provider.row.value = row
+    assert run.passes(row, run.classify(row, provider)["final"])
+
+
+def test_a_row_shows_the_classifier_its_tabs_and_scores_the_one_it_picks():
+    from routing.unified_classifier import _build_user_block
+
+    row = _ROWS["tab-named-other-01"]
+    block = _build_user_block(run.build_request(row))
+    assert '"Shop" (open): 3 class' in block and '"Warehouse": 2 class' in block
+    assert run.passes(row, {**row["expect"], "intent": "modify_model_intent", "target_tab": "Warehouse"})
+    assert not run.passes(row, {**row["expect"], "intent": "modify_model_intent", "target_tab": None})
+
+
+def test_the_rule_for_the_tab_stands_in_the_rulebook():
+    from prompts.classifier import SYSTEM_PROMPT
+
+    section = SYSTEM_PROMPT.split("# 3. Which diagrams")[1].split("\n# 4.")[0]
+    assert "\ntarget_tab: " in section

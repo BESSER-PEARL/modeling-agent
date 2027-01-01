@@ -1,6 +1,8 @@
 """State machine prompts: single state, complete system, reasoning and modification."""
 
-from .fragments import CHANGES_FIELD_RULE, EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE
+from .fragments import (
+    CHANGES_FIELD_RULE, EXACT_NAMES_RULE, POSITION_DISCLAIMER, REMOVE_ELEMENT_RULE, same_ends_rule,
+)
 
 
 MODIFY_SYSTEM_PROMPT_STATE_MACHINE = f"""You are a UML modeling expert. The user wants to modify a state machine diagram.
@@ -11,6 +13,7 @@ MODIFICATION RULES:
 3. modify_state: {EXACT_NAMES_RULE}
 4. add_transition: set target.sourceState and target.targetState. Put trigger, guard, effect in "changes".
    modify_transition: identify the existing transition by target.sourceState and target.targetState; put the new trigger / guard / effect in "changes".
+   {same_ends_rule("transition", "target.transitionName")}
 5. {REMOVE_ELEMENT_RULE} To remove a state set target.stateName; to remove a transition set target.sourceState and target.targetState (no stateName).
 6. {CHANGES_FIELD_RULE}
 7. Use PascalCase for state names and camelCase for triggers

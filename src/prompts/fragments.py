@@ -41,6 +41,16 @@ REMOVE_ELEMENT_RULE = (
     "For remove_element, only specify the target — no \"changes\" needed."
 )
 
+
+def same_ends_rule(link: str, field: str, *, remove_all: bool = True) -> str:
+    """How to say which of several links between the same two elements to change."""
+    return (
+        f"When more than one {link} joins the same two elements, give one entry per {link} the user means and name it "
+        f"in {field}; leave {field} out when the user does not say which."
+        + (f" Set target.removeAll to true only when the user asks to remove EVERY {link} between them." if remove_all else "")
+    )
+
+
 POSITION_DISCLAIMER = (
     'Do NOT include any "position" field — positioning is handled automatically.'
 )
@@ -93,14 +103,20 @@ ENUM_RULES_BLOCK = """ENUMERATION RULES:
 - Use enum as attribute type: add_attribute with changes.type set to the enum's PascalCase name.
   Example: add_attribute with target.className="Task", changes.name="priority", changes.type="Priority"."""
 
-OCL_CONSTRAINT_BLOCK = """OCL CONSTRAINTS (only when the user explicitly asks for an invariant, precondition, or postcondition):
+# BESSER reads a bare name in a rule as an unknown variable, not as a value of an enumeration.
+OCL_ENUM_VALUE_RULE = (
+    "Write a value of an enumeration with the name of its enumeration, "
+    "\"self.status <> OrderStatus::CANCELED\", never the bare CANCELED."
+)
+
+OCL_CONSTRAINT_BLOCK = f"""OCL CONSTRAINTS (only when the user explicitly asks for an invariant, precondition, or postcondition):
 - add_ocl_constraint — attach an OCL constraint to a class. Set target.className to the anchor class and put the FULL BOCL block in changes.constraint. Optionally include changes.text as a plain-language description that the validator surfaces on failure.
 - Do NOT emit add_ocl_constraint unprompted — only when the user says something like "add a constraint that…", "ensure that…", "the [pre/post]condition is…", "invariant: …", or otherwise asks for OCL.
 - The full BOCL block must include the header AND the body in changes.constraint:
   * Invariant:    "context Class inv [name]: body"          — e.g. "context Library inv at_least_one_book: self.books->size() > 0"
   * Precondition: "context Class::method(p: Type) pre: body"  — e.g. "context Account::deposit(amount: Integer) pre: amount > 0"
   * Postcondition:"context Class::method(p: Type) post: body" — e.g. "context Account::deposit(amount: Integer) post: self.balance >= 0"
-- Use OCL collection operations with arrows (``->``): ``->size()``, ``->isEmpty()``, ``->forAll(x | …)``, ``->exists(x | …)``, ``->select(x | …)``. Use ``self`` to refer to the contextual instance. Use ``and`` / ``or`` / ``not`` / ``implies`` for logical composition.
+- Use OCL collection operations with arrows (``->``): ``->size()``, ``->isEmpty()``, ``->forAll(x | …)``, ``->exists(x | …)``, ``->select(x | …)``. Use ``self`` to refer to the contextual instance. Use ``and`` / ``or`` / ``not`` / ``implies`` for logical composition. {OCL_ENUM_VALUE_RULE}
 - For preconditions and postconditions the operation MUST already exist on the class — if it does not, emit add_method first, then add_ocl_constraint."""
 
 OCL_EXAMPLES_BLOCK = """OCL examples (only emit when the user explicitly asks for a constraint/invariant/pre-/postcondition):
@@ -133,5 +149,5 @@ When the user asks to remove or modify an element, verify it exists in the curre
 - Set message to explain what was not found and list the current elements.
 Partial matches are valid (e.g. "Planner" matching "Planner Agent"). Only set elementFound: false when there is genuinely no match.
 
-If the user says 'undo', 'undo that', 'revert', or similar, do not emit any modifications. Reply with modifications: [], elementFound: false,
+If the user only says 'undo', 'undo that', 'revert', or similar, do not emit any modifications (undoing one named change is an ordinary edit). Reply with modifications: [], elementFound: false,
 and set message to: 'To undo, use Ctrl+Z or the undo button in the editor toolbar.'"""

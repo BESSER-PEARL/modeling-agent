@@ -165,9 +165,9 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 
 | File | Tests | Markers | What it verifies |
 | --- | --- | --- | --- |
-| `test_auto_gui_message.py` | 4 | — | `confirmation._build_auto_gui_message` — the "Auto-generate GUI" completion message (names pages, counts, truncates, degrades gracefully). |
+| `test_auto_gui_message.py` | 3 | — | `confirmation._build_auto_gui_message` — the reply once the editor made the screens says what they do, without counting or naming pages. |
 | `test_gui_chart_generation.py` | 45 | — | Chart/table/dashboard section generation + `utilities.class_metadata` binding. |
-| `test_gui_design_system.py` | 48 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
+| `test_gui_design_system.py` | 57 | — | `gui_design_system` — every domain resolves a full theme; `stylesheet_rules`/`block_exemplars` emit `.ds-*` output; CSP-safety (no webfonts/`@import`/`url(`). |
 | `test_gui_html_converter.py` | 44 | — | `gui_html_converter` — LLM HTML → GrapesJS tree, tag/class/style retention, sanitisation (script/on*/external stripped), widget-slot helpers. |
 | `test_gui_modification.py` | 28 | — | GUI modification ops — simple edits (rename/recolor/reorder) applied from the LLM's batch, spec application, and the "LLM failure never empties the model" safety net. |
 | `test_gui_phase0.py` | 11 | 1× `importorskip("openai.lib._pydantic")` | Phase 0 quick-wins — `two_column`, `stats_grid` value/binding preservation. |
@@ -331,6 +331,9 @@ eight files that import `patches.websocket_platform` are skipped at import, leav
 | `test_class_diagram_binding.py` | 7 | Which class diagram grounds a GUI, object or state-machine step. |
 | `test_docker_context.py` | 9 | What `docker build .` copies into the image (`COPY . .` minus .dockerignore). |
 | `test_workspace_context_block.py` | 6 | The workspace block every modeling prompt carries. |
+| `test_large_deletion_question.py` | 3 | The question before a change that deletes many elements names them. |
+| `test_other_diagram_tabs.py` | 7 | The classifier, a question and an edit reach a diagram in a tab that is not open. |
+| `test_recorded_conversations.py` | 10 | Whole recorded conversations (`tests/fixtures/conversations/`) played through the real agent by `conversation_replay.py`, with the raw model answers in place of the model. |
 
 ### Live harnesses (`tests/live/`, manual)
 

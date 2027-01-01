@@ -152,7 +152,7 @@ class UserProfileModificationChanges(BaseModel):
     )
     relationshipType: Optional[str] = Field(
         default=None,
-        description="Relationship type for a new or modified link.",
+        description="Name of a new link; for a link to remove, its name in the current model (null if it has none).",
     )
 
 

@@ -16,10 +16,14 @@ Pure functions — no LLM client is touched.
 
 import pytest
 
+from diagram_handlers.types import gui_nocode_diagram_handler as handler
 from diagram_handlers.types.gui_design_system import (
     DOMAINS,
     THEMES,
+    _rgb,
+    merge_theme_overrides,
     stylesheet_rules,
+    stylesheet_rules_from_tokens,
     block_exemplars,
     pick_domain,
     theme_tokens,
@@ -159,9 +163,11 @@ def test_stylesheet_rules_include_a_base_reset_rule():
 
 def test_stylesheet_rules_differ_between_domains():
     """The whole point: two domains must not share one skin."""
-    gov = {r["style"].get("background-color") for r in stylesheet_rules("government")}
-    startup = {r["style"].get("background-color") for r in stylesheet_rules("startup")}
-    assert gov != startup
+    def root(domain):
+        return next(r["style"] for r in stylesheet_rules(domain) if r.get("selectorsAdd") == ":root")
+
+    assert root("government")["--ds-primary"] != root("startup")["--ds-primary"]
+    assert root("government")["--ds-background"] != root("startup")["--ds-background"]
 
 
 # ---------------------------------------------------------------------------
@@ -282,3 +288,124 @@ def test_a_hero_not_drawn_in_the_brand_colours_keeps_its_look():
         theme_tokens("health")["hero_bg"], theme_tokens("health")["hero_text"])
     finance = merge_theme_overrides("finance", {"primary": "#0f766e"})
     assert finance["hero_bg"] == "linear-gradient(135deg, #0f766e 0%, #1f2933 100%)"
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_only_the_root_rule_holds_the_theme(domain):
+    # :root declared --ds-primary while .ds-btn-primary repeated #2563eb: changing the variable changed nothing.
+    theme = theme_tokens(domain)
+    values = {*theme["palette"].values(), theme["radius"], theme["font"], theme["font_heading"]} - {"#ffffff"}
+    for rule in stylesheet_rules(domain):
+        if rule.get("selectorsAdd") == ":root":
+            continue
+        for prop, value in rule["style"].items():
+            # A hero with a look of its own (health's pale wash) keeps its literal colours.
+            if "hero" in str(rule) and "var(" not in value:
+                continue
+            literals = [v for v in values if v == value or (v.startswith("#") and v in value)]
+            assert not literals, (rule, prop)
+
+
+def test_label_on_a_pale_primary_colour_is_dark():
+    from diagram_handlers.types.gui_design_system import merge_theme_overrides, stylesheet_rules_from_tokens
+
+    rules = stylesheet_rules_from_tokens(merge_theme_overrides("default", {"primary": "#fde68a"}))
+    root = next(r["style"] for r in rules if r.get("selectorsAdd") == ":root")
+    button = next(r["style"] for r in rules if r.get("selectors") == [{"name": "ds-btn-primary"}])
+    assert root["--ds-on-primary"] == "#0f172a"
+    assert button["color"] == "var(--ds-on-primary)"
+
+
+def test_stylesheet_css_is_the_rules_as_text():
+    from diagram_handlers.types.gui_design_system import stylesheet_css
+
+    css = stylesheet_css()
+    assert ":root { --ds-primary: #2563eb;" in css
+    assert "@media (max-width: 768px) { .ds-grid-2 { grid-template-columns: 1fr; } }" in css
+    assert len(css.splitlines()) == len(stylesheet_rules("default"))
+
+
+def _contrast_of_the_footer(rules):
+    styles = {r.get("selectorsAdd") or r["selectors"][0]["name"]: r["style"] for r in rules}
+    background, text = (
+        styles[":root"][styles["ds-footer"][prop].removeprefix("var(").rstrip(")")] for prop in ("background-color", "color"))
+
+    def luminance(color):
+        channels = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in _rgb(color))]
+        return sum(share * v for share, v in zip((0.2126, 0.7152, 0.0722), channels))
+
+    dark, light = sorted((luminance(background), luminance(text)))
+    return background, (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+@pytest.mark.parametrize("overrides", [
+    {}, {"primary": "#14532d", "accent": "#f59e0b"}, {"primary": "#fde047"}, {"primary": "#14532d", "secondary": "#facc15"},
+])
+def test_the_footer_can_be_read_and_has_a_colour_of_the_brand(domain, overrides):
+    """A green brand on the startup preset ended with a bright blue footer, its white text at a contrast of 2.8."""
+    background, contrast = _contrast_of_the_footer(stylesheet_rules_from_tokens(merge_theme_overrides(domain, overrides)))
+    assert contrast >= 3.5
+    if "secondary" in overrides:
+        assert background == overrides["secondary"]
+    elif domain in ("startup", "health"):
+        assert background == overrides.get("primary", THEMES[domain]["palette"]["primary"])
+    else:
+        assert background == THEMES[domain]["palette"]["secondary"]
+
+
+def test_the_menu_shows_the_open_page_and_the_footer_its_links():
+    rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
+    assert rules['.ds-nav a:not(.ds-btn)[aria-current="page"]'] == {"color": "var(--ds-primary)", "font-weight": "600"}
+    assert rules[".ds-nav a:not([class])"] == rules[".ds-footer a:not([class])"] == {"color": "inherit"}
+    # On its own light bar: in a hero it would take the hero's white
+    nav = next(r["style"] for r in stylesheet_rules("default") if r.get("selectors") == [{"name": "ds-nav"}])
+    assert (nav["color"], nav["background-color"]) == ("var(--ds-text)", "var(--ds-surface)")
+
+
+@pytest.mark.parametrize("component", [
+    handler._hero_component("Welcome", "Text", "Start"),
+    handler._feature_list_component("Why", ["Fast"]),
+    handler._content_component("About", "Text"),
+    handler._dashboard_component({"title": "Numbers"}, None),
+    handler._card_wrap("Books", {"tagName": "div"}),
+    handler._stats_grid_component({"title": "Numbers"}, None),
+    handler._two_column_component({"title": "Both"}, None),
+], ids=lambda c: c["attributes"]["class"])
+def test_a_built_section_takes_its_colours_from_the_theme(component):
+    """On a dark theme these sections stayed white boxes with dark titles."""
+    styles = []
+
+    def collect(node):
+        styles.extend(v for k, v in (node.get("style") or {}).items() if k != "box-shadow")
+        for child in node.get("components") or []:
+            collect(child)
+
+    collect(component)
+    assert any("var(--ds-" in str(v) for v in styles)
+    assert [v for v in styles if "#" in str(v) and "var(--ds-" not in str(v)] == []
+
+
+def test_the_buttons_of_a_hero_stand_out_from_it():
+    """Blue on a blue hero, "Get started" had no visible edge."""
+    rules = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("default")}
+    assert rules[".ds-hero .ds-btn-primary"] == {
+        "background": "var(--ds-on-primary)", "border-color": "var(--ds-on-primary)", "color": "var(--ds-primary)",
+    }
+    assert rules[".ds-hero .ds-btn"]["background-color"] == "transparent"
+    # A light hero keeps the buttons as they are
+    light = {r.get("selectorsAdd"): r["style"] for r in stylesheet_rules("health")}
+    assert light[".ds-hero .ds-btn-primary"]["color"] == "var(--ds-on-primary)"
+    assert light[".ds-hero .ds-btn"]["background-color"] == "var(--ds-surface)"
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_the_content_of_a_hero_starts_where_the_page_content_starts(domain):
+    tokens = THEMES[domain]
+    main = handler._main_container([])["style"]
+    rules = {r.get("selectorsAdd") or r["selectors"][0]["name"]: r["style"]
+             for r in stylesheet_rules(domain) + handler._nav_rules(tokens)}
+    inner = rules[".ds-hero > .ds-container, .ds-footer > .ds-container"]
+    assert rules["ds-hero"]["padding-left"] == rules["ds-section"]["padding-left"]
+    assert inner["padding-left"] == main["padding"].split()[1]
+    assert inner["max-width"] == f"calc({main['max-width']} - 2 * {rules['ds-section']['padding-left']})"

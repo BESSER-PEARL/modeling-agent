@@ -169,7 +169,7 @@ class TestEditsGoThroughTheBatch:
         result = handler.generate_modification(
             request, copy.deepcopy(model), raw_request=request, class_metadata=None,
         )
-        assert _page_names(result["model"]) == ["Page Management", "Home"]
+        assert "model" not in result and "unchanged" in result["message"]
 
 
 class TestSimpleEditSpecs:
@@ -183,7 +183,8 @@ class TestSimpleEditSpecs:
     def test_recolor_page(self, handler, model):
         spec = {"operation": "recolor_page", "pageName": "Home", "color": "red"}
         applied, _ = handler._apply_modification_spec(model, spec, _page_names(model), None)
-        assert _page_bg(applied) == "#e74c3c"
+        assert _page_bg(applied, 1) == "#e74c3c"
+        assert _page_bg(applied, 0) == "var(--ds-background, #f8fafc)"  # the page it did not name
 
     def test_recolor_specific_section(self, handler, model):
         spec = {"operation": "recolor_section", "pageName": "Page Management",
@@ -265,7 +266,6 @@ class TestModificationSafety:
             raise LLMPredictionError("simulated 400 BadRequest")
 
         handler.predict_structured = boom
-        original_labels = _section_labels(model, "Page Management")
 
         result = handler.generate_modification(
             "please make the dashboard fancier somehow",
@@ -274,10 +274,8 @@ class TestModificationSafety:
             class_metadata=None,
         )
 
-        assert result["action"] == "modify_model"
-        # Model is intact — same pages and sections, nothing emptied.
-        assert len(result["model"]["pages"]) == len(model["pages"])
-        assert _section_labels(result["model"], "Page Management") == original_labels
+        # No model: loading one would undo what the user did in the meantime.
+        assert result["action"] == "assistant_message" and "model" not in result
         # Message is informative, not the old generic "rephrase".
         assert "unchanged" in result["message"].lower()
 
@@ -293,7 +291,7 @@ class TestModificationSafety:
             request, copy.deepcopy(model), raw_request=request, class_metadata=None,
         )
 
-        assert result["action"] == "modify_model"
+        assert result["action"] == "assistant_message"
         assert "unchanged" in result["message"].lower()
         assert "try again" in result["message"].lower()
         assert "specific" not in result["message"]
@@ -458,11 +456,29 @@ class TestSectionOpsOnTheNamedPage:
         applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
         assert _section_labels(applied, "Users")[-3:] == ["Profile", "Recent orders", "Settings"]
 
-    def test_unknown_page_name_searches_every_page(self, handler, orders_model):
-        spec = {"operation": "rename_section", "pageName": "Nowhere", "sectionTitle": "Profile",
-                "newSectionTitle": "Account"}
+    @pytest.mark.parametrize("operation", [
+        {"operation": "rename_section", "newSectionTitle": "Account"},
+        {"operation": "edit_section", "section": {"html": "<section><h2>New</h2></section>"}},
+        {"operation": "remove_section"}, {"operation": "reorder_section", "position": "top"},
+        {"operation": "recolor_section", "color": "red"},
+        {"operation": "update_widget", "widget": {"rowsPerPage": 20}},
+    ])
+    def test_a_page_that_is_not_there_changes_no_other_page(self, handler, orders_model, operation):
+        """"Remove the profile on Shop" removed the one on Users."""
+        before = copy.deepcopy(orders_model)
+        applied, message = handler._apply_modification_spec(
+            orders_model, {**operation, "pageName": "Shop", "sectionTitle": "Profile"}, ["Home", "Users"], None)
+        assert applied == before and "There is no page named **Shop**" in message and "**Users**" in message
+
+    def test_a_page_named_almost_right_is_found(self, handler, orders_model):
+        spec = {"operation": "rename_section", "pageName": "User", "sectionTitle": "Profile", "newSectionTitle": "Account"}
         applied, _ = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
         assert "Account" in _section_labels(applied, "Users")
+
+    def test_a_section_for_a_page_that_is_not_there_says_the_page_is_new(self, handler, orders_model):
+        spec = {"operation": "append_section", "pageName": "Shop", "section": {"html": "<section><h2>x</h2></section>"}}
+        applied, message = handler._apply_modification_spec(orders_model, spec, ["Home", "Users"], None)
+        assert _section_labels(applied, "Shop") and "There was no page named **Shop**, so I added it" in message
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +525,7 @@ class TestAppendPlacement:
         applied, _ = handler._apply_modification_spec(m, spec, ["Home"], None)
         reports = next(p for p in applied["pages"] if p["name"] == "Reports")
         wrapper = _ensure_page_wrapper(reports)
-        assert wrapper["style"]["background-color"] == "#101820"
+        assert wrapper["style"]["background-color"] == "var(--ds-background, #101820)"
         assert wrapper["style"]["font-family"] == "'Lora', serif"
         assert [c.get("tagName") for c in wrapper["components"]] == ["main"]
 

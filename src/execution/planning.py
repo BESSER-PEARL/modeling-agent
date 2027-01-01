@@ -34,6 +34,7 @@ from .model_operations import (
     FAILED, SCREENS_LISTED_OP_KEY, Deferred, execute_model_operation,
 )
 from .progress import _report_progress
+from .tabs import aim, keep_tabs
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def _classify_error(error: Exception) -> str:
 
 
 def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] = None) -> None:
-    """Drop a plan-paused generation stash after a model-op failure.
+    """Drop a plan-paused generation stash after a model-op failure or a cancel.
 
     Only clears the pending-generation state when it carries the plan-pause
     marker — a user-driven config flow (no marker) is never touched. A
@@ -77,7 +78,7 @@ def _clear_paused_plan_generation(session: Session, failed_type: Optional[str] =
             return
         pending_dialogs.put(session, PENDING_GENERATOR_TYPE, None)
         pending_dialogs.put(session, PENDING_GENERATOR_CONFIG, None)
-        logger.info("[PlannedOps] Cleared paused generation after a model-op failure")
+        logger.info("[PlannedOps] Cleared the plan's paused generation: its model step was not built")
 
 
 # ------------------------------------------------------------------
@@ -134,6 +135,13 @@ def execute_planned_operations(
     from common.session_keys import UNIFIED_CLASSIFICATION
 
     _uc = session.get(UNIFIED_CLASSIFICATION) if use_verdict else None
+    # Only an edit: a build asks replace or keep, and its answer comes with the open tab.
+    if getattr(_uc, "intent", None) == "modify_model_intent" and getattr(_uc, "target_tab", None):
+        _unaimed = aim(
+            request, _uc.target_diagram_type or request.context.active_diagram_type, title=_uc.target_tab)
+        if _unaimed:
+            reply_message(session, _unaimed)
+            return
     _targets = verdict_targets(_uc, request, default_mode)
     # An editor the assistant cannot model in has its type normalized to
     # ClassDiagram: unless the verdict names a diagram, the request would edit
@@ -178,7 +186,12 @@ def execute_planned_operations(
     )
     # The flag belongs to this plan: one left by an earlier web-app plan that
     # failed or was abandoned must not announce screens for this one.
-    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, True if _webapp_build else None)
+    _webapp_plan = None
+    if _webapp_build:
+        from codegen.generation_handler import with_asked_options
+
+        _webapp_plan = with_asked_options("web_app", {}, _uc) or True
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, _webapp_plan)
     if _webapp_build:
         logger.info("⏸️ [PlannedOps] Web-app build — stripped auto-generation; "
                     "user will be asked to generate after the GUI is built")
@@ -213,10 +226,14 @@ def execute_planned_operations(
                     "stashing the first (%s); the user drives the rest explicitly",
                     len(gen_ops), _paused_op.get("generatorType"),
                 )
-            _paused_config = (
-                _paused_op.get("config")
-                if isinstance(_paused_op.get("config"), dict) else {}
+            from codegen.generation_handler import parse_inline_generator_config, with_asked_options
+
+            # The answer to the pause does not repeat the settings, so read them here.
+            _paused_config = parse_inline_generator_config(
+                _paused_op["generatorType"], request.message, request,
+                existing_config=_paused_op.get("config"), describes_app=True,
             )
+            _paused_config = with_asked_options(_paused_op["generatorType"], _paused_config, _uc)
             pending_dialogs.put(session, PENDING_GENERATOR_TYPE, _paused_op["generatorType"])
             pending_dialogs.put(session,
                 PENDING_GENERATOR_CONFIG, {**_paused_config, PLAN_GENERATION_CONFIRM_FLAG: True},
@@ -236,6 +253,7 @@ def execute_planned_operations(
     step_counter = 0
     screens_built = False  # a GUINoCodeDiagram step of this plan produced its diagram
     failed_types = set()  # diagram types this plan failed to build
+    asks_app_update = getattr(_uc, "then_generate", None) == "smart"
 
     def _step_failed(operation: dict) -> None:
         failed_types.add(operation.get("diagramType"))
@@ -341,6 +359,7 @@ def execute_planned_operations(
             _store_remaining_ops(
                 session, queued, request,
                 slots=(plan_dialog.slot,) if plan_dialog.slot else None,
+                app_update=_uc if asks_app_update and not failed_types else None,
             )
             logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
             return
@@ -366,7 +385,10 @@ def execute_planned_operations(
                     continue
                 if executed_target is None:
                     remaining = [op for op in flat_model_ops[idx + 1:] if isinstance(op, dict)]
-                    _store_remaining_ops(session, remaining, request)
+                    _store_remaining_ops(
+                        session, remaining, request,
+                        app_update=_uc if asks_app_update and not failed_types else None,
+                    )
                     logger.info("⏸️ [PlannedOps] Pending confirmation stored — halting remaining operations")
                     return
                 if isinstance(executed_target, str) and executed_target:
@@ -389,48 +411,63 @@ def execute_planned_operations(
     # here directly). The GUI-choice path emits the same prompt from
     # confirmation._resume_remaining_ops.
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
         # Only when the screen step produced screens: a step that raised has
         # already sent its error.
         if screens_built:
+            pending_dialogs.offer_webapp(session)
             logger.info("⏸️ [PlannedOps] Web-app GUI built — asking the user to generate")
             emit_webapp_generate_prompt(session)
+        else:
+            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
 
     # "Make X required, then update the generated app": once the edit is
     # applied, offer the Spec-Driven run the same message asked for.
-    if getattr(_uc, "then_generate", None) == "smart" and not failed_types:
-        _offer_app_update(session, request, _uc)
+    if asks_app_update and not failed_types:
+        _offer_app_update(session, request.message, _uc)
 
 
-def _offer_app_update(session: Session, request: AssistantRequest, verdict) -> None:
+def _offer_app_update(session: Session, message: str, verdict) -> None:
     """Ask to run the Spec-Driven Agent on the edited model, as a generation
-    request for the app does (the run spends a key, so it is never started here)."""
+    request for the app does (the run spends a key, so it is never started here).
+
+    *message* and its *verdict* asked for the update; the edit may have waited
+    for a confirmation, so they can be an earlier turn's."""
     from codegen.generation_handler import _build_smart_gen_confirmation, _suggested_provider
+    from common.session_keys import UNIFIED_CLASSIFICATION
 
     logger.info("⏸️ [PlannedOps] Model edited — offering the app update the message asked for")
-    reply_payload(session, _build_smart_gen_confirmation(
-        session,
-        verdict.refined_instructions or "",
-        _suggested_provider(session),
-        user_message=request.message,
-    ))
+    # The card reads the session's verdict (start over, target, requirements).
+    turn_verdict = session.get(UNIFIED_CLASSIFICATION)
+    session.set(UNIFIED_CLASSIFICATION, verdict)
+    try:
+        payload = _build_smart_gen_confirmation(
+            session,
+            verdict.refined_instructions or "",
+            _suggested_provider(session),
+            user_message=message,
+        )
+    finally:
+        session.set(UNIFIED_CLASSIFICATION, turn_verdict)
+    reply_payload(session, payload)
 
 
 def _store_remaining_ops(
     session: Session, remaining: List[dict], request: AssistantRequest,
-    slots: Optional[Tuple[str, ...]] = None,
+    slots: Optional[Tuple[str, ...]] = None, app_update=None,
 ) -> None:
     """Persist remaining operations alongside a pending confirmation (the
-    dialog in *slots*, by default whichever is open)."""
+    dialog in *slots*, by default whichever is open). *app_update* is the
+    verdict of a message that also asks to update the app."""
     remaining = [op for op in remaining if isinstance(op, dict)]
-    if not remaining:
+    if not remaining and app_update is None:
         return
 
     for key in slots or (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
         pending = pending_dialogs.get(session, key)
         if isinstance(pending, dict):
-            pending['remaining_operations'] = remaining
+            pending['remaining_operations'] = keep_tabs(request, remaining)
             pending['original_message'] = request.message
+            pending['app_update'] = app_update
             pending_dialogs.put(session, key, pending)
             logger.info(
                 f"[PlannedOps] Stored {len(remaining)} remaining operation(s) "

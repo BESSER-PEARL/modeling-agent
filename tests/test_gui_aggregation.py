@@ -261,7 +261,7 @@ def test_modification_reports_a_metric_it_cannot_compute():
         "add a lost loans card", model, raw_request="add a lost loans card",
         class_metadata=FILTER_META,
     )
-    assert not [n for n in _nodes(res["model"], "Dashboard") if n.get("type") == "metric-card"]
+    assert "model" not in res
     assert "condition" in res["message"]
 
 

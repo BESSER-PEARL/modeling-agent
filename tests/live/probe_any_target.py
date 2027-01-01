@@ -159,7 +159,7 @@ SCENARIOS = {
     # Row 5: a hand-drawn model, no history: no target keeps develop's default
     # (the deterministic web_app route, which asks for a GUI diagram).
     "row5": [
-        (("say_with_model", "generate the app"), ({"assistant_message"}, "en", ("web_app", "built-in generators"))),
+        (("say_with_model", "generate the app"), ({"assistant_message"}, "en", ("web_app", "from the designed specs"))),
         (("say_with_model", "generate a mobile app"), ({"assistant_message"}, "en", _TARGET_MOBILE)),
     ],
     # Row 6: a feature added to a generated native app stays a code change.

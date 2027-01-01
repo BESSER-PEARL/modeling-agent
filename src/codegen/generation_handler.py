@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple  # noqa: F401
 
 from baf.core.session import Session
 
+from diagram_handlers.types.gui_sign_in import LOGIN_TYPE
 from codegen.smart_generation_handler import (
     build_trigger_smart_generator_payload,
 )
@@ -15,7 +16,7 @@ from protocol.types import AssistantRequest
 from utilities.model_context import is_diagram_nontrivial
 from utilities.original_request import (
     clear_original_request, current_target, original_request_for_project,
-    remember_original_request,
+    remember_original_request, stated_target,
 )
 from common.session_keys import (
     ORIGINAL_APP_REQUEST,
@@ -28,6 +29,7 @@ from common.session_keys import (
     UNIFIED_CLASSIFICATION,
 )
 from common import pending_dialogs
+from common.flow_answers import is_bare_yes
 from common.pending_dialogs import (
     CONFIG_PROMPT_ATTEMPTS,
     MISMATCH_REGEN_PENDING,
@@ -35,6 +37,7 @@ from common.pending_dialogs import (
     PENDING_GENERATOR_TYPE,
     PENDING_SMART_GEN_INSTRUCTIONS,
     PENDING_SMART_GEN_MODE,
+    PENDING_SMART_GEN_UPDATES_APP,
     PENDING_SMART_GEN_ORIGINAL_REQUEST,
     PENDING_SMART_GEN_PROVIDER,
     PENDING_SMART_GEN_REMEMBER_NEWEST,
@@ -111,7 +114,7 @@ def _smart_gen_stash_is_fresh(timestamp: Any) -> bool:
 
 def _stash_smart_gen(
     session: Session, instructions: str, provider: str, *, original_request: str = "", mode: Optional[str] = None,
-    remember_newest: bool = True,
+    remember_newest: bool = True, updates_app: bool = False,
 ) -> None:
     """Stash a smart-gen payload with a fresh timestamp (see TTL above).
 
@@ -128,6 +131,7 @@ def _stash_smart_gen(
     pending_dialogs.put(session, PENDING_SMART_GEN_ORIGINAL_REQUEST, original_request)
     pending_dialogs.put(session, PENDING_SMART_GEN_MODE, mode)
     pending_dialogs.put(session, PENDING_SMART_GEN_REMEMBER_NEWEST, remember_newest)
+    pending_dialogs.put(session, PENDING_SMART_GEN_UPDATES_APP, updates_app)
     session.set(SMART_GEN_ARMED_PROJECT_ID, _active_project_id(session))
 
 
@@ -201,7 +205,7 @@ def _request_for_run(session, user_message, *, replace=False) -> Tuple[Optional[
     normalized = _normalized_message(message)
     generic = _SMART_GEN_CONFIRM_PHRASES | _PLAN_GEN_CONFIRM_PHRASES
     states_nothing_new = getattr(session.get(UNIFIED_CLASSIFICATION), "states_requirements", True) is False
-    if not message or normalized in generic or _BARE_GENERATE_RE.fullmatch(normalized):
+    if not message or normalized in generic or is_bare_yes(message) or _BARE_GENERATE_RE.fullmatch(normalized):
         return previous, False
     if _CONTENT_FREE_FOLLOW_UP_RE.fullmatch(normalized):
         return (spec_prompts.with_later_request(previous, message), True) if previous else (None, False)
@@ -265,7 +269,7 @@ def _smart_gen_confirmation_decision(message: str) -> Optional[str]:
     """Return ``confirm``/``cancel`` only for an unambiguous whole reply."""
     normalized = re.sub(r"[,.!?]+", " ", (message or "").strip().lower())
     normalized = " ".join(normalized.split())
-    if normalized in _SMART_GEN_CONFIRM_PHRASES:
+    if normalized in _SMART_GEN_CONFIRM_PHRASES or is_bare_yes(normalized):
         return "confirm"
     if normalized in _SMART_GEN_CANCEL_PHRASES:
         return "cancel"
@@ -386,6 +390,16 @@ def _missing_generator_prerequisites(context: Any, generator_type: str) -> List[
     ]
 
 
+def _agent_diagram_not_open(context: Any) -> bool:
+    """Whether the editor would generate the agent from something else than an
+    agent diagram with content: it sends the diagram that is open."""
+    if context is None or getattr(context, "generates_stored_agent", False):
+        return False
+    return getattr(context, "active_diagram_type", None) != "AgentDiagram" or not is_diagram_nontrivial(
+        getattr(context, "active_model", None), "AgentDiagram",
+    )
+
+
 # Fix/error vocabulary in the USER'S OWN words. Used only to frame the
 # confirmation copy honestly (from-scratch wording reads wrong when the user
 # just pasted a traceback / asked for a fix). Strong, unambiguous
@@ -457,6 +471,16 @@ def _looks_like_fix_request(
     )
 
 
+def _updates_the_app(
+    session: Session, user_message: Optional[str], project_id: Optional[str], *, resumed: bool = False,
+) -> bool:
+    """True when a run that does not start over edits the project's existing app."""
+    return not _run_starts_from_the_model(session) and (
+        _editor_edits_last_result(session)
+        or (not resumed and _looks_like_fix_request(session, user_message, project_id))
+    )
+
+
 def _asks_to_start_over(session: Session) -> bool:
     """True when the verdict asks to rebuild the generated app from scratch."""
     return getattr(session.get(UNIFIED_CLASSIFICATION), "start_over", False) is True
@@ -495,8 +519,6 @@ def _build_smart_gen_confirmation(
     projects that have actually produced an app before.
     """
     provider = provider or "anthropic"
-    target = _request_target(session)
-    refined = _instructions_naming_target((instructions or "").strip(), target)
     # Resolve the open project BEFORE stashing: _stash_smart_gen records the
     # armed project too, and the fix decision must never read state this very
     # call wrote.
@@ -508,7 +530,7 @@ def _build_smart_gen_confirmation(
             return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
         original = ""
     if reason_prefix:
-        # A resume: the request that armed it decided the mode. The user went on
+        # A resume: the request that armed it decided the mode and whether it is an update. The user went on
         # with that request (the model was rebuilt for it), so a cancel keeps it.
         starting_over, mode = None, pending_dialogs.get(session, PENDING_SMART_GEN_MODE)
         pending_dialogs.put(session, PENDING_SMART_GEN_REPLACED_REQUEST, None)
@@ -517,9 +539,6 @@ def _build_smart_gen_confirmation(
         mode = "generate" if starting_over == "replace_existing" or _asks_to_start_over(session) else None
     replaces_repo_app = mode == "generate" and repo_holds_app(session)
     rebuilds_app = mode == "generate" and not replaces_repo_app and _editor_edits_last_result(session)
-    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
-                     remember_newest=not states_nothing_new)
-
     # Without the previous result the run is not an update of the existing app.
     result_expired = _run_starts_from_the_model(session)
     prefix = f"{reason_prefix}\n\n" if reason_prefix else ""
@@ -530,10 +549,13 @@ def _build_smart_gen_confirmation(
             f"from {sources}.\n\n"
         )
 
-    is_fix = (not starting_over) and (not mode) and (not result_expired) and (
-        _editor_edits_last_result(session)
-        or (not reason_prefix and _looks_like_fix_request(session, user_message, project_id))
-    )
+    decided = pending_dialogs.get(session, PENDING_SMART_GEN_UPDATES_APP) if reason_prefix else None
+    is_fix = (not starting_over) and (not mode) and decided is not False and _updates_the_app(
+        session, user_message, project_id, resumed=bool(reason_prefix))
+    product, architecture_note, refined = _agreed_target(
+        session, instructions, updates_app=is_fix, resumed=bool(reason_prefix))
+    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode,
+                     remember_newest=not states_nothing_new, updates_app=is_fix)
 
     # The instructions are NOT echoed back to the user: showing the LLM's
     # refined instructions read as fabricated requirements the user never
@@ -544,16 +566,16 @@ def _build_smart_gen_confirmation(
     # ``wme:specdriven-open-byok``); it never navigates anywhere.
     if replaces_repo_app:
         message = (
-            f"{prefix}I'll rebuild the app from scratch instead of changing the code in "
-            f"**{linked_repo_name(session)}**. Pushing the result will replace that code. "
+            f"{prefix}I'll rebuild {product or 'the app'} from scratch instead of changing the code in "
+            f"**{linked_repo_name(session)}**. Pushing the result will replace that code.{architecture_note} "
             f"{_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
         confirm_label = "Rebuild"
     elif rebuilds_app:
         message = (
-            f"{prefix}I'll rebuild the app from scratch instead of updating it. Changes made to "
-            f"it in earlier runs will be dropped. {_key_note(session, short=True)}\n\n"
+            f"{prefix}I'll rebuild {product or 'the app'} from scratch instead of updating it. Changes made to "
+            f"it in earlier runs will be dropped.{architecture_note} {_key_note(session, short=True)}\n\n"
             f"Do you want to continue?"
         )
         confirm_label = "Rebuild"
@@ -564,22 +586,11 @@ def _build_smart_gen_confirmation(
             f"Do you want to continue?"
         )
         confirm_label = "Update the app"
-    elif target.get("kind") == "other" and target.get("description"):
-        message = (
-            f"{prefix}I'll build a **{target['description']}** from your "
-            f"designed specs. BESSER has no built-in generator for it, so the "
-            f"AI writes the code; our build server can't compile it, so it "
-            f"isn't test-run before you get it.{_architecture_note(target)}\n\n"
-            f"{_key_note(session, short=False)}\n\n"
-            f"Do you want to continue?"
-        )
-        confirm_label = "Continue"
     else:
         message = (
-            f"{prefix}BESSER will generate your application from the "
-            f"designed specs using its built-in generators. If some of your "
-            f"requirements are not supported by these generators, BESSER can "
-            f"use an LLM to handle them.{_architecture_note(target)}\n\n"
+            f"{prefix}BESSER will build {product or 'your application'} from the designed specs. It starts "
+            f"from one of its own generators where one fits, and an AI model writes the rest. The result says what "
+            f"was checked and what was not.{architecture_note}\n\n"
             f"{_key_note(session, short=False)}\n\n"
             f"Do you want to continue?"
         )
@@ -645,22 +656,12 @@ def _run_starts_from_the_model(session: Session) -> bool:
     return _previous_result_gone(session) and not linked_repo_name(session)
 
 
-def _run_plan(session: Session) -> Tuple[Optional[str], Optional[str]]:
-    """The primary model kind and the BESSER generator of the run, where facts
-    settle them; None leaves the choice to BESSER.
-
-    The run is driven by the class diagram when the project has one. BESSER's
-    web-app generator is named only for a web-app target (stated or remembered)
-    with no architecture asked for, in a project holding the class and GUI
-    models it needs: BESSER then skips its own generator choice.
-    """
+def _primary_kind(session: Session) -> Optional[str]:
+    """The model that drives the run: the class diagram when the project has
+    one, else None. BESSER chooses the generator itself: it reads which stack
+    the user asked for, which no fact known here settles."""
     context = _request_context(session)
-    if context is None or not _project_has_diagram_model(context, "ClassDiagram"):
-        return None, None
-    target = _request_target(session)
-    web_app = (target.get("kind") == "web_app" and not target.get("architecture")
-               and not _missing_generator_prerequisites(context, "web_app"))
-    return "class", "generate_web_app" if web_app else None
+    return "class" if context is not None and _project_has_diagram_model(context, "ClassDiagram") else None
 
 
 # A model value that is not shown: markup, a URL, or what looks like a key.
@@ -718,22 +719,35 @@ def _key_note(session: Session, *, short: bool) -> str:
     )
 
 
-def _architecture_note(target: Dict[str, Any]) -> str:
-    architecture = target.get("architecture")
-    return f" It will follow the **{architecture}** architecture you asked for." if architecture else ""
+_NOT_WEB = " (not a web app)"
 
 
-def _instructions_naming_target(instructions: str, target: Dict[str, Any]) -> str:
-    """Make sure the run's instructions name a non-web target and a requested
-    architecture, whatever the classifier's summary kept."""
-    lines = []
-    description = target.get("description")
-    if target.get("kind") == "other" and description and description.lower() not in instructions.lower():
-        lines.append(f"Target: {description} (not a web app).")
-    architecture = target.get("architecture")
-    if architecture and architecture.lower() not in instructions.lower():
-        lines.append(f"Architecture: {architecture}.")
-    return "\n".join(lines + [instructions]).strip() if lines else instructions
+def _agreed_target(
+    session: Session, instructions: str, *, updates_app: bool, resumed: bool = False,
+) -> Tuple[str, str, str]:
+    """The card's words for what will be built ("" when no target is described),
+    its sentence on the architecture, and the run's instructions with a line for
+    each. Made together, so that BESSER is told whatever the card promises.
+
+    An update sends only what this message states: the app keeps what it was
+    built as, whatever was remembered since. A *resumed* run keeps the lines its
+    instructions begin with: the click that resumes it may read as another target.
+    """
+    target = (stated_target(session) if updates_app else _request_target(session)) or {}
+    instructions = (instructions or "").strip()
+    told = {"Target": target.get("description"), "Architecture": target.get("architecture")}
+    if told["Target"] and target.get("kind") == "other":
+        told["Target"] += _NOT_WEB
+    decided = dict(line.removesuffix(".").split(": ", 1) for line in instructions.splitlines()[:2]
+                   if resumed and line.startswith(("Target: ", "Architecture: ")))
+    # Whole lines only: a summary can hold the same words for something else ("the supplier's REST API").
+    lines = [line for label, words in told.items() if words and label not in decided
+             and (line := f"{label}: {words}.") not in instructions.splitlines()]
+    told.update(decided)
+    product = f"your **{told['Target'].removesuffix(_NOT_WEB)}**" if told["Target"] else ""
+    architecture_note = (
+        f" It will follow the **{told['Architecture']}** architecture you asked for." if told["Architecture"] else "")
+    return product, architecture_note, "\n".join([*lines, instructions]).strip()
 
 
 def _build_mismatch_confirmation(
@@ -752,7 +766,6 @@ def _build_mismatch_confirmation(
       runs the stash against the current model.
     * "Cancel"                  → clears all stashed state and stops.
     """
-    refined = (classification.refined_instructions or "").strip()
     provider = _suggested_provider(session)
     rebuild_prompt = f"create a class diagram for {suggested}"
     original = _original_for_smart_generation(session, user_message, replace=True)
@@ -760,7 +773,10 @@ def _build_mismatch_confirmation(
         _clear_pending_smart_gen(session)
         return {"action": Action.ASSISTANT_MESSAGE, "message": _NO_EARLIER_REQUEST_MESSAGE}
     mode = "generate" if _asks_to_start_over(session) else None
-    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode)
+    updates_app = not mode and not _starting_over_on_linked_repo(session) and _updates_the_app(
+        session, user_message, _active_project_id(session))
+    _, _, refined = _agreed_target(session, classification.refined_instructions, updates_app=updates_app)
+    _stash_smart_gen(session, refined, provider, original_request=original, mode=mode, updates_app=updates_app)
     # "Generate anyway" fires the run at once: this card is a rebuild's only confirmation.
     dropped = ""
     if mode and repo_holds_app(session):
@@ -858,23 +874,85 @@ _DIALECT_ALIASES: Dict[str, str] = {
     "psql": "postgresql",
     "sql server": "mssql",
     "sqlserver": "mssql",
-    "maria": "mariadb",
+    "maria db": "mariadb",
 }
 
 
-def _resolve_dialect(lower_message: str) -> Optional[str]:
-    """Return the canonical DIALECT_VALUES name mentioned in *lower_message*.
+# "design a <few words> and generate <name>", and nothing else. In any longer description the
+# users of the app may be the ones who generate ("where users sketch tables and generate a
+# PostgreSQL schema"), so a message that does not fit is asked for its database.
+_THING_WORD = (
+    r"(?!(?:to|that|which|who|whose|where|when|while|how|so|if|with|for|of|in|on|by|via|as|and|or"
+    r"|can|could|should|must|may|will)\b)[\w'’-]+"
+)
+_DESIGN_THEN_GENERATE = re.compile(
+    rf"(?:please\s+)?(?:design|create|build|model|draw)\s+(?:me\s+)?an?(?:[ \t]+{_THING_WORD}){{1,3}}"
+    rf"(?:[ \t]+(?:of|for)[ \t]+(?:an?|my|our|the)(?:[ \t]+{_THING_WORD}){{1,2}})?"
+    r"(?:\s*[.,;!\n]\s*|\s+(?=(?:and|then)\b))(?:(?:and|then|please)\s+)*"
+    r"generate\s+(?:me\s+)?(?:(?:an?|the)\s+)?(?:new\s+)?"
+    rf"({'|'.join(map(re.escape, [*DIALECT_VALUES, *_DIALECT_ALIASES]))})"
+    r"(?:\s+(?:database|db|schema|script|ddl|code|tables))?(?:\s+for\s+it)?(?:,?\s+please)?\s*[.!]*"
+)
 
-    Checks exact ``DIALECT_VALUES`` first, then the common aliases above
-    (word-boundary matched so e.g. "psql" doesn't match inside an
-    unrelated word). Returns ``None`` when no dialect/DBMS is named.
+
+def _names(word: str, lower_message: str) -> bool:
+    """Whether *lower_message* contains *word* as a whole word."""
+    return bool(re.search(rf"\b{re.escape(word)}\b", lower_message))
+
+
+def _resolve_dialect(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
+    """Return the one DIALECT_VALUES name *lower_message* asks for, or ``None``.
+
+    A database next to the generator word ("postgres sql", "sqlalchemy for mysql")
+    is the one asked for. Any other name counts only when it is the only one, and
+    not in a message that describes the app ("imports from our oracle database"):
+    there it also counts when the whole message is "design a shop and generate a
+    PostgreSQL database" (see ``_DESIGN_THEN_GENERATE``).
+    "maria" alone is also a first name, so it counts only in an answer to the
+    dialect question.
     """
-    for dialect in DIALECT_VALUES:
-        if re.search(r"\b" + re.escape(dialect) + r"\b", lower_message):
-            return dialect
-    for alias, canonical in _DIALECT_ALIASES.items():
-        if re.search(r"\b" + re.escape(alias) + r"\b", lower_message):
-            return canonical
+    names = {**{dialect: dialect for dialect in DIALECT_VALUES}, **_DIALECT_ALIASES}
+    if answering:
+        names["maria"] = "mariadb"
+    named = {name: dialect for name, dialect in names.items() if _names(name, lower_message)}
+    generator = r"\b(?:sql(?:alchemy)?|dialect|dbms)\b"
+    asked_for = {
+        dialect for name, dialect in named.items()
+        if re.search(
+            rf"\b{name}\s+{generator}"
+            rf"|{generator}(?:\s+(?:code|schema|script|ddl|database|models?|tables))?\s*[:=(-]?\s*"
+            rf"(?:(?:for|in|using|with|is|as)\s+)?(?:an?\s+)?{name}\b",
+            lower_message,
+        )
+    }
+    if describes_app and not asked_for:
+        order = _DESIGN_THEN_GENERATE.fullmatch(lower_message.strip())
+        asked_for = {names[order.group(1)]} if order else set()
+    candidates = asked_for or (set() if describes_app else set(named.values()))
+    return candidates.pop() if len(candidates) == 1 else None
+
+
+def _resolve_schema_mode(lower_message: str, answering: bool, describes_app: bool) -> Optional[str]:
+    """Return the MODE_VALUES name *lower_message* asks for, or ``None``.
+
+    "smart" and "regular" are also words of the user's domain ("smart home",
+    "regular customers"): alone they count only in an answer to the mode question.
+    So are "smart data" and "smart mode" in a message that describes the app.
+    """
+    if re.search(r"\bsmart_data\b" if describes_app else r"\bsmart[\s_-]?data\b", lower_message):
+        return "smart_data"
+    schema = r"json[\s_-]?schema"
+    # "mode: smart", "smart mode"; in a description only the assignment.
+    mode_word = r"\bmode\s*[:=]\s*{0}\b" if describes_app else r"\b{0}[\s-]mode\b|\bmode\s*(?:[:=]|is\s)?\s*{0}\b"
+    for word, mode in ((r"smart(?:[\s-]?data)?", "smart_data"), ("regular", "regular")):
+        if answering and re.search(rf"\b{word}\b", lower_message):
+            return mode
+        if re.search(
+            rf"{mode_word.format(word)}|\b{word}\s+{schema}\b"
+            rf"|\b{schema}\s*[,:=(-]?\s*(?:(?:in|with)\s+)?{word}(?:[\s-]mode)?(?:\s+please)?\s*(?:$|[.,;!?)])",
+            lower_message,
+        ):
+            return mode
     return None
 
 
@@ -913,61 +991,75 @@ def parse_inline_generator_config(
     message: str,
     request: AssistantRequest,
     existing_config: Optional[Dict[str, Any]] = None,
+    *,
+    answering: bool = False,
+    describes_app: bool = False,
 ) -> Dict[str, Any]:
+    """*existing_config* completed with the settings *message* names.
+
+    ``answering``: the message answers this generator's open settings question,
+    so a bare "smart" is the setting and not a word of the user's domain.
+    ``describes_app``: the message also describes the app to design, so "an app:
+    orders and customers" is no app name."""
     config = dict(existing_config or {})
     lower = (message or "").lower()
 
     if generator_type == "django":
-        match_project = re.search(r"(?:project[_\s]?name|project)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        # "project_name: x", "project = x"; "project: x" only outside a description.
+        assigned = r"(?:[_\s]?name\s*[:=]|\s*=)" if describes_app else r"(?:[_\s]?name)?\s*[:=]"
+        match_project = re.search(rf"project{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_project:
             config["project_name"] = _sanitize_identifier(match_project.group(1), "besser_project")
 
-        match_app = re.search(r"(?:app[_\s]?name|app)\s*[:=]\s*([a-zA-Z0-9_\-]+)", lower)
+        match_app = re.search(rf"app{assigned}\s*([a-zA-Z0-9_\-]+)", lower)
         if match_app:
             config["app_name"] = _sanitize_identifier(match_app.group(1), "core_app")
 
-        if "containerization" not in config:
-            match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
-            if match_container:
-                config["containerization"] = match_container.group(1) in ("true", "yes")
-            elif re.search(r"\b(?:no|without)\s+(?:docker|container)", lower):
-                config["containerization"] = False
-            elif "docker" in lower or "container" in lower:
-                config["containerization"] = True
+        # In a description "no container leaves the port" is about the domain.
+        container = r"containers?\s*(?:$|[.,;!?])" if describes_app else "container"
+        match_container = re.search(r"containerization\s*[:=]\s*(true|false|yes|no)\b", lower)
+        if match_container:
+            config["containerization"] = match_container.group(1) in ("true", "yes")
+        elif re.search(rf"(?:\b(?:no|without|not use)|n't use)\s+(?:docker|containeri[sz]|{container})", lower):
+            config["containerization"] = False
+        elif re.search(r"\b(?:in|with|use)\s+(?:docker|(?:a\s+)?containers?)\b", lower):
+            config["containerization"] = True
+        elif re.search(r"\bdocker|\bcontaineri[sz]", lower):
+            # Only a mention ("docker is not needed"): it does not reverse a setting already stated.
+            config.setdefault("containerization", True)
 
     elif generator_type == "sql":
-        dialect = _resolve_dialect(lower)
+        dialect = _resolve_dialect(lower, answering, describes_app)
         if dialect:
             config["dialect"] = dialect
 
     elif generator_type == "sqlalchemy":
-        dbms = _resolve_dialect(lower)
+        dbms = _resolve_dialect(lower, answering, describes_app)
         if dbms:
             config["dbms"] = dbms
 
     elif generator_type == "jsonschema":
-        if "smart" in lower:
-            config["mode"] = "smart_data"
-        elif "regular" in lower:
-            config["mode"] = "regular"
+        mode = _resolve_schema_mode(lower, answering, describes_app)
+        if mode:
+            config["mode"] = mode
 
     elif generator_type == "backend":
         # Backend generator: optional framework preference
         for fw in ["fastapi", "flask", "django"]:
-            if fw in lower:
+            if _names(fw, lower):
                 config["framework"] = fw
                 break
 
     elif generator_type == "smartdata":
         # SmartData generator: optional output format
-        if "json" in lower:
+        if _names("json", lower):
             config["output_format"] = "json"
-        elif "rdf" in lower:
+        elif _names("rdf", lower):
             config["output_format"] = "rdf"
 
     elif generator_type == "qiskit":
         for backend in QISKIT_BACKENDS:
-            if backend in lower:
+            if _names(backend, lower):
                 config["backend"] = backend
                 break
         shots_match = re.search(r"shots?\s*[:=]?\s*(\d+)", lower)
@@ -976,13 +1068,125 @@ def parse_inline_generator_config(
 
     elif generator_type == "export":
         for fmt in EXPORT_FORMATS:
-            if fmt in lower:
+            if _names(fmt, lower):
                 config["format"] = fmt
                 break
 
     # Deploy: no inline config needed — the frontend dialog handles everything.
 
     return config
+
+
+# What each option of the verdict sets, by the generators' own names (BESSER's generators/registry.py).
+_BACKEND_OPTIONS: Dict[str, Dict[str, Any]] = {
+    "sign_in": {"accounts": True},
+    "docker": {"docker": True},
+    "no_docker": {"docker": False},
+    "read_only": {"http_methods": ["GET"]},
+    "no_read_only": {"http_methods": ["GET", "POST", "PUT", "DELETE"]},
+    "tests": {"tests": True},
+    "no_tests": {"tests": False},
+    "extra_routes": {"extra_routes": ["bulk", "paginated", "links"]},
+    "no_extra_routes": {"extra_routes": ["none"]},
+    "list_search": {"list_search": True},
+    "no_list_search": {"list_search": False},
+}
+_GENERATOR_OPTIONS: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "backend": _BACKEND_OPTIONS,
+    # "auto" keeps the extra routes that a page calls: with "none" BESSER refuses such an app.
+    "web_app": {**_BACKEND_OPTIONS, "no_extra_routes": {"extra_routes": ["auto"]}},
+    "django": {"docker": {"containerization": True}, "no_docker": {"containerization": False}},
+    "rest_api": {
+        "read_only": {"http_methods": ["GET"]},
+        "no_read_only": {"http_methods": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
+    },
+}
+# How the reply names an option that the generator does not have.
+_OPTION_LABELS = {
+    "sign_in": "sign-in", "docker": "Docker files", "read_only": "a read-only API", "tests": "API tests",
+    "extra_routes": "extra routes", "list_search": "search in lists",
+}
+# Key in a generator's config: the options asked for that it does not have. It waits there
+# with the settings of a paused generator and never leaves in a reply's config.
+_NOT_AVAILABLE = "_not_available"
+
+
+def with_asked_options(generator_type: str, config: Dict[str, Any], verdict: Any) -> Dict[str, Any]:
+    """*config* with the options *verdict* read in the message, which win over the ones it already has.
+
+    Those the generator does not have are listed under ``_NOT_AVAILABLE``."""
+    known = _GENERATOR_OPTIONS.get(generator_type, {})
+    # Settings of another generator stay behind when the user switches ("generate django instead").
+    foreign = {name for options in _GENERATOR_OPTIONS.values() for setting in options.values() for name in setting}
+    foreign -= {name for setting in known.values() for name in setting}
+    config = {name: value for name, value in config.items() if name not in foreign}
+    options = [*config.pop(_NOT_AVAILABLE, []), *(getattr(verdict, "generator_options", None) or [])]
+    asked: Dict[str, Any] = {}
+    for option in options:
+        asked.update(known.get(option, {}))
+    # Without the option, "no Docker" is what the generator does anyway.
+    missing = [option for option in dict.fromkeys(options) if option in _OPTION_LABELS and option not in known]
+    if missing:
+        asked[_NOT_AVAILABLE] = missing
+    if config.get("containerization") is False:
+        # Django's own reading of the message found "no docker" in it.
+        asked.pop("containerization", None)
+    return {**config, **asked}
+
+
+def _changes_records(component: Any) -> bool:
+    """Whether a component of a page, or one inside it, adds, changes or deletes records."""
+    if isinstance(component, list):
+        return any(map(_changes_records, component))
+    if not isinstance(component, dict):
+        return False
+    attributes = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+    kind = component.get("type")
+    actions = {holder.get(name) for holder in (component, attributes) for name in ("action-type", "data-action-type")
+               if isinstance(holder.get(name), str)}
+    return (
+        kind in ("form", "gui-form") or component.get("tagName") == "form" or attributes.get("data-gui-type") == "Form"
+        or (kind == "table" and str(attributes.get("action-buttons")).strip().lower() == "true")
+        or bool(actions & {"create", "update", "delete", "run-method"})
+        or _changes_records(component.get("components"))
+    )
+
+
+def _page_components(request: AssistantRequest) -> List[Any]:
+    """The component of each frame of the screens."""
+    model = (request.context.get_diagram_from_snapshot("GUINoCodeDiagram") or {}).get("model")
+    pages = model.get("pages") if isinstance(model, dict) else None
+    return [
+        frame.get("component")
+        for page in (pages if isinstance(pages, list) else []) if isinstance(page, dict)
+        for frame in page.get("frames") or [] if isinstance(frame, dict)
+    ]
+
+
+def _pages_change_records(request: AssistantRequest) -> bool:
+    """Whether the web app has a page that needs more than reading: BESSER refuses a read-only API for it."""
+    return _changes_records(_page_components(request))
+
+
+def _holds_login(component: Any) -> bool:
+    """Whether a component of a page, or one inside it, is a login."""
+    if isinstance(component, list):
+        return any(map(_holds_login, component))
+    return isinstance(component, dict) and (
+        component.get("type") == LOGIN_TYPE or _holds_login(component.get("components")))
+
+
+def _sign_in_note(generator_type: str, config: Dict[str, Any], request: AssistantRequest) -> str:
+    """What to do first when people sign in to the generated app, else ``""``."""
+    if generator_type not in ("web_app", "backend"):
+        return ""
+    # The editor adds the kept options to an empty config; a login on a page is enough for a web app.
+    asked = {**_kept_options(generator_type, request), **config}.get("accounts") is True
+    if not (asked or (generator_type == "web_app" and _holds_login(_page_components(request)))):
+        return ""
+    code = ("`start.py` fills in the setup code it needs; otherwise it is in the backend's log."
+            if generator_type == "web_app" else "It needs the setup code in the backend's log.")
+    return f" People sign in to use it: make the first account, the administrator, yourself. {code}"
 
 
 def _required_missing(generator_type: str, config: Dict[str, Any]) -> List[str]:
@@ -1054,8 +1258,8 @@ def _set_pending_state(session: Session, generator_type: str, config: Dict[str, 
 
 
 def _clear_pending_state(session: Session) -> None:
-    """Clear pending generation state."""
-    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG)
+    """Clear pending generation state, with the count of its unanswered prompts."""
+    pending_dialogs.clear(session, PENDING_GENERATOR_TYPE, PENDING_GENERATOR_CONFIG, CONFIG_PROMPT_ATTEMPTS)
 
 
 def _clear_pending_smart_gen(session: Session) -> None:
@@ -1073,6 +1277,7 @@ def _clear_pending_smart_gen(session: Session) -> None:
         PENDING_SMART_GEN_ORIGINAL_REQUEST,
         PENDING_SMART_GEN_MODE,
         PENDING_SMART_GEN_REMEMBER_NEWEST,
+        PENDING_SMART_GEN_UPDATES_APP,
         PENDING_SMART_GEN_REPLACED_REQUEST,
         MISMATCH_REGEN_PENDING,
     )
@@ -1088,26 +1293,45 @@ def _drop_pending_smart_gen(session: Session) -> None:
 
 
 _MODEL_CHANGING_INTENTS = frozenset({"create_complete_system_intent", "modify_model_intent"})
+# Answered in the chat, off-topic asides included: the user has not moved on to other work.
+_CHAT_ANSWER_INTENTS = frozenset({
+    "modeling_help_intent", "describe_model_intent", "uml_spec_intent", "meta_question_intent",
+    "traceability_question_intent", "out_of_scope_intent",
+})
+
+
+def _is_mismatch_rebuild(session: Session, message: Optional[str]) -> bool:
+    """True for the mismatch card's "Update model + generate" (its rebuild prompt or typed label)."""
+    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
+    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
+        return False
+    normalized = _norm_prompt(message)
+    return normalized == _norm_prompt(rebuild_prompt) or normalized in _MISMATCH_LABEL_ALIASES
 
 
 def _abandons_prepared_run(session: Session, message: Optional[str]) -> bool:
     """True when the verdict calls the message a new request, other than an
-    off-topic interjection or the mismatch card's "Update model + generate"
-    (its rebuild prompt or typed label), which keep the prepared run."""
+    off-topic interjection or the mismatch card's "Update model + generate",
+    which keep the prepared run."""
     verdict = session.get(UNIFIED_CLASSIFICATION)
     if (getattr(verdict, "pending_flow_action", None) != "new_request"
             or getattr(verdict, "intent", None) == "out_of_scope_intent"):
         return False
-    rebuild_prompt = pending_dialogs.get(session, MISMATCH_REGEN_PENDING)
-    if not (isinstance(rebuild_prompt, str) and rebuild_prompt.strip()):
-        return True
-    normalized = _norm_prompt(message)
-    return normalized != _norm_prompt(rebuild_prompt) and normalized not in _MISMATCH_LABEL_ALIASES
+    return not _is_mismatch_rebuild(session, message)
+
+
+def _adds_to_prepared_run(verdict: Any) -> bool:
+    """True when the verdict on a yes also carries work for the Spec-Driven Agent ("yes, and add a login")."""
+    return (getattr(verdict, "intent", None) == "generation_intent"
+            and generation_route(verdict) == "smart"
+            and verdict.states_requirements is not False
+            and bool((verdict.refined_instructions or "").strip()))
 
 
 def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
-    """Answer the open Spec-Driven card: a reply text, the run's trigger payload,
-    or None when the message is neither a yes nor a no to it."""
+    """Answer the open Spec-Driven card: a reply text, a reply payload (the run's
+    trigger, or the question again), or None when the message is neither a yes
+    nor a no to it, or a yes that adds a requirement (the card is then rebuilt)."""
     decision = _pending_smart_gen_decision(session, (message or "").strip().lower())
     if decision == "ask":
         return _MISMATCH_WHICH_ONE
@@ -1115,18 +1339,22 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
     if decision is None:
         # The classifier may cancel on the user's behalf ("rather not") but
         # NEVER confirm: a run spends the user's API key, so confirmation comes
-        # from the exact-phrase list (or the button) only.
+        # from the exact-phrase list (or the button) only. A confirm it reads
+        # in other words keeps the run and asks for a clear yes.
         _uc = session.get(UNIFIED_CLASSIFICATION)
-        if (getattr(_uc, "pending_flow_action", None) == "answer"
-                and getattr(_uc, "pending_flow_answer", None) == "cancel"):
-            decision = "cancel"
+        if getattr(_uc, "pending_flow_action", None) == "answer":
+            flow_answer = getattr(_uc, "pending_flow_answer", None)
+            if flow_answer == "cancel":
+                decision = "cancel"
+            elif flow_answer == "confirm" and not _is_mismatch_rebuild(session, message):
+                decision = "unclear_yes"
 
     if decision == "cancel":
         _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         return "Cancelled. Your model is unchanged."
 
-    if decision != "confirm":
+    if decision is None:
         return None
 
     # The only place a trigger_smart_generator payload is built: every other
@@ -1147,11 +1375,23 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         _drop_pending_smart_gen(session)
         _clear_pending_state(session)
         return "That generation request expired — please ask again and I'll prepare a fresh run."
+    if decision == "unclear_yes":
+        if _adds_to_prepared_run(_uc):
+            return None
+        if pending_dialogs.get(session, MISMATCH_REGEN_PENDING):
+            return _MISMATCH_WHICH_ONE
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                f"I start the {SPEC_DRIVEN_NAME} only on a clear yes. Press **Continue** or reply "
+                "**yes** to start it, or reply **cancel** to stop."
+            ),
+            "suggestedActions": [{"label": "Continue", "prompt": "continue with the generation"}],
+        }
     _clear_pending_smart_gen(session)
     if not stashed_instructions.strip():
         return None
     session.set(RUNNING_SMART_GEN_PROJECT_ID, session.get(SMART_GEN_ARMED_PROJECT_ID))
-    primary_kind, target_generator = _run_plan(session)
     return build_trigger_smart_generator_payload(
         GenerationClassification(
             route="smart",
@@ -1163,8 +1403,7 @@ def _answer_pending_smart_gen(session: Session, message: Optional[str]) -> Any:
         mode=stashed_mode,
         previous_result_gone=_run_starts_from_the_model(session),
         remember_newest=stashed_remember_newest,
-        primary_kind=primary_kind,
-        target_generator=target_generator,
+        primary_kind=_primary_kind(session),
     )
 
 
@@ -1208,8 +1447,10 @@ def handle_pending_smart_gen_confirmation(session: Session) -> bool:
 
 
 def handle_pending_plan_generation_confirmation(session: Session) -> bool:
-    """Intercept an exact answer to the plan-pause question before intent
-    routing (mirrors :func:`handle_pending_smart_gen_confirmation`).
+    """The generator dialog before intent routing (mirrors
+    :func:`handle_pending_smart_gen_confirmation`): consume an exact answer to
+    the plan-pause question, and close the dialog when the message is another
+    request (at the menu and settings, not for a question or an aside).
 
     A mixed "design X and generate Y" plan pauses with the generator stashed
     under ``PLAN_GENERATION_CONFIRM_FLAG``. The intent classifier misreads
@@ -1223,26 +1464,27 @@ def handle_pending_plan_generation_confirmation(session: Session) -> bool:
     Returns ``True`` when the answer was handled (caller must return).
     """
     pending_generator, pending_config = _get_pending_state(session)
-    if not (
-        pending_generator
-        and pending_generator != _AWAITING_SELECTION
-        and isinstance(pending_config, dict)
-        and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
-    ):
+    if not pending_generator:
         return False
+    plan_paused = pending_generator != _AWAITING_SELECTION and pending_config.get(PLAN_GENERATION_CONFIRM_FLAG)
 
     from protocol.adapters import parse_assistant_request
 
     request = parse_assistant_request(session)
     if getattr(request, "action", None) == Action.FRONTEND_EVENT:
         return False
-    if _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
+    if not plan_paused or _plan_pause_exact_decision((request.message or "").strip().lower()) is None:
         verdict = session.get(UNIFIED_CLASSIFICATION)
+        intent = getattr(verdict, "intent", None)
         if (getattr(verdict, "pending_flow_action", None) == "new_request"
-                and getattr(verdict, "intent", None) not in ("generation_intent", "decline_intent")):
-            # Routed elsewhere, it never reaches the pause gate in handle_generation_request.
-            _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
+                and intent not in ("generation_intent", "decline_intent")):
+            # Routed elsewhere, it never reaches handle_generation_request.
+            if plan_paused or intent not in _CHAT_ANSWER_INTENTS:
+                _clear_pending_state(session)
+            else:
+                # A question or an aside keeps the menu and settings open, but is no
+                # failed answer. Not at the pause, where the next bare "ok" runs the generator.
+                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         return False
 
     # Delegate to the generation handler: its plan-pause gate resolves the
@@ -1286,24 +1528,42 @@ def should_route_to_generation(session: Session, request: AssistantRequest) -> b
     )
 
 
+def _kept_options(generator_type: str, request: AssistantRequest) -> Dict[str, Any]:
+    """What the user chose for the generator in the editor's Generate dialog, which the project keeps."""
+    snapshot = request.context.project_snapshot
+    for key in ("settings", "generatorOptions", generator_type):
+        snapshot = snapshot.get(key) if isinstance(snapshot, dict) else None
+    return dict(snapshot) if isinstance(snapshot, dict) else {}
+
+
 def _normalize_defaults(generator_type: str, request: AssistantRequest, config: Dict[str, Any]) -> Dict[str, Any]:
+    """*config* completed with what the generator needs.
+
+    The editor adds the options the project keeps only to an empty config, so a
+    config that is not empty carries them too; what the message states wins.
+    """
     if generator_type == "django":
-        config.setdefault("project_name", _extract_project_name_from_context(request))
-        app_name = _extract_app_name_from_context(request)
-        if config.get("project_name") == app_name:
+        kept = _kept_options(generator_type, request)
+        # Without it the project has no Docker files; a user who made choices in the dialog decided on it there.
+        if not kept:
+            config.setdefault("containerization", True)
+        # BESSER's own names are "myproject" and "myapp".
+        app_name = kept.pop("app_name", None) or _extract_app_name_from_context(request)
+        config = {"project_name": _extract_project_name_from_context(request), **kept, **config}
+        if config["project_name"] == app_name:
             app_name = f"{app_name}_app"
         config.setdefault("app_name", app_name)
-        config.setdefault("containerization", True)
     elif generator_type == "sql":
         config.setdefault("dialect", "sqlite")
     elif generator_type == "sqlalchemy":
         config.setdefault("dbms", "sqlite")
     elif generator_type == "jsonschema":
         config.setdefault("mode", "regular")
-    elif generator_type == "backend":
-        config.setdefault("framework", "django")
-    elif generator_type == "smartdata":
-        config.setdefault("output_format", "json")
+    elif generator_type in ("backend", "web_app") and config:
+        kept = _kept_options(generator_type, request)
+        if "docker_image" in kept:  # its name in projects saved before BESSER 9.1
+            kept.setdefault("docker", kept.pop("docker_image"))
+        config = {**kept, **config}
     elif generator_type == "qiskit":
         config.setdefault("backend", "aer_simulator")
         config.setdefault("shots", 1024)
@@ -1745,7 +2005,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if _decision == "cancel":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": (
@@ -1771,7 +2030,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 "is not a confirmation", pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             _use_pending = False
 
     # When a config-collection flow is pending (e.g. we asked for the Django
@@ -1808,7 +2066,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                 pending_generator,
             )
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
             return {
                 "action": Action.ASSISTANT_MESSAGE,
                 "message": "Cancelled — no code was generated. Your model is unchanged.",
@@ -1837,7 +2094,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
                     pending_generator, _fresh.route, _fresh.generator_type,
                 )
                 _clear_pending_state(session)
-                pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
                 _use_pending = False
                 classification = _fresh  # reuse below; avoids a second lookup
 
@@ -1863,7 +2119,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
 
         if classification.route == "smart":
             _clear_pending_state(session)
-            pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
 
             # Domain-mismatch guard: when the user's request describes a
             # different domain than their existing class diagram, refuse
@@ -1969,7 +2224,6 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     )
     if missing_prerequisites:
         _clear_pending_state(session)
-        pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
         labels = {
             "ClassDiagram": "Class Diagram",
             "GUINoCodeDiagram": "GUI Diagram",
@@ -1981,6 +2235,9 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             "AgentDiagram": "create an agent that answers customer questions",
             "QuantumCircuitDiagram": "create a quantum circuit for Grover's search",
         }
+        if "sign_in" in (getattr(session.get(UNIFIED_CLASSIFICATION), "generator_options", None) or []):
+            # An app whose screens have a page to sign in on has accounts.
+            examples["GUINoCodeDiagram"] = "create the screens for my app, with a sign-in page"
         example = examples.get(
             missing_prerequisites[0], "create a library management system",
         )
@@ -2001,12 +2258,31 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
             ),
         }
 
+    if generator_type == "agent" and _agent_diagram_not_open(request_context):
+        _clear_pending_state(session)
+        return {
+            "action": Action.ASSISTANT_MESSAGE,
+            "message": (
+                "The agent is generated from the diagram that is open, and that is not your agent. "
+                "Open your **Agent Diagram**, then ask me again."
+            ),
+            "suggestedActions": [{"label": "Generate the agent", "prompt": "generate the agent"}],
+        }
+
     config = parse_inline_generator_config(
         generator_type=generator_type,
         message=request.message,
         request=request,
         existing_config=pending_config,
+        # A request repeated or changed at the open question is no answer to it.
+        answering=_use_pending and not _plan_confirm_pending and getattr(
+            session.get(UNIFIED_CLASSIFICATION), "pending_flow_action", None) != "new_request",
     )
+    config = with_asked_options(generator_type, config, session.get(UNIFIED_CLASSIFICATION))
+    pages_need_writing = (
+        generator_type == "web_app" and config.get("http_methods") == ["GET"] and _pages_change_records(request))
+    if pages_need_writing:
+        config.update(_BACKEND_OPTIONS["no_read_only"])
 
     # Validate config enum values early
     config_errors = _validate_config(generator_type, config)
@@ -2045,9 +2321,9 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
     # Only apply defaults AFTER confirming none are required-but-missing,
     # so users are always asked for parameters the generator needs.
     config = _normalize_defaults(generator_type, request, config)
+    not_available = config.pop(_NOT_AVAILABLE, [])
 
     _clear_pending_state(session)
-    pending_dialogs.put(session, CONFIG_PROMPT_ATTEMPTS, 0)
     # ------------------------------------------------------------------
     # Special actions: export & deploy
     # ------------------------------------------------------------------
@@ -2084,5 +2360,12 @@ def handle_generation_request(session: Session, request: AssistantRequest) -> Di
         "action": Action.TRIGGER_GENERATOR,
         "generatorType": generator_type,
         "config": config,
-        "message": f"Starting **{generator_type}** code generation — this may take a moment.",
+        "message": f"Starting **{generator_type}** code generation — this may take a moment."
+        + _sign_in_note(generator_type, config, request) + (
+            " It is not read-only, because its pages add, change or delete records: ask me to take the forms and the "
+            "add, edit and delete buttons off the pages, then generate it again."
+            if pages_need_writing else "") + (
+            f" This generator has no setting for {' or '.join(_OPTION_LABELS[option] for option in not_available)}, "
+            "so I left that out."
+            if not_available else ""),
     }

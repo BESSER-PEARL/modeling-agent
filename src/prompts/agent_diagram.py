@@ -2,7 +2,7 @@
 
 from schemas import reply_type_help
 
-from .fragments import EXACT_NAMES_RULE, MULTI_MOD_ARRAY_RULE, POSITION_DISCLAIMER
+from .fragments import EXACT_NAMES_RULE, MULTI_MOD_ARRAY_RULE, POSITION_DISCLAIMER, same_ends_rule
 
 
 # replyType bullet lists are generated from the schema's ReplyType alias so the
@@ -18,6 +18,7 @@ AGENT_ACTIONS_BLOCK = """AVAILABLE ACTIONS:
   target.targetStateName (target state); set changes.condition and, for "when_intent_matched",
   changes.intentName (the triggering intent), for "custom_condition" changes.conditionCode.
 - remove_transition: Disconnect two states. Set target.sourceStateName and target.targetStateName.
+  """ + same_ends_rule("transition", "target.transitionName") + """
 - add_state_body: Add an action to a state (changes.text, changes.replyType, plus type-specific fields).
 - add_intent_training_phrase: Add example phrase to intent (changes.trainingPhrase).
 - remove_element: Delete a state or intent.

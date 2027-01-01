@@ -112,7 +112,8 @@ class ComponentModificationChanges(BaseModel):
     source: Optional[str] = Field(default=None, description="Source element name/id for add_dependency/remove_dependency.")
     target: Optional[str] = Field(default=None, description="Target element name/id for add_dependency/remove_dependency.")
     dependencyStereotype: Optional[_DEPENDENCY_STEREOTYPE] = Field(
-        default=None, description="add_dependency: " + DEPENDENCY_STEREOTYPE_DESCRIPTION,
+        default=None,
+        description="remove_dependency: the stereotype of the existing one. add_dependency: " + DEPENDENCY_STEREOTYPE_DESCRIPTION,
     )
     collaborationDirection: Optional[_COLLABORATION_DIRECTION] = Field(
         default=None, description="add_dependency: " + COLLABORATION_DIRECTION_DESCRIPTION,

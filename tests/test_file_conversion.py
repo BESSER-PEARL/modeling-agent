@@ -1169,6 +1169,79 @@ class TestRequestedTypeAndInstructions:
         assert "Ignore the legend" in sent[0]
 
 
+# ── Files sent with nothing typed ───────────────────────────────────────────
+
+
+def _files_request(message: str, **fields):
+    from protocol.adapters import parse_v2_payload
+
+    return parse_v2_payload({
+        "action": "user_message", "protocolVersion": "2.0", "message": message,
+        "context": {"activeDiagramType": "ClassDiagram"},
+        "attachments": [{"filename": "door.puml", "content": _make_b64("@startuml\n[*] --> Open\n@enduml")}],
+        **fields,
+    })
+
+
+class TestFilesWithNothingTyped:
+    """The editor fills in a sentence of its own ("Convert this file to a
+    diagram"). It was classified like the user's words, so a state machine and
+    a screenshot of a page were both read as a class diagram."""
+
+    @pytest.mark.parametrize("sentence", [
+        "",
+        "Convert this file to a diagram",
+        "Converteix aquest fitxer en un diagrama",
+        "Diese Datei in ein Diagramm umwandeln",
+        "Convertir este archivo en un diagrama",
+        "Convertir ce fichier en diagramme",
+        "Dës Datei an en Diagramm ëmwandelen",
+        "De\u0308s Datei an en Diagramm e\u0308mwandelen",
+    ])
+    def test_the_editors_sentence_is_not_the_users(self, sentence):
+        assert _files_request(sentence).typed_message == ""
+
+    def test_the_editor_can_say_that_nothing_was_typed(self):
+        assert _files_request("任意の文", onlyFiles=True).typed_message == ""
+
+    def test_what_the_user_typed_stays(self):
+        text = "Convert this file to a diagram of the billing part"
+        assert _files_request(text).typed_message == text
+
+    def test_without_files_the_sentence_is_a_message(self):
+        request = _files_request("Convert this file to a diagram", attachments=[])
+        assert request.typed_message == "Convert this file to a diagram"
+
+    @pytest.mark.parametrize("message, wanted, words", [
+        ("Diese Datei in ein Diagramm umwandeln", None, ""),
+        ("Make a BPMN process of it", "BPMN", "Make a BPMN process of it"),
+    ])
+    def test_only_typed_words_choose_the_diagram(self, attach_files, monkeypatch, message, wanted, words):
+        from types import SimpleNamespace
+
+        import ingestion.file_handling as fh
+        from tests.conftest import FakeSession
+
+        monkeypatch.setattr(fh, "get_or_classify", lambda *a: SimpleNamespace(target_diagram_type=wanted or "ClassDiagram"))
+        asked = []
+
+        def convert(**kwargs):
+            asked.append(kwargs)
+            return _converted("StateMachineDiagram", kwargs["filename"])
+
+        attach_files(["any.puml"], convert)  # installs *convert*
+        asked.clear()
+        assert fh.handle_file_attachments(FakeSession(), _files_request(message))
+
+        assert (asked[0]["target_diagram_type"], asked[0]["user_message"]) == (wanted, words)
+
+    def test_the_classifier_hears_about_the_files(self):
+        from routing.unified_classifier import _build_user_block
+
+        assert "ATTACHED FILES: 1" in _build_user_block(_files_request("turn this into a model"))
+        assert "ATTACHED FILES" not in _build_user_block(_files_request("a model please", attachments=[]))
+
+
 # ── The handlers' guards on a converted class or agent spec ─────────────────
 
 

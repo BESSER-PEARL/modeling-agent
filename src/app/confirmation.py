@@ -22,6 +22,7 @@ from protocol.adapters import parse_assistant_request
 from conversation.session_helpers import reply_message, reply_payload, emit_webapp_generate_prompt
 from common.session_keys import LAST_SUGGESTED_PROMPTS, UNIFIED_CLASSIFICATION
 from common.flow_answers import FLOW_ANSWER_TOKENS as _FLOW_ANSWER_TOKENS
+from common.flow_answers import is_bare_yes
 from common.flow_answers import normalize_flow_token as _normalize_flow_token
 from common import pending_dialogs
 from common.pending_dialogs import (
@@ -34,19 +35,23 @@ from common.pending_dialogs import (
 from execution import execute_model_operation
 from execution.model_operations import (
     FAILED,
+    GUI_CHOICE_IN_REQUEST,
+    WHOLE_ONLY,
     destructive_confirm_actions,
     existing_model_actions,
     gui_choice_actions,
     gui_choice_from_label,
     reoffer_gui_choice,
 )
-from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation
+from execution.tabs import aim
+from execution.planning import _DIAGRAM_DEPENDENCIES, _clear_paused_plan_generation, _offer_app_update
 from codegen.generation_handler import (
     _smart_gen_confirmation_decision,
     handle_pending_plan_generation_confirmation,
     handle_pending_smart_gen_confirmation,
 )
 from protocol.actions import Action, assistant_message
+from routing.guards import auto_fix_verdict
 from utilities.original_request import remember_original_request
 
 logger = logging.getLogger(__name__)
@@ -143,53 +148,18 @@ _AUTO_KEYWORDS = ['auto', '1', 'deterministic', 'fast', 'standard', 'default', '
 _LLM_KEYWORDS = ['ai-generated', 'llm', '2', 'personali', 'ai', 'experimental', 'custom', 'design']
 
 
-def _build_auto_gui_message(request: Any, offer_generation: bool = True) -> str:
-    """Build the auto-generate GUI success message, naming the pages created.
-
-    The deterministic ("auto") path builds one page per class on the frontend.
-    We resolve the class diagram here so the assistant can CONFIRM completion
-    and name the pages rather than only saying "Generating GUI…".
-
-    Falls back to a generic completion message if the class diagram can't be
-    resolved (the frontend still generates the GUI; we just can't name pages).
-    """
+def _build_auto_gui_message(offer_generation: bool = True) -> str:
+    """The reply once the editor made the default screens. The editor chooses the
+    pages (one with the lines of an order, none for a part), so none is named here."""
     from conversation.suggestions import get_artifact_label
     from conversation.reply_copy import REFINE_SCREENS_PROMPT, continue_generating_prompt
     # Offer generation only when the user's own request asked for the app (a
     # web-app plan, PENDING_WEBAPP_GENERATE); screens laid out on their own get
     # a modeling follow-up (BESSER-PEARL/BESSER#747).
-    if offer_generation:
-        _follow_up = "\n\n" + continue_generating_prompt(get_artifact_label("web_app"))
-    else:
-        _follow_up = "\n\n" + REFINE_SCREENS_PROMPT
-
-    try:
-        from utilities.model_resolution import resolve_class_diagram
-        from utilities.class_metadata import extract_class_metadata
-
-        class_diagram = resolve_class_diagram(request)
-        class_metadata = extract_class_metadata(class_diagram) if class_diagram else []
-        page_names = [
-            c["name"] for c in class_metadata
-            if isinstance(c, dict) and c.get("name")
-        ]
-    except Exception:  # pragma: no cover — defensive; never block on the message
-        logger.debug("[GUIChoice] Could not resolve class names for auto-GUI message", exc_info=True)
-        page_names = []
-
-    if not page_names:
-        return (
-            "Every part of your app now has its own screen with a data view and "
-            "quick action buttons." + _follow_up
-        )
-
-    shown = page_names[:6]
-    names_str = ", ".join(f"**{n}**" for n in shown)
-    if len(page_names) > 6:
-        names_str += f" (+{len(page_names) - 6} more)"
+    follow_up = continue_generating_prompt(get_artifact_label("web_app")) if offer_generation else REFINE_SCREENS_PROMPT
     return (
-        f"I built **{len(page_names)}** screen(s) for your app — {names_str}. "
-        "Each one shows its data with quick action buttons." + _follow_up
+        "Your screens are ready: pages to list, create, edit and delete the "
+        "records of your class diagram.\n\n" + follow_up
     )
 
 
@@ -209,7 +179,7 @@ def _maybe_emit_webapp_prompt(session: Session) -> None:
     if pending_dialogs.get(session, PENDING_GUI_CHOICE) or pending_dialogs.get(session, PENDING_COMPLETE_SYSTEM):
         return
     if pending_dialogs.get(session, PENDING_WEBAPP_GENERATE):
-        pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+        pending_dialogs.offer_webapp(session)
         emit_webapp_generate_prompt(session)
 
 
@@ -249,8 +219,9 @@ def _gui_keyword_answer(user_msg: str, pending: dict) -> Optional[str]:
     return None
 
 
-def handle_pending_gui_choice(session: Session) -> bool:
-    """Process a pending GUI generation-mode choice, if one exists.
+def handle_pending_gui_choice(session: Session, answer: Optional[str] = None) -> bool:
+    """Process a pending GUI generation-mode choice, if one exists. *answer* is
+    the choice when an earlier message already made it.
 
     Returns ``True`` when a pending choice was found **and** handled
     (caller should ``return``).  Returns ``False`` otherwise.
@@ -268,7 +239,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
     # unambiguous, so it decides before the classifier, which on 2026-10-12
     # mapped "Experimental AI design" to the basic CRUD answer. Otherwise the
     # verdict decides; the keywords are only the outage fallback.
-    answer = gui_choice_from_label(user_msg)
+    answer = answer or gui_choice_from_label(user_msg)
     if answer is None and not _no_verdict(_uc):
         if getattr(_uc, "pending_flow_action", None) == "new_request":
             logger.info("[GUIChoice] Classifier: message is a NEW REQUEST — abandoning the screen question")
@@ -319,7 +290,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
         # because this message carries the prompt, so no later path repeats it.
         _offer_generation = bool(pending_dialogs.get(session, PENDING_WEBAPP_GENERATE))
         if _offer_generation:
-            pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+            pending_dialogs.offer_webapp(session)
             _suggestions = get_post_spec_suggestions("web_app")
         else:
             _suggestions = get_suggested_actions(
@@ -327,13 +298,16 @@ def handle_pending_gui_choice(session: Session) -> bool:
                 operation_mode="complete_system",
                 available_diagrams=["ClassDiagram"],
             )
+        if pending.get('_create_new_tab'):
+            # The editor makes these pages in the open tab.
+            reply_payload(session, {"action": Action.CREATE_DIAGRAM_TAB, "diagramType": "GUINoCodeDiagram"})
         reply_payload(session, {
             "action": Action.AUTO_GENERATE_GUI,
             "diagramType": "GUINoCodeDiagram",
-            # Frontend builds one page per class via autoGenerateGUIFromClassDiagram.
-            # The message CONFIRMS completion naming the pages that were created.
+            # The frontend builds the pages via autoGenerateGUIFromClassDiagram and
+            # shows this message once they are there.
             # suggestedActions give the user their next step.
-            "message": _build_auto_gui_message(request, offer_generation=_offer_generation),
+            "message": _build_auto_gui_message(_offer_generation),
             "suggestedActions": _suggestions,
         })
         # Resume any remaining operations from the original plan
@@ -372,6 +346,7 @@ def handle_pending_gui_choice(session: Session) -> bool:
             _skip_existing_check=True,
             _replace_existing=stored_replace,
             _skip_gui_choice=True,
+            **({"_create_new_tab": True} if pending.get('_create_new_tab') else {}),
         )
     except Exception as exc:
         logger.error(f"❌ [GUIChoice] Error executing LLM GUI generation: {exc}", exc_info=True)
@@ -410,6 +385,16 @@ _APPLY_ANSWER_FAILED = (
 )
 
 
+def _abandon_plan(session: Session, pending: dict) -> None:
+    """Close the question and the plan behind it: a generator the plan paused goes
+    too, unless it is built from none of the diagrams that are now not made."""
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    pending_dialogs.put(session, PENDING_WEBAPP_GENERATE, None)
+    queued = [op.get('diagramType') for op in pending.get('remaining_operations') or [] if isinstance(op, dict)]
+    for diagram_type in [pending.get('diagram_type'), *queued]:
+        _clear_paused_plan_generation(session, diagram_type)
+
+
 def handle_pending_system_confirmation(session: Session) -> bool:
     """Process a pending complete-system confirmation, if one exists.
 
@@ -434,7 +419,11 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Classifier: message is a NEW REQUEST — "
             "abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        if getattr(_uc, "intent", None) == "generation_intent":
+            # It may ask for the paused generator: handle_generation_request decides.
+            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        else:
+            _abandon_plan(session, pending)
         return False  # Let normal routing handle the new request
 
     if pending.get('destructive_modify'):
@@ -458,7 +447,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         logger.info(
             "[PendingConfirm] Modify-intent verdict at the replace/keep "
             "prompt — treating as a PIVOT, abandoning the confirmation")
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False
     # With a verdict its answer decides; one that is no answer to this question
     # asks it again. The keywords below are only the outage fallback.
@@ -469,10 +458,12 @@ def handle_pending_system_confirmation(session: Session) -> bool:
         or _flow_answer not in ("replace", "keep", "cancel") + (("new_tab",) if _can_add_tab else ())
     ):
         reply_payload(session, assistant_message(
-            "A model already exists here. Should I **replace** it, **keep** it and add alongside"
+            "A model already exists here. Should I **replace** it"
+            + (", **keep** it and add alongside" if pending.get('can_keep', True) else "")
             + (", create it in a **new diagram tab**" if _can_add_tab else "")
             + ", or **cancel**?",
-            suggestedActions=existing_model_actions(_can_add_tab),
+            suggestedActions=existing_model_actions(
+                _can_add_tab, pending.get('can_keep', True), pending.get('diagram_type', '')),
         ))
         return True
 
@@ -481,7 +472,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     else:
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
     if wants_cancel:
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         reply_message(session, "Cancelled. Your existing model is unchanged.")
         return True
 
@@ -507,6 +498,12 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             wants_replace = False
             wants_keep = True
 
+    if wants_keep and not wants_replace and not wants_new_tab and not pending.get('can_keep', True):
+        _abandon_plan(session, pending)
+        what = WHOLE_ONLY.get(pending.get('diagram_type'), 'model')
+        reply_message(session, f"Your existing {what} {'are' if what == 'screens' else 'is'} unchanged.")
+        return True
+
     if not wants_replace and not wants_keep and not wants_new_tab:
         # The user's message doesn't look like a confirmation answer.
         # Treat it as a brand-new request: clear the pending state and let
@@ -515,7 +512,7 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             "[PendingConfirm] Message doesn't match replace/keep/new-tab/cancel — "
             "treating as new request, clearing pending state"
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+        _abandon_plan(session, pending)
         return False  # Let normal state body handle the new request
 
     # --- User answered: execute the stored creation -----------------------
@@ -556,49 +553,9 @@ def handle_pending_system_confirmation(session: Session) -> bool:
     # place would corrupt the cached object for any later read this turn.
     working_request = replace(request, message=stored_message)
 
-    # ── New tab path ──────────────────────────────────────────────────
-    if wants_new_tab:
-        logger.info(f"🔄 [PendingConfirm] User chose NEW TAB for {stored_diagram_type}")
-        try:
-            result = execute_model_operation(
-                session=session,
-                request=working_request,
-                operation=stored_operation,
-                default_mode=stored_default_mode,
-                _skip_existing_check=True,
-                _replace_existing=True,  # New tab is empty, replace is fine
-                _create_new_tab=True,
-            )
-            pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
-        except Exception as exc:
-            logger.error(f"❌ [PendingConfirm] Error after new tab creation: {exc}", exc_info=True)
-            reply_message(session, _APPLY_ANSWER_FAILED)
-            return True
-
-        # Resume remaining operations same as replace/keep path
-        failed_types = _failed_types(session, result, stored_diagram_type)
-        remaining_ops = pending.get('remaining_operations')
-        if isinstance(remaining_ops, list) and remaining_ops:
-            logger.info(
-                f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
-                f"after new tab creation"
-            )
-            _resume_remaining_ops(
-                session, remaining_ops, working_request,
-                stored_diagram_type, stored_default_mode, stored_message, pending,
-                failed_types=failed_types,
-            )
-
-        return True
-
-    # ── Replace / Keep path ───────────────────────────────────────────
-    replace_existing = wants_replace
-
-    if replace_existing:
-        logger.info(f"🔄 [PendingConfirm] User chose REPLACE for {stored_diagram_type}")
-    else:
-        logger.info(f"🔄 [PendingConfirm] User chose KEEP for {stored_diagram_type}")
-
+    # A new tab is empty, so replacing there is fine.
+    logger.info("🔄 [PendingConfirm] User chose %s for %s",
+                "NEW TAB" if wants_new_tab else "REPLACE" if wants_replace else "KEEP", stored_diagram_type)
     try:
         result = execute_model_operation(
             session=session,
@@ -606,12 +563,24 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             operation=stored_operation,
             default_mode=stored_default_mode,
             _skip_existing_check=True,
-            _replace_existing=replace_existing,
+            _replace_existing=wants_new_tab or wants_replace,
+            **({"_create_new_tab": True} if wants_new_tab else {}),
         )
-        pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)  # Clear only on success
     except Exception as exc:
         logger.error(f"❌ [PendingConfirm] Error executing stored operation: {exc}", exc_info=True)
         reply_message(session, _APPLY_ANSWER_FAILED)
+        return True
+
+    screens_question = pending_dialogs.get(session, PENDING_GUI_CHOICE) if result is None else None
+    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)  # Clear only on success
+    if isinstance(screens_question, dict):
+        # The screens step asks how to make them: the rest of the plan waits for that answer.
+        pending_dialogs.put(session, PENDING_GUI_CHOICE, {
+            **screens_question,
+            **{key: pending[key] for key in ("remaining_operations", "original_message", "app_update") if key in pending},
+        })
+        if screens_question.get(GUI_CHOICE_IN_REQUEST):
+            handle_pending_gui_choice(session, answer=gui_choice_from_label(stored_message))
         return True
 
     # ── Resume remaining operations from the original plan ───────────
@@ -627,6 +596,8 @@ def handle_pending_system_confirmation(session: Session) -> bool:
             stored_diagram_type, stored_default_mode, stored_message, pending,
             failed_types=failed_types,
         )
+    elif stored_diagram_type == "GUINoCodeDiagram" and isinstance(result, str):
+        _maybe_emit_webapp_prompt(session)
 
     return True
 
@@ -644,18 +615,12 @@ def _failed_types(session: Session, result: Any, diagram_type: str) -> set:
 # "confirm") or a bare yes of at most two words. Anything longer may hide a
 # refusal the classifier misread, so it is asked again; a second reply the
 # classifier does not read as yes cancels.
-_DESTRUCTIVE_AFFIRMATIVES = {"yes", "ok", "confirm", "oui", "ja", "sí", "si", "sim"}
 _DESTRUCTIVE_REASKED = "reasked"
-
-
-def _is_bare_affirmative(message: str) -> bool:
-    words = _normalize_flow_token(message).split()
-    return 0 < len(words) <= 2 and all(w in _DESTRUCTIVE_AFFIRMATIVES for w in words)
 
 
 def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc: Any, user_msg: str) -> bool:
     """Answer the question stored by model_operations._build_destructive_modify_confirmation
-    ("that change would remove most of your model"): apply the stored payload,
+    ("that change would remove 3 of the 44 elements ..."): apply the stored payload,
     ask again with the buttons, or discard it so the model stays untouched."""
     if _no_verdict(uc):
         wants_cancel = any(keyword_matches(w, user_msg) for w in CANCEL_KEYWORDS)
@@ -665,8 +630,15 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
 
     said_yes = (getattr(uc, "pending_flow_action", None) == "answer"
                 and getattr(uc, "pending_flow_answer", None) == "confirm")
-    if not wants_cancel and _is_bare_affirmative(user_msg):
+    if not wants_cancel and is_bare_yes(user_msg):
         stored_payload = pending.get('precomputed_payload')
+        tab_id = stored_payload.get('diagramId') if isinstance(stored_payload, dict) else None
+        unaimed = aim(request, pending.get('diagram_type', 'ClassDiagram'), tab_id=tab_id) if tab_id else None
+        if unaimed:
+            logger.info("[PendingConfirm] The tab of the stored change cannot be edited — discarding plan")
+            reply_message(session, unaimed)
+            _abandon_plan(session, pending)
+            return True
         if isinstance(stored_payload, dict):
             logger.info("🔄 [PendingConfirm] User confirmed destructive modify_model — applying stored plan")
             reply_payload(session, stored_payload)
@@ -681,25 +653,28 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
         # One step of a larger plan (execution/planning.py stashes
         # 'remaining_operations' on the pending dict): resume the rest.
         remaining_ops = pending.get('remaining_operations')
+        stored_message = pending.get('original_message', request.message)
+        all_built = isinstance(stored_payload, dict)
         if isinstance(remaining_ops, list) and remaining_ops:
             stored_diagram_type = pending.get('diagram_type', 'ClassDiagram')
-            stored_message = pending.get('original_message', request.message)
             working_request = replace(request, message=stored_message)
             logger.info(
                 f"[PendingConfirm] Resuming {len(remaining_ops)} remaining operation(s) "
                 "after destructive-modify confirmation"
             )
-            _resume_remaining_ops(
+            all_built = _resume_remaining_ops(
                 session, remaining_ops, working_request,
                 stored_diagram_type, 'modify_model', stored_message, pending,
-            )
+            ) and all_built
+        if all_built and pending.get('app_update') is not None:
+            _offer_app_update(session, stored_message, pending['app_update'])
         return True
 
     # A yes that is not bare stays open: cancelling would contradict the user.
     if not wants_cancel and (said_yes or not pending.get(_DESTRUCTIVE_REASKED)):
         pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, {**pending, _DESTRUCTIVE_REASKED: True})
         reply_payload(session, assistant_message(
-            "This change removes most of your model, so I apply it only on a clear yes. "
+            f"That change {pending.get('change') or 'removes much of your model.'} I apply it only on a clear yes. "
             "**Confirm** to go ahead, or **cancel** to keep your model as is.",
             suggestedActions=destructive_confirm_actions(),
         ))
@@ -707,7 +682,7 @@ def _answer_destructive_modify(session: Session, pending: dict, request: Any, uc
 
     logger.info("[PendingConfirm] User declined destructive modify_model — discarding plan")
     reply_message(session, "Cancelled — no changes were made. Your model is unchanged.")
-    pending_dialogs.put(session, PENDING_COMPLETE_SYSTEM, None)
+    _abandon_plan(session, pending)
     return True
 
 
@@ -729,9 +704,11 @@ def _resume_remaining_ops(
     stored_message: str,
     pending: dict,
     failed_types: frozenset = frozenset(),
-) -> None:
+) -> bool:
     """Execute remaining operations that were queued behind a pending confirmation.
-    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped."""
+    A step built from a diagram in ``failed_types`` (or one that fails here) is skipped.
+    Returns whether every step was built; a step that asks a question takes over the
+    steps after it and the plan's app update."""
     from orchestrator.request_builders import build_request_for_target
 
     # Rebuild the working request so subsequent operations see the
@@ -768,6 +745,7 @@ def _resume_remaining_ops(
                     _clear_paused_plan_generation(session, op_diagram)
                     continue
                 if result is None:
+                    app_update = pending.get('app_update') if all_built else None
                     all_built = False
                     # This operation stored a new pending confirmation.
                     # Save the rest of the remaining ops so they can be
@@ -776,7 +754,7 @@ def _resume_remaining_ops(
                         op for op in remaining_ops[op_idx + 1:]
                         if isinstance(op, dict)
                     ]
-                    if leftover:
+                    if leftover or app_update is not None:
                         # Check both pending types — the operation may have
                         # stored either a system confirmation or a GUI choice.
                         for key in (PENDING_COMPLETE_SYSTEM, PENDING_GUI_CHOICE):
@@ -786,6 +764,7 @@ def _resume_remaining_ops(
                                 new_pending['original_message'] = (
                                     pending.get('original_message', stored_message)
                                 )
+                                new_pending['app_update'] = app_update
                                 pending_dialogs.put(session, key, new_pending)
                                 logger.info(
                                     f"[PendingConfirm] Nested pending stored in {key} with "
@@ -816,6 +795,7 @@ def _resume_remaining_ops(
     # step that asked its question or failed has built no screens yet.
     if all_built:
         _maybe_emit_webapp_prompt(session)
+    return all_built
 
 
 # ------------------------------------------------------------------
@@ -830,10 +810,11 @@ def _resume_remaining_ops(
 # The generator dialog's handler takes only an EXACT yes/ok/generate/no to the
 # plan-pause question, so it fires (or cancels) the stashed generator whichever
 # state the classifier routed it to (a bare "ok" is often stamped
-# decline_intent). Menu and settings answers, and every other reply while a
-# generator or Spec-Driven run is pending, reach handle_generation_request
-# through routing instead: the pending gate in json_intent_matches,
-# should_route_to_generation and decline_body's handoff.
+# decline_intent), and closes the dialog on another request. Menu and settings
+# answers, and every other reply while a generator or Spec-Driven run is
+# pending, reach handle_generation_request through routing instead: the pending
+# gate in json_intent_matches, should_route_to_generation and decline_body's
+# handoff.
 RESUME_HANDLERS = {
     pending_dialogs.GUI_CHOICE: handle_pending_gui_choice,
     pending_dialogs.SYSTEM_CONFIRMATION: handle_pending_system_confirmation,
@@ -857,9 +838,11 @@ def resume_pending(session: Session) -> bool:
     """Hand the message to the open dialogs in precedence order.
 
     Returns ``True`` when one consumed it (the caller should ``return``).
-    A frontend_event callback answers no dialog and leaves them all open.
+    A frontend_event callback and the editor's own ``[auto-fix]`` request answer
+    no dialog and leave them all open.
     """
-    if parse_assistant_request(session).action == Action.FRONTEND_EVENT:
+    request = parse_assistant_request(session)
+    if request.action == Action.FRONTEND_EVENT or auto_fix_verdict(request.message or "") is not None:
         return False
     for kind in pending_dialogs.PRECEDENCE:
         if pending_dialogs.is_open(session, kind) and RESUME_HANDLERS[kind](session):

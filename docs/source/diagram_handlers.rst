@@ -98,8 +98,9 @@ takes the entry point's arguments.
 
 An LLM failure is any ``LLMPredictionError``, model refusals included
 (``_error_response`` turns a refusal into the ``model_refusal`` reply). The
-Quantum Circuit and GUI modification replies, failures included, carry the
-model being edited, which their reply hooks take from ``prepared``. Handlers
+Quantum Circuit modification replies, failures included, carry the model
+being edited, which their reply hooks take from ``prepared``; a GUI
+modification carries it only when it changed something. Handlers
 are singletons shared by every session, so per-request values travel through
 ``prepared`` and locals, never handler attributes. Reply envelopes are built
 with ``protocol.actions`` (see :doc:`websocket_protocol`).
@@ -173,19 +174,142 @@ Features
 - **Schema-Enforced Naming:** Class names capped at 30 chars, attribute/method names
   at 50 chars via Pydantic ``max_length``; a class rename through ``changes.name``
   (member-sized) keeps the class cap via ``cap_class_renames``. Prevents runaway LLM names.
-- **Missing Targets:** An edit whose attribute or method is in no class is dropped
-  (``_drop_phantom_target_ops``). The member is looked up as the editor does: by
+- **Missing Targets:** An edit whose attribute or method is not on the class it
+  names, nor on that class's generalization line, is dropped
+  (``_drop_phantom_target_ops``, ``_members_by_class``); the editor would take a
+  member whose name merely contains the wanted one. When another class has it,
+  the reply is "**Customer** has no **name** field to remove. It has
+  **fullName**: say so if you meant that one." For a class the model does not
+  have, a member counts as missing when no class has it. The member is looked up
+  as the editor does: by
   ``target.attributeName`` / ``methodName``, then ``changes.name`` (a removal: the
   target only). The reply is "I couldn't find a **x** field to …", or "I couldn't
   tell which attribute of **Class** to …" when the name is not a name. Classes,
   abstract classes, interfaces and enumerations all count as existing, and the
   rest of the reply describes only the operations that remain.
+- **Edits Are Checked Before They Are Sent:** ``_check_edits``
+  (``class_edit_checks.py``) reads the edits of an answer in the order the editor
+  applies them, against the model and the edits before them. Types and defaults
+  are judged by the model as it is after all edits, so an attribute may come
+  before the enumeration it is typed by. It repairs what has
+  one right reading: a name of a new class, attribute or method becomes an
+  identifier (names of existing elements are never touched), a multiplicity is
+  read like one of a new diagram (``many`` -> ``0..*``), and an enumeration
+  "added" under the name of one the diagram has becomes the addition of its
+  values, and a constraint given under the name of one its class has replaces
+  that one (the old block is removed first; there is no edit of a constraint's
+  text). It takes out, with a sentence that says why: an attribute, method,
+  constraint or relationship on a class that does not exist (the editor would
+  create an empty class for a link, and refuse the rest), an attribute the
+  class already has (the editor skips it while the reply said "Added"), an
+  attribute typed by a class or by a type the diagram does not have, a second
+  identical link between two classes, a rename to the name of another class, an
+  inheritance that closes a circle, a constraint that is not OCL, a default that
+  does not fit the type of its attribute (the attribute stays, without it), an
+  edit that sets nothing, and a class made abstract that already is. A name
+  given twice inside a new class or enumeration is added once, and an
+  enumeration "added" under the name of a class turns that class into it, or the
+  reply says what stands in the way. At the end ``_settle`` repairs what the
+  edits leave behind on other elements and would make BESSER refuse the diagram:
+  a default whose value or type is gone, an attribute typed by a deleted
+  enumeration, a method type BESSER cannot read.
+- **An Edit Of A Relationship Is Turned To The Stored Direction:** a link is
+  found whichever way round the model names its two classes, but the editor
+  applies ``sourceMultiplicity``, ``targetMultiplicity`` and ``roleName`` to the
+  ends as drawn. ``_orient_relationship_edits`` exchanges the classes and the
+  multiplicities of an edit written the other way round. A role that then
+  belongs to the source end (also when the model names the link by that end's
+  role) is not sent, since the editor renames the target end only, and the reply
+  says where to rename it (the edit schema has ``sourceRole`` for that end, so the
+  model can name it; it is held back until the editor applies it). A change to a kind whose ends differ (inheritance,
+  composition, aggregation) written the other way round becomes a removal and a
+  new relationship in the direction asked for; the end it points at keeps its
+  role, and the reply says that the other end lost its name. When that direction
+  would give a part several wholes, the kind changes in place instead and both
+  ends keep their names. A target written
+  with accents (``Élève``) finds the element stored with plain letters
+  (``_find_plain_spellings``). A new association with a side left
+  blank gets ``0..*`` there, as a new diagram does.
+- **One Correction Call, Only For The Wrong Part:** when a part that was taken
+  out is one the model may know better (a class to add first, a relationship
+  instead of an attribute, a name it made up, an edit it wrote in a form that
+  cannot be read), the model is asked once more. The second request is the
+  first one plus ``correction_request``: the edits that are kept and the reasons
+  of those that are not, so both calls share their beginning and the answer
+  holds only the replacements. The kept edits are sent first, then the new
+  ones, then the refused ones that nothing replaces and that can be applied by
+  now (the second answer added the class they need); a refused edit is applied,
+  replaced by an edit for the same part, or told. If the second call fails, the
+  kept edits are still sent. A missing element whose name the user wrote (unless
+  it is a form of a name the diagram has: "Customers" for ``Customer``), a
+  duplicate and a rename clash are told to the user without a second call.
+- **The Reply Is Written Last, From The Edits That Are Sent:** after every guard
+  has run, each edit becomes one sentence with the values it sets
+  (``_describe_modification``): "Updated attribute **age** in **Customer**:
+  optional, from 18 to 130.", "Added an association **Order** (0..*) →
+  **Product** (1..*), named **items**.", "Removed **Order** and its 1
+  relationship (with **Customer**).", "Added value **REFUNDED** to
+  **OrderStatus**." (a value of an enumeration is not called an attribute).
+  A refactoring keeps its own sentence and no longer hides the other edits of
+  the batch. Nothing in the reply is taken from the model's prose.
+- **Compact Edits:** with ``BESSER_AGENT_COMPACT_SPEC`` on (the default), and
+  where the provider enforces the schema (structured outputs: there every key of
+  the long form is written, set or not), the
+  model answers an edit through ``CompactClassModificationResponse``: ``target``
+  and ``changes`` are lists of ``{field, value}`` pairs holding only the fields
+  that are set, and the members of a new class are the strings of the compact
+  class schema. ``expand_compact_modifications`` turns the answer into the
+  canonical ``ClassModificationResponse``, whose validators then run; every
+  guard above works on the canonical form. Under strict structured outputs one
+  ``add_attribute`` is about 70 tokens instead of about 220 and the schema sent
+  with every call about 940 tokens instead of about 4,100. A model that only reads the schema as
+  text (JSON mode: a user's Anthropic, Mistral or custom key) leaves unset keys
+  out by itself and keeps the long form (``_answers_compact``). When nothing of
+  a compact answer can be read, the request is made once more in the long form,
+  which the correction call then uses too: three calls at most.
+- **What The Edit Call Reads:** the summary of the diagram
+  (``_summarize_class_diagram``) writes an attribute as ``name: type`` with marks
+  only for what it carries, in the notation of the compact schema: ``/`` derived,
+  ``- `` private, ``(n)`` maximum length, ``(precision,scale)`` digits,
+  ``[min..max]`` value range, ``?``
+  optional, ``!`` identifier, ``{id}`` primary key, ``= value`` default. A
+  relationship lists each end as ``Class multiplicity role <name>`` and names its
+  association class. ``CLASS_MODEL_NOTATION`` in the edit prompt explains it.
+  Before, flags, defaults, visibility, end roles and association classes were
+  not shown, so "remove the default" or "make it required again" were edits on
+  something the model could not see.
+- **Next Steps From The Change:** after an edit, ``get_change_suggestions``
+  (``conversation/suggestions.py``) offers what the edits that were sent leave
+  open, ahead of the general chips: a new class nothing links yet ("Connect
+  Invoice"), an enumeration no attribute uses yet, and, in a project with
+  screens, a page for a new class or showing a new attribute.
 - **OCL Constraints:** The model summary lists every OCL constraint, one per
   ``context`` block (a box may hold several), under its label: the block's own
   name, else ``Class::op pre`` / ``Class inv`` (``ocl_constraint_blocks``). A
   ``remove_element`` with ``target.constraintName`` removes that block only, never
   its class; the editor deletes the box once it is empty. A label not in the model
   is dropped with "I couldn't find an OCL constraint named **x** to remove."
+- **Repairs Of A New Diagram That Changed:**
+  two relationships may share a name (the role of the target end: ``customer``
+  from Order and from Review); the step that renamed the second one is gone, as
+  it broke the rules that read it. Parallel associations are merged only when
+  they restate one fact: links whose end carries two different names of its own,
+  or whose four named ends differ where one end is "many" in one link and "one"
+  in the other, or that are written in the same direction with a named end beside
+  the plain one and another count there (``room`` 1, ``backupRoom`` 0..1), stay
+  apart (``_are_different_facts``). A class with two parents
+  that share an ancestor is multiple inheritance as written and is not turned
+  round. A name with accented Latin letters gets their base letters (``Élève`` ->
+  ``Eleve``, ``Straße`` -> ``Strasse``), on both ends of a relationship and in the
+  rules that read the name; quoted values in a rule stay.
+- **Steps Of One Message:** a later step of the same message reads the class
+  diagram as the earlier step left it: a new diagram is copied with the role and
+  multiplicity of both ends of each relationship (``_relationships_from_spec``),
+  and the edits of a class step are applied to the class metadata the screen step
+  reads (``apply_class_edits``).
+- **Merge, Split, Extract:** the members that move keep every stored flag,
+  the primary key and the identifier included; a primary key that moves into a
+  class which has one stays an identifier.
 - **Existing Classes:** A class given by its element id in ``className`` /
   ``sourceClass`` / ``targetClass`` is replaced by its name (the editor finds
   classes by name). An ``add_class`` of a class the diagram already has (the
@@ -219,6 +343,29 @@ Features
   is removed from the op, an op left with no change is dropped, and the reply
   says why. ``null`` leaves a bound as it is; removing a range is not an
   assistant action.
+- **Precision And Scale:** a ``float`` attribute can carry ``precision`` (digits
+  in all, at least 1) and ``scale`` (how many of them come after the point, 0 to
+  ``precision``; without it none do). Both are left out of the spec when nobody
+  stated them. The schemas read them from the fields or from the type
+  (``price: float(10,2)``, as the model description writes it) and keep them as
+  written; the handler judges them (``_keep_digits_valid``, and
+  ``_keep_new_digits_valid`` for new classes) with the type and the other number
+  the attribute has. A pair that does not fit is taken out and the reply says
+  why. ``precision: 0`` in a ``modify_attribute`` removes both.
+- **Maximum Length:** a ``str`` attribute can carry a maximum number of
+  characters, ``maxLength`` (optional; a whole number of at least 1). The
+  prompts tell the model that a stated character limit on one such attribute
+  ("name is at most 50 characters") is the length of that attribute, not an OCL
+  invariant. ``AttributeSpec`` and ``ClassModificationChanges`` drop a length
+  the attribute's type cannot carry (anything but ``str``, a number below 1)
+  and log a warning for it (``clean_max_length``), the compact encoding writes
+  it after the type (``name: str(50)``), and the model description the LLM reads
+  shows it the same way. Refactorings that move an attribute carry its length.
+  For ``add_attribute`` / ``modify_attribute`` the handler also checks the
+  length against the attribute in the model (its stored type): a length that
+  breaks a rule is removed from the op, an op left with no change is dropped,
+  and the reply says why. In ``modify_attribute``, ``0`` removes the length and
+  the reply says so; ``null`` leaves it as it is.
 - **Edits That Change Nothing:** a ``modify_attribute`` with no change, or only
   values the attribute already has, is dropped and the reply says nothing
   changed, instead of confirming it.
@@ -277,6 +424,8 @@ hold for the guards below:
    * - ``_fix_inverted_inheritance``
      - Turns round a hierarchy stated backwards. Runs before the guards
        that read the direction of the hierarchy.
+       A class with several unrelated parents may also be what the user asked for;
+       one small call on the request tells the two apart.
    * - ``_rewrite_foreign_key_attributes``
      - A string or integer ``<x>Id`` / ``<x>_id`` is removed only when, among
        the ends of the owner and its ancestors, exactly one is named ``<x>``
@@ -368,8 +517,10 @@ Features
   reference catalog for valid class names and attribute types.
 - **Reference Catalog Extraction:** Builds a structured catalog of available
   classes, their attributes, and relationships.
-- **Heuristic Value Generator:** Generates realistic attribute values based on
-  the attribute type and name (e.g., ``email`` gets ``"user@example.com"``).
+- **Heuristic Value Generator:** Fills in the attributes the LLM left out. The
+  attribute type decides the value (an ``int`` id gets ``1``, ``2``, ...); the
+  words of the name are used only for text (e.g., ``email`` gets
+  ``"book1@example.com"``).
 
 AgentDiagramHandler
 -------------------
@@ -514,9 +665,14 @@ their fields in ``changes``.
    * - ``add_intent``
      - ``target.intentName``; ``changes.trainingPhrases``,
        ``changes.intentDescription``
-   * - ``add_transition``, ``remove_transition``
+   * - ``add_transition``
      - ``target.sourceStateName``, ``target.targetStateName``;
        ``changes.condition``, ``changes.intentName``
+   * - ``remove_transition``
+     - ``target.sourceStateName``, ``target.targetStateName``;
+       ``target.transitionName`` (its intent or condition) when more than one
+       transition joins the two states, see
+       :ref:`several links between two elements <several-links-between-two-elements>`
    * - ``add_state_body``
      - ``target.stateName``; ``changes.text``, ``changes.replyType`` and the
        reply type's fields
@@ -552,6 +708,16 @@ their fields in ``changes``.
      "changes": {"provider": "openai", "num_previous_messages": 3}
    }
 
+``_validate_modifications`` checks a batch in the order the editor applies it:
+new states and intents first, transitions last. An operation may use a name that
+an earlier one adds or renames. A name means the element that has it at that
+moment; an old name that no element has any more is replaced by the new one. A
+new state or intent may take a name that the same batch frees by a rename or a
+removal, and is then added after that operation. The reply names every operation
+that was left out, for example a transition to a state that does not exist. The
+one exception is an ``add_state`` or ``add_intent`` that repeats an existing
+element without content.
+
 The model summary sent to the LLM (``_summarize_agent_diagram()`` in
 ``src/utilities/model_context.py``) lists states, every component type, and
 transitions, so modifications can reference existing components by name.
@@ -562,7 +728,9 @@ Features
 - **Rich Normalization Pipeline:** 7 normalizers ensure well-formed output:
 
   1. Ensure all states have replies
-  2. Ensure all intents have training phrases
+  2. Leave out intents without training phrases; a transition that waited for one
+     becomes ``when_no_intent_matched``, or is left out when its state already has
+     such a transition, and the reply says so
   3. Remove duplicate transitions
   4. Validate source/target references
   5. Ensure unique element names
@@ -600,8 +768,8 @@ Features
   values are stripped.
 - **Widget splicing:** the LLM writes only the page *chrome*, leaving a
   ``<!--WIDGET:kind-->`` marker where data should go. The server splices the
-  real, data-bound widget (table, bar/pie/line/radar chart, metric card,
-  form, dashboard) into that slot from typed Python builders. LLM markup can
+  real, data-bound widget (table, card list, record details, bar/pie/line/radar
+  chart, metric card, form, dashboard) into that slot from typed Python builders. LLM markup can
   never masquerade as a widget — ``data-gjs-type``/``data-source`` attributes
   are dropped on parse.
 - **Class Metadata Injection:** Extracts class attributes and types to
@@ -635,7 +803,16 @@ converter and web-app generator read. With a ClassDiagram:
   split into words (``dueDate`` → "Due date"), and a related record is shown
   by its ``name`` / ``title`` / ``label``, else its first text attribute,
   else its natural key.
-- **Metric cards.** A card over only some records carries a ``filter``: one
+- **Relations.** Both classes of an association know it, by the role at the
+  other end (without one, by the name of the class it leads to), so a table
+  can show the related record whichever class the line was drawn from.
+- **Record pages.** A page with ``recordClass`` shows one record: a
+  ``record-details`` widget, an edit form, tables of related records. It is
+  saved as ``record_class`` on the page, stays out of the menus, and opens from
+  the table or card list whose ``rowPage`` names it; when none does, from every
+  table and card list of the class.
+- **Filters.** A table, card list, chart or metric card over only some records
+  carries a ``filter``: one
   attribute compared with a fixed value (enumeration literal, boolean,
   number, ISO date, text). It is checked against the class diagram and
   written as the widget's ``filter`` attribute, in the grammar the generated
@@ -643,25 +820,57 @@ converter and web-app generator read. With a ClassDiagram:
   written out in full; a value the text grammar would split (``,``, ``;``,
   ``&&``, ``and``, or ``in`` / ``contains`` before more text) is written in
   the JSON form the app also reads
-  (``{"field": ..., "op": ..., "value": ...}``). A card whose filter cannot
+  (``{"field": ..., "op": ..., "value": ...}``). A widget whose filter cannot
   be used is left out, and the reply names it.
+- **Charts.** ``groupBy`` (``day``, ``week``, ``month``, ``year``) puts the dates
+  of a chart together, stored as ``group-by`` on its series, only for a
+  ``labelField`` that is a date. ``palette`` holds the slice colours of a pie chart.
+  Label and value fields may be inherited. A chart may show several classes, one per
+  series: an edit changes the series of the class that has the fields it names, and the
+  reply names the ones it left alone.
+  Only the colours that were chosen are stored; when a list of values has more of them,
+  the reply says so.
 - **Forms.** A ``<form data-class>`` whose inputs cover the attributes a new
   record needs is bound to the class and kept as authored; for a record that
   must be linked to another one, the generated app adds the select of that
-  record.
+  record. A form is a search only when its markup declares it: ``role="search"``, a search
+  box as its only input to type into, or the class, id or name of a search box when it states no
+  ``data-class``; a form widget declares ``formMode: "search"`` when it is added. A form that saves
+  cannot be changed to search with ``update_widget`` or ``edit_section``: it stays unchanged, and the
+  reply says to add a new search form. Its labels are never read. Every other form saves, and the reply names it once. The fields of a search are renamed
+  (``input-title``), as BESSER binds a form by the names of its fields too. Password fields hide
+  what is typed on every form. A form that cannot be bound, but for a search or login form, saves nothing: the reply says
+  why and offers the class it needs. It keeps its ``data-class``, and the first edit
+  after the class is there binds it. An edit form (``data-mode="edit"``) may leave
+  out what a new record needs. ``update_widget`` adds, removes and orders the fields
+  of a form in place, also those put in with the editor; a section written again keeps
+  what its form did (edit or create, message, page after saving). A create form keeps
+  the fields a new record needs, and the reply says so. Without sign-in (a login component or the
+  ``accounts`` option), whoever opens a generated app can read what such a form collects.
+- **Buttons.** ``data-action="create|update|delete"`` with ``data-class`` says
+  what a button does whatever its label; ``data-page`` naming the id of a
+  section on the same page makes it jump there. The methods of a class get
+  buttons under its editable table only.
+- **What the design asked for and did not get** (an unknown class, column or
+  method, a button without an action) is said in the reply, at most four notes.
 - **Links and routes.** A page's route is the one BESSER assigns: its stored
   ``route_path`` when it is URL-safe and free, else ``/`` and the name in
   lower case, each run of characters that are not letters, digits or ``_``
   as one ``-``. A route already taken is numbered (``-2``) in page id order,
   a name that leaves no route becomes ``/page-<position>``, and a page
   without a name, or with a blank one, is named ``Page_<n>`` / ``Screen_<n>``
-  first. Renaming or removing a page points every link whose page changed
-  route at its new route.
+  first. Renaming a page keeps its route, as in the editor. Removing a page
+  points every link whose page changed route at its new route.
 - **Static copy.** The design and modification prompts forbid model paths,
   invented values and promised behaviour in authored text.
 - **Stylesheet.** The design's CSS keeps its source order (a ``@media`` rule
-  stays after the rule it refines), up to 160 rules; the rules past that are
-  not applied, and the log says how many.
+  stays after the rule it refines), up to 160 rules, an animation counting as
+  one; the rules past that are not applied, and the log says how many. A
+  declaration that loads or runs something (a ``url()`` other than a data
+  image, ``expression()``) is left out, not the sheet; an inline style leaves it out too. ``--ds-*`` values it sets
+  on ``:root`` move to the theme.
+- **Classes** are written as the editor saves them, in ``classes``: in
+  ``attributes`` an element that also has an id lost them on load.
 - **Nested grids.** A multi-column grid that is a direct item of another
   multi-column grid and has fewer children than columns gets one column per
   child (``_fit_nested_grids``), so a card is not squeezed to a fraction of
@@ -671,13 +880,65 @@ converter and web-app generator read. With a ClassDiagram:
   rules, so it still drops to the class's phone layout; a grid with inline
   columns gets inline columns. Compound selectors are not read.
 
+Editing a GUI
+~~~~~~~~~~~~~
+
+An edit is one to five operations (``GUIModificationSpec``). They change the
+model in place, and only the part they name:
+
+- A section, or a widget by its own title, is found by its exact name. Several
+  matches are a question in the reply, never a guess; the outline numbers
+  sections of one name (``Reviews (2)``).
+- ``update_widget`` changes settings of an existing table, chart, card list,
+  metric card, form, map (``fitToData``) or login and keeps the rest. A table that ``edit_section``
+  rebuilds keeps its id and every setting the edit does not state.
+- Signing in is a widget of its own, ``bind`` kind ``login`` (``gui_sign_in.py``): a
+  component of type ``login`` with ``data-providers`` (a comma list out of ``google``
+  and ``microsoft``), ``data-password`` and an optional ``data-title``. An app has one:
+  asked for another, the assistant changes the one that is there (``addProviders``,
+  ``removeProviders``, ``password``). A provider that is not offered is named in the
+  reply with those that are, and the last way to sign in is never taken away.
+  When Google or Microsoft is added, the reply says that the button appears once the app has its keys.
+  When no page links to a new login page, the reply says so and offers a button.
+  When edits remove the login, it stays removed and the reply says that the app has none.
+  Renaming it changes its visible title.
+- ``set_theme`` (``gui_theme_edit.py``) changes the ``:root`` tokens and the
+  values of the design system that repeat them; a colour the user gave a rule
+  or an element stays.
+- A colour is a hex, ``rgb()`` or ``hsl()`` value or a CSS name ("dark green" is
+  ``darkgreen``), a corner size is a length. Any other value is left out and named.
+- A page is found by its whole name, else by the one name that differs only in
+  case, separators or a plural; the name of a new page is cut to 40 characters. A name
+  that no page has changes nothing, except that a new section for it comes on a new
+  page of that name, which the reply says. ``rowPage`` must be a record page of the class.
+- A menu is found by its links, not only its labels, so a translated menu follows
+  added, removed and moved pages. ``set_texts`` on one page changes the menu and
+  footer only for a text the page has nowhere else, and then on every page.
+  An edit of the menu or footer that names no page is made on every page.
+- ``rename_page`` also renames the page's own heading and its entry in every menu;
+  the page keeps its address.
+- A link without a page is written ``#``, and an edit leaves the ones it did not make alone. ``data-navigate-to`` (``page:<id>``), set in
+  the editor, wins over ``href``. An edit sets no address outside the app: the reply says to enter it in the editor.
+- A class the class diagram does not have is not faked: the reply offers to add it
+  (``suggestedActions``), also next to changes that were made.
+- After an edit that changed the app, the reply offers one next step read from the
+  result: a page for the first class of the class diagram that no table, list, form,
+  chart or card shows yet (``_unshown_class_offers``).
+- The request puts the outline and the markup of the pages first, then the earlier
+  turns, the open page and the request (``modification_request``): the long part is the
+  same bytes from one message to the next up to the section that was edited.
+- A question, or a request no operation can do, comes back as ``answer`` without
+  operations. A bare "undo" that gets this far is answered with where the button is: the editor takes a change back.
+- When nothing changed the reply is an ``assistant_message`` without a model;
+  otherwise it names the ``changedPages`` and ``removedPages``.
+
 GUINoCodeDiagram Generation Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When a ClassDiagram exists in the project, the agent asks which mode to use
 and offers the choice as two quick actions:
 
-1. **Basic CRUD pages:** one page per class to list, create, edit and delete its
+1. **Basic CRUD pages:** pages to list, create, edit and delete the
    records. No LLM call.
 2. **Experimental AI design:** custom-designed screens with navigation,
    styling, and realistic content.
@@ -711,7 +972,7 @@ Features
   start event or out of an end event), ``_normalize_pool_refs`` and
   ``_place_nodes_in_pools`` fix pool/lane membership (every node of a pooled
   process gets a pool, and a lane when its pool has lanes;
-  ``_place_added_nodes`` gives added nodes a lane),
+  ``_place_added_nodes`` gives added nodes a lane, or a pool without lanes),
   ``_keep_sequence_flows_in_one_pool`` keeps a flow that cannot be a message
   flow inside one pool, ``_unique_id`` de-duplicates ids.
 - **Reference validation on modification** (``_validate_mod_refs``): a
@@ -779,7 +1040,9 @@ It mirrors ``ObjectDiagramHandler``, with two differences:
    ``load_user_metamodel_semantics()`` supplies element and attribute
    descriptions for the prompt.
 2. **Attributes carry an inferred operator** from ``<``, ``<=``, ``==``,
-   ``>=``, ``>``.
+   ``>=``, ``>``. The editor's form and BESSER read one criterion per
+   attribute, so of a range ("between 18 and 30") the first bound is kept and
+   the reply names the missing one.
 
 The handler also understands the metamodel's structure: it builds an
 association graph, knows which classes are singletons, computes each class's
@@ -841,6 +1104,12 @@ notes how many changes were skipped. The element map is
 passed to it explicitly per request — handlers are singletons shared by every
 session, so no request state is kept on the handler.
 
+A handler whose diagram can have several links between the same two elements
+returns the candidates from ``_existing_links``
+(``src/diagram_handlers/core/existing_links.py``). The base handler then puts
+the id of the one the request names on the modification, or drops it and lists
+the candidates (:ref:`several links between two elements <several-links-between-two-elements>`).
+
 QuantumCircuitDiagramHandler
 ----------------------------
 
@@ -857,6 +1126,13 @@ Features
   Bell state, teleportation) and generates optimized circuits.
 - **Quirk Output:** Produces column-based circuit representation compatible with
   the Quirk quantum circuit simulator.
+- **Edits:** Gates are added after the circuit; any other change rewrites it, so
+  the prompt shows every column and the reply (and the question before it) names
+  the gates the new circuit no longer has.
+- **The circuit that is there is kept.** An edit adds to it, with its own gates,
+  start states and width. A gate that an answer writes again where it was keeps its
+  ``gateMetadata`` (the circuit inside a function gate). When the answer no longer
+  holds every gate where it was, with all of it, the user is asked first (``utilities.model_utils.keeps_circuit``).
 
 Positions
 ---------

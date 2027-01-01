@@ -1,5 +1,6 @@
 """The patched platform's real WebSocket server, on a free local port."""
 import errno
+import json
 import socket
 import threading
 import types
@@ -24,6 +25,10 @@ class _Agent:
     def __init__(self):
         self._config = {"platforms.websocket.host": "localhost", "platforms.websocket.port": 0}
         self.session = _Session()
+        self.session._agent = self  # BAF builds each event through it
+        self.transcript = "add a phone to Member"
+        self.nlp_engine = types.SimpleNamespace(speech2text=lambda session, audio: self.transcript)
+        self.events = []
 
     def get_property(self, prop):
         value = self._config.get(prop.name)
@@ -32,8 +37,11 @@ class _Agent:
     def get_or_create_session(self, session_id, platform, username=None, session_name=None):
         return self.session
 
+    def process(self, session, message, is_user_message):
+        return message
+
     def receive_event(self, event):
-        pass
+        self.events.append(event)
 
 
 @pytest.fixture
@@ -49,7 +57,8 @@ def serve():
         thread.start()
         started.append((platform, thread))
         port = platform._websocket_server.socket.getsockname()[1]
-        return types.SimpleNamespace(url=f"ws://localhost:{port}/?user_id=u1", address=("localhost", port))
+        return types.SimpleNamespace(
+            url=f"ws://localhost:{port}/?user_id=u1", address=("localhost", port), agent=platform._agent)
 
     yield _serve
     for platform, thread in started:
@@ -121,3 +130,25 @@ def test_the_server_keeps_accepting_after_a_thread_start_failure(serve, monkeypa
 
     with connect(server.url, open_timeout=5) as client:
         assert client.protocol.state.name == "OPEN"
+
+
+def _send(client, action, message, tab):
+    client.send(json.dumps({"action": action, "user_id": tab, "message": message}))
+
+
+def test_a_voice_message_is_answered_in_the_tab_that_sent_it(serve):
+    """Two tabs of one browser share the session key. A voice message did not claim
+    the reply slot: after a typed message in tab A, the transcript of tab B's voice
+    message and the model edit it asked for went to tab A."""
+    server = serve()
+    with connect(server.url, open_timeout=5) as tab_a, connect(server.url, open_timeout=5) as tab_b:
+        _send(tab_a, "user_message", "hi", "tab-A")
+        _send(tab_a, "user_voice", "", "tab-A")
+        tab_a.recv(timeout=5)  # tab A's messages are handled: it holds the slot
+
+        _send(tab_b, "user_voice", "", "tab-B")
+
+        echo = json.loads(tab_b.recv(timeout=5))
+        assert (echo["action"], echo["message"]) == ("user_message", "add a phone to Member")
+        with pytest.raises(TimeoutError):
+            tab_a.recv(timeout=0.2)

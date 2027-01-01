@@ -140,7 +140,7 @@ def test_navigation_button_targets_page_id():
     assert btn["attributes"]["data-action-type"] == "navigate"
     assert btn["attributes"]["data-target-screen"] == ids["Projects"]
     assert btn["target-screen"] == f"page:{ids['Projects']}"
-    assert btn["attributes"]["class"] == "app-btn"  # authored look kept
+    assert btn["classes"] == ["app-btn"]  # authored look kept
 
 
 def test_page_routes_are_the_ones_the_generated_app_gives_its_pages():

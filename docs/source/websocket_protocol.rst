@@ -85,7 +85,10 @@ Not every message from the frontend is a ``user_message``:
      - Base64 audio, transcribed by OpenAI speech-to-text. The workspace
        context is sent just before it as a ``_voice_context`` session
        variable, because the transcript arrives as plain text with no JSON
-       context of its own.
+       context of its own. The transcript is echoed as a ``user_message``
+       before the reply. A clip with no words, or one whose transcription
+       failed, gets an ``agent_error`` that asks the user to try again: no
+       echo is sent and no turn starts.
    * - ``user_set_variable``
      - Sets a BAF session variable, to pass ``_voice_context``, and carries
        the keep-alive heartbeat (``{"__heartbeat": <ms>}``, with the tab's
@@ -93,7 +96,8 @@ Not every message from the frontend is a ``user_message``:
        conversation's memory from expiring while the tab is connected). Also arms BYOK (``user_api_key`` /
        ``user_api_provider`` / ``user_api_model`` / ``user_api_base``): these
        stay with the socket and never reach the session, so the client re-arms
-       them on every (re)connect.
+       them on every (re)connect. A message with ``user_api_key`` states the whole
+       choice: a provider, model or address it leaves out is no longer set.
    * - ``frontend_event``
      - Reports the outcome of an action the frontend executed (e.g. a
        generator finishing). Routed deterministically to the generation
@@ -269,9 +273,30 @@ Field Reference
        nicer", "the layout is too cramped") follows it, an explicit request
        ("add a Payment class", "generate sql") does not. Without it routing is
        unchanged.
+   * - ``context.guiFocus``
+     - No
+     - Where the user is in the GUI editor, sent while it is open:
+       ``{"pageName": "Orders", "path": [1, 0, 2]}``. ``path`` is the place of
+       the selected element in the ``components`` tree of that page, ``[]``
+       without a selection. A GUI edit reads "this" and "here" from it.
+   * - ``context.supportsUndo``
+     - No
+     - ``true`` when the editor knows the ``undo_last_change`` action. Without
+       it "undo that" is answered in words, with where the undo button is.
+   * - ``context.generatesStoredAgent``
+     - No
+     - ``true`` when the editor generates the agent from the project's agent
+       diagram, whatever is open. Without it ``trigger_generator`` with
+       ``agent`` is sent only while an agent diagram with content is open;
+       otherwise the reply asks to open it.
    * - ``attachments``
      - No
      - Array of uploaded files (PlantUML, images, RDF, XMI, PDF, text)
+   * - ``onlyFiles``
+     - No
+     - ``true`` when the user sent files and typed nothing, so ``message`` is
+       the client's own sentence. The diagram type is then read from the file.
+       The sentences the BESSER editor fills in are recognized without it.
    * - ``recentHistory``
      - No
      - The latest turns of the conversation as the client shows them, oldest
@@ -377,8 +402,11 @@ editors already handle. What changed in the specs, and how each editor reads it:
   In a process with pools every flow node carries a ``poolId``, and a ``laneId``
   when its pool has lanes; a node outside the pools lands in another BPMN
   process and every sequence flow to it fails validation. In a process with
-  lanes, ``add_task`` / ``add_gateway`` / ``add_event`` name their lane id in
-  ``changes.owner``, which both editors resolve.
+  pools or lanes, ``add_task`` / ``add_gateway`` / ``add_event`` /
+  ``add_data_object`` name in ``changes.owner`` their lane, or the pool when it
+  has no lanes, by id or name. An editor that only looks for a lane refuses a
+  pool there ("Lane 'Shop' not found"), so the editor is deployed before the
+  agent.
   Both editors turn a flow between pools into a message flow, so a flow that
   cannot be one (a gateway end, a start event sending, an end event
   receiving) is kept inside one pool: its stray end moves, or the two pools
@@ -395,6 +423,19 @@ editors already handle. What changed in the specs, and how each editor reads it:
   a class attribute may carry ``minValue`` / ``maxValue``. The editor stores them
   as the ``minValue`` / ``maxValue`` of the attribute row and ignores a bound on
   any other type; the model the agent receives shows a row's bounds the same way.
+  ``add_attribute`` / ``modify_attribute`` also carry ``changes.maxLength``, the
+  optional maximum number of characters of a ``str`` attribute (``null``: not
+  given), and a class attribute may carry ``maxLength``. The editor stores it as
+  the ``maxLength`` of the attribute row and ignores a length on any other type;
+  the model the agent receives shows it in the type (``name: str(50)``). In
+  ``modify_attribute``, ``0`` removes the length. An editor that does not know
+  this ignores the 0 and keeps the length, so the reply confirms a change it did
+  not make.
+  A ``float`` attribute may carry ``precision`` (digits in all) and ``scale``
+  (digits after the point), in ``changes`` and in a class attribute. Both keys are
+  left out when unset. In ``modify_attribute`` a number replaces the stored one and
+  ``precision: 0`` removes both; the model the agent receives shows them in the
+  type (``price: float(10,2)``). An editor that does not know them ignores them.
 * **Object diagram**: an object's attributes include inherited ones, whose
   ``attributeId`` is the declaring superclass's attribute. A ``modify_object``
   rename sends the new name in ``changes.name``, which both editors read, as
@@ -466,7 +507,8 @@ lists (the oldest history first, then its last sources and code) are cut
 before an entry is dropped. A cut section keeps a line saying how many entries
 are not shown. ``counts.requirements`` is the project's current requirement
 rows: when it is larger than the list sent (the editor caps and trims it), the
-missing rows count as not shown too.
+missing rows count as not shown too. Without it, a full list or a digest the
+editor had to shorten is said to be possibly incomplete.
 
 Supported Diagram Types
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -552,6 +594,9 @@ Action index
    * - ``auto_generate_gui``
      - Yes
      - Deterministically build the GUI diagram from the class diagram
+   * - ``undo_last_change``
+     - Yes
+     - The editor takes back the assistant's last change and writes the reply
    * - ``show_trace``
      - Yes
      - After a streamed answer to a trace question: open the Traceability page
@@ -570,7 +615,7 @@ completed while the socket was reconnecting can be replayed on request:
 ``src/conversation/session_helpers.py``). A turn-scoped replay (see below) also covers
 ``inject_element``, ``trigger_smart_generator``, ``agent_error``,
 ``trigger_export``, ``trigger_deploy``, ``trigger_github_save``, ``create_diagram_tab``, ``stream_done``
-and ``show_trace`` (``_TURN_REPLY_ACTIONS``). These are kept out of the legacy
+``show_trace`` and ``undo_last_change`` (``_TURN_REPLY_ACTIONS``). These are kept out of the legacy
 replay because it has no dedupe, so a trigger could fire twice (and
 ``show_trace`` replayed alone would stand in for the answer it follows).
 
@@ -855,6 +900,35 @@ pre`` / ``Class inv``). The editor removes that ``context`` block from its
 ``ClassOCLConstraint`` box and deletes the box once it is empty. Deploy the
 editor first: an older editor reads only ``className`` and deletes the class.
 
+A ``remove_element`` with ``className`` and ``removeAll`` means the relationships of
+that class. The agent sends one ``remove_element`` per relationship, never the class.
+
+The editor makes the changes it can and rewrites the reply when some were refused:
+how many were made, which ones, and which not with the reason.
+
+modify_model (GUI)
+~~~~~~~~~~~~~~~~~~
+
+A GUI edit carries the whole edited model and says which pages it changed:
+
+.. code-block:: json
+
+   {
+     "action": "modify_model",
+     "diagramType": "GUINoCodeDiagram",
+     "model": {"pages": [], "styles": []},
+     "message": "Renamed the **Reviews** section to **Opinions**.",
+     "changedPages": ["page-home"],
+     "removedPages": []
+   }
+
+The editor takes over only those pages (``id`` of the page), the page order and
+the style rules that differ from what it sent, so what the user did meanwhile
+stays. An editor that ignores the two fields loads the whole model. A request
+that changed nothing is answered with an ``assistant_message``. Both may carry
+``suggestedActions`` that offer the class a form, table or chart needs; the general
+suggestions follow them.
+
 Nested Modification Actions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -905,12 +979,14 @@ Structured Outputs rejects the response and the call retries.
 on ``target.sourceState`` / ``target.targetState`` (not the agent diagram's
 ``sourceStateName`` / ``targetStateName``); the event goes on
 ``changes.trigger``, with optional ``changes.guard`` and ``changes.effect``.
+The v4 editor stores the effect as ``data.code``; the agent reads it back as
+``effect``.
 ``add_transition`` and ``modify_transition`` share this shape; ``add_transition``
 also repeats the endpoints and trigger in ``changes.source`` /
 ``changes.target`` / ``changes.label``, where the v3 editor reads them. The LLM
 removes a transition with ``remove_element`` naming the two endpoints; the
-handler turns that into one ``remove_transition`` per matching transition,
-keyed by ``target.transitionId``:
+handler turns that into a ``remove_transition`` keyed by
+``target.transitionId``:
 
 .. code-block:: json
 
@@ -922,6 +998,64 @@ keyed by ``target.transitionId``:
     "changes": {"trigger": "payOrder", "guard": "amount > 0"}}
    {"action": "remove_transition",
     "target": {"sourceState": "Paid", "targetState": "Created", "transitionId": "t-42"}}
+
+.. _several-links-between-two-elements:
+
+**Several links between the same two elements** (``approve`` and ``reject``
+both from *Review* to *Done*) are told apart by an optional id. The agent takes
+it from the model the editor sent:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 24 40
+
+   * - Nested action
+     - Id sent
+     - What the LLM names the existing link with
+   * - State machine ``modify_transition``, ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the event, with its ``[guard]`` if any
+   * - Agent diagram ``remove_transition``
+     - ``target.transitionId``
+     - ``target.transitionName``: the intent or condition
+   * - Class diagram ``modify_relationship``, ``remove_element``
+     - ``target.relationshipId``
+     - ``target.relationshipName``: the name, or the kind of an unnamed one
+   * - BPMN ``remove_flow``
+     - ``target.flowId``
+     - ``changes.label``
+   * - Deployment ``remove_dependency``
+     - ``target.relationshipId``
+     - ``changes.label``
+   * - Component ``remove_dependency``
+     - none; the editor looks it up
+     - ``changes.dependencyStereotype``
+   * - Object / user ``remove_element`` of a link
+     - none; the editor looks it up
+     - ``changes.relationshipType``: the link name
+
+The LLM sees no ids. Its name for a link is compared without case, spaces,
+underscores and ``()``; signs and operators count. The closest spelling wins:
+the name as shown, then the same in another spelling, then other printed forms
+(``on intent: Buy``, ``[guard]``), the kind of a relationship and its roles. The
+id sent is always the one of the model. The words of the user's request are not
+read.
+
+* **No name**, or a word that is none (``none``, the kind of link, the two
+  elements): the only link between the two elements is taken. With several, the
+  change is not sent, and the reply lists them and asks.
+* **A name that no link has**: the change is not sent. The reply lists the
+  links, or names the only one: *Say "delete approve" if you mean that one.*
+  Only a link that has no name itself is taken anyway.
+* **All of them**: the LLM sets ``target.removeAll`` when the user asks to
+  remove every link between two elements. The agent sends one removal per link,
+  without that field. It does not apply to a relationship given only by its name.
+* **Within one batch**: a link renamed earlier also goes by its new name. A link
+  added earlier has no id yet, so its change is sent with the name only. A
+  removal said twice, or of a link that goes with a removed element, is left out.
+
+The editor changes nothing when the id it gets is no longer in the diagram. An
+editor that does not know a field ignores it and finds the link by its two ends.
 
 assistant_message
 ~~~~~~~~~~~~~~~~~
@@ -1124,6 +1258,16 @@ appropriate generator with the provided config.
      "message": "Starting **django** code generation — this may take a moment."
    }
 
+``config`` holds what the user named and what the generator needs, and is empty
+when that is nothing. The editor then adds the options the project keeps from
+its Generate dialog (``settings.generatorOptions`` in the project snapshot). For
+``django``, ``backend`` and ``web_app``, a config that is not empty already carries them.
+Sign-in is ``accounts: true`` (``web_app``, ``backend``); Docker files are
+``docker`` (``web_app``, ``backend``) or ``containerization`` (``django``), true or
+false. ``web_app``, ``backend`` and ``rest_api`` take ``http_methods`` (``["GET"]``
+is a read-only API); ``web_app`` and ``backend`` also take ``tests``,
+``extra_routes`` and ``list_search``. All are BESSER's own option names; one the message does not state is left out.
+
 trigger_export
 ~~~~~~~~~~~~~~
 
@@ -1171,7 +1315,7 @@ trigger_smart_generator
 
 Hand off to the LLM-authored **Spec-Driven Agent**. Emitted when the request names a
 stack BESSER has no deterministic generator for, or a BESSER stack plus
-extras the template cannot produce (auth, JWT, Docker, migrations, tests, …).
+extras its generator has no option for (JWT, roles, migrations, tests, …).
 Built by ``build_trigger_smart_generator_payload()`` in
 ``src/codegen/smart_generation_handler.py``.
 
@@ -1224,13 +1368,6 @@ Built by ``build_trigger_smart_generator_payload()`` in
      - Optional, ``"class"`` when the project has a class diagram: the run is
        driven by it. The frontend sends it to BESSER as
        ``primary_kind_override``.
-   * - ``targetGeneratorOverride``
-     - Optional, ``"generate_web_app"`` only for a web-app target (stated or
-       remembered for the project) with no architecture asked for, in a project
-       with a class diagram and a GUI diagram. The frontend sends it as
-       ``target_generator_override``, and BESSER then skips its own generator
-       choice. Both fields only narrow the run's choices: BESSER ignores, with a
-       warning, a value it does not know, and checks the result as usual.
    * - ``message``
      - A neutral banner that names neither mode, since the frontend picks
        edit or rebuild after receiving the action. Current editors replace it
@@ -1292,6 +1429,21 @@ the pages that were created.
      ]
    }
 
+undo_last_change
+~~~~~~~~~~~~~~~~
+
+The user asked, in any words or language, to take back the assistant's last
+change as a whole (the classifier's ``undo_last_change``). Sent only when the
+request carried ``context.supportsUndo``:
+
+.. code-block:: json
+
+   {"action": "undo_last_change"}
+
+It carries no message: only the editor knows what the last change was, in which
+diagrams, and what the user has changed since. It undoes that change, asks the
+user where both changed the same element, and writes the reply. "Undo the due
+date" names one part of a change and stays an ordinary ``modify_model`` edit.
 
 show_trace
 ~~~~~~~~~~

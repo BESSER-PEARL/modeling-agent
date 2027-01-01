@@ -417,9 +417,16 @@ class AgentModificationTarget(BaseModel):
         default=None,
         description="Target state name for add_transition and remove_transition.",
     )
-    transitionId: Optional[str] = Field(
+    transitionName: Optional[str] = Field(
         default=None,
-        description="Optional identifier for a specific transition to modify or remove.",
+        description=(
+            "remove_transition: the intent or condition shown in parentheses after the transition "
+            "in the current model, e.g. 'OrderIntent' or 'auto'."
+        ),
+    )
+    removeAll: Optional[bool] = Field(
+        default=None,
+        description="remove_transition: true only when the user asks to remove EVERY transition between these two elements.",
     )
     name: Optional[str] = Field(
         default=None,

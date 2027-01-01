@@ -10,7 +10,7 @@ no-op on content that is already wired.
 
 import copy
 
-from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler
+from diagram_handlers.types.gui_nocode_diagram_handler import GUINoCodeDiagramHandler, _classes_of
 from schemas import AuthoredSystemGUISpec
 from schemas.gui_diagram import GUIModificationBatchSpec
 
@@ -115,15 +115,13 @@ def test_added_table_gets_one_method_row():
         assert buttons[0]["attributes"]["data-instance-source"] == table_id
 
 
+RECOLOR = [{"operation": "recolor_page", "color": "red"}]
+
+
 def test_restyle_after_add_page_changes_no_wiring():
     once = _modify(_generate(), ADD_REPORTS)
-    # Deterministic recolor path: must not add rows or move ids.
-    handler = _handler()
-    res = handler.generate_modification(
-        "change the color to red", copy.deepcopy(once),
-        raw_request="change the color to red", class_metadata=TASK_METADATA,
-    )
-    again = res["model"]
+    # Must not add rows or move ids.
+    again = _modify(once, RECOLOR)
     for name in ("Overview", "Tasks", "Reports"):
         for method_id in ("m-complete", "m-archive"):
             assert len(_method_buttons(_nodes(again, name), method_id)) == len(
@@ -146,13 +144,13 @@ def test_page_pass_is_a_no_op_on_a_wired_model():
     assert twice == modified
 
 
-def test_renamed_page_keeps_its_incoming_links():
+def test_renamed_page_keeps_its_address_and_incoming_links():
     before = _generate()
     after = _modify(before, [{"operation": "rename_page", "pageName": "Tasks", "newPageName": "Task Board"}],
                     "rename Tasks to Task Board")
     assert _page(after, "Task Board")["id"] == _page(before, "Tasks")["id"]
     link = _by_text(_nodes(after, "Overview"), "Open tasks")
-    assert link["attributes"]["href"] == "/task-board"
+    assert link["attributes"]["href"] == _page(after, "Task Board")["route_path"] == "/tasks"
 
 
 def test_modification_drops_a_stray_widget_marker():
@@ -222,20 +220,12 @@ def test_an_edit_leaves_the_saved_sections_of_a_design_as_they_are():
     saved = handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]
     # A button the user added in the editor after the design was built.
     _main_sections(saved, "Desk")[-1]["components"].append(
-        {"tagName": "button", "attributes": {"class": "app-later"},
+        {"tagName": "button", "attributes": {}, "classes": ["app-later"],
          "components": [{"type": "textnode", "content": "Later"}]}
     )
 
-    def _no_llm(*args, **kwargs):
-        raise AssertionError("the request needs no LLM call")
-
-    no_llm = _handler()
-    no_llm.predict_structured = _no_llm
     edited = [
-        no_llm.generate_modification(
-            "change the color to red", copy.deepcopy(saved),
-            raw_request="change the color to red", class_metadata=TASK_METADATA,
-        )["model"],
+        _modify(saved, [{"operation": "recolor_section", "sectionTitle": "nav", "color": "red"}]),
         _modify(saved, [{
             "operation": "append_section", "pageName": "Desk",
             "section": {"html": "<section class='app-new'><h2>Notes</h2><button>Pin</button></section>"},
@@ -253,7 +243,7 @@ def _nav_routes(model, page_name):
     """Hrefs of the auto-injected nav header on *page_name*, in order."""
     page = _page(model, page_name)
     comps = page["frames"][0]["component"]["components"]
-    nav = next(c for c in comps if "assistant-nav-header" in c.get("attributes", {}).get("class", ""))
+    nav = next(c for c in comps if "assistant-nav-header" in _classes_of(c))
     out = []
 
     def _walk(n):
@@ -280,8 +270,13 @@ def test_added_page_gets_the_sibling_header_with_itself_active():
     reports_nav = _page(after, "Reports")["frames"][0]["component"]["components"][0]
     links = lambda nav: {l["attributes"]["href"]: l for l in _links_in(nav)}
     # Active look moves from the sibling's own entry to the new page's entry.
-    assert links(reports_nav)["/reports"]["style"] == links(tasks_nav)["/tasks"]["style"]
-    assert links(reports_nav)["/tasks"]["style"] == links(tasks_nav)["/overview"]["style"]
+
+    def look(link):
+        return _classes_of(link), link["attributes"].get("aria-current")
+
+    assert look(links(reports_nav)["/reports"]) == look(links(tasks_nav)["/tasks"])
+    assert look(links(reports_nav)["/tasks"]) == look(links(tasks_nav)["/overview"])
+    assert look(links(reports_nav)["/reports"]) != look(links(reports_nav)["/tasks"])
 
 
 def _links_in(node):
@@ -301,10 +296,7 @@ def test_nav_entries_are_not_duplicated_on_rerun():
     again = copy.deepcopy(after)
     _wire_model_actions(again, TASK_METADATA)
     assert again == after
-    restyled = _handler().generate_modification(
-        "change the color to red", copy.deepcopy(after),
-        raw_request="change the color to red", class_metadata=TASK_METADATA,
-    )["model"]
+    restyled = _modify(after, RECOLOR)
     assert _nav_routes(restyled, "Tasks") == ["/overview", "/tasks", "/projects", "/reports"]
 
 
@@ -325,7 +317,7 @@ def test_authored_nav_listing_pages_gets_the_new_page():
     assert [_links_in(li)[0]["attributes"]["href"] for li in tabs["components"]] == [
         "/overview", "/tasks", "/reports"
     ]
-    assert tabs["components"][-1]["attributes"]["class"] == "tab"
+    assert _classes_of(tabs["components"][-1]) == ["tab"]
     assert _text(tabs["components"][-1]) == "Reports"
 
 
@@ -345,7 +337,7 @@ def test_renamed_page_is_renamed_in_every_nav():
     )
     for name in ("Overview", "Tasks", "Portfolio"):
         links = _links_in(_page(after, name)["frames"][0]["component"]["components"][0])
-        assert [(l["attributes"]["href"], _text(l)) for l in links][-1] == ("/portfolio", "Portfolio")
+        assert [(l["attributes"]["href"], _text(l)) for l in links][-1] == ("/projects", "Portfolio")
 
 
 # Two pages whose names give one route: the app numbers the second one.
@@ -368,14 +360,14 @@ def _nav_entries_of(model, page_name):
     return [(link["attributes"]["href"], _text(link)) for link in _links_in(nav)]
 
 
-def test_renaming_a_page_with_a_numbered_route_retargets_only_its_links():
+def test_renaming_a_page_with_a_numbered_route_keeps_it_and_the_links():
     # The route was computed from the name alone: renaming 'Q-A' ('/q-a-2')
     # moved the links of 'Q&A' ('/q-a') and left its own nav entry behind.
     model = _same_route_model()
     assert _nav_entries_of(model, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Q-A")]
     after = _modify(model, [{"operation": "rename_page", "pageName": "Q-A", "newPageName": "Done"}],
                     "rename the second help page")
-    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/done", "Done")]
+    assert _nav_entries_of(after, "Home") == [("/home", "Home"), ("/q-a", "Q&A"), ("/q-a-2", "Done")]
 
 
 def test_removing_a_page_with_a_numbered_route_leaves_every_nav():
@@ -440,7 +432,7 @@ def test_nav_of_task_links_is_not_treated_as_a_page_list():
     before = handler.generate_complete_system("tracker", class_metadata=TASK_METADATA)["model"]
     after = _modify(before, ADD_REPORTS)
     guest = next(n for n in _nodes(after, "Overview") if n.get("tagName") == "nav"
-                 and n["attributes"].get("class") == "guest-nav")
+                 and _classes_of(n) == ["guest-nav"])
     assert [l["attributes"]["href"] for l in _links_in(guest)] == ["/tasks", "/projects"]
 
 

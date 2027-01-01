@@ -249,7 +249,7 @@ def test_confirmation_first_generation_uses_from_scratch_copy():
         user_message="create a blog app",
     )
     msg = payload["message"]
-    assert "BESSER will generate your application" in msg
+    assert "BESSER will build your application" in msg
     assert "update your existing app" not in msg
     actions = payload["suggestedActions"]
     assert actions[0]["label"] == "Continue"
@@ -269,7 +269,7 @@ def test_confirmation_fix_message_uses_fix_framing():
     )
     msg = payload["message"]
     assert "update your existing app" in msg
-    assert "BESSER will generate your application" not in msg
+    assert "BESSER will build your application" not in msg
     actions = payload["suggestedActions"]
     # The label changes to "Update the app" but the confirm token is UNCHANGED so the
     # existing confirm gate still fires.
@@ -305,7 +305,7 @@ def test_confirmation_rebuild_resume_stays_from_scratch():
     )
     msg = payload["message"]
     assert "Model rebuilt and ready." in msg
-    assert "BESSER will generate your application" in msg
+    assert "BESSER will build your application" in msg
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 
@@ -331,7 +331,7 @@ def test_fresh_project_first_message_is_from_scratch():
     )
     msg = payload["message"]
     assert "update your existing app" not in msg
-    assert "BESSER will generate your application" in msg
+    assert "BESSER will build your application" in msg
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 
@@ -346,7 +346,7 @@ def test_generate_after_modelling_only_is_from_scratch():
     )
     msg = payload["message"]
     assert "update your existing app" not in msg
-    assert "BESSER will generate your application" in msg
+    assert "BESSER will build your application" in msg
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 
@@ -620,8 +620,8 @@ _ABSENT = object()
 _BRANCHES = {
     "rebuild": ("Rebuild", "rebuild the app from scratch", _FREE_SHORT),
     "fix": ("Update the app", "update your existing app", _FREE_SHORT),
-    "other": ("Continue", "no built-in generator", _FREE_LONG),
-    "default": ("Continue", "BESSER will generate your application", _FREE_LONG),
+    "other": ("Continue", "BESSER will build your **desktop app**", _FREE_LONG),
+    "default": ("Continue", "BESSER will build your application", _FREE_LONG),
 }
 
 
@@ -855,7 +855,7 @@ def _follow_up_confirmation(message, last_generation, *, reason_prefix=""):
 def test_a_follow_up_on_a_result_the_editor_still_holds_is_an_update(message):
     payload = _follow_up_confirmation(message, _LIVE_RUN)
     assert "update your existing app" in payload["message"]
-    assert "BESSER will generate your application" not in payload["message"]
+    assert "BESSER will build your application" not in payload["message"]
     assert payload["suggestedActions"][0]["label"] == "Update the app"
 
 
@@ -873,7 +873,7 @@ def test_a_model_update_resume_on_a_held_result_is_an_update():
 ])
 def test_without_a_held_result_a_follow_up_keeps_the_generate_copy(last_generation):
     payload = _follow_up_confirmation("add a search bar", last_generation)
-    assert "BESSER will generate your application" in payload["message"]
+    assert "BESSER will build your application" in payload["message"]
     assert payload["suggestedActions"][0]["label"] == "Continue"
 
 

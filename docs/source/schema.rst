@@ -329,8 +329,8 @@ BESSER built-in.
    }
 
 An optional ``mode`` (``"generate"``) forces a rebuild, and the optional
-``primaryKindOverride`` / ``targetGeneratorOverride`` hand over the run's plan
-where facts settle it; see :doc:`websocket_protocol`.
+``primaryKindOverride`` names the model that drives the run; see
+:doc:`websocket_protocol`.
 
 trigger_github_import
 ~~~~~~~~~~~~~~~~~~~~~
@@ -361,7 +361,7 @@ auto_generate_gui
 ~~~~~~~~~~~~~~~~~
 
 Triggers automatic GUI generation from the ClassDiagram (no LLM). The
-frontend builds one page per class.
+frontend builds the pages of the classes.
 
 .. code-block:: json
 
@@ -798,7 +798,7 @@ ClassDiagram Schemas
    * - ``SystemClassSpec``
      - Complete class diagram (list of ``SingleClassSpec`` + ``RelationshipSpec``)
    * - ``AttributeSpec``
-     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId, minValue, maxValue (the optional inclusive range of an ``int`` or ``float`` attribute)
+     - Attribute with name (max 50), type, visibility, isDerived, defaultValue, isOptional, isExternalId, isId, minValue, maxValue (the optional inclusive range of an ``int`` or ``float`` attribute), maxLength (the optional maximum number of characters of a ``str`` attribute), precision and scale (the optional digits of a ``float`` attribute; not written when unset)
    * - ``MethodSpec``
      - Method with name (max 50), returnType, parameters, visibility, implementationType, code
    * - ``RelationshipSpec``
@@ -840,6 +840,21 @@ full ``SystemClassSpec`` when ``BESSER_AGENT_COMPACT_SPEC`` is enabled (the
 default). Fewer tokens on both the prompt and the completion side for the same
 diagram.
 
+Compact Class Modification Schema
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Location:** ``src/schemas/compact_class_modification.py``
+
+``CompactClassModificationResponse`` is what the model fills for an edit of a
+class diagram when ``BESSER_AGENT_COMPACT_SPEC`` is enabled. Each modification
+has the ``action`` of ``ClassModification``, ``target`` and ``changes`` as lists
+of ``{field, value}`` pairs (only the fields that are set; every value is
+text), and ``attributes`` / ``methods`` as strings in the notation of the
+compact class schema. ``expand_compact_modifications`` returns the canonical
+``ClassModificationResponse`` and one sentence per modification it had to leave
+out (a value that is not a number, a field the action does not take); the
+handler asks the model again for those only.
+
 StateMachine Schemas
 ~~~~~~~~~~~~~~~~~~~~
 
@@ -854,7 +869,9 @@ StateMachine Schemas
    * - ``SystemStateMachineSpec``
      - Complete state machine (states + transitions + codeBlocks)
    * - ``StateMachineModification``
-     - Literal actions: ``add_state``, ``modify_state``, ``add_transition``, ``modify_transition``, ``add_code_block``, ``remove_element``
+     - Literal actions: ``add_state``, ``modify_state``, ``add_transition``, ``modify_transition``, ``add_code_block``, ``remove_element``.
+       ``target.transitionName`` is the event of an existing transition;
+       ``target.removeAll`` removes every transition between two states
 
 ObjectDiagram Schemas
 ~~~~~~~~~~~~~~~~~~~~~
@@ -924,7 +941,7 @@ AgentDiagram Schemas
        ``skills``, ``workspaces``, ``guis``
    * - ``AgentModificationTarget``
      - ``stateName``, ``intentName``, ``sourceStateName``,
-       ``targetStateName``, ``transitionId``, and ``name`` (component name for
+       ``targetStateName``, ``transitionName``, ``removeAll``, and ``name`` (component name for
        the ``add_*`` component actions)
    * - ``AgentModificationChanges``
      - ``AgentReplyFields`` + ``name``, ``replies``, ``trainingPhrases``,

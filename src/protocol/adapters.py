@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from baf.core.session import Session
@@ -280,6 +281,17 @@ def _parse_change_target(context_payload: Dict[str, Any]) -> Optional[str]:
     return value if value in _CHANGE_TARGETS else None
 
 
+def _parse_gui_focus(context_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Validate the optional ``context.guiFocus`` (or drop it)."""
+    focus = context_payload.get("guiFocus")
+    page = focus.get("pageName") if isinstance(focus, dict) else None
+    if not isinstance(page, str) or not page.strip():
+        return None
+    path = focus.get("path")
+    valid = isinstance(path, list) and len(path) <= 100 and all(type(step) is int and step >= 0 for step in path)
+    return {"pageName": page.strip(), "path": path if valid else []}
+
+
 def safe_json_loads(value: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(value, str):
         return None
@@ -528,6 +540,9 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         generation_key=_parse_generation_key(context_payload),
         last_generation=_parse_last_generation(context_payload),
         change_target=_parse_change_target(context_payload),
+        gui_focus=_parse_gui_focus(context_payload),
+        supports_undo=context_payload.get("supportsUndo") is True,
+        generates_stored_agent=context_payload.get("generatesStoredAgent") is True,
     )
 
     # ── Parse file attachments ──
@@ -559,9 +574,32 @@ def parse_v2_payload(raw_payload: Dict[str, Any], default_diagram_type: str = "C
         context=context,
         raw_payload=raw_payload,
         attachments=attachments,
+        only_files=bool(attachments) and _sent_only_files(raw_payload, cleaned_message),
         pilot_participant=pilot_participant,
         turn_id=_parse_turn_id(raw_payload),
         recent_history=_parse_recent_history(raw_payload),
+    )
+
+
+# What the editor sends for the user who attached files and typed nothing (its
+# ``assistant.convertFileToDiagram``, in each of its languages).
+_FILES_ONLY_SENTENCES = frozenset({
+    "convert this file to a diagram",
+    "converteix aquest fitxer en un diagrama",
+    "diese datei in ein diagramm umwandeln",
+    "convertir este archivo en un diagrama",
+    "convertir ce fichier en diagramme",
+    "dës datei an en diagramm ëmwandelen",
+})
+
+
+def _sent_only_files(raw_payload: Dict[str, Any], message: str) -> bool:
+    """Whether the message that came with files is the editor's, not the user's:
+    the payload says so (``onlyFiles``), or it is the sentence the editor fills in."""
+    return (
+        raw_payload.get("onlyFiles") is True
+        or not message
+        or unicodedata.normalize("NFC", message).casefold().rstrip(". ") in _FILES_ONLY_SENTENCES
     )
 
 

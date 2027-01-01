@@ -118,7 +118,7 @@ def _fit_dependencies(spec: Dict[str, Any]) -> List[str]:
                     first["collaborationDirection"] = "reciprocal"
                 notes.append(f"{names[source]} ↔ {names[target]}: merged a second collaboration into the first.")
                 continue
-            # The editor copies a null direction onto the edge, which the backend rejects.
+            # Editors up to 9.0.3 copy a null direction onto the edge, which the backend rejects.
             dep["collaborationDirection"] = dep.get("collaborationDirection") or "reciprocal"
             collaborations[frozenset((source, target))] = dep
         kept.append(dep)

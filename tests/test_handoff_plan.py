@@ -1,11 +1,9 @@
-"""The run's plan handed to BESSER with ``trigger_smart_generator`` (S33).
+"""What the confirmed run hands to BESSER with ``trigger_smart_generator``.
 
-BESSER re-derived the generator with its own ``routing`` / ``routing_target``
-calls, although the assistant already knew the target. The confirmed payload now
-carries ``primaryKindOverride`` / ``targetGeneratorOverride`` (the editor sends
-them as ``primary_kind_override`` / ``target_generator_override``), only where
-facts settle them: BESSER treats them as a narrowing choice, never as a check.
-Each test records the payloads the confirm gate sends (the request log).
+The payload names the model that drives the run (``primaryKindOverride``) where
+facts settle it. It never names a generator: BESSER chooses it with the user's
+words in view, so a web app asked for in Vue or Next.js is not bound to the
+React generator. Each test records the payloads the confirm gate sends.
 """
 
 import pytest
@@ -58,41 +56,30 @@ def _confirmed_payload(monkeypatch, snapshot, *, remembered=None, **target):
     return payload
 
 
-def test_a_web_app_with_class_and_gui_models_names_the_web_app_generator(monkeypatch):
-    payload = _confirmed_payload(monkeypatch, _CLASS_AND_GUI, target_kind="web_app", target_description="web shop")
-    assert payload["targetGeneratorOverride"] == "generate_web_app"
+@pytest.mark.parametrize("target", [
+    {},  # no platform named: BESSER decides the target
+    {"target_kind": "web_app", "target_description": "web shop"},
+    {"target_kind": "web_app", "target_description": "Vue web app on a Go API"},
+    {"target_kind": "web_app", "target_description": "web shop", "architecture": "hexagonal"},
+    {"target_kind": "backend", "target_description": "REST API"},
+    {"target_kind": "other", "target_description": "native Android app"},
+])
+@pytest.mark.parametrize("snapshot", [_CLASS_ONLY, _CLASS_AND_GUI])
+def test_every_target_leaves_the_generator_to_besser(monkeypatch, snapshot, target):
+    payload = _confirmed_payload(monkeypatch, snapshot, **target)
+    assert "targetGeneratorOverride" not in payload
     assert payload["primaryKindOverride"] == "class"
     assert payload["primaryKindOverride"] in _BESSER_PRIMARY_KINDS
 
 
-def test_a_remembered_web_target_is_used_when_the_confirmation_names_none(monkeypatch):
+def test_a_remembered_web_target_leaves_the_generator_to_besser(monkeypatch):
     payload = _confirmed_payload(monkeypatch, _CLASS_AND_GUI,
                                  remembered={"kind": "web_app", "description": "web shop"})
-    assert payload["targetGeneratorOverride"] == "generate_web_app"
-
-
-def test_a_web_app_without_a_gui_model_leaves_the_generator_to_besser(monkeypatch):
-    payload = _confirmed_payload(monkeypatch, _CLASS_ONLY, target_kind="web_app", target_description="web shop")
     assert "targetGeneratorOverride" not in payload
-    assert payload["primaryKindOverride"] == "class"
-
-
-@pytest.mark.parametrize("target", [
-    {},  # no platform named: BESSER decides the target
-    {"target_kind": "backend", "target_description": "REST API"},
-    {"target_kind": "other", "target_description": "native Android app"},
-    # An asked-for architecture is BESSER's to weigh against its generators.
-    {"target_kind": "web_app", "target_description": "web shop", "architecture": "hexagonal"},
-])
-def test_any_other_target_leaves_the_generator_to_besser(monkeypatch, target):
-    payload = _confirmed_payload(monkeypatch, _CLASS_AND_GUI, **target)
-    assert "targetGeneratorOverride" not in payload
-    assert payload["primaryKindOverride"] == "class"
 
 
 def test_a_project_without_a_class_model_sends_no_plan(monkeypatch):
     payload = _confirmed_payload(monkeypatch, _EMPTY, target_kind="web_app", target_description="web shop")
-    assert "targetGeneratorOverride" not in payload
     assert "primaryKindOverride" not in payload
 
 
@@ -100,8 +87,5 @@ def test_the_payload_builder_sends_only_the_fields_it_is_given():
     from codegen.smart_generation_handler import GenerationClassification, build_trigger_smart_generator_payload
 
     classification = GenerationClassification(route="smart", refined_instructions="Build it.", reason="stub")
-    assert not {"primaryKindOverride", "targetGeneratorOverride"} & set(
-        build_trigger_smart_generator_payload(classification))
-    payload = build_trigger_smart_generator_payload(
-        classification, primary_kind="class", target_generator="generate_web_app")
-    assert (payload["primaryKindOverride"], payload["targetGeneratorOverride"]) == ("class", "generate_web_app")
+    assert "primaryKindOverride" not in build_trigger_smart_generator_payload(classification)
+    assert build_trigger_smart_generator_payload(classification, primary_kind="class")["primaryKindOverride"] == "class"

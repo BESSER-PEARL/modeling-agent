@@ -11,6 +11,7 @@ have been created.
 import functools
 import json
 import logging
+from contextlib import nullcontext
 from typing import Any, Optional
 
 from baf.core.session import Session
@@ -36,6 +37,7 @@ from conversation.session_helpers import (
     reply_payload,
     replay_last_reply,
     reply_show_trace,
+    reply_undo_last_change,
     stream_llm_reply,
     stream_llm_response,
     user_key_reply,
@@ -59,6 +61,7 @@ from prompts import fallback as fallback_prompts
 from prompts import modeling_help as help_prompts
 from prompts import traceability as trace_prompts
 from prompts import uml_rag as uml_prompts
+from prompts.gui import UNDO_GUI_REPLY
 from utilities.model_context import detailed_model_summary, is_diagram_nontrivial
 from utilities.trace_digest import pick_focus_artifact, render_trace_digest
 from utilities.user_metamodel import format_user_metamodel_guide
@@ -157,6 +160,8 @@ def _ensure_unified_classification(session: Session) -> bool:
             except Exception as exc:
                 logger.warning("Rebuilding conversation memory from the client failed: %s", exc)
         if guards.skips_classification(request):
+            # The previous message's verdict must not answer an open question.
+            session.set(UNIFIED_CLASSIFICATION, None)
             return False
         if getattr(request, "action", None) != Action.FRONTEND_EVENT and usage_caps.turn_refusal() is not None:
             return True
@@ -334,22 +339,12 @@ _QUICK_RESPONSES = {
         "- Ask *\"What can you do?\"* for a full list of capabilities"
     ),
     "how_to_run": (
-        "**Running the app you generated:**\n\n"
-        "1. **Unzip** the download.\n"
-        "2. If it includes a **`docker-compose.yml`** (most web apps do):\n"
-        "   ```\n"
-        "   docker compose up --build\n"
-        "   ```\n"
-        "   then open the URL it prints — usually **http://localhost:8000** "
-        "(backend) or **http://localhost:3000** (frontend).\n\n"
-        "3. Otherwise, by stack:\n"
-        "   - **FastAPI / Python backend** — `pip install -r requirements.txt`, "
-        "then `uvicorn main:app --reload` (or `python main.py`).\n"
-        "   - **Django** — `pip install -r requirements.txt`, "
-        "`python manage.py migrate`, `python manage.py runserver`.\n"
-        "   - **React / Next.js frontend** — `npm install`, then `npm run dev`.\n\n"
-        "The generated project ships a **README** with the exact command — "
-        "check it if you're unsure."
+        "**Running what you generated:**\n\n"
+        "If the download is a zip file, **unzip** it first. Then:\n\n"
+        "- If it has a **README**, follow it: it has the exact commands.\n"
+        "- If it has a **`start.py`**, `python3 start.py` (`python start.py` on Windows) starts the app.\n"
+        "- If it has a **`docker-compose.yml`**, `docker compose up --build` starts the app.\n\n"
+        "None of these? Tell me what you generated, and I'll give you the commands for it."
     ),
 }
 
@@ -471,13 +466,14 @@ _NON_MODELING_DECLINE = (
 # reply_copy.py (imported above); detection is the unified classifier's job.
 
 
-# The diagram prompts give the same reply when the model sees an undo request.
+# For an editor that cannot undo on request (``context.supportsUndo``). The
+# diagram prompts give the same reply when the model sees an undo request.
 _UNDO_REPLY = "To undo, use Ctrl+Z or the undo button in the editor toolbar."
 
 # guards.modeling_guard decision -> (log line, reply).
 _MODELING_GUARD_REPLIES = {
     "non_modeling": ("Non-modeling/injection input — declining and redirecting", _NON_MODELING_DECLINE),
-    "undo": ("Undo request — pointing to the editor's undo", _UNDO_REPLY),
+    "undo": ("Undo request", _UNDO_REPLY),
 }
 
 
@@ -529,21 +525,30 @@ def _modeling_state_body(session: Session, intent_name: str, default_mode: str, 
             _fallback_llm_reply(session, request.message)
         return
 
-    # Deterministic guards (routing/guards.py): injection input and a bare
-    # undo are answered in prose instead of being modeled.
-    _guard = guards.modeling_guard(request.message, intent_name)
+    # Deterministic guards (routing/guards.py): injection input is declined and
+    # a bare undo is the editor's to do; neither is modeled.
+    _guard = guards.modeling_guard(request.message, _uc, intent_name)
     if _guard is not None:
         _log, _reply = _MODELING_GUARD_REPLIES[_guard]
         logger.info("[Modeling] %s", _log)
+        if _guard == "undo" and request.context.supports_undo:
+            reply_undo_last_change(session)
+            return
+        if _guard == "undo" and default_diagram_type(request) == "GUINoCodeDiagram":
+            _reply = UNDO_GUI_REPLY
         reply_message(session, _reply)
         return
 
     try:
-        execute_planned_operations(
-            session=session,
-            request=request,
-            default_mode=default_mode,
-        )
+        repair = guards.auto_fix_verdict(request.message) is not None
+        with pending_dialogs.set_aside(session) if repair else nullcontext():
+            execute_planned_operations(
+                session=session,
+                request=request,
+                default_mode=default_mode,
+            )
+        if repair:
+            return
         # The message answered the screen question it opened: apply it now.
         if (pending_dialogs.get(session, pending_dialogs.PENDING_GUI_CHOICE) or {}).get(GUI_CHOICE_IN_REQUEST):
             handle_pending_gui_choice(session)
@@ -663,15 +668,20 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
 
     # Track which diagram types we've already considered (avoid dupes)
     summarised: set[str] = set()
+    open_tab = request.context.get_diagram_from_snapshot(active_dt) if active_dt else None
 
     # 1. Active diagram — always first.  Include it even if "trivial" so the
     #    user gets a reply when they're staring at an empty tab and ask
     #    "what's in this?".  But still record triviality for the closing note.
     if isinstance(active_model, dict) and active_dt:
         active_info = get_diagram_type_info(active_dt)
+        # Its title tells it from the other tabs of its type, listed below.
+        several = len(request.context.get_all_diagrams_of_type(active_dt)) > 1
+        active_title = ((open_tab or {}).get("title") or "").strip() if several else ""
+        active_name = active_info["name"] + (f" — {active_title}" if active_title else "")
         if is_diagram_nontrivial(active_model, active_dt):
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 + detailed_model_summary(active_model, active_dt)
             )
             described_types.add(active_dt)
@@ -679,10 +689,11 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
             # Empty active diagram — still mention it so the LLM doesn't
             # silently ignore the tab the user is looking at.
             sections.append(
-                f"### Active diagram: {active_info['name']}\n"
+                f"### Active diagram: {active_name}\n"
                 f"(This diagram is empty.)"
             )
-        summarised.add(active_dt)
+        if not several:
+            summarised.add(active_dt)
 
     # 2. All other diagrams from project snapshot — filter out trivial ones.
     if isinstance(snapshot, dict):
@@ -697,13 +708,14 @@ def _build_full_project_summary(request: AssistantRequest) -> str:
                     tabs_with_model = [
                         d for d in payload
                         if isinstance(d, dict) and isinstance(d.get("model"), dict)
+                        and d is not open_tab
                     ]
                     nontrivial_tabs = [
                         (i, tab) for i, tab in enumerate(tabs_with_model)
                         if is_diagram_nontrivial(tab["model"], dt)
                     ]
                     if not nontrivial_tabs:
-                        if tabs_with_model:
+                        if tabs_with_model and dt != active_dt:
                             skipped_types.add(dt_info["name"])
                         summarised.add(dt)
                         continue

@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from llm.byok_config import get_current
 from llm.tracking import call_site
 from prompts.classifier import SYSTEM_PROMPT
-from protocol.types import AssistantRequest
+from protocol.types import UNTITLED_TAB, AssistantRequest
 from routing.guards import (
     auto_fix_verdict,
     frontend_event_verdict,
@@ -139,6 +139,14 @@ _PLAN_GENERATOR_TYPES = Literal[
 _THEN_GENERATE_TYPES = Literal[_PLAN_GENERATOR_TYPES, "smart"]
 
 
+# The settings of a built-in generator a message can state. ``no_`` switches one off;
+# sign-in is only ever switched on here, off is a choice of the Generate dialog.
+_GENERATOR_OPTIONS = Literal[
+    "sign_in", "docker", "no_docker", "read_only", "no_read_only", "tests", "no_tests",
+    "extra_routes", "no_extra_routes", "list_search", "no_list_search",
+]
+
+
 # Which diagram the user is talking about, for create_complete_system /
 # modify_model / describe_model routes.
 _TARGET_DIAGRAM_TYPES = Literal[
@@ -173,6 +181,10 @@ class UnifiedClassification(BaseModel):
         default=None,
         description="The built-in generator or action of a deterministic route; null when none is named.",
     )
+    generator_options: List[_GENERATOR_OPTIONS] = Field(
+        default_factory=list,
+        description="deterministic route or then_generate only: the options of that generator the message states.",
+    )
     refined_instructions: Optional[str] = Field(
         default=None, description="smart route or then_generate smart only: the brief for the code generator (section 2).",
     )
@@ -204,6 +216,10 @@ class UnifiedClassification(BaseModel):
         default=None,
         description="The diagram the message is about. Always set for create_complete_system_intent.",
     )
+    target_tab: Optional[str] = Field(
+        default=None,
+        description="The title of the tab the message is about, when it is not the open one.",
+    )
     also_diagram_types: List[_TARGET_DIAGRAM_TYPES] = Field(
         default_factory=list,
         description="Further diagrams the same message asks to build or edit, in order.",
@@ -223,6 +239,11 @@ class UnifiedClassification(BaseModel):
         "new_from_scratch",
     ]] = Field(
         default=None, description="How the request relates to the model in the workspace (section 3).",
+    )
+
+    undo_last_change: bool = Field(
+        default=False,
+        description="modify_model_intent only: true when the message only asks to take back the assistant's last change as a whole.",
     )
 
     # --- What kind of software (any intent; section 4) ---
@@ -265,7 +286,7 @@ class UnifiedClassification(BaseModel):
     @field_validator(
         "generation_route", "generator_type", "trace_view", "target_diagram_type", "then_generate",
         "model_disposition", "target_kind", "pending_flow_action", "pending_flow_answer",
-        "also_diagram_types",
+        "also_diagram_types", "generator_options",
         mode="wrap",
     )
     @classmethod
@@ -277,15 +298,15 @@ class UnifiedClassification(BaseModel):
             return handler(value)
         except ValidationError:
             logger.warning("Classifier sent %s=%r, not one of its values: reading it as unset", info.field_name, value)
-            if info.field_name == "also_diagram_types":
-                known = get_args(_TARGET_DIAGRAM_TYPES)
+            if info.field_name in ("also_diagram_types", "generator_options"):
+                known = get_args(_TARGET_DIAGRAM_TYPES if info.field_name == "also_diagram_types" else _GENERATOR_OPTIONS)
                 items = value if isinstance(value, list) else [value]
                 return [item for item in items if isinstance(item, str) and item in known]
             return None
 
     @field_validator(
-        "start_over", "states_requirements", "needs_clarification", "also_diagram_types",
-        "about_last_run",
+        "start_over", "states_requirements", "needs_clarification", "also_diagram_types", "generator_options",
+        "about_last_run", "undo_last_change",
         mode="before",
     )
     @classmethod
@@ -406,23 +427,23 @@ def _pending_flow_context(session: Any) -> Optional[dict]:
                 return {
                     "kind": "destructive_confirm",
                     "question": (
-                        "This modification would delete most or all of the "
+                        "This modification would delete several elements of the "
                         "existing model — do you want to proceed?"
                     ),
                     "valid_answers": ["confirm", "cancel"],
                 }
             _can_tab = bool(isinstance(pending_cs, dict) and pending_cs.get("can_add_tab"))
+            _can_keep = not isinstance(pending_cs, dict) or pending_cs.get("can_keep", True)
             return {
                 "kind": "replace_confirm",
                 "question": (
                     "A model already exists for this diagram — should I "
-                    "replace it, keep it and add alongside"
+                    "replace it" + (", keep it and add alongside" if _can_keep else "")
                     + (", create it in a new diagram tab" if _can_tab else "")
                     + ", or cancel?"
                 ),
                 "valid_answers": (
-                    ["replace", "keep", "new_tab", "cancel"] if _can_tab
-                    else ["replace", "keep", "cancel"]
+                    ["replace"] + (["keep"] if _can_keep else []) + (["new_tab"] if _can_tab else []) + ["cancel"]
                 ),
             }
         if dialog.kind == pending_dialogs.SMART_GEN:
@@ -575,6 +596,8 @@ def _log_classification(
             bits.append(f"route={result.generation_route}")
         if result.generator_type:
             bits.append(f"gen={result.generator_type}")
+        if result.generator_options:
+            bits.append(f"options={result.generator_options}")
         if result.target_diagram_type:
             bits.append(f"target={result.target_diagram_type}")
         if result.model_disposition:
@@ -701,6 +724,16 @@ def _build_user_block(
 ) -> str:
     """Compose the user message + recent conversation + workspace context."""
     lines = ["USER MESSAGE:", request.message or ""]
+
+    attachments = getattr(request, "attachments", None)
+    if attachments:
+        # The converter reads the type off the file, unless the user asks for one.
+        lines.append("")
+        lines.append(
+            f"ATTACHED FILES: {len(attachments)}. They decide which diagram they hold: set target_diagram_type "
+            "only when the message itself names a diagram, and leave it null otherwise, also for "
+            "create_complete_system_intent."
+        )
 
     if remembered_target:
         # See REMEMBERED TARGET in the system prompt.
@@ -883,12 +916,19 @@ def _diagram_element_names(model: Any, limit: int = 8) -> tuple[int, list[str]]:
     return count, names
 
 
+def _shown_names(names: list[str], count: int) -> str:
+    """`` (Book, Author, +3 more)``, or nothing when no element has a name."""
+    if not names:
+        return ""
+    return f" ({', '.join(names)}{f', +{count - len(names)} more' if count > len(names) else ''})"
+
+
 def _workspace_summary_lines(ctx: Any) -> list[str]:
     """Per-diagram-type summary of everything currently in the editor.
 
     One line per relevant diagram type: present types show their element
-    count + a few names (across tabs); missing types show "not present".
-    Never raises.
+    count + a few names, one line per tab when there are several;
+    missing types show "not present". Never raises.
     """
     out: list[str] = []
     for dtype, unit in _RELEVANT_DIAGRAM_TYPES:
@@ -896,24 +936,21 @@ def _workspace_summary_lines(ctx: Any) -> list[str]:
             diagrams = ctx.get_all_diagrams_of_type(dtype)
         except Exception:
             diagrams = []
-        total = 0
-        names: list[str] = []
-        for d in diagrams:
-            if not isinstance(d, dict):
-                continue
-            c, n = _diagram_element_names(d.get("model"))
-            total += c
-            for name in n:
-                if name not in names and len(names) < 8:
-                    names.append(name)
-        if total > 0:
-            tabs = f" across {len(diagrams)} tabs" if len(diagrams) > 1 else ""
-            shown = ", ".join(names)
-            more = f", +{total - len(names)} more" if names and total > len(names) else ""
-            detail = f" ({shown}{more})" if shown else ""
-            out.append(f"- {dtype}: {total} {unit}{tabs}{detail}")
-        else:
+        tabs = [(tab, *_diagram_element_names(tab.get("model"))) for tab in diagrams if isinstance(tab, dict)]
+        if not any(count for _tab, count, _names in tabs):
             out.append(f"- {dtype}: not present")
+        elif len(tabs) == 1:
+            _tab, count, names = tabs[0]
+            out.append(f"- {dtype}: {count} {unit}{_shown_names(names, count)}")
+        else:
+            # Which tab holds what: a message can name one that is not open.
+            open_tab = ctx.get_diagram_from_snapshot(dtype)
+            out.append(f"- {dtype}: {len(tabs)} tabs")
+            out.extend(
+                f'  - "{tab.get("title") or UNTITLED_TAB}"{" (open)" if tab is open_tab else ""}: '
+                f"{count} {unit}{_shown_names(names, count)}"
+                for tab, count, names in tabs
+            )
     return out
 
 

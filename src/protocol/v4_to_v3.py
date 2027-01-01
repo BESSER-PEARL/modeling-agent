@@ -465,6 +465,8 @@ def _convert_class_node(node, data, element, elements) -> None:
         rid = _row_id(row, node_id, "method", i)
         method = _child_element(row, rid, "ClassMethod", node_id, exclude=("parameters", "returnType"))
         method["name"] = _method_signature(row)
+        if isinstance(row.get("parameters"), list) or "returnType" in row:
+            method["signatureInFields"] = True  # the editor then changes these fields, not the name
         elements[rid] = method
         method_ids.append(rid)
     element["attributes"] = attr_ids
@@ -813,6 +815,10 @@ def _convert_edge(edge: Dict[str, Any]) -> Dict[str, Any]:
                            "condition", "customEvent", "customConditions",
                            "variable", "operator", "targetValue"):
             rel.pop(legacy_key, None)
+
+    # The editor stores the effect of a transition as ``code``.
+    if edge_type == "StateTransition" and data.get("code"):
+        rel["effect"] = _str(data["code"])
 
     params = _params_to_v3(data.get("params"))
     if params is not None:

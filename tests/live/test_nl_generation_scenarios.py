@@ -81,12 +81,11 @@ SCENARIOS = [
     {"name": "database_and_backend",
      "msg": "generate the database and the backend",
      "accept": {"backend", "smart", "sql", "sqlalchemy"}, "forbid": set()},
-    # Auth + custom UI => smart (per the classifier's "extra behavior" rule).
-    # django is a plausible full-web framework so it's not a hard failure here;
-    # a bare SQL schema clearly under-delivers a full app, so that IS forbidden.
+    # Sign-in is an option of the web_app generator, so nothing here needs the
+    # Spec-Driven Agent. A bare SQL schema clearly under-delivers a full app.
     {"name": "full_app",
      "msg": "build me a full web app with a UI and user authentication",
-     "accept": {"smart"}, "forbid": {"sql", "sqlalchemy"}},
+     "accept": {"web_app"}, "forbid": {"smart", "sql", "sqlalchemy"}},
     # Other bare built-ins (each names its generator explicitly).
     {"name": "django", "msg": "generate django",
      "accept": {"django"}, "forbid": set()},
@@ -189,7 +188,7 @@ def detect_generator(reply: dict) -> str:
         "spec-driven" in text
         or "ready to run" in text
         or "from the specification" in text
-        or "built-in generators" in text
+        or "from the designed specs" in text
     ):
         return "smart"
     # Config-collection prompts (GENERATOR_REQUIRED_FIELDS).
@@ -208,7 +207,7 @@ def detect_generator(reply: dict) -> str:
     # is what this matrix checks. Check longer names before their substrings
     # (sqlalchemy before sql).
     if "empty" in text and ("generat" in text or "model" in text):
-        for gen in ("sqlalchemy", "jsonschema", "smartdata", "backend",
+        for gen in ("sqlalchemy", "jsonschema", "smartdata", "web_app", "backend",
                     "pydantic", "django", "python", "java", "sql"):
             if gen in text:
                 return gen
