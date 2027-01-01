@@ -127,9 +127,25 @@ def test_a_setting_left_out_is_still_named_after_a_question_and_used_by_another_
     assert _generate("rest_api", [], "the rest api instead", session=session)["config"] == {"http_methods": ["GET"]}
 
 
-def test_the_user_is_told_who_the_first_account_is():
-    assert "the first account becomes the administrator" in _generate("web_app", ["sign_in"])["message"]
-    assert "administrator" not in _generate("web_app", [])["message"]
+FIRST_ACCOUNT = " People sign in to use it: make the first account, the administrator, yourself. "
+WEB_APP_CODE = "`start.py` fills in the setup code it needs; otherwise it is in the backend's log."
+LOGIN = {"type": "login", "attributes": {"data-providers": "", "data-password": "true"}}
+
+
+@pytest.mark.parametrize("generator_type, code", [
+    ("web_app", WEB_APP_CODE), ("backend", "It needs the setup code in the backend's log.")])
+def test_the_user_is_told_how_to_make_the_first_account(generator_type, code):
+    assert _generate(generator_type, ["sign_in"])["message"].endswith(FIRST_ACCOUNT + code)
+    assert "administrator" not in _generate(generator_type, [])["message"]
+
+
+def test_a_login_on_a_page_or_sign_in_kept_in_the_project_is_said_too():
+    on_a_page = _generate("web_app", [], screens=_screens(TABLE, LOGIN))
+    kept = _generate("web_app", [], kept={"web_app": {"accounts": True}})
+    for reply in (on_a_page, kept):
+        assert reply["config"] == {} and reply["message"].endswith(FIRST_ACCOUNT + WEB_APP_CODE)
+    # The backend is generated from the classes alone: a page asks nothing of it.
+    assert "administrator" not in _generate("backend", [], screens=_screens(LOGIN))["message"]
 
 
 def test_the_options_the_project_keeps_stay():
